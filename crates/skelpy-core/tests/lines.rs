@@ -131,13 +131,11 @@ fn a_value_that_changes_nothing_says_how_it_is_kept() {
 fn a_part_of_a_var_is_written_whole() {
     let list = |line: &str| format!("pure f(xs: List[Int]) -> List[Int] {{\n  var m = xs\n  {line}\n  m\n}}");
     let map = |line: &str| format!("pure f(xs: Map[Text, Int]) -> Map[Text, Int] {{\n  var m = xs\n  {line}\n  m\n}}");
-    // What the help says to write, `value` for what is put there, compiles for the kind it is said of.
-    let help = &mistakes(&list("m[0] = 7"))[0].1;
-    let (of_map, of_list) = help.split_once("; of a list, ").expect("the two");
-    assert_eq!(mistakes(&list(&of_list.replace("value", "7"))), [], "{of_list}");
+    // What the help says to write, `value` for what is put there, compiles.
+    assert_eq!(mistakes(&list("m[0] = 7"))[0].1, "m = m.with(0, value)");
+    assert_eq!(mistakes(&list("m = m.with(0, 7)")), []);
     assert_eq!(mistakes(&map("m[\"tea\"] = 7"))[0].1, "m = m.with(\"tea\", value)");
-    let of_map = of_map.strip_prefix("of a map, ").expect("a map").replace("0, value", "\"tea\", 7");
-    assert_eq!(mistakes(&map(&of_map)), [], "{of_map}");
+    assert_eq!(mistakes(&map("m = m.with(\"tea\", 7)")), []);
 }
 
 #[test]

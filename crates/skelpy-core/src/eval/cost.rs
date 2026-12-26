@@ -81,6 +81,8 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Gathered { .. }
         | Op::Settled { .. }
         | Op::Valued { .. }
+        | Op::Match { .. }
+        | Op::Woven { .. }
         | Op::Best { .. }
         | Op::Kept { .. }
         | Op::Totalled(_)
@@ -142,6 +144,9 @@ fn of_method(lib: Lib) -> u64 {
         | Lib::Divide
         | Lib::Round
         | Lib::Fixed
+        | Lib::Grouped
+        | Lib::InBase
+        | Lib::ReadIn(_)
         | Lib::Data(_) => SMALL,
     }
 }

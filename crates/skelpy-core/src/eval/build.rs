@@ -6,6 +6,7 @@ use super::code::{
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
+use super::texts::Matching;
 use super::{Read, Site, Stop};
 use super::{cost, direct, live};
 use crate::bounds::TEXT_BYTES_MOST;
@@ -992,6 +993,7 @@ impl Builder<'_> {
             // A number the checker did not read is one of a program it refused.
             ExprKind::Literal(literal) => self.fail(format!("{} is of no kind", literal.text)),
             ExprKind::Text(_) => self.fail(Stop::too_long()),
+            ExprKind::Pattern(_) => self.fail("a pattern is no value"),
             ExprKind::Money { cur, .. } => self.fail(format!("{cur} is not a currency")),
             ExprKind::Number(_) | ExprKind::Bool(_) | ExprKind::None => unreachable!("a constant"),
             ExprKind::Interp(parts) => {
@@ -1527,10 +1529,23 @@ impl Builder<'_> {
             self.op(Op::OfKind { dst, kind, asks, src });
             return;
         }
+        if let ("parse", [text, _], Some(kind)) = (name, args, of_kind.and_then(Number::of)) {
+            let recv = self.src(text);
+            let (first, n) = self.all(&args[1..]);
+            let name = self.code.str(unknown);
+            self.op(Op::Library { dst, recv, lib: Lib::ReadIn(kind), first, n: Self::few(n), name });
+            return;
+        }
         if let Some(make) = of_kind.and_then(|kind| Make::of(kind, name)) {
             let (first, n) = self.all(args);
             let name = self.code.str(unknown);
             self.op(Op::Make { dst, make, first, n: Self::few(n), name });
+            return;
+        }
+        if let Some((Expr { kind: ExprKind::Pattern(pattern), .. }, with)) = args.split_first()
+            && let Some(asks) = Matching::of(name)
+        {
+            self.patterned(recv, (pattern, asks), with.first(), dst);
             return;
         }
         match (name, args, recv_name) {

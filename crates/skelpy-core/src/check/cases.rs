@@ -297,7 +297,9 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
         TyKind::Result(..) => Some(format!("ok({written})")),
         _ => None,
     };
-    let other = || wrong(format!("{written} is not a shape of {}", show(of)), inside());
+    let is_pattern = matches!(&shape.kind, ShapeKind::Value(value) if matches!(value.kind, ExprKind::Pattern(_)));
+    let of_a_text = || is_pattern.then(|| "a pattern is a shape of a Text".to_owned());
+    let other = || wrong(format!("{written} is not a shape of {}", show(of)), inside().or_else(of_a_text));
     match (&shape.kind, &of.kind) {
         // The condition the case is written as says a tag of another enum.
         (ShapeKind::Any | ShapeKind::Name(_), _) | (ShapeKind::None, TyKind::Opt(_)) => None,
@@ -319,6 +321,7 @@ pub(super) fn unfit(shape: &Shape, of: &Ty, kinds: &mut dyn Kinds) -> Option<Wro
         (ShapeKind::Value(value), _) => {
             let yes_or_no = matches!(value.kind, ExprKind::Bool(_));
             if yes_or_no != (of.kind == TyKind::Bool)
+                || is_pattern && of.kind != TyKind::Text
                 || inside().is_some()
                 || !of.holds().is_empty()
                 || matches!(of.kind, TyKind::Rec(_))

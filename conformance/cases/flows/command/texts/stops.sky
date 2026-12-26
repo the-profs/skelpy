@@ -1,0 +1,4 @@
+// What stops a call that a text or a number asks too much of.
+test "a base" { expect 5.in_base(1) == "a" }
+test "a size" { expect "ab".repeat(100_000_000) == "" }
+test "a base to read" { expect Int.parse("5", 40) == none }

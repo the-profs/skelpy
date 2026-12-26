@@ -162,14 +162,17 @@ pub fn of_one(function: &Expr) -> Option<(&str, &Expr)> {
 /// What an expression asks of each value of a list; none of one that asks something else.
 #[must_use]
 pub fn asked(e: &Expr) -> Option<Asked<'_>> {
-    let ExprKind::Method { recv, name, args, .. } = &e.kind else { return None };
+    let ExprKind::Method { recv, name, args, of_text: false, .. } = &e.kind else { return None };
     let what = Each::of(name)?;
     let (by, given) = match (what, args.as_slice()) {
         (Each::Fold, [start, by]) => (Some(by), Some(start)),
         (Each::Sum, [start]) if is_start(start, e) => (None, Some(start)),
         (Each::Sum, [by, start]) if is_start(start, e) => (Some(by), Some(start)),
         (Each::Take | Each::Skip | Each::Zip, [given]) => (None, Some(given)),
-        (Each::Fold | Each::Take | Each::Skip | Each::Zip, _) | (Each::Enumerate, [_, ..]) => return None,
+        // `text.find(r"\d+")` is of a text.
+        (Each::Fold | Each::Take | Each::Skip | Each::Zip, _)
+        | (Each::Enumerate, [_, ..])
+        | (_, [Expr { kind: ExprKind::Pattern(_), .. }]) => return None,
         (
             Each::Enumerate | Each::Count | Each::Sum | Each::Mean | Each::Min | Each::Max | Each::Sort | Each::Unique,
             [],

@@ -728,7 +728,8 @@ impl<'a> Sent<'a> {
                 }
                 let all: Vec<Made> = children(e).into_iter().map(|child| self.made(child, names)).collect();
                 match (&e.kind, all.as_slice()) {
-                    (ExprKind::Method { name, .. }, [of, given @ ..]) => of_library(name, of, given),
+                    // A part of a text is made of it, and is not one of the values it holds.
+                    (ExprKind::Method { name, of_text: false, .. }, [of, given @ ..]) => of_library(name, of, given),
                     _ => Made::of(all),
                 }
             }

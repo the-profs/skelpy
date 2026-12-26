@@ -1,0 +1,3 @@
+// A hole that is not closed is said where it opens, whatever is written after it.
+pure shown(name: Text) -> Text { "in {name.upper()" }
+pure after(name: Text) -> Text { "a \"{name}\"" }

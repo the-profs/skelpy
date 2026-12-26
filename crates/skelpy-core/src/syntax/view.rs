@@ -5,7 +5,7 @@
 
 use super::ast;
 use super::ast::{Action, Arg, Attr, El, Expr, ExprKind, Item, ItemKind, Model, On, Part, Slot, Ui, UiKind};
-use super::lexer::{check_order, read_source};
+use super::lexer::{check_order, hole_end, read_source};
 use super::parser::{
     ViewHead, js_space, js_trim, on_stack, parse_action_at, parse_condition_at, parse_expr_at, parse_for_at,
     parse_on_at, parse_setup, unpack_drawn,
@@ -228,7 +228,7 @@ impl Template<'_> {
 
     // The condition of an `s-if` or an `s-else-if`.
     fn condition(&self, cond: &RawAttr) -> Expr {
-        let read = Self::code(cond).and_then(|code| self.read(&code, &cond.value_at, parse_condition_at));
+        let read = Self::value(cond).and_then(|code| self.read(code, &cond.value_at, parse_condition_at));
         self.kept(read, || Expr::new(cond.span.clone(), ExprKind::Bool(true)))
     }
 
@@ -311,7 +311,7 @@ impl Template<'_> {
         let each = el.attrs.iter().find(|attr| attr.name == "s-for").cloned();
         let node = self.plain(el)?;
         let Some(each) = each else { return Ok(node) };
-        let head = self.read(&Self::code(&each)?, &each.value_at, parse_for_at)?;
+        let head = self.read(Self::value(&each)?, &each.value_at, parse_for_at)?;
         let mut children = vec![node];
         unpack_drawn(&head, &mut children)?;
         Ok(Ui { span: each.span, kind: UiKind::For { head: Box::new(head), children } })
@@ -440,7 +440,7 @@ impl Template<'_> {
                 continue;
             }
             if let Some(prop) = attr.name.strip_prefix(':') {
-                let expr = self.read(&Self::code(attr)?, &attr.value_at, parse_expr_at)?;
+                let expr = self.read(Self::value(attr)?, &attr.value_at, parse_expr_at)?;
                 args.push(Arg { name: prop.to_string(), expr: Some(expr), action: None, span: attr.span.clone() });
             } else if let Some(event) = attr.name.strip_prefix('@') {
                 let action = Some(self.action(attr)?);
@@ -527,7 +527,7 @@ impl Template<'_> {
             return fail(&attr.span, "srcdoc puts markup into the page, which a view does not do");
         }
         if bound {
-            let expr = self.read(&Self::code(attr)?, &attr.value_at, parse_expr_at)?;
+            let expr = self.read(Self::value(attr)?, &attr.value_at, parse_expr_at)?;
             return Ok(Attr {
                 name: name.to_string(),
                 parts: vec![Part::Expr(expr)],
@@ -562,12 +562,12 @@ impl Template<'_> {
 
     // An event's action, and the condition after `when` it waits on.
     fn on(&self, attr: &RawAttr) -> Result<(Action, Option<Expr>)> {
-        let text = Self::code(attr)?;
-        if !has_word(&text, "when") {
+        let text = Self::value(attr)?;
+        if !has_word(text, "when") {
             return Ok((self.action(attr)?, None));
         }
         // A bare name is an event a component was given, called as it is: `on_close when open`.
-        if let Some((name, rest)) = bare_when(&text) {
+        if let Some((name, rest)) = bare_when(text) {
             let action = if name == "back" {
                 Action::Back(attr.value_at.clone())
             } else {
@@ -579,13 +579,13 @@ impl Template<'_> {
             let when = self.read(&after, &advance(&attr.value_at, &before), parse_condition_at)?;
             return Ok((action, Some(when)));
         }
-        self.read(&text, &attr.value_at, parse_on_at)
+        self.read(text, &attr.value_at, parse_on_at)
     }
 
     // An action: an effect called, `go`, `back`, an assignment, or the name of an action a component was given.
     fn action(&self, attr: &RawAttr) -> Result<Action> {
-        let text = Self::code(attr)?;
-        let word = js_trim(&text);
+        let text = Self::value(attr)?;
+        let word = js_trim(text);
         let bare = word.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
             && word.chars().all(|c| c.is_ascii_alphanumeric() || c == '_');
         if bare {
@@ -595,12 +595,7 @@ impl Template<'_> {
                 Action::Call { name: word.to_string(), args: Vec::new(), span: attr.value_at.clone() }
             });
         }
-        self.read(&text, &attr.value_at, parse_action_at)
-    }
-
-    // The value of an attribute that is Skelpy: a text in it may be written between single quotes.
-    fn code(attr: &RawAttr) -> Result<String> {
-        single_quoted(Self::value(attr)?, &attr.value_at)
+        self.read(text, &attr.value_at, parse_action_at)
     }
 
     fn value(attr: &RawAttr) -> Result<&str> {
@@ -640,7 +635,7 @@ impl Template<'_> {
                 i += 1;
                 continue;
             }
-            let Some(end) = closing(&chars, i) else {
+            let Some(end) = hole_end(&chars[i..], &place(i))?.map(|end| i + end) else {
                 return fail_help(&place(i), "a hole that is not closed", "{expression}");
             };
             if !lit.is_empty() {
@@ -651,7 +646,7 @@ impl Template<'_> {
                 return fail(&place(i), "an empty hole");
             }
             let from = place(i + 1);
-            parts.push(Part::Expr(self.read(&single_quoted(&inner, &from)?, &from, parse_expr_at)?));
+            parts.push(Part::Expr(self.read(&inner, &from, parse_expr_at)?));
             i = end + 1;
         }
         if !lit.is_empty() {
@@ -801,44 +796,7 @@ fn entity_at(chars: &[char], from: usize) -> Option<(String, usize)> {
     (at > start && chars.get(at) == Some(&';')).then(|| (chars[from..at].iter().collect(), at))
 }
 
-// A Skelpy text written between single quotes, `'Ada'`, as `"Ada"`: each quote put in the place of the other, so every
-// place in the value stays where it was.
-fn single_quoted(text: &str, at: &Span) -> Result<String> {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::new();
-    let mut i = 0;
-    while i < chars.len() {
-        let ch = chars[i];
-        if ch != '\'' && ch != '"' {
-            out.push(ch);
-            i += 1;
-            continue;
-        }
-        let mut end = i + 1;
-        while end < chars.len() && chars[end] != ch {
-            end += if chars[end] == '\\' { 2 } else { 1 };
-        }
-        let before: String = chars[..i].iter().collect();
-        if end >= chars.len() {
-            return fail_help(&advance(at, &before), "a text that is not closed", format!("{ch}...{ch}"));
-        }
-        let inner: String = chars[i + 1..end].iter().collect();
-        if ch == '\'' && inner.contains('"') {
-            return fail_help(
-                &advance(at, &before),
-                "a text between single quotes holds no double quote",
-                "write the attribute between single quotes, @click='name = \"Ada\"'",
-            );
-        }
-        out.push('"');
-        out.push_str(&inner);
-        out.push('"');
-        i = end + 1;
-    }
-    Ok(out)
-}
-
-// The place after `text`, read from `at`: a column for each character.
+// The place after `text`, read from `at`.
 fn advance(at: &Span, text: &str) -> Span {
     let (mut line, mut col) = (at.line, at.col);
     for ch in text.chars() {
@@ -846,52 +804,10 @@ fn advance(at: &Span, text: &str) -> Span {
             line += 1;
             col = 1;
         } else {
-            col += 1;
+            col += u32::try_from(ch.len_utf16()).unwrap_or(1);
         }
     }
     at.to(line, col)
-}
-
-// The index of the `}` that closes the hole at `start`, over the strings and the braces inside it.
-fn closing(text: &[char], start: usize) -> Option<usize> {
-    let mut depth = 0;
-    let mut i = start;
-    while i < text.len() {
-        let ch = text[i];
-        if ch == '\'' {
-            // A text between single quotes is read whole: a brace inside it is the text's.
-            i += 1;
-            while i < text.len() && text[i] != '\'' {
-                i += if text[i] == '\\' { 2 } else { 1 };
-            }
-            i += 1;
-            continue;
-        }
-        if ch == '"' {
-            // A text inside a hole has its own holes, which have their own braces.
-            i += 1;
-            while i < text.len() && text[i] != '"' {
-                if text[i] == '\\' {
-                    i += 1;
-                } else if text[i] == '{' {
-                    i = closing(text, i)?;
-                }
-                i += 1;
-            }
-            i += 1;
-            continue;
-        }
-        if ch == '{' {
-            depth += 1;
-        } else if ch == '}' {
-            depth -= 1;
-            if depth == 0 {
-                return Some(i);
-            }
-        }
-        i += 1;
-    }
-    None
 }
 
 struct Block {
@@ -1156,11 +1072,11 @@ impl Reader<'_> {
             }
             // A hole is read whole, so a < inside it, `{a < b}`, is not taken for a tag.
             if self.src[self.i] == '{' {
-                let Some(end) = closing(self.src, self.i) else {
+                let Some(end) = hole_end(&self.src[self.i..], &self.span())? else {
                     return fail_help(&self.span(), "a hole that is not closed", "{expression}");
                 };
-                text.extend(&self.src[self.i..=end]);
-                self.step(end + 1 - self.i);
+                text.extend(&self.src[self.i..=self.i + end]);
+                self.step(end + 1);
                 continue;
             }
             text.push(self.src[self.i]);

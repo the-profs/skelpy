@@ -6,10 +6,12 @@ use super::super::code::{NO_FIELD, Op, Src, place};
 use super::super::data::Ask;
 use super::super::library::{Bin, Lib};
 use super::super::lists::Keyed;
+use super::super::texts::Matching;
 use super::super::{Site, Totalled};
 use super::{Builder, Held, Over, Rows, ends_early, name_of, places, row_field};
 use crate::check::each::{Asked, Each, asked, of_one, written};
 use crate::check::walk::{each_stmt, free_names};
+use crate::pattern::Pattern;
 use crate::syntax::ast::{Expr, ExprKind, Lambda, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use crate::value::Value;
@@ -540,6 +542,33 @@ impl<'c> Builder<'c> {
         self.op(Op::Settled { dst, how });
     }
 
+    /// What a pattern is asked of a text, with what a `replace` puts in place of each match, or the function by which a
+    /// `replace_by` says it, which is given each in a loop.
+    pub(super) fn patterned(&mut self, text: &Expr, (pattern, asks): (&str, Matching), with: Option<&Expr>, dst: u16) {
+        let pattern = match Pattern::read(pattern, asks == Matching::Matches) {
+            Ok(pattern) => pattern,
+            Err(wrong) => return self.fail(wrong.reason),
+        };
+        self.code.patterns.push(pattern);
+        let at = place(self.code.patterns.len() - 1);
+        let src = self.src(text);
+        let Some(with) = with else {
+            self.op(Op::Match { dst, src, at, asks, with: 0 });
+            return;
+        };
+        let held = self.slot();
+        if asks == Matching::Replace {
+            self.into(with, held);
+            self.op(Op::Match { dst, src, at, asks, with: held });
+            return;
+        }
+        self.op(Op::Match { dst: held, src, at, asks, with: 0 });
+        let matches = self.slot();
+        self.op(Op::Place { dst: matches, src: Src::Slot(held), at: 1 });
+        self.made_of_each(matches, with);
+        self.op(Op::Woven { dst, apart: Src::Slot(held) });
+    }
+
     // What a function makes of each value of a map, under the keys it has.
     fn map_values(&mut self, map: &Expr, by: &Expr, dst: u16) {
         let held = self.slot();
@@ -548,7 +577,14 @@ impl<'c> Builder<'c> {
         let name = self.code.str("map_values expects a map");
         let lib = Lib::Data(Ask::Values);
         self.op(Op::Library { dst: values, recv: Src::Slot(held), lib, first: values, n: 0, name });
-        self.op(Op::Walk { src: Src::Slot(values), text: name });
+        self.made_of_each(values, by);
+        self.op(Op::Valued { dst, map: Src::Slot(held) });
+    }
+
+    // What a function makes of each value of a list in a place, kept.
+    fn made_of_each(&mut self, values: u16, by: &Expr) {
+        let text = self.code.str("this goes over a list");
+        self.op(Op::Walk { src: Src::Slot(values), text });
         let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new() };
         let by = self.before_rows(gone.over, |builder| builder.by(by));
         self.gathering(|builder| {
@@ -558,7 +594,6 @@ impl<'c> Builder<'c> {
                 builder.op(Op::KeepValue(src));
             });
         });
-        self.op(Op::Valued { dst, map: Src::Slot(held) });
     }
 
     // `find`, `find_index`, `any`, and `all`, and the first of all when nothing is asked, which end as soon as what they

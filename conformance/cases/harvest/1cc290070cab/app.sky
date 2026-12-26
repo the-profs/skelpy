@@ -1,1 +1,1 @@
-pure p() -> Text { "{\"a\" + zz}" }
+pure p() -> Text { "{"a" + zz}" }

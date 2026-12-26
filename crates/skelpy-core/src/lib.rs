@@ -11,6 +11,7 @@ pub mod log;
 pub mod map;
 pub mod ordered;
 pub mod package;
+pub mod pattern;
 pub mod plural;
 pub mod sentences;
 pub mod syntax;

@@ -15,6 +15,7 @@ mod live;
 pub mod machine;
 mod read;
 mod rest;
+mod texts;
 
 pub(crate) use build::{places, places_of};
 

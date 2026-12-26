@@ -515,6 +515,42 @@ fn a_window_works_out_a_match_and_a_question_mark_as_the_server_does() {
 
 // The window makes a record as the server does, one written in a view and one that a pure gives, and a value given to a
 // component is of the kind its `props` say.
+// A text and a list have methods of one name, `take`, and the window knows of which each is as the server does.
+#[test]
+fn a_window_asks_a_text_what_the_server_does() {
+    let page = r#"<skelpy setup screen home>
+  import app { level }
+  local typed = "Cave 09"
+</skelpy>
+
+<template>
+  <main title="{typed.replace(r'\d', '#')}">
+    <input aria-label="name" s-model="typed" />
+    <p>{typed.take(4)}|{typed.skip(5)}|{typed.skip(1).take(2)}|{typed.split(" ").take(1).join("")}</p>
+    <b>{typed.find_all(r"\w+").map(|word| word.take(1)).join(", ")}</b>
+    <i>{typed.replace_by(r"\d+", |n| "<{n}>")}</i>
+    <u>{preview level(typed)}</u>
+    <em s-if="typed.matches(r'(?i)[a-z ]+')">no number</em>
+  </main>
+</template>
+"#;
+    let app = "export pure level(name: Text) -> Int {\n  match name {\n    r\"\\d+\" -> 0\n    _ -> Int.parse(name.find(r\"0*(\\d+)$\").default(\"0\")).default(0)\n  }\n}\n";
+    let mut browser = Browser::open(written("texts", &[("app.sky", app), ("Page.skyview", page)]));
+    let shown = |html: &str, parts: &[&str]| {
+        for part in parts {
+            assert!(html.contains(part), "{part}: {html}");
+        }
+    };
+    shown(
+        &browser.html(),
+        &["title=\"Cave ##\"", "<p>Cave|09|av|Cave</p>", "<b>C, 0</b>", "<i>Cave <09></i>", "<u>9</u>"],
+    );
+    assert!(!browser.html().contains("<em>"), "{}", browser.html());
+    let input = browser.page.find("input");
+    browser.typed(input, "Deep sea");
+    shown(&browser.html(), &["<p>Deep|sea|ee|Deep</p>", "<b>D, s</b>", "<u>0</u>", "<em>no number</em>"]);
+}
+
 #[test]
 fn a_window_makes_records_and_gives_a_component_values_of_its_kinds() {
     let prog = written(

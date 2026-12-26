@@ -48,6 +48,22 @@ pub fn value(name: &str) -> Option<&'static str> {
     })
 }
 
+/// What a program writes for a method that an `Option` or a `Result` has in another language.
+#[must_use]
+pub fn of_option(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "unwrap" | "unwrap_or" | "unwrap_or_default" | "unwrap_or_else" | "or" | "or_else" | "orElse" | "getOrElse"
+        | "getOrDefault" | "get_or" | "get" | "expect" | "value" => {
+            "x.default(0) is what it holds, or 0 when it holds nothing"
+        }
+        "is_some" | "isSome" | "isPresent" | "isDefined" | "is_none" | "isNone" | "is_empty" | "isEmpty" => {
+            "x is some says that it holds something, and x is none that it does not"
+        }
+        "is_ok" | "isOk" | "is_err" | "isErr" => "x is ok says that it went well, and x is err that it did not",
+        _ => return None,
+    })
+}
+
 /// What a program writes for a method, or a call, that another language has: the method of ours when it is one of the
 /// same name's sense, and the form that does it otherwise.
 #[must_use]
@@ -109,11 +125,29 @@ pub fn method(name: &str) -> Option<&'static str> {
         "with" | "copy" | "copyWith" => CHANGED,
         "push" | "append" | "add" | "concat" => "xs + [x], or rows <- append(rows, row)",
         "get" => "xs[at] is an Option of what is there",
-        "unwrap" | "unwrap_or" | "or" | "expect" => "x.default(0) is what it holds, or 0 when it holds nothing",
         "to_string" | "toString" | "str" | "format" => "a text shows a value in a hole: \"{x}\"",
         "to_upper" | "toUpperCase" | "to_uppercase" => "text.upper()",
         "to_lower" | "toLowerCase" | "to_lowercase" => "text.lower()",
         "strip" => "text.trim()",
+        "trimStart" | "trim_start" | "lstrip" | "trimLeft" => "text.replace(r\"^\\s+\", \"\")",
+        "trimEnd" | "trim_end" | "rstrip" | "trimRight" => "text.replace(r\"\\s+$\", \"\")",
+        "replaceAll" | "replace_all" | "gsub" | "sub" => {
+            "text.replace(\"a\", \"b\") puts one in place of each other, and text.replace_by(r\"\\d+\", |n| \"<{n}>\") what a function gives"
+        }
+        "substring" | "substr" | "subSequence" => "text.slice(1, 4) is from the place 1, counted from 0, up to 4",
+        "charAt" | "char_at" | "charCodeAt" | "codePointAt" | "ord" => {
+            "text.slice(at, at + 1) is the character at a place, text.chars() a list of them, and text.codes() of their numbers"
+        }
+        "chr" | "fromCharCode" | "fromCodePoint" | "from_u32" => "Text.of_codes([233]) is an Option of \"é\"",
+        "rjust" | "zfill" | "padLeft" => "text.pad_start(5, \"0\")",
+        "ljust" | "padRight" => "text.pad_end(5)",
+        "splitlines" | "split_lines" => "text.lines()",
+        "splitn" | "split_n" => "text.split_once(\"=\") is an Option of what is before the first and after it",
+        "search" | "exec" | "matchAll" | "match_all" | "finditer" | "scan" | "is_match" => {
+            "text.matches(r\"\\d+\") asks whether all of it is one, text.find(r\"\\d+\") gives an Option of the first, and text.find_all(r\"\\d+\") each"
+        }
+        "isdigit" | "isDigit" | "isnumeric" => "text.matches(r\"\\d+\")",
+        "isalpha" | "isLetter" | "is_alphabetic" => "text.matches(r\"\\p{L}+\")",
         "startsWith" => "text.starts_with(\"a\")",
         "endsWith" => "text.ends_with(\"a\")",
         "includes" => "text.contains(\"a\"), and xs.has(x) of a list",
@@ -136,6 +170,7 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         ("?", "?", _) => "what may be missing has a value to take its place: a.default(0)",
         (_, "?", _) => "one of two values is an if: if a { 1 } else { 2 }",
         (_, "=", ">") | (_, "->", _) => "a function names what it takes between bars, |x| x + 1",
+        ("(" | "," | "=", "/", _) => "a pattern is written r\"\\d+\"",
         (_, "#", _) => "a comment starts with //",
         (_, ";", _) => "a line ends where it ends, with nothing to close it",
         (_, "'" | "`", _) => "a text is between double quotes, \"tea\"",
@@ -242,6 +277,13 @@ mod tests {
             ("pure f(a: Option[Int]) -> Int { a.unwrap() }", "x.default(0)"),
             ("pure f(a: Int) -> Text { \"n \" + a }", "\"n {a}\""),
             ("pure f(a: Money[eur]) -> Money[eur] { a / 2 }", "split"),
+            ("pure f(a: Text) -> Text { a.replaceAll(\"-\", \"\") }", "text.replace(\"a\", \"b\")"),
+            ("pure f(a: Text) -> Text { a.substring(1, 4) }", "text.slice(1, 4)"),
+            ("pure f(a: Text) -> Text { a[0] }", "text.slice(0, 1)"),
+            ("pure f(a: Text) -> Bool { a.matches(/\\d+/) }", "r\"\\d+\""),
+            ("pure f(a: Text) -> Bool { a.matches(\"\\\\d+\") }", "r\"\\d+\""),
+            ("pure f(a: Text) -> Bool { a.starts_with(r\"a|b\") }", "a.contains(r\"^(?:a|b)\")"),
+            ("pure f(a: Text) -> Text { a.replace(\"-\", |x| x) }", "a.replace_by(r\"-\", |x| x)"),
         ] {
             assert!(help(program).contains(says), "{program}: {}", help(program));
         }

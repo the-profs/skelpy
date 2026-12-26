@@ -1,0 +1,32 @@
+record Note { id: Id, title: Text, body: Text }
+view Card(Note) {
+  allow anyone
+  id
+  title
+  body
+}
+export shared notes: List[Note] = []
+export flow cards(notes) as Card limit 20 sort title
+invariant notes.all(|note| note.title.contains(r"\n") == false)
+export effect add(title: Text, body: Text) {
+  allow anyone
+  if title.matches(r"\S.{0,79}") == false { reject "a title is of 1 to 80 letters" }
+  let id = Id.new()
+  notes[id] <- Note { id: id, title: title.trim(), body: body.replace(r"[ \t]+", " ") }
+}
+export pure tags(body: Text) -> List[Text] {
+  body.find_all(r"#(\w+)").map(|t| t.lower()).unique().sort()
+}
+pure marked(body: Text) -> Text {
+  let mark = |t: Text| "[{t}]"
+  body.replace_by(r"#(\w+)", mark)
+}
+pure words(body: Text) -> Int { body.split(r"\W+").filter(|w| w != "").length() }
+test "notes" {
+  expect tags("a #Moon and a #sun, a #moon") == ["moon", "sun"]
+  expect marked("a #Moon") == "a [Moon]"
+  expect words("one, two  three.") == 3
+  add("Sky", "a  #moon")
+  expect notes.length() == 1
+  expect notes.first().default(Note { id: Id.new(), title: "", body: "" }).body == "a #moon"
+}

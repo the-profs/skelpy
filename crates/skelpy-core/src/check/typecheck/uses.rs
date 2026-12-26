@@ -34,7 +34,7 @@ fn no_value<'t>(place: &'t Ty, got: &'t Ty) -> Option<(&'t str, &'t Ty)> {
 // A call that names a method of what it is given first, `sum(prices)`, as it is asked: `prices.sum()`.
 fn as_a_method(name: &str, args: &[&Expr], kinds: &[Ty]) -> Option<String> {
     let ((recv, given), kind) = (args.split_first()?, kinds.first()?);
-    library(&kind.kind)?.method(name, given.len()).filter(|method| method.takes.len() == given.len())?;
+    library(&kind.kind)?.named(name).find(|method| method.takes.len() == given.len())?;
     let given: Vec<String> = given.iter().map(|arg| show_expr(arg)).collect();
     Some(format!("{name} is asked of {}: {}.{name}({})", show(kind), asked_of(recv), given.join(", ")))
 }

@@ -658,6 +658,58 @@ pure dues(orders: List[Order]) -> Int {
 }
 ```
 
+## pattern
+
+A pattern, `r"\d+"`, says which texts are meant by what they are made of ([Patterns](reference.md#patterns)). It is read when the program is compiled, so a mistake in one is found before it runs, at its place in the pattern.
+
+- **`a ( in a pattern is not closed`.** A sign that means something in a pattern is written with a `\` before it when the character itself is meant: `r"f\(x\)"`, `r"\$\d+"`, `r"1\.5"`.
+- **`\q is not an escape of a pattern`.** After a `\` a sign stands for itself, and a letter for what the reference lists, `\d`, `\w`, `\s`, `\b`; no other letter is given a meaning by a guess.
+- **`a pattern does not look ahead or behind`.** A pattern is matched in time that grows with the text alone, whatever the pattern and the text, which neither this nor `\1`, what a group took before, can be. Find what is around too, and keep what is wanted in a group: `price.find(r"(\d+) kg")` gives the digits alone. Two rules at once are two questions, `code.matches(r"\w{8,}") and code.contains(r"\d")`.
+- **`a place in a pattern is not repeated`.** `^`, `$`, `\b`, and `\B` are between characters, and once there is as good as twice.
+- **`a pattern is no value: a method of a text is given one, or a case asks it`.** It is not kept in a field, given to a pure, or made while the program runs, so what a text is held to is always in the program. A pure of the text says it for more places than one, `pure is_code(text: Text) -> Bool { text.matches(r"[A-Z]{3}-\d+") }`.
+- **`matches takes a pattern, found Text`,** and **`trim takes no pattern`.** A pattern is written with its `r`, and is of the methods that look for something in a text.
+- **`is asks for a shape, and r"\d+" is a pattern`.** One text is asked with `text.matches(r"\d+")`. In a shape a pattern is a part, `pair is (r"\d+", _)`, and a case of a `match`, `r"\d+" -> ...`.
+
+```sky wrong
+pure price(line: Text) -> Option[Text] { line.find(r"$(\d+") }
+pure is_even(digits: Text) -> Bool { digits.matches("\\d*[02468]") }
+```
+
+```sky
+pure price(line: Text) -> Option[Text] { line.find(r"\$(\d+)") }
+pure is_even(digits: Text) -> Bool { digits.matches(r"\d*[02468]") }
+
+test "what a line says" {
+  expect price("tea: $4, in stock") == some("4")
+  expect is_even("138") and is_even("7") == false
+}
+```
+
+## text
+
+A text is written between two `"`, with a `\` before what would mean something else there.
+
+- **`unterminated string`.** The text goes on to the end of the file: a `"` is missing, or one inside it is to be written `\"`.
+- **`\d is not an escape`.** A text knows `\n`, `\r`, `\t`, `\\`, `\"`, `\{`, `\}`, and `\u{e9}`, a character by its number in Unicode. A `\` that is meant is written twice, `"C:\\maps"`, and a pattern has its own quotes, `r"\d+"`, where every `\` stays as it is ([pattern](#pattern)).
+- **`a { in a text is not closed`,** and **`a } in a text closes nothing`.** Braces make a hole, which shows a value: a brace that is meant is written `\{` or `\}`.
+- **`an empty hole`.** A hole shows something: `"{n}"`.
+- **`a hole of a text holds no comment`.** Name the value before the text, on a line that has the comment.
+
+```sky wrong
+pure folder(name: Text) -> Text { "C:\maps\{name}" }
+pure css(name: Text, color: Text) -> Text { ".{name} { color: {color} }" }
+```
+
+```sky
+pure folder(name: Text) -> Text { "C:\\maps\\{name}" }
+pure css(name: Text, color: Text) -> Text { ".{name} \{ color: {color} \}" }
+
+test "what they show" {
+  expect folder("north") == "C:\\maps\\north"
+  expect css("sea", "teal") == ".sea \{ color: teal \}"
+}
+```
+
 ## let-else
 
 A `let` with an `else` names what may not be there, for the lines after it. When it is not, the lines of its `else` are done, and they leave those lines: with a `reject` in an effect, and with a `return`, a `continue`, or a `break` in a pure ([A shape that may not hold](reference.md#a-shape-that-may-not-hold)).

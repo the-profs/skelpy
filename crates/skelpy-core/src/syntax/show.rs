@@ -97,25 +97,39 @@ fn all(exprs: &[Expr], written: bool) -> String {
     exprs.iter().map(|expr| show(expr, written)).collect::<Vec<_>>().join(", ")
 }
 
-/// A text as JavaScript's `JSON.stringify` writes it; the marker of a name declared again (`AGAIN`) is escaped as
-/// `\ue000`, so no text a program wrote is read as such a name.
+/// A text as a program writes it, between its quotes. The marker of a name declared again (`AGAIN`) is escaped, as a
+/// character that no one sees is, so no text a program wrote is read as such a name.
 #[must_use]
 pub fn quoted(text: &str) -> String {
-    let mut out = String::from("\"");
-    for ch in text.chars() {
+    format!("\"{}\"", escaped(text))
+}
+
+fn escaped(text: &str) -> String {
+    text.chars().fold(String::with_capacity(text.len()), |mut out, ch| {
         match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
+            '"' | '\\' | '{' | '}' => out.extend(['\\', ch]),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ch if u32::from(ch) < 0x20 || ch == AGAIN => {
-                let _ = write!(out, "\\u{:04x}", u32::from(ch));
+            ch if ch.is_control() || ch == AGAIN => {
+                let _ = write!(out, "\\u{{{:x}}}", u32::from(ch));
             }
             ch => out.push(ch),
         }
+        out
+    })
+}
+
+/// A pattern as a program writes it: between double quotes, so one of its own has a `\` before it.
+#[must_use]
+pub fn quoted_pattern(written: &str) -> String {
+    let (mut out, mut escaped) = (String::from("r\""), false);
+    for ch in written.chars() {
+        if ch == '"' && !escaped {
+            out.push('\\');
+        }
+        escaped = ch == '\\' && !escaped;
+        out.push(ch);
     }
     out.push('"');
     out
@@ -256,23 +270,12 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Number(Value::Time(0)) => "Time.epoch".to_string(),
         ExprKind::Number(n) => n.show(),
         ExprKind::Text(s) => quoted(s),
+        ExprKind::Pattern(written) => quoted_pattern(written),
         ExprKind::Interp(parts) => {
             let inner: String = parts
                 .iter()
                 .map(|part| match part {
-                    Part::Lit(s) => s.chars().fold(String::new(), |mut out, c| {
-                        if matches!(c, '"' | '\\' | '{' | '}') {
-                            out.push('\\');
-                        }
-                        match c {
-                            AGAIN => {
-                                let _ = write!(out, "\\u{:04x}", u32::from(c));
-                            }
-                            '\n' => out.push_str("\\n"),
-                            c => out.push(c),
-                        }
-                        out
-                    }),
+                    Part::Lit(s) => escaped(s),
                     Part::Expr(e) => format!("{{{}}}", show_expr(e)),
                 })
                 .collect();
@@ -815,8 +818,17 @@ mod tests {
         let a = AGAIN;
         assert_eq!(as_written(&format!("x{a}1 == \"5'11\"")), "x == \"5'11\"");
         let held = quoted(&format!("item{a}2"));
-        assert_eq!(held, "\"item\\ue0002\"");
+        assert_eq!(held, "\"item\\u{e000}2\"");
         assert_eq!(as_written(&held), held);
+    }
+
+    #[test]
+    fn a_text_is_shown_as_a_program_writes_it() {
+        let all: String = ('\0'..='\u{ff}').chain("\u{ad}\u{200b}\u{2028}\u{feff}é日😀".chars()).collect();
+        let shown = quoted(&all);
+        assert!(shown.contains(r"\t\n") && shown.contains("!\\\"#") && shown.contains(r"z\{|\}~\u{7f}"), "{shown}");
+        let read = parse_expr_at(&shown, &crate::errors::Span::default()).expect("a text of a program");
+        assert_eq!(read.kind, crate::syntax::ast::ExprKind::Text(all));
     }
 
     #[test]

@@ -1,0 +1,2 @@
+// A pattern is asked of a text by a method, and an is asks for a shape.
+pure asked(t: Text) -> Bool { t is r"\d" }

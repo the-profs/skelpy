@@ -264,6 +264,7 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Literal(n) => node("number", vec![("n", text(&n.text))]),
         ExprKind::Number(n) => node("number", vec![("n", n.clone())]),
         ExprKind::Text(s) => node("text", vec![("s", text(s))]),
+        ExprKind::Pattern(written) => node("pattern", vec![("s", text(written))]),
         ExprKind::Interp(parts) => node("interp", vec![("parts", parts_value(parts))]),
         ExprKind::Bool(v) => node("bool", vec![("v", Value::Bool(*v))]),
         ExprKind::Money { cents, cur } => node("money", vec![("cents", Value::Int(*cents)), ("cur", text(cur))]),
@@ -347,8 +348,11 @@ pub fn expr_value(e: &Expr) -> Value {
             node("is", fields)
         }
         ExprKind::Call { name, args, .. } => node("call", vec![("name", text(name)), ("args", exprs(args))]),
-        ExprKind::Method { recv, name, args, .. } => {
-            node("method", vec![("recv", expr_value(recv)), ("name", text(name)), ("args", exprs(args))])
+        ExprKind::Method { recv, name, args, of_text, .. } => {
+            let mut fields = vec![("recv", expr_value(recv)), ("name", text(name)), ("args", exprs(args))];
+            // Which `take` it is, that of a text or of a list, the window cannot tell before it has the value.
+            fields.extend(of_text.then_some(("text", Value::Bool(true))));
+            node("method", fields)
         }
         ExprKind::If { cond, then, els } => {
             node("if", vec![("cond", expr_value(cond)), ("then", expr_value(then)), ("else", expr_value(els))])
@@ -426,6 +430,7 @@ pub fn expr_of(v: &Value) -> Expr {
         }),
         "number" => ExprKind::Number(v.field("n").cloned().unwrap_or_default()),
         "text" => ExprKind::Text(text_at("s", "")),
+        "pattern" => ExprKind::Pattern(text_at("s", "")),
         "interp" => ExprKind::Interp(parts_of(v.field("parts"))),
         "bool" => ExprKind::Bool(matches!(v.field("v"), Some(Value::Bool(true)))),
         "money" => ExprKind::Money {
@@ -516,6 +521,7 @@ pub fn expr_of(v: &Value) -> Expr {
             as_: None,
             in_: None,
             purpose: None,
+            of_text: matches!(v.field("text"), Some(Value::Bool(true))),
         },
         "if" => ExprKind::If { cond: boxed("cond"), then: boxed("then"), els: boxed("else") },
         "block" => ExprKind::Block(lines_of(v.field("lines"))),

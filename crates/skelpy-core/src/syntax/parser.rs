@@ -9,8 +9,10 @@ use super::ast::{
     UiKind, Unop, WasName, WidgetEvent,
 };
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
-use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, prec, read_source};
-use super::show::{held_name, is_held, quoted, show_asked_shape, show_expr, show_kind, show_shape, show_type};
+use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, lex_view, prec, read_source};
+use super::show::{
+    held_name, is_held, quoted, quoted_pattern, show_asked_shape, show_expr, show_kind, show_shape, show_type,
+};
 use crate::check::each::Each;
 use crate::check::lines::never_ends;
 use crate::check::walk::{
@@ -156,13 +158,13 @@ pub fn on_stack<T: Send>(read: impl FnOnce() -> T + Send) -> T {
 ///
 /// The mistakes of its syntax.
 pub fn parse_setup(source: &str, at: &Span, view: &ViewHead) -> Result<Vec<Item>> {
-    whole(source, at, |p| Ok(p.setup(view)))
+    whole(lex(source, at), |p| Ok(p.setup(view)))
 }
 
 /// A kind as the header of a log writes it, `Map[Text, shop.Order]`; none of a text that is not one.
 #[must_use]
 pub fn parse_kind(text: &str) -> Option<SType> {
-    whole(text, &Span::at(1, 1, None), Parser::ty).ok()
+    whole(lex(text, &Span::at(1, 1, None)), Parser::ty).ok()
 }
 
 /// The signature of a method of the library, with the kinds it takes, as that of a pure is written:
@@ -172,7 +174,7 @@ pub fn parse_kind(text: &str) -> Option<SType> {
 ///
 /// The mistakes of its syntax.
 pub fn parse_signature(source: &str) -> Result<(Vec<KindParam>, Signature)> {
-    whole(source, &Span::at(1, 1, None), |p| {
+    whole(lex(source, &Span::at(1, 1, None)), |p| {
         let span = p.peek().span.clone();
         let name = p.eat_id()?;
         let (kinds, params) = (p.kind_params(&name)?, p.params()?);
@@ -187,7 +189,7 @@ pub fn parse_signature(source: &str) -> Result<(Vec<KindParam>, Signature)> {
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_expr_at(source: &str, at: &Span) -> Result<Expr> {
-    whole(source, at, Parser::expr)
+    whole(lex_view(source, at), Parser::expr)
 }
 
 /// A condition of a view, read from its place.
@@ -196,7 +198,7 @@ pub fn parse_expr_at(source: &str, at: &Span) -> Result<Expr> {
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_condition_at(source: &str, at: &Span) -> Result<Expr> {
-    whole(source, at, Parser::condition)
+    whole(lex_view(source, at), Parser::condition)
 }
 
 /// An action of a view, read from its place.
@@ -205,7 +207,7 @@ pub fn parse_condition_at(source: &str, at: &Span) -> Result<Expr> {
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_action_at(source: &str, at: &Span) -> Result<Action> {
-    whole(source, at, Parser::action)
+    whole(lex_view(source, at), Parser::action)
 }
 
 /// An action of an event of a view, with the condition after `when` that it waits on.
@@ -214,7 +216,7 @@ pub fn parse_action_at(source: &str, at: &Span) -> Result<Action> {
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_on_at(source: &str, at: &Span) -> Result<(Action, Option<Expr>)> {
-    whole(source, at, |p| {
+    whole(lex_view(source, at), |p| {
         let action = p.action()?;
         if !p.is_word("when") {
             return Ok((action, None));
@@ -230,7 +232,7 @@ pub fn parse_on_at(source: &str, at: &Span) -> Result<(Action, Option<Expr>)> {
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_for_at(source: &str, at: &Span) -> Result<ForHead> {
-    whole(source, at, Parser::for_head)
+    whole(lex_view(source, at), Parser::for_head)
 }
 
 /// What a view's setup is of: its name, whether it is a screen, and its place.
@@ -245,8 +247,8 @@ pub struct ViewHead {
 }
 
 // A piece read whole: what follows it in its text is a mistake.
-fn whole<T>(source: &str, at: &Span, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
-    let mut parser = Parser::new(lex(source, at)?);
+fn whole<T>(toks: Result<Vec<Tok>>, read: impl FnOnce(&mut Parser) -> Result<T>) -> Result<T> {
+    let mut parser = Parser::new(toks?);
     parser.finish(|p| {
         let out = read(p)?;
         p.done()?;
@@ -296,17 +298,8 @@ fn lines_level(lines: &[Stmt]) -> u32 {
 fn written_whole(part: &Expr) -> String {
     match &part.kind {
         ExprKind::Index { a, i } if matches!(a.kind, ExprKind::Name(_)) => {
-            let (of, at) = (show_expr(a), show_expr(i));
-            let map = format!("{of} = {of}.with({at}, value)");
-            // No list is read by a text.
-            if matches!(i.kind, ExprKind::Text(_) | ExprKind::Interp(_)) {
-                return map;
-            }
-            // The place of each item, by a name that neither of them has.
-            let n = if of == "n" || at.contains('n') { "place" } else { "n" };
-            format!(
-                "of a map, {map}; of a list, {of} = (0..{of}.length()).map(|{n}| if {n} == {at} {{ value }} else {{ {of}[{n}].default(value) }})"
-            )
+            let of = show_expr(a);
+            format!("{of} = {of}.with({}, value)", show_expr(i))
         }
         ExprKind::Field { a, name, .. }
             if matches!(a.kind, ExprKind::Name(_)) && !name.starts_with(|c: char| c.is_ascii_digit()) =>
@@ -463,7 +456,20 @@ fn asked(shape: &ast::Shape, at: &Expr, made: &mut usize, out: &mut Vec<Expr>) -
         S::Value(value) => {
             let mut value = value.clone();
             crate::check::walk::renew(&mut value);
-            out.push(place(ExprKind::Binop { op: "==".into(), a: whole(), b: Box::new(value) })?);
+            out.push(place(if let ExprKind::Pattern(_) = value.kind {
+                ExprKind::Method {
+                    recv: whole(),
+                    name: "matches".into(),
+                    args: vec![value],
+                    kind: None,
+                    as_: None,
+                    in_: None,
+                    purpose: None,
+                    of_text: true,
+                }
+            } else {
+                ExprKind::Binop { op: "==".into(), a: whole(), b: Box::new(value) }
+            })?);
         }
         S::Tuple(all) => {
             for (n, part) in all.iter().enumerate() {
@@ -1060,11 +1066,12 @@ impl Parser {
 
     fn desc(t: &Tok) -> String {
         match &t.kind {
-            TokKind::Eof => "end of file".to_string(),
+            TokKind::Eof => t.written.as_deref().unwrap_or("the end").to_string(),
             TokKind::Id(s) | TokKind::Kw(s) | TokKind::Sym(s) => s.clone(),
             TokKind::Num(n) => n.to_string(),
             TokKind::Literal(n) => n.text.clone(),
             TokKind::Str { s, .. } => format!("\"{s}\""),
+            TokKind::Pattern(s) => quoted_pattern(s),
         }
     }
 
@@ -1137,9 +1144,9 @@ impl Parser {
         let TokKind::Str { s, parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
         // A text that is a name, such as a test's, a hint, or a file, is not a value, so a hole in it would not be
         // filled.
-        if let Some(StrPart::Hole { src, span }) = parts.iter().find(|part| matches!(part, StrPart::Hole { .. })) {
+        if let Some(StrPart::Hole { src, toks }) = parts.iter().find(|part| matches!(part, StrPart::Hole { .. })) {
             return fail_help(
-                span,
+                &toks[0].span,
                 format!("{{{src}}} is a hole, and this text is a name and not a value, so nothing would fill it"),
                 "write \\{ and \\} for braces",
             );
@@ -3777,15 +3784,16 @@ impl Parser {
             .into_iter()
             .map(|part| match part {
                 StrPart::Lit(s) => Ok(Part::Lit(s)),
-                StrPart::Hole { src, span } => Ok(Part::Expr(self.hole(&src, &span)?)),
+                StrPart::Hole { toks, .. } => Ok(Part::Expr(self.hole(toks)?)),
             })
             .collect::<Result<Vec<_>>>()?;
         Ok((s, parts))
     }
 
-    // A hole of a text, lexed where it stands, so a mistake in it is placed in the file.
-    fn hole(&mut self, source: &str, at: &Span) -> Result<Expr> {
-        let mut parser = Parser::new(lex(source, at)?);
+    // A hole of a text.
+    fn hole(&mut self, toks: Vec<Tok>) -> Result<Expr> {
+        let mut parser = Parser::new(toks);
+        parser.nest = self.nest;
         let e = parser.expr()?;
         self.slips.append(&mut parser.slips);
         if !parser.eof() {
@@ -4335,7 +4343,7 @@ impl Parser {
                 self.i += usize::from(minus);
                 let value = matches!(self.peek().kind, TokKind::Num(_) | TokKind::Literal(_))
                     || !minus
-                        && (matches!(self.peek().kind, TokKind::Str { .. })
+                        && (matches!(self.peek().kind, TokKind::Str { .. } | TokKind::Pattern(_))
                             || self.is_kw("true")
                             || self.is_kw("false"));
                 if !value {
@@ -4682,7 +4690,10 @@ impl Parser {
                     }
                     let span = e.span.clone();
                     let in_ = in_.map(Box::new);
-                    e = holding(span, ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_, purpose })?;
+                    e = holding(
+                        span,
+                        ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_, purpose, of_text: false },
+                    )?;
                 } else if let Some(kind) = kind {
                     return fail_help(
                         &at,
@@ -4819,6 +4830,10 @@ impl Parser {
             TokKind::Num(n) => return self.whole(t.span, *n),
             TokKind::Literal(literal) => return self.literal(t.span, literal),
             TokKind::Str { .. } => return self.text_expr(),
+            TokKind::Pattern(written) => {
+                self.i += 1;
+                return Ok(plain(t.span, ExprKind::Pattern(written.clone())));
+            }
             TokKind::Kw(word) => {
                 if let Some(kind) = match word.as_str() {
                     "true" | "false" => Some(ExprKind::Bool(word == "true")),
@@ -4974,7 +4989,7 @@ impl Parser {
     fn starts_value(&self, n: isize) -> bool {
         self.on_line_at(n)
             && match &self.peek_at(n).kind {
-                TokKind::Num(_) | TokKind::Literal(_) | TokKind::Str { .. } | TokKind::Id(_) => {
+                TokKind::Num(_) | TokKind::Literal(_) | TokKind::Str { .. } | TokKind::Pattern(_) | TokKind::Id(_) => {
                     !self.is_id_at(n, "where") && !self.is_id_at(n, "limit") && !self.is_id_at(n, "key")
                 }
                 TokKind::Kw(k) => ["none", "some", "true", "false"].contains(&k.as_str()),
@@ -5075,11 +5090,13 @@ impl Parser {
         }
         named_once(&shape, &mut HashSet::new())?;
         if let ast::ShapeKind::Value(value) = &shape.kind {
-            return fail_help(
-                &shape.span,
-                format!("is asks for a shape, and {} is a value", show_expr(value)),
-                format!("{} == {}", show_expr(&a), show_expr(value)),
-            );
+            let (of, shown) = (show_expr(&a), show_expr(value));
+            let (what, help) = if let ExprKind::Pattern(_) = value.kind {
+                ("a pattern", format!("{of}.matches({shown})"))
+            } else {
+                ("a value", format!("{of} == {shown}"))
+            };
+            return fail_help(&shape.span, format!("is asks for a shape, and {shown} is {what}"), help);
         }
         if shape.asks().is_none() {
             let shown = show_shape(&shape);

@@ -8,8 +8,10 @@ use super::build::{Builder, Whole, small};
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::lists::Keyed;
+use super::texts::Matching;
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
+use crate::pattern::Pattern;
 use crate::syntax::ast::{Expr, SType};
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
@@ -200,6 +202,10 @@ pub(crate) enum Op {
     InZone { dst: u16, src: Src, zone: Zone },
     /// `text.contains(part)`.
     Contains { dst: u16, whole: Src, part: Src },
+    /// What a pattern is asked of a text, with what a `Replace` puts in place of each match in the place `with`.
+    Match { dst: u16, src: Src, at: u32, asks: Matching, with: u16 },
+    /// The text of what was between the matches of a pattern, and of the values kept between each two.
+    Woven { dst: u16, apart: Src },
     /// `of`, the times a name is among the names.
     Of { dst: u16, names: Src, name: Src },
     /// A walk of a list begun, the innermost; stops with the text when it is not one.
@@ -364,6 +370,7 @@ pub struct Code {
     pub(crate) relations: Vec<RelationCode>,
     pub(crate) records: Vec<RecordCode>,
     pub(crate) copies: Vec<CopyCode>,
+    pub(crate) patterns: Vec<Pattern>,
     pub(crate) helds: Vec<HeldCode>,
     pub(crate) sites: Vec<Site>,
     pub(crate) totals: Vec<Totalled>,
@@ -427,6 +434,7 @@ impl Code {
             relations: Vec::new(),
             records: Vec::new(),
             copies: Vec::new(),
+            patterns: Vec::new(),
             helds: Vec::new(),
             sites: Vec::new(),
             totals: Vec::new(),

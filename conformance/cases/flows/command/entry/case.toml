@@ -39,7 +39,7 @@ stdout = "Effects\n\nState\n\nScreens\n"
 [[step]]
 run = ["check","broken/orders.sky"]
 exit = 1
-stderr = "error: expected an expression, found end of file\n --> broken/app.sky:4:1\n  |\n4 | \n  | ^\n  = see: skelpy explain syntax\n"
+stderr = "error: expected an expression, found the end\n --> broken/app.sky:4:1\n  |\n4 | \n  | ^\n  = see: skelpy explain syntax\n"
 
 [[step]]
 run = ["check","own/orders.sky"]

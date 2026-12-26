@@ -1,6 +1,6 @@
 # The library
 
-Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list) and [of a number](#numbers). Text and regular expressions, days that give an `Option`, JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
+Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list), [of a number](#numbers), and [of a text](#texts), and [patterns](#patterns). Days that give an `Option`, JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
 
 The library is what the language's own kinds can do. It is closed, as the kinds are: a method that is not in it does not compile, a program adds pures and interfaces of its own beside it, and a package can change what neither means. It does no I/O and reads no clock, so what it gives follows from what it is given, on a server, in a window, and on a replay of the log.
 
@@ -53,3 +53,24 @@ What holds of a pure holds of these, since they are such calls: what a function 
 - **What is left over has two answers, and each has its name.** `-1 % 7` is `-1`, as the processor gives it and as `/` rounds toward zero; `(-1).modulo(7)` is `6`, which a clock, a calendar, and a board whose edges meet need.
 - **`clamp` holds a number between two,** `level.clamp(0, 100)`, where `max(0, min(level, 100))` is written wrong as often as right. A least above the most is a mistake of the program, and stops it.
 - **`pow` is exact.** Of a whole number and of a `Decimal` it is to a whole power from 0, and gives every digit or stops as `*` does; a `Float` is raised to a `Float`.
+- **A number is written for who reads it by what the program says.** `1234567.grouped(".")` and `9876.5.grouped(2, ".", ",")` take the signs that part the digits, and there is no setting of a country that they are read from: a server has no country, its windows are in many, and what one text says follows from the program alone.
+
+## Texts
+
+- **A place is counted in characters.** `length`, `slice`, and `index_of` agree with each other and with what a program writes, in any language, and none can cut a character in two. Bytes are of [`Bytes`](data.md). A place in a text of ASCII is found at once, and in any other by going over it.
+- **What is outside is not there,** as in a list: `take`, `skip`, and `slice` give what there is, and nothing stops.
+- **A text and a pattern are given to the same methods.** `split(",")` and `split(r",\s*")`, `replace`, `contains`, `index_of`: what is looked for is the one thing that differs, so there is no second method for it, and no text that is read as a pattern by surprise, as a `.` in a name.
+- **What nothing parts is its characters.** `split("")` gives them, and so does any pattern that finds nothing somewhere: a match of nothing at an end of the text parts nothing from the rest.
+- **A text in a hole is a text.** `"{names.join(", ")}"` is written with the quotes it has anywhere, since the reader of a program knows in which hole it is. The quotes were to be escaped, and what is in a hole could not be moved out of it as it was, nor in.
+- **Any character is written by its number,** `\u{e9}`, and one that is not seen, or that turns a line the other way, is shown so in a mistake and in the text of a failed test.
+
+## Patterns
+
+`r"(\w+)=(\d+)"` is a regular expression, in the signs that most languages share. It was that or a language of shapes of our own: a pattern is short where a parser written by hand is long and gets the ends wrong, and nobody has to learn it for Skelpy.
+
+- **It is part of the program, and not a value.** So the compiler reads it: a mistake is told where it is, in the pattern, before the program runs; and the kind of what is found is known, a text, or a tuple with a place for each group, an `Option` for one that may be missing. In most languages the groups are numbers or names looked up when the program runs, and one too many is found by who uses it. What a person types is a text, and is looked for as one, `title.contains(typed)`, so nobody can send a pattern.
+- **It takes time that grows with the text.** Many languages try the ways of a pattern one after another and go back, and a pattern such as `(a+)+$`, which looks harmless, takes longer than anyone waits on forty characters that someone chose. Here a text is read once from its end to its start, which says at each place whether a match can start there, and then forward, never back. What cannot be done so, to look ahead and to ask again for what a group took, is not in the language. A pattern costs [steps](computing.md#steps) by the text it reads, so a call that reads a very long one is stopped as any other is.
+- **The same on every system.** The engine is Skelpy's own, one for the server and for the window, so a pattern finds in a browser what it found on the server, and what a replay of the log reads is what the call read. What a letter is comes from Unicode 17, in a table that `scripts/letters.ts` writes. Its tests hold it against the crate `regex` on patterns and texts drawn at random, and on every character there is.
+- **What goes in place is a function's to say.** `replace_by(r"\d+", |n| ...)` is given what was found, where other languages have signs of their own in the text that is put, `$1`, which one that holds a `$` by chance breaks. `replace` puts the text as it is.
+- **It is a shape.** A case of a `match` asks whether a text is all of a pattern, `r"\d+" -> ...`, beside the texts it may be. It names nothing that it finds: a name in a shape is a value that is there, and what `find` gives has a kind of its own.
+- **There is one sign for each thing.** Flags come first and hold for all of the pattern, a group has no name, since what it takes is named where it is found, and an escape that means nothing is a mistake, which tells who comes from another language what is written here.

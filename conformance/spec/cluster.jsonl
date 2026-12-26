@@ -784,6 +784,66 @@
 {"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":1,"broken":"ask failed: unavailable","steps":25,"trace":"c700e23bbf54bc51445cc770"}
 {"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":2,"broken":"ask failed: unavailable","steps":23,"trace":"7520dde5175a5e95f8f9b0c0"}
 {"file":"flows/command/test-outside/app.sky","test":"what the test does not say is not answered","nodes":3,"seed":3,"broken":"ask failed: unavailable","steps":19,"trace":"235b097c1d07f047eb7a040c"}
+{"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"2e8b79e52f7c6b1b3e2eece0"}
+{"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"e96d5408e02cc422b6cd9e17"}
+{"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"e96d5408e02cc422b6cd9e17"}
+{"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"39369fff9aec86daa5a16a9e"}
+{"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"0c9d1cb47ac2b55deb32a637"}
+{"file":"flows/command/texts/app.sky","test":"a line is read into its tokens","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"b303e0e7d89a98fc4641a297"}
+{"file":"flows/command/texts/app.sky","test":"a color is read, and written again","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"782c19eb437c5c949c9ccd63"}
+{"file":"flows/command/texts/app.sky","test":"a color is read, and written again","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"9dc6c58a52287da2c324d8a0"}
+{"file":"flows/command/texts/app.sky","test":"a color is read, and written again","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"9dc6c58a52287da2c324d8a0"}
+{"file":"flows/command/texts/app.sky","test":"a color is read, and written again","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"c505f1dae3ad654a4cc94524"}
+{"file":"flows/command/texts/app.sky","test":"a color is read, and written again","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"97620ff53e4deb3d73b34161"}
+{"file":"flows/command/texts/app.sky","test":"a color is read, and written again","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"f8a0e50ded6e1f58ff810324"}
+{"file":"flows/command/texts/app.sky","test":"a file is read by its lines","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"987f622902606973056aa1ee"}
+{"file":"flows/command/texts/app.sky","test":"a file is read by its lines","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"059f9a1a906a08a231f1afef"}
+{"file":"flows/command/texts/app.sky","test":"a file is read by its lines","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"059f9a1a906a08a231f1afef"}
+{"file":"flows/command/texts/app.sky","test":"a file is read by its lines","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"8de32a549fae686afc43b839"}
+{"file":"flows/command/texts/app.sky","test":"a file is read by its lines","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"ef340a811a72d2b1a2c27d84"}
+{"file":"flows/command/texts/app.sky","test":"a file is read by its lines","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"7ca36b525f54f57e5542e5dd"}
+{"file":"flows/command/texts/app.sky","test":"a copy of a level has a name of its own","nodes":2,"seed":1,"broken":null,"steps":3,"trace":"742f4700428027a59b86ad80"}
+{"file":"flows/command/texts/app.sky","test":"a copy of a level has a name of its own","nodes":2,"seed":2,"broken":null,"steps":3,"trace":"2474aed76a63f51acf575b8f"}
+{"file":"flows/command/texts/app.sky","test":"a copy of a level has a name of its own","nodes":2,"seed":3,"broken":null,"steps":3,"trace":"2474aed76a63f51acf575b8f"}
+{"file":"flows/command/texts/app.sky","test":"a copy of a level has a name of its own","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"1456bf19354129e0192ddea4"}
+{"file":"flows/command/texts/app.sky","test":"a copy of a level has a name of its own","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"b3c72aed7c97e6ad913c03e8"}
+{"file":"flows/command/texts/app.sky","test":"a copy of a level has a name of its own","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"4c8a88d8b5bfb4dda2ffa3dd"}
+{"file":"flows/command/texts/app.sky","test":"a text is written with its escapes, and a text in a hole as anywhere","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"041d7405f1db317df85912cf"}
+{"file":"flows/command/texts/app.sky","test":"a text is written with its escapes, and a text in a hole as anywhere","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"5c399ee7c6b9f316966548be"}
+{"file":"flows/command/texts/app.sky","test":"a text is written with its escapes, and a text in a hole as anywhere","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"5c399ee7c6b9f316966548be"}
+{"file":"flows/command/texts/app.sky","test":"a text is written with its escapes, and a text in a hole as anywhere","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"2542ca88eade707a9c9345d3"}
+{"file":"flows/command/texts/app.sky","test":"a text is written with its escapes, and a text in a hole as anywhere","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"d3f7e78fa29c5122cf35f9a0"}
+{"file":"flows/command/texts/app.sky","test":"a text is written with its escapes, and a text in a hole as anywhere","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"8935848e7d7894a1ea495741"}
+{"file":"flows/command/texts/app.sky","test":"a number is written for who reads it","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"b44f1e5e723dff95923c90f2"}
+{"file":"flows/command/texts/app.sky","test":"a number is written for who reads it","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"29299e8c079639b7c2652508"}
+{"file":"flows/command/texts/app.sky","test":"a number is written for who reads it","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"29299e8c079639b7c2652508"}
+{"file":"flows/command/texts/app.sky","test":"a number is written for who reads it","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"b63ebe5c50bb0138250ae1fa"}
+{"file":"flows/command/texts/app.sky","test":"a number is written for who reads it","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"8c15411df38fc97c66c98a6f"}
+{"file":"flows/command/texts/app.sky","test":"a number is written for who reads it","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"b7f93984fdfd0cc421f159da"}
+{"file":"flows/command/texts/page/app.sky","test":"notes","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"65b667dbb6642c2ec9c7be08"}
+{"file":"flows/command/texts/page/app.sky","test":"notes","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"56c4b86711c8f0fae39a67d8"}
+{"file":"flows/command/texts/page/app.sky","test":"notes","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"68efbc3a269b00ba314e87da"}
+{"file":"flows/command/texts/page/app.sky","test":"notes","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"fca69b6dc628c0fe5709c881"}
+{"file":"flows/command/texts/page/app.sky","test":"notes","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"2eeca9519e587c53e12ffefc"}
+{"file":"flows/command/texts/page/app.sky","test":"notes","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"71a0820ae5b93223f6352668"}
+{"file":"flows/command/texts/stops.sky","test":"a base","nodes":2,"seed":1,"broken":"expected 5.in_base(1) == \"a\": a base is from 2 to 36, and not 1","steps":3,"trace":"47846babf2968fddb3ea6a16"}
+{"file":"flows/command/texts/stops.sky","test":"a base","nodes":2,"seed":2,"broken":"expected 5.in_base(1) == \"a\": a base is from 2 to 36, and not 1","steps":3,"trace":"3e12dd7f95b29d5da068000f"}
+{"file":"flows/command/texts/stops.sky","test":"a base","nodes":2,"seed":3,"broken":"expected 5.in_base(1) == \"a\": a base is from 2 to 36, and not 1","steps":3,"trace":"3e12dd7f95b29d5da068000f"}
+{"file":"flows/command/texts/stops.sky","test":"a base","nodes":3,"seed":1,"broken":"expected 5.in_base(1) == \"a\": a base is from 2 to 36, and not 1","steps":7,"trace":"79f6cb211f2ab397bd987f05"}
+{"file":"flows/command/texts/stops.sky","test":"a base","nodes":3,"seed":2,"broken":"expected 5.in_base(1) == \"a\": a base is from 2 to 36, and not 1","steps":7,"trace":"82a68415c648c3955e325e64"}
+{"file":"flows/command/texts/stops.sky","test":"a base","nodes":3,"seed":3,"broken":"expected 5.in_base(1) == \"a\": a base is from 2 to 36, and not 1","steps":7,"trace":"448accbd24f14611fc658c9d"}
+{"file":"flows/command/texts/stops.sky","test":"a size","nodes":2,"seed":1,"broken":"expected \"ab\".repeat(100000000) == \"\": a Text or a Bytes is at most 16.mib","steps":3,"trace":"07f71a92733b6c817c2ed2ca"}
+{"file":"flows/command/texts/stops.sky","test":"a size","nodes":2,"seed":2,"broken":"expected \"ab\".repeat(100000000) == \"\": a Text or a Bytes is at most 16.mib","steps":3,"trace":"ad76512dfd3961cdd5f3169e"}
+{"file":"flows/command/texts/stops.sky","test":"a size","nodes":2,"seed":3,"broken":"expected \"ab\".repeat(100000000) == \"\": a Text or a Bytes is at most 16.mib","steps":3,"trace":"ad76512dfd3961cdd5f3169e"}
+{"file":"flows/command/texts/stops.sky","test":"a size","nodes":3,"seed":1,"broken":"expected \"ab\".repeat(100000000) == \"\": a Text or a Bytes is at most 16.mib","steps":7,"trace":"b8b8aad89d7bda6a593a57f5"}
+{"file":"flows/command/texts/stops.sky","test":"a size","nodes":3,"seed":2,"broken":"expected \"ab\".repeat(100000000) == \"\": a Text or a Bytes is at most 16.mib","steps":7,"trace":"2a72fc2aebfbff2d3dec6799"}
+{"file":"flows/command/texts/stops.sky","test":"a size","nodes":3,"seed":3,"broken":"expected \"ab\".repeat(100000000) == \"\": a Text or a Bytes is at most 16.mib","steps":7,"trace":"45939887274cc9a813dd8020"}
+{"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":2,"seed":1,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":3,"trace":"3e513f1e2cbf002bc9e58d02"}
+{"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":2,"seed":2,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
+{"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":2,"seed":3,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":3,"trace":"0abd9e24a76ae679fb09651e"}
+{"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":3,"seed":1,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":7,"trace":"6f22ff4acd1c3e4fed208d92"}
+{"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":3,"seed":2,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":7,"trace":"8d16769d4352efc7c0ad7d58"}
+{"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":3,"seed":3,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":7,"trace":"ab309f6326066fb9334dd7c5"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"da8585cab8c3c7afa2af3035"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"5242a8a865d08004c8da14c6"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"8362d6a384e1850f260874db"}

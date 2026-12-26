@@ -140,6 +140,8 @@ pub enum ExprKind {
     Text(String),
     /// A text with holes, `"only {left} left"`.
     Interp(Vec<Part>),
+    /// A pattern given to a method of a text, `r"\d+"`, as written between its quotes.
+    Pattern(String),
     /// `true` or `false`.
     Bool(bool),
     /// An amount, `5 eur`.
@@ -223,6 +225,9 @@ pub enum ExprKind {
         in_: Option<Box<Expr>>,
         /// What it sends a person's data for.
         purpose: Option<Box<CallPurpose>>,
+        /// Whether it is asked of a text, as the checker finds: `take` and `skip` are of a text too, and go over no values
+        /// then.
+        of_text: bool,
     },
     /// `[a, b]`.
     List(Vec<Expr>),

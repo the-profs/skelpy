@@ -12,6 +12,7 @@ use super::library::{
 use super::lists;
 use super::machine::{At, Copied, Machine, Run};
 use super::read::{Fields, at_key, field_ref, field_total, is, read};
+use super::texts::{Matching, matched, woven};
 use super::{Global, Stop};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
@@ -631,6 +632,18 @@ impl Machine {
             Op::Settled { dst, how } => {
                 let (keys, each) = self.gathered.pop().expect("a loop gathers");
                 put!(self, at, dst, lists::settled(how, keys, each, &mut self.left)?);
+            }
+            Op::Match { dst, src, at: pattern, asks, with } => {
+                let with =
+                    (asks == Matching::Replace).then(|| self.frames[at.base + usize::from(with)].reveal().clone());
+                let text = get!(self, code, at, src).reveal();
+                let made = matched(text, &code.patterns[pattern as usize], asks, with.as_ref(), &mut self.left)?;
+                put!(self, at, dst, made);
+            }
+            Op::Woven { dst, apart } => {
+                let (_, each) = self.gathered.pop().expect("a map gathers");
+                let made = woven(get!(self, code, at, apart).reveal(), &each, &mut self.left)?;
+                put!(self, at, dst, made);
             }
             Op::Valued { dst, map } => {
                 let (_, each) = self.gathered.pop().expect("a loop gathers");

@@ -1,0 +1,19 @@
+// What is said of a pattern that is wrong, or where none goes.
+pure closed(t: Text) -> Bool { t.matches(r"\d+(") }
+pure ahead(t: Text) -> List[Text] { t.find_all(r"é(\d)(?=x)") }
+pure in_a_text(t: Text) -> Bool { t.matches("\\d+") }
+pure a_value() -> Text { r"\d" }
+pure compared(t: Text) -> Bool { t == r"\d" }
+pure of_a_list(t: List[Text]) -> List[Text] { t.filter(r"\d+") }
+pure of_no_pattern(t: Text) -> Bool { t.starts_with(r"a") }
+pure one_for_all(t: Text) -> Text { t.replace(r"\d", |d| "<{d}>") }
+pure groups(t: Text) -> List[Int] { t.find_all(r"(a)(b)").map(|(a, b, c)| 1) }
+pure missing(t: Text) -> List[Text] { t.find_all(r"a(b)?") }
+pure of_a_number(n: Int) -> Int { match n { r"\d" -> 1, _ -> 2 } }
+pure not_all(t: Text) -> Int { match t { r"\d" -> 1, r".*" -> 2 } }
+pure too_many(t: Text) -> List[Text] { t.split(",", 2) }
+pure at_a_place(t: Text) -> Text { t[0] }
+pure elsewhere(t: Text) -> Text { t.substring(1, 2) }
+pure misspelled(t: Text) -> Option[Int] { t.indexOf("a") }
+pure in_groups(n: Decimal) -> Text { n.grouped(",") }
+pure of_an_option(t: Text) -> Int { t.find(r"\d+").length() }

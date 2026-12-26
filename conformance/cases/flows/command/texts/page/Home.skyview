@@ -1,0 +1,16 @@
+<skelpy setup screen home>
+  import app { cards, tags, add }
+  local typed = ""
+</skelpy>
+
+<template>
+  <main>
+    <input aria-label="title" s-model="typed" @input="typed = typed.replace(r'\d', '')">
+    <ul>
+      <li s-for="note in cards.filter(|n| n.title.contains(r'(?i)sky')) key note.id">{note.title} {tags(note.body).join(', ')} {note.body.take(10)}
+      {note.title.replace(r"\s", "_")} <b title="{note.body.replace(r'\d', '#')}">x</b>{note.body.replace_by(r"#(\w+)", |t| "[{t}]")}</li>
+    </ul>
+    <p s-if="typed.matches(r'[a-z]+')">{typed.replace_by(r'[aeiou]', |v| v.upper())}</p>
+    <button @click="add(typed, 'q')">add</button>
+  </main>
+</template>

@@ -40,8 +40,18 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         None,
     ),
     (
+        "pattern",
+        r" (in|of) a pattern( |$)|^a pattern |^a (range of a set|set of a pattern) |^a character by its number is written | takes (a|no) pattern|^replace puts one Text in place |^is asks for a shape, and .+ is a pattern$",
+        None,
+    ),
+    (
         "shape",
         r" is not a shape of | takes a tuple of \d+, and this is |^expected a shape, found |, and not a shape$|^a shape takes a text as it is, |^\S+ is named in a part of a shape | is written twice in a shape$| is named twice$| takes whatever is there, and asks nothing$|^is asks for a shape, and |^what is asks of a record is between parentheses, | may not be what is there, and a name is given to what always is$",
+        None,
+    ),
+    (
+        "text",
+        r"^unterminated string$| is not an escape: |^an empty hole$|^a (\{|\}) in a text |^a hole of a text holds no comment$|^a text is in the hole of another |^\\u\{.*\} is not a character$",
         None,
     ),
     (
@@ -105,7 +115,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "view-markup",
-        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model (is of an input|names a local)|^a screen is given nothing to show, and has no <slot>|^a text between single quotes|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element|^this radio of \S+ does not say which value |^a <select multiple> holds many values|^a file a person chooses is not a value",
+        r"^a view does not hold <| runs code, and a view acts by |is an address of the web, mailto:, or a path|is not an attribute a view writes|^when is part of an event's value|^</\S+> closes <|^<[^>]+> is not closed|^a <template> holds one element|follows an element with s-if|is not an event of a view|^s-live says how long|^s-model (is of an input|names a local)|^a screen is given nothing to show, and has no <slot>|is not a character|^a view holds |^the block of Skelpy in a view|is not the name of a screen or a component|^an animation does not set an address|^an icon is one <svg> element|^this radio of \S+ does not say which value |^a <select multiple> holds many values|^a file a person chooses is not a value",
         None,
     ),
     (
@@ -421,6 +431,30 @@ mod tests {
             ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
             ("Order is already a name of this file", "name-taken"),
             ("caller is made by the language, and a let cannot take its name", "name-taken"),
+        ] {
+            assert_eq!(kind_of(reason), Some(kind), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_mistake_of_a_text_or_a_pattern_has_its_page() {
+        for (reason, kind) in [
+            ("a ( in a pattern is not closed", "pattern"),
+            ("is asks for a shape, and 3 is a value", "shape"),
+            ("r\"a\" is not a shape of Int", "shape"),
+            ("split takes Text or a pattern, found 2 arguments", "wrong-kind"),
+            ("&#0; is not a character", "view-markup"),
+            ("a range of a set goes from one character to another", "pattern"),
+            ("z-a in a set of a pattern goes backward", "pattern"),
+            ("\\q is not an escape of a pattern", "pattern"),
+            ("a pattern is no value: a method of a text is given one, or a case asks it", "pattern"),
+            ("matches takes a pattern, found Text", "pattern"),
+            ("trim takes no pattern", "pattern"),
+            ("is asks for a shape, and r\"a\" is a pattern", "pattern"),
+            ("\\q is not an escape: a text knows \\n", "text"),
+            ("an empty hole", "text"),
+            ("a } in a text closes nothing", "text"),
+            ("\\u{d800} is not a character", "text"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }

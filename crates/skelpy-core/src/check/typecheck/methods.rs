@@ -6,7 +6,7 @@
 
 use super::super::each::{total_of, written};
 use super::super::given::Given;
-use super::super::library::{Asked, Method, Takes, asked, kinds_with, library};
+use super::super::library::{Asked, Method, Takes, asked, kinds_with, library, of_patterns};
 use super::uses::Placed;
 use super::{
     Checker, Scope, any_kind, asked_name, asked_of, boolean, compared, id, int, is_literal, number, rec, refine, text,
@@ -15,8 +15,9 @@ use super::{
 use crate::check::types::{Ask, Ty, TyKind, fits, join, show};
 use crate::errors::suggest::{Slip, slip};
 use crate::errors::{Replace, Span, foreign};
+use crate::pattern::Pattern;
 use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Source};
-use crate::syntax::show::show_expr;
+use crate::syntax::show::{quoted_pattern, show_expr};
 use crate::value::Currency;
 use crate::value::Value;
 use crate::value::number::{Number, ROUNDINGS, Width};
@@ -39,7 +40,7 @@ fn given_at(given: &Expr) -> &Span {
 /// What a `Map` or a `Set` of a kind is made of, `Set.of(items)`.
 pub(super) fn made_of(want: &Ty) -> Option<Ty> {
     let kind = if matches!(want.kind, TyKind::Set(_)) { "Set" } else { "Map" };
-    let Method { kinds, takes, gives, .. } = asked(kind)?.method("of", 1)?;
+    let Method { kinds, takes, gives, .. } = asked(kind)?.named("of").next()?;
     let mut known = Given::open(kinds);
     known.learn(gives, want, refine);
     Some(known.put(&takes[0].kind()?, &Ty::any()))
@@ -62,6 +63,8 @@ impl<'a> Checker<'a> {
         }
         let one = match given.as_slice() {
             [one] => Some(one.kind.clone()),
+            // `Int.parse("ff", 16)`, of digits in another base.
+            [one, base] if name == "parse" && kind.is_whole() && fits(base, &int()) => Some(one.kind.clone()),
             _ => None,
         };
         let is_number = matches!(one, Some(TyKind::Any | TyKind::Number(_)));
@@ -71,7 +74,14 @@ impl<'a> Checker<'a> {
             _ => false,
         };
         let (fine, takes, result) = match name {
-            "parse" => (matches!(one, Some(TyKind::Any | TyKind::Text)), "the Text to read", Ty::opt(number(kind))),
+            "parse" => {
+                let takes = if kind.is_whole() {
+                    "the Text to read, and its base when it is not 10"
+                } else {
+                    "the Text to read"
+                };
+                (matches!(one, Some(TyKind::Any | TyKind::Text)), takes, Ty::opt(number(kind)))
+            }
             "of" => (is_number, "one number", number(kind)),
             "holds" => (is_number, "one number", boolean()),
             "wrap" if kind.is_whole() => (is_whole, "one whole number", number(kind)),
@@ -97,15 +107,15 @@ impl<'a> Checker<'a> {
         scope: &mut Scope,
     ) -> Ty {
         let ExprKind::Method { name, .. } = &e.kind else { unreachable!("what a kind is asked") };
-        let Some(method) = methods.method(name, args.len()) else {
+        let Some(method) = methods.method(name, args) else {
             for arg in args {
                 self.ask(arg, &Ty::any());
                 self.expr(arg, scope);
             }
-            self.err(&e.span, format!("{kind} has {}, and not {name}", methods.names().join(" and ")), None);
+            self.err(&e.span, format!("{kind} has {}, and not {name}", listed(&methods.names())), None);
             return Ty::any();
         };
-        let made = self.of_library(e, None, method, args, scope);
+        let made = self.of_library(e, None, (methods, method), args, scope);
         if let ("Date", [year, month, day]) = (kind, args)
             && let (ExprKind::Int(y), ExprKind::Int(m), ExprKind::Int(d)) = (&year.kind, &month.kind, &day.kind)
         {
@@ -124,7 +134,7 @@ impl<'a> Checker<'a> {
         &mut self,
         e: &'a Expr,
         recv: Option<(&'a Expr, &Ty)>,
-        method: &'static Method,
+        (methods, method): (&'static Asked, &'static Method),
         args: &'a [Expr],
         scope: &mut Scope,
     ) -> Ty {
@@ -134,12 +144,18 @@ impl<'a> Checker<'a> {
             // What a value holds came from where it did.
             known.learn(of, &t.each_held(|held| held.with_marks([&t.marks])), refine);
         }
+        let is_pattern = |arg: &Expr| matches!(arg.kind, ExprKind::Pattern(_));
+        let taken = |at: usize| takes.get(at) == Some(&Takes::Pattern);
+        if let Some((_, arg)) = args.iter().enumerate().find(|(at, arg)| is_pattern(arg) && !taken(*at)) {
+            self.no_pattern(name, recv.map(|(recv, _)| recv), arg);
+            return known.put(gives, &Ty::any());
+        }
         if args.len() != takes.len() {
-            for arg in args {
+            for arg in args.iter().filter(|arg| !is_pattern(arg)) {
                 self.ask(arg, &Ty::any());
                 self.expr(arg, scope);
             }
-            self.not_so_many(e, recv.map(|(recv, _)| recv), method, args, &known);
+            self.not_so_many(e, recv.map(|(recv, _)| recv), methods, args, &known);
             return known.put(gives, &Ty::any());
         }
         if let ("fold", [start, each]) = (name.as_str(), args)
@@ -153,18 +169,37 @@ impl<'a> Checker<'a> {
         {
             return known.put(gives, &Ty::any());
         }
+        if let ("replace", [part, by], Some((recv, _))) = (name.as_str(), args, recv)
+            && written(by).is_some()
+        {
+            self.replaced_by(recv, part, by);
+            return known.put(gives, &Ty::any());
+        }
+        for (arg, _) in args.iter().zip(takes).filter(|(_, takes)| **takes == Takes::Pattern) {
+            if let ExprKind::Pattern(written) = &arg.kind {
+                let found = self.pattern(&arg.span, written);
+                // What it finds came from where the text did.
+                let found = recv.map_or(found.clone(), |(_, t)| found.with_marks([&t.marks]));
+                if let Some(kind) = kinds.iter().find(|kind| kind.name == "Found") {
+                    known.learn(&Ty::taken(kind), &found, refine);
+                }
+            }
+        }
         let places = args.iter().zip(takes).filter_map(|(arg, takes)| Some((arg, takes.kind()?)));
         let places: Vec<Placed> = places.collect();
         let found = self.find(kinds, &places, None, Some(known), scope);
         for (at, (arg, takes)) in args.iter().zip(takes).enumerate() {
             let (got, want) = if let Some(place) = takes.kind() {
                 self.placed(found.as_ref(), (arg, place), scope)
+            } else if let (Takes::Pattern, ExprKind::Pattern(_)) = (takes, &arg.kind) {
+                continue;
             } else {
                 let got = self.expr(arg, scope);
                 (got, Ty::any())
             };
             let fine = match takes {
                 Takes::Rounding => Takes::is_rounding(arg),
+                Takes::Pattern => false,
                 Takes::Share => fits(&got, &int()) || got.kind == TyKind::Number(Number::Decimal),
                 _ => fits(&got, &want),
             };
@@ -237,9 +272,32 @@ impl<'a> Checker<'a> {
         true
     }
 
+    // A function given to `replace`, which puts the same text in place of all that it finds.
+    fn replaced_by(&mut self, recv: &Expr, part: &Expr, by: &Expr) {
+        let message = "replace puts one Text in place of all it finds, and replace_by what a function gives of each";
+        let part = match &part.kind {
+            ExprKind::Text(text) => quoted_pattern(text),
+            _ => show_expr(part),
+        };
+        self.err(&by.span, message, Some(format!("{}.replace_by({part}, {})", asked_of(recv), show_expr(by))));
+    }
+
+    // A pattern given to a method that takes none.
+    fn no_pattern(&mut self, name: &str, recv: Option<&Expr>, arg: &Expr) {
+        let help = match (name, &arg.kind, recv) {
+            ("starts_with" | "ends_with", ExprKind::Pattern(written), Some(recv)) => {
+                let one = if written.contains('|') { format!("(?:{written})") } else { written.clone() };
+                let at_one_end = if name == "starts_with" { format!("^{one}") } else { format!("{one}$") };
+                format!("{}.contains({})", asked_of(recv), quoted_pattern(&at_one_end))
+            }
+            _ => patterns_go(),
+        };
+        self.err(&arg.span, format!("{name} takes no pattern"), Some(help));
+    }
+
     // A method given more or fewer values than it takes.
-    fn not_so_many(&mut self, e: &Expr, recv: Option<&Expr>, method: &Method, args: &[Expr], known: &Given) {
-        let name = &method.name;
+    fn not_so_many(&mut self, e: &Expr, recv: Option<&Expr>, methods: &Asked, args: &[Expr], known: &Given) {
+        let ExprKind::Method { name, .. } = &e.kind else { unreachable!("what is asked by a name") };
         if let ("sort" | "min" | "max", [by], Some(recv)) = (name.as_str(), args, recv)
             && self.compares_two(recv, &format!("{name}_by"), by)
         {
@@ -285,8 +343,9 @@ impl<'a> Checker<'a> {
             self.err_edit(&e.span, message, Some(shown), vec![mended]);
             return;
         }
-        let takes =
-            if method.takes.is_empty() { "nothing".to_string() } else { all_taken(method, Some(known)).join(" and ") };
+        let ways: Vec<String> = methods.named(name).map(|one| listed(&all_taken(one, Some(known)))).collect();
+        let or = if ways.iter().any(|way| way.contains(" and ")) { ", or " } else { " or " };
+        let takes = if ways.iter().all(String::is_empty) { "nothing".to_string() } else { ways.join(or) };
         let word = if args.len() == 1 { "argument" } else { "arguments" };
         let help = match (name.as_str(), args, recv) {
             ("last", [by], Some(recv)) if written(by).is_some() => {
@@ -307,17 +366,50 @@ impl<'a> Checker<'a> {
         given: Option<&Given>,
     ) {
         let (name, arg) = (&method.name, &args[at]);
+        if method.takes[at] == Takes::Pattern {
+            let help = match &arg.kind {
+                ExprKind::Text(text) => quoted_pattern(&text.replace('\n', "\\n")),
+                _ => "one is written where it is asked, r\"\\d+\", and a pure asks it in more places".to_string(),
+            };
+            self.err(&arg.span, format!("{name} takes a pattern, found {}", show(got)), Some(help));
+            return;
+        }
         if let (Takes::Rounding, Some(recv)) = (&method.takes[at], recv) {
             let all: Vec<String> = ROUNDINGS.iter().map(|one| format!("\"{one}\"")).collect();
             let message = format!("{name} says how it rounds, as one of {}", all.join(", "));
             self.err(&arg.span, message, Some(rounded_call(recv, name, args)));
             return;
         }
+        if let ("replace", 1, TyKind::Func(..), Some(recv)) = (name.as_str(), at, &got.kind, recv) {
+            self.replaced_by(recv, &args[0], arg);
+            return;
+        }
         // Of more than one, which of them is not.
         let all = all_taken(method, given);
         let place = if all.len() == 1 { String::new() } else { format!(": {} is {}", method.names[at], all[at]) };
-        let message = format!("{name} takes {}{place}, found {}", all.join(" and "), show(got));
+        let message = format!("{name} takes {}{place}, found {}", listed(&all), show(got));
         self.err(&arg.span, message, self.turned(got, want));
+    }
+
+    // What a pattern finds: its match, a Text, or what its groups take, the only one by itself and more as a tuple.
+    fn pattern(&mut self, at: &Span, written: &str) -> Ty {
+        let read = match Pattern::read(written, false) {
+            Ok(read) => read,
+            Err(wrong) => {
+                let before: usize = written.chars().take(wrong.at).map(char::len_utf16).sum();
+                // Past the `r` and the quote.
+                let col = at.col + 2 + u32::try_from(before).unwrap_or_default();
+                self.err(&at.to(at.line, col), wrong.reason, wrong.help);
+                return Ty::any();
+            }
+        };
+        let mut groups: Vec<Ty> =
+            read.groups.iter().map(|missing| if *missing { Ty::opt(text()) } else { text() }).collect();
+        match groups.len() {
+            0 => text(),
+            1 => groups.remove(0),
+            _ => Ty::of(TyKind::Tuple(groups)),
+        }
     }
 
     // What a sum gives, of what it adds: a number, an amount, or a length of time, from the zero of its kind.
@@ -412,6 +504,28 @@ impl<'a> Checker<'a> {
         refine(&start, &got).unwrap_or(start)
     }
 
+    // A method that no Option and no Result has: most often one of what it holds, which may be missing.
+    fn of_what_may_be_missing(&mut self, e: &Expr, recv: &Expr, name: &str, t: &Ty) {
+        let (own, held): (&[&str], _) =
+            if let TyKind::Opt(_) = t.kind { (&["default", "or_err"], "some") } else { (&["default"], "ok") };
+        let reason = format!("{} has no method {name}", show(t));
+        let near = slip(&e.span, name, own.iter().copied());
+        if !near.replace.is_empty() {
+            return self.err_edit(&e.span, reason, near.help, near.replace);
+        }
+        let of = asked_of(recv);
+        let instead = foreign::of_option(name).map_or_else(
+            || {
+                format!(
+                    "name what it holds, if {of} is {held}(found), or say what stands for it when it holds none, \
+                     {of}.default(...)"
+                )
+            },
+            str::to_owned,
+        );
+        self.err(&e.span, reason, Some(self.not_had(t, name, &e.span).unwrap_or(instead)));
+    }
+
     // `found.default(0)`, what an Option or a Result holds, or a value when it holds none; and `found.or_err("why")`, an
     // Option as a Result. What is given is worked out only when it is needed.
     fn instead(&mut self, e: &'a Expr, name: &str, of: &Ty, args: &'a [Expr], given: &[Ty]) -> Ty {
@@ -496,11 +610,21 @@ impl<'a> Checker<'a> {
             return int();
         }
         let methods = if t.is_any() { None } else { library(&t.kind) };
-        if let Some(method) = methods.and_then(|all| all.method(name, args.len())) {
-            return self.of_library(e, Some((recv, &t)), method, args, scope);
+        if t.kind == TyKind::Text {
+            self.found.of_text.insert(e.id);
+        } else {
+            self.found.of_text.remove(&e.id);
+        }
+        if let Some((methods, method)) = methods.and_then(|all| Some((all, all.method(name, args)?))) {
+            return self.of_library(e, Some((recv, &t)), (methods, method), args, scope);
         }
         let mut given: Vec<Ty> = Vec::new();
         for arg in args.iter().filter(|_| !query) {
+            // The mistake is the method, which is of no text or is not there.
+            if let ExprKind::Pattern(_) = arg.kind {
+                given.push(Ty::any());
+                continue;
+            }
             self.ask(arg, &Ty::any());
             // What an Option or a Result has instead is worked out when it holds nothing.
             self.under(recv);
@@ -580,19 +704,26 @@ impl<'a> Checker<'a> {
         if t.is_any() {
             return Ty::any();
         }
+        if let TyKind::Opt(_) | TyKind::Result(..) = &t.kind {
+            self.of_what_may_be_missing(e, recv, name, &t);
+            return Ty::any();
+        }
         let mut names = methods.map(Asked::names).unwrap_or_default();
         names.extend(self.by_interfaces(&t, &e.span));
         let shown = show(&t);
         // What another kind has is no slip of the keys, and one of those has the edit; otherwise the help lists the methods
         // of the kind.
         let others = kinds_with(name);
-        let near = if names.is_empty() || !others.is_empty() {
+        // What another language names so is said with what is written here, unless it is the same word written another way,
+        // `indexOf`.
+        let word = |name: &str| name.replace('_', "").to_lowercase();
+        let same = names.iter().any(|ours| word(ours) == word(name));
+        let ours = foreign::method(name).filter(|_| !same);
+        let near = if names.is_empty() || !others.is_empty() || ours.is_some() {
             Slip::default()
         } else {
             slip(&e.span, name, names.iter().copied())
         };
-        // What another language names so is said with what is written here.
-        let ours = foreign::method(name).filter(|_| !names.contains(&name.as_str()));
         if names.is_empty() {
             let help = if let TyKind::Taken(kind) = &t.kind { Some(any_kind(kind)) } else { ours.map(str::to_string) };
             self.err(&e.span, format!("{shown} has no methods"), self.not_had(&t, name, &e.span).or(help));
@@ -615,6 +746,20 @@ impl<'a> Checker<'a> {
         }
         Ty::any()
     }
+}
+
+// `Int and Text`, `Int, Text, and Text`.
+fn listed(all: &[impl AsRef<str>]) -> String {
+    let all: Vec<&str> = all.iter().map(AsRef::as_ref).collect();
+    match all.as_slice() {
+        [first @ .., last] if first.len() > 1 => format!("{}, and {last}", first.join(", ")),
+        few => few.join(" and "),
+    }
+}
+
+/// Where a pattern is given.
+pub(super) fn patterns_go() -> String {
+    format!("the methods of a Text that take one are {}", listed(&of_patterns()))
 }
 
 // Each thing that a method takes, as a mistake says it, with what is known of the kinds it takes.

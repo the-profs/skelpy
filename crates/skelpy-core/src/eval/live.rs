@@ -4,6 +4,7 @@
 //! which it is not live on any of them takes it.
 
 use super::code::{Code, Op, Piece, Src};
+use super::texts::Matching;
 
 // What an operation does with the places of the frame, and where it goes on.
 struct Does<'o> {
@@ -78,6 +79,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::InZone { dst, src, .. }
         | Op::Sum { dst, start: src }
         | Op::Valued { dst, map: src }
+        | Op::Woven { dst, apart: src }
         | Op::FieldTotal { dst, list: src, .. }
         | Op::FieldsOf { dst, list: src, .. } => Does::of([Some(src), None]).to(*dst),
         Op::Bin { dst, a, b, .. }
@@ -113,6 +115,9 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::Record { dst, at, first } => none().all(*first, code.records[*at as usize].given).to(*dst),
         Op::Copy { dst, of, at, first } => {
             Does::of([Some(of), None]).all(*first, code.copies[*at as usize].made.given).to(*dst)
+        }
+        Op::Match { dst, src, asks, with, .. } => {
+            Does::of([Some(src), None]).all(*with, u16::from(*asks == Matching::Replace)).to(*dst)
         }
         Op::Library { dst, recv, first, n, .. } => Does::of([Some(recv), None]).all(*first, u16::from(*n)).to(*dst),
         Op::Apply { dst, func, first, n } => Does::of([Some(func), None]).all(*first, *n).to(*dst),

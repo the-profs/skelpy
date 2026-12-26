@@ -25,6 +25,8 @@ pub(super) enum Takes {
     Zone,
     /// A time of day, `09:30`.
     Clock,
+    /// A pattern, written, what it finds being `Found`.
+    Pattern,
 }
 
 /// A method. One name may be of two, which take as many values as the other does not.
@@ -66,13 +68,38 @@ const fn asked_of(of: &'static str, written: &'static str) -> Asked {
 static OF_VALUES: [Asked; 14] = [
     asked_of(
         "Text",
-        "contains(part: Text) -> Bool
-        length() -> Int
+        "length() -> Int
+        contains(part: Text) -> Bool
+        contains(part: Pattern) -> Bool
+        starts_with(start: Text) -> Bool
+        ends_with(end: Text) -> Bool
+        matches(whole: Pattern) -> Bool
+        find[Found](part: Pattern) -> Option[Found]
+        find_all[Found](part: Pattern) -> List[Found]
+        index_of(part: Text) -> Option[Int]
+        index_of(part: Pattern) -> Option[Int]
+        split(by: Text) -> List[Text]
+        split(by: Pattern) -> List[Text]
+        split_once(by: Text) -> Option[(Text, Text)]
+        split_once(by: Pattern) -> Option[(Text, Text)]
+        lines() -> List[Text]
+        chars() -> List[Text]
+        codes() -> List[Int]
+        take(many: Int) -> Text
+        skip(many: Int) -> Text
+        slice(start: Int, end: Int) -> Text
+        replace(part: Text, with: Text) -> Text
+        replace(part: Pattern, with: Text) -> Text
+        replace_by[Found](part: Pattern, by: pure(Found) -> Text) -> Text
+        repeat(many: Int) -> Text
+        pad_start(to: Int) -> Text
+        pad_start(to: Int, with: Text) -> Text
+        pad_end(to: Int) -> Text
+        pad_end(to: Int, with: Text) -> Text
         trim() -> Text
         lower() -> Text
         upper() -> Text
-        starts_with(start: Text) -> Bool
-        ends_with(end: Text) -> Bool
+        plain() -> Text
         bytes() -> Bytes",
     ),
     asked_of(
@@ -126,7 +153,8 @@ static OF_VALUES: [Asked; 14] = [
         times(by: Decimal, how: Rounding) -> Self
         divide(by: Self, places: Int, how: Rounding) -> Decimal
         divide(by: Share, how: Rounding) -> Self
-        split(parts: Int) -> List[Self]",
+        split(parts: Int) -> List[Self]
+        grouped(by: Text, point: Text) -> Text",
     ),
     asked_of("Id", "short() -> Text"),
     asked_of(
@@ -142,7 +170,9 @@ static OF_VALUES: [Asked; 14] = [
         rotate_right(by: Int) -> Self
         wrapping_add(other: Self) -> Self
         wrapping_sub(other: Self) -> Self
-        wrapping_mul(other: Self) -> Self",
+        wrapping_mul(other: Self) -> Self
+        grouped(by: Text) -> Text
+        in_base(base: Int) -> Text",
     ),
     asked_of(
         "Decimal",
@@ -151,7 +181,8 @@ static OF_VALUES: [Asked; 14] = [
         clamp(least: Decimal, most: Decimal) -> Decimal
         divide(by: Decimal, places: Int, how: Rounding) -> Decimal
         round(places: Int, how: Rounding) -> Decimal
-        fixed(places: Int) -> Text",
+        fixed(places: Int) -> Text
+        grouped(places: Int, by: Text, point: Text) -> Text",
     ),
     asked_of(
         "Float",
@@ -180,7 +211,8 @@ static OF_VALUES: [Asked; 14] = [
         cosh() -> Float
         tanh() -> Float
         hypot(other: Float) -> Float
-        fixed(places: Int) -> Text",
+        fixed(places: Int) -> Text
+        grouped(places: Int, by: Text, point: Text) -> Text",
     ),
     asked_of("Time", "in_zone(zone: Zone) -> Zoned"),
     asked_of("Duration", "abs() -> Duration"),
@@ -241,7 +273,8 @@ static OF_VALUES: [Asked; 14] = [
 ];
 
 // What a kind is asked of itself, by its name.
-static OF_KINDS: [Asked; 7] = [
+static OF_KINDS: [Asked; 8] = [
+    asked_of("Text", "of_codes(codes: List[Int]) -> Option[Text]"),
     asked_of("Time", "parse(typed: Text) -> Option[Time]"),
     asked_of("Duration", "parse(typed: Text) -> Option[Duration]"),
     asked_of(
@@ -299,16 +332,24 @@ impl Asked {
         Method { name: one.name, takes, names, gives: kind_of(&one.ret, &kinds), of, kinds }
     }
 
-    fn named(&self, name: &str) -> impl Iterator<Item = &Method> {
+    /// The methods of a name.
+    pub(super) fn named(&self, name: &str) -> impl Iterator<Item = &Method> {
         self.lines()
             .iter()
             .filter(move |line| line.name == name)
             .map(|line| line.read.get_or_init(|| self.read(line.written)))
     }
 
-    /// The method of a name, for a call that gives this many values: the first of the name when none takes as many.
-    pub(super) fn method(&self, name: &str, given: usize) -> Option<&Method> {
-        self.named(name).find(|one| one.takes.len() == given).or_else(|| self.named(name).next())
+    /// The method of a name, for a call that is given these: one that takes as many, and a pattern where one is; the first
+    /// of the name when none does.
+    pub(super) fn method(&self, name: &str, given: &[Expr]) -> Option<&Method> {
+        let as_many = |one: &&Method| one.takes.len() == given.len();
+        let is_pattern = |given: &Expr| matches!(given.kind, ExprKind::Pattern(_));
+        let fits = |one: &&Method| {
+            as_many(one)
+                && one.takes.iter().zip(given).all(|(takes, given)| (*takes == Takes::Pattern) == is_pattern(given))
+        };
+        self.named(name).find(fits).or_else(|| self.named(name).find(as_many)).or_else(|| self.named(name).next())
     }
 
     /// The names of its methods, each once.
@@ -325,6 +366,7 @@ fn takes(ty: &SType, kinds: &[KindParam]) -> Takes {
         "Share" => Takes::Share,
         "Zone" => Takes::Zone,
         "Clock" => Takes::Clock,
+        "Pattern" => Takes::Pattern,
         _ => Takes::Kind(kind_of(ty, kinds)),
     }
 }
@@ -353,13 +395,21 @@ fn kind_of(ty: &SType, kinds: &[KindParam]) -> Ty {
     }
 }
 
+/// The methods that take a pattern.
+pub(super) fn of_patterns() -> Vec<&'static str> {
+    let of = library(&TyKind::Text).expect("the methods of a Text");
+    let mut names = of.names();
+    names.retain(|name| of.named(name).any(|method| method.takes.contains(&Takes::Pattern)));
+    names
+}
+
 impl Takes {
     /// The kind a value it takes is of; none when it is held to more than a kind.
     pub(super) fn kind(&self) -> Option<Ty> {
         match self {
             Takes::Kind(kind) => Some(kind.clone()),
             Takes::Zone | Takes::Clock => Some(Ty::of(TyKind::Text)),
-            Takes::Rounding | Takes::Share => None,
+            Takes::Rounding | Takes::Share | Takes::Pattern => None,
         }
     }
 
@@ -371,6 +421,7 @@ impl Takes {
             Takes::Share => "Int or Decimal",
             Takes::Zone => "the Text of a zone",
             Takes::Clock => "the Text of a time of day",
+            Takes::Pattern => "a pattern",
         }
         .to_string()
     }

@@ -37,7 +37,7 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ),
         (
             "shape",
-            r"^\S+ is written twice in a shape$|^a shape takes a text as it is, and this one has a hole$| takes whatever is there, and asks nothing$|^is asks for a shape, and .+ is a value$",
+            r"^\S+ is written twice in a shape$|^a shape takes a text as it is, and this one has a hole$| takes whatever is there, and asks nothing$|^is asks for a shape, and .+ is a (value|pattern)$",
         ),
         (
             "let-else",
@@ -52,6 +52,7 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
         ),
         ("header", r" is not a header of HTTP a key is sent in$"),
         ("character", r" is not a character$"),
+        ("pattern", r#"^expected a string$|, found r".*"$"#),
         ("link", r" is an address of the web, mailto:, or a path, and not |^an animation does not set an address$"),
         ("setup-end", r"<skelpy setup>|</skelpy>"),
     ]

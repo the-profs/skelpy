@@ -138,9 +138,9 @@ impl Places<'_> {
             }
             ExprKind::Method { recv, args, .. } => {
                 self.value(recv, false)?;
-                let takes = self.is(recv, |kind| matches!(kind, TyKind::List(_) | TyKind::Map(..)));
+                let takes = self.is(recv, |kind| matches!(kind, TyKind::List(_) | TyKind::Map(..) | TyKind::Text));
                 args.iter().try_for_each(|arg| match &arg.kind {
-                    // One written where a list or a map takes it is called there and then, as the lines of a loop are run.
+                    // One written where a list, a map, or a text takes it is called there and then, as the lines of a loop are run.
                     ExprKind::Lambda(it) if takes => self.value(&it.body, true),
                     _ => self.value(arg, takes),
                 })

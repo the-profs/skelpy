@@ -321,6 +321,8 @@ jobs:
           node-version: 24
       - name: The time zones are the calendar's
         run: node scripts/zones.ts --check
+      - name: What each character is is as Unicode says
+        run: node scripts/letters.ts --check
       - name: Install the type checker
         run: npm ci --prefix scripts
       - name: Install the Rust of rust-toolchain.toml

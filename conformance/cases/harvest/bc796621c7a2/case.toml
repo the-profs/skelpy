@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"Text has no method reverse\",\"help\":\"reverse is a method of List; the methods of Text are contains, length, trim, lower, upper, starts_with, ends_with, bytes\",\"kind\":\"unknown-name\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":5,\"col\":11,\"reason\":\"Text has no method reverse\",\"help\":\"reverse is a method of List; the methods of Text are length, contains, starts_with, ends_with, matches, find, find_all, index_of, split, split_once, lines, chars, codes, take, skip, slice, replace, replace_by, repeat, pad_start, pad_end, trim, lower, upper, plain, bytes\",\"kind\":\"unknown-name\"}]}\n"

@@ -241,8 +241,16 @@ fn settle_entries(prog: &mut Program) {
         let Some(ast::Step::Index(key)) = path.steps.pop() else { unreachable!("an entry") };
         let args = std::iter::once(key).chain(value).collect();
         let recv = Box::new(ast::Expr::new(path.span.clone(), ast::ExprKind::Name(path.root.clone())));
-        let kind =
-            ast::ExprKind::Method { recv, name: method.into(), args, kind: None, as_: None, in_: None, purpose: None };
+        let kind = ast::ExprKind::Method {
+            recv,
+            name: method.into(),
+            args,
+            kind: None,
+            as_: None,
+            in_: None,
+            purpose: None,
+            of_text: false,
+        };
         ast::Expr::new(path.span.clone(), kind)
     };
     for item in &mut prog.items {

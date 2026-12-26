@@ -15,7 +15,7 @@ fn gives(kind: &str, e: &str) -> String {
     let func = code.pure("p").expect("a pure p");
     Machine::new()
         .run(&code, func, [], &mut NoHooks, &NoNames)
-        .map_or_else(|stop| format!("{stop:?}"), |value| value.show())
+        .map_or_else(|stop| format!("{stop:?}"), |value| value.written(4_000))
 }
 
 fn all_give(all: &[(&str, &str, &str)]) {
@@ -75,4 +75,115 @@ fn a_number_is_held_between_two() {
         ("Int", "3.clamp(5, 5)", "5"),
     ]);
     all_stop(&[("Int", "3.clamp(5, 1)", "clamp takes the least and then the most, and 5 is more than 1")]);
+}
+
+#[test]
+fn a_number_is_written_in_groups_and_in_a_base() {
+    all_give(&[
+        ("Text", "1234567.grouped(\",\")", "\"1,234,567\""),
+        (
+            "(Text, Text, Text)",
+            "((-1234).grouped(\".\"), (-123).grouped(\".\"), 0.grouped(\".\"))",
+            "(\"-1.234\", \"-123\", \"0\")",
+        ),
+        ("Text", "1234567.5.grouped(2, \".\", \",\")", "\"1.234.567,50\""),
+        // Half of the last place goes to the even one, as with `fixed`.
+        ("(Text, Text)", "(0.005.grouped(2, \",\", \".\"), 0.005.fixed(2))", "(\"0.00\", \"0.00\")"),
+        ("Text", "let n: Float = -0.001\n n.grouped(1, \",\", \".\")", "\"0.0\""),
+        ("(Text, Text)", "((-255).in_base(16), 0.in_base(2))", "(\"-ff\", \"0\")"),
+        ("Text", "(-9223372036854775807 - 1).in_base(2)", &format!("\"-1{}\"", "0".repeat(63))),
+        ("(Option[Int], Option[Int])", "(Int.parse(\"-Ff\", 16), Int.parse(\"zz\", 36))", "(some(-255), some(1295))"),
+        ("Option[Int]", "Int.parse(\"-8000000000000000\", 16)", "some(-9223372036854775808)"),
+        ("Option[Int]", "Int.parse(\"8000000000000000\", 16)", "none"),
+        ("(Option[u8], Option[u8])", "(u8.parse(\"11111111\", 2), u8.parse(\"100\", 16))", "(some(255), none)"),
+    ]);
+    for not_one in ["", "-", "+1", "1_0", "0x1", " 1", "1 ", "2", "1.0"] {
+        assert_eq!(gives("Option[Int]", &format!("Int.parse(\"{not_one}\", 2)")), "none", "{not_one:?}");
+    }
+    all_stop(&[
+        ("Text", "5.in_base(1)", "a base is from 2 to 36, and not 1"),
+        ("Option[Int]", "Int.parse(\"5\", 37)", "a base is from 2 to 36, and not 37"),
+    ]);
+}
+
+#[test]
+fn a_text_is_asked_by_its_characters_and_what_is_outside_it_is_not_there() {
+    all_give(&[
+        ("(Text, Text, Text)", "(\"héy\".take(2), \"héy\".take(9), \"héy\".take(-1))", "(\"hé\", \"héy\", \"\")"),
+        ("(Text, Text, Text)", "(\"héy\".skip(2), \"héy\".skip(9), \"héy\".skip(-1))", "(\"y\", \"\", \"héy\")"),
+        ("(Text, Text)", "(\"日本語\".slice(1, 2), \"日本語\".slice(-3, 99))", "(\"本\", \"日本語\")"),
+        ("(Text, Text)", "(\"abc\".slice(2, 1), \"\".slice(0, 1))", "(\"\", \"\")"),
+        ("Text", "\"abc\".slice(1, 9223372036854775807)", "\"bc\""),
+        ("(List[Text], List[Text])", "(\"é😀\".chars(), \"\".chars())", "([\"é\", \"😀\"], [])"),
+        (
+            "(List[Int], Option[Text])",
+            "(\"é😀\".codes(), Text.of_codes([233, 128512]))",
+            "([233, 128512], some(\"é😀\"))",
+        ),
+        ("(Option[Text], Option[Text])", "(Text.of_codes([55296]), Text.of_codes([-1]))", "(none, none)"),
+        ("(Option[Int], Option[Int])", "(\"è una\".index_of(\"una\"), \"è una\".index_of(\"z\"))", "(some(2), none)"),
+        ("(Text, Text)", "(\"ab\".repeat(3), \"ab\".repeat(-1))", "(\"ababab\", \"\")"),
+        ("(Text, Text)", "(\"7\".pad_start(3, \"0\"), \"é\".pad_end(3))", "(\"007\", \"é  \")"),
+        ("(Text, Text)", "(\"1\".pad_start(6, \"abc\"), \"long\".pad_start(2))", "(\"abcab1\", \"long\")"),
+        ("Text", "\"1\".pad_start(6, \"\")", "\"1\""),
+    ]);
+    all_stop(&[
+        ("Text", "\"ab\".repeat(9223372036854775807)", "at most 16.mib"),
+        ("Text", "\"a\".pad_end(9223372036854775807, \"é\")", "at most 16.mib"),
+    ]);
+}
+
+#[test]
+fn a_text_is_parted_and_put_together_by_a_text_as_by_a_pattern() {
+    for part in ["\",\"", "r\",\""] {
+        all_give(&[
+            ("List[Text]", &format!("\",a,,b\".split({part})"), "[\"\", \"a\", \"\", \"b\"]"),
+            ("List[Text]", &format!("\"\".split({part})"), "[\"\"]"),
+            ("Option[(Text, Text)]", &format!("\"a,b,c\".split_once({part})"), "some((\"a\", \"b,c\"))"),
+            ("Option[(Text, Text)]", &format!("\"abc\".split_once({part})"), "none"),
+            ("Text", &format!("\"a,b,c\".replace({part}, \"é\")"), "\"aébéc\""),
+            ("Option[Int]", &format!("\"é,b\".index_of({part})"), "some(1)"),
+            ("Bool", &format!("\"é,b\".contains({part})"), "true"),
+        ]);
+    }
+    // What is empty is found before each character and after the last, and parts no text at its ends.
+    for part in ["\"\"", "r\"\"", "r\"x*\""] {
+        all_give(&[
+            ("List[Text]", &format!("\"aé\".split({part})"), "[\"a\", \"é\"]"),
+            ("List[Text]", &format!("\"\".split({part})"), "[]"),
+            ("Text", &format!("\"aé\".replace({part}, \"-\")"), "\"-a-é-\""),
+        ]);
+    }
+    all_give(&[
+        ("List[Text]", "\"a\\nb\\r\\n\\nc\\n\".lines()", "[\"a\", \"b\", \"\", \"c\"]"),
+        ("List[Text]", "\"\".lines()", "[]"),
+    ]);
+}
+
+#[test]
+fn what_a_pattern_finds_is_its_text_or_what_its_groups_take() {
+    all_give(&[
+        ("List[Text]", "\"a1b22\".find_all(r\"\\d+\")", "[\"1\", \"22\"]"),
+        ("Option[Text]", "\"k=v\".find(r\"=(.)\")", "some(\"v\")"),
+        ("List[(Text, Text)]", "\"a=1 b=2\".find_all(r\"(\\w)=(\\d)\")", "[(\"a\", \"1\"), (\"b\", \"2\")]"),
+        // A group that a match may not go through is an Option.
+        ("List[(Text, Option[Text])]", "\"ab1\".find_all(r\"([a-z])(\\d)?\")", "[(\"a\", none), (\"b\", some(\"1\"))]"),
+        ("Option[(Option[Text], Option[Text])]", "\"b\".find(r\"(a)|(b)\")", "some((none, some(\"b\")))"),
+        ("(Bool, Bool)", "(\"12\".matches(r\"\\d\"), \"12\".matches(r\"\\d+\"))", "(false, true)"),
+        ("Text", "\"a1b22\".replace_by(r\"\\d+\", |n| \"<{n.length()}>\")", "\"a<1>b<2>\""),
+        ("Text", "\"k=v\".replace_by(r\"(\\w)=(\\w)\", |(k, v)| \"{v}={k}\")", "\"v=k\""),
+        ("Text", "\"abc\".replace_by(r\"\\d\", |n| \"?\")", "\"abc\""),
+    ]);
+    all_stop(&[("Text", "\"a\".repeat(4000000).replace(r\"a\", \"12345678\")", "at most 16.mib")]);
+}
+
+#[test]
+fn a_pattern_is_a_shape_of_a_text() {
+    let read = |text: &str| {
+        let cases = "match t { r\"\\d+\" -> 1, \"if\" | \"else\" -> 2, r\"[a-z]+\" | r\"_\" -> 3, r\"a.*\" if t.length() > 3 -> 4, _ -> 5 }";
+        gives("Int", &format!("let t = \"{text}\"\n {cases}"))
+    };
+    let read = ["12", "if", "iff", "_", "a--b", "a--", "", "12a"].map(read);
+    assert_eq!(read, ["1", "2", "3", "3", "4", "5", "5", "5"]);
+    all_give(&[("Bool", "(\"7\", some(\"b\")) is (r\"\\d\", some(r\"[ab]\"))", "true")]);
 }

@@ -1415,6 +1415,7 @@ impl Resolver<'_> {
                         as_: as_.take(),
                         in_: in_.take().map(Box::new),
                         purpose: None,
+                        of_text: false,
                     };
                     let mut expr = Expr::new(span.clone(), method);
                     self.expr(&mut expr);
@@ -1701,7 +1702,7 @@ impl Resolver<'_> {
                     }
                 }
             }
-            ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
+            ExprKind::Method { recv, name, args, kind, as_, in_, purpose, .. } => {
                 if let Some(made) = self.not_a_method(recv, name, args, (as_, in_), &span) {
                     e.kind = made;
                     return;

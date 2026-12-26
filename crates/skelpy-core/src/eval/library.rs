@@ -2,12 +2,12 @@
 //! The type checker holds a program to the list; a value that is not what a method asks for is said as it stops.
 
 use super::data::{self, Ask};
-use super::{Stop, lists};
+use super::{Stop, lists, texts};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
 use crate::value::list::List;
 use crate::value::number::{
-    BitsOp, DIGITS, Decimal, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, bits_of, bits_op, one_op,
+    self, BitsOp, DIGITS, Decimal, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, bits_of, bits_op, one_op,
     whole_op,
 };
 use crate::value::{Currency, Text, Value};
@@ -133,6 +133,11 @@ pub(crate) enum Lib {
     Divide,
     Round,
     Fixed,
+    /// Its digits by three.
+    Grouped,
+    InBase,
+    /// The whole number of a kind that a text writes in a base.
+    ReadIn(Number),
     Modulo,
     Clamp,
     Float(FloatOp),
@@ -166,6 +171,8 @@ impl Lib {
             "divide" => Lib::Divide,
             "round" => Lib::Round,
             "fixed" => Lib::Fixed,
+            "grouped" => Lib::Grouped,
+            "in_base" => Lib::InBase,
             "modulo" => Lib::Modulo,
             "clamp" => Lib::Clamp,
             _ => match Ask::of(name) {
@@ -458,9 +465,12 @@ pub(crate) fn compared(a: &Value, b: &Value) -> u64 {
 /// How many steps a method takes for what it reads of the value it is asked of, and for what it makes.
 pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
     match (recv, lib, args) {
-        // The nodes on the way to one of its values, as to one of a map; what else is asked of a list says its own.
+        // The nodes on the way to one of its values, as to one of a map; what else is asked of a list says its own, and
+        // so does what is asked of a text as of one.
         (Value::List(items), Lib::Data(Ask::With), _) => u64::from(usize::BITS - items.len().leading_zeros()) / 4,
-        (Value::List(_), ..) | (Value::Map(_) | Value::Set(_) | Value::Bytes(_), Lib::Length, _) => 0,
+        (Value::Text(_), Lib::Data(_) | Lib::Split, _)
+        | (Value::List(_), ..)
+        | (Value::Map(_) | Value::Set(_) | Value::Bytes(_), Lib::Length, _) => 0,
         (Value::Map(map), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, map.len()),
         (Value::Set(set), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, set.len()),
         (Value::Text(_), Lib::StartsWith | Lib::EndsWith, [part, ..]) => compared(recv, part),
@@ -470,7 +480,7 @@ pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
             steps_of(data::slice(bytes, *from, *to).len())
         }
         // Past the digits that tell one `Float` from another, each is worked out of all the number is written with.
-        (Value::Float(n), Lib::Fixed, [Value::Int(places), ..]) if *n != Float::ZERO => {
+        (Value::Float(n), Lib::Fixed | Lib::Grouped, [Value::Int(places), ..]) if *n != Float::ZERO => {
             const TELLING: u64 = 17;
             let size = n.get().abs().log10();
             #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
@@ -733,8 +743,23 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value], left: &mut u64) ->
             None => None,
         },
         (Value::Duration(ms), Lib::Abs) => Some(Value::Duration(checked(ms.checked_abs(), "abs")?)),
+        (Value::Text(text), Lib::ReadIn(kind)) => match args {
+            [Value::Int(base)] => {
+                let read = kind.parse_in(text, base_of(*base)?);
+                Some(read.map_or(Value::None, |n| Value::Some(Arc::new(n))))
+            }
+            _ => None,
+        },
+        (Value::Forgotten, Lib::ReadIn(_)) => Some(Value::None),
         (Value::Forgotten, _) => Some(Value::Forgotten),
+        (_, Lib::Grouped) => grouped(recv, args, left)?,
+        (_, Lib::InBase) => match (Whole::of_value(recv), int(0)) {
+            (Some(whole), Some(base)) => Some(Value::text(whole.in_base(base_of(base)?))),
+            _ => None,
+        },
         (Value::List(items), Lib::Data(what)) => lists::ask(items, what, args, left)?,
+        (Value::Text(text), Lib::Data(what)) => texts::ask(text, what, args, left)?,
+        (Value::Text(text), Lib::Split) => texts::ask(text, Ask::Split, args, left)?,
         (_, Lib::Data(what)) => data::ask(recv, what, args)?,
         (Value::Bytes(_) | Value::Map(_) | Value::Set(_), Lib::Length) => data::length(recv),
         _ => match number_library(recv, lib, args)? {
@@ -756,6 +781,38 @@ fn places_at(args: &[Value], at: usize) -> Result<Option<u32>, Stop> {
         Ok(n) if n <= DIGITS => Ok(Some(n)),
         _ => Err(Stop::said(format!("a number has 0 to {DIGITS} digits after its point, and not {n}"))),
     }
+}
+
+fn base_of(n: i64) -> Result<u32, Stop> {
+    let base = u32::try_from(n).ok().filter(|base| (2..=36).contains(base));
+    base.ok_or_else(|| Stop::said(format!("a base is from 2 to 36, and not {n}")))
+}
+
+// A number, or an amount in the digits of its currency, by three: with what goes between the groups, and what in the
+// place of the point where it may have one, after how many digits follow it.
+fn grouped(recv: &Value, args: &[Value], left: &mut u64) -> Result<Option<Value>, Stop> {
+    let (shown, texts) = match (recv, args) {
+        (Value::Int(_) | Value::Fixed(_), texts) => (Some(recv.show()), texts),
+        (Value::Money { amount, currency }, texts) => (Some(currency.write(*amount)), texts),
+        (Value::Decimal(_) | Value::Float(_), [_, texts @ ..]) => {
+            let Some(places) = places_at(args, 0)? else { return Ok(None) };
+            let shown = if let Value::Decimal(n) = recv { n.fixed_text(places) } else { None };
+            (if let Value::Float(n) = recv { n.fixed_text(places) } else { shown }, texts)
+        }
+        _ => return Ok(None),
+    };
+    let (by, point) = match texts {
+        [Value::Text(by)] => (&**by, ""),
+        [Value::Text(by), Value::Text(point)] => (&**by, &**point),
+        _ => return Ok(None),
+    };
+    let Some(shown) = shown else {
+        return Err(Stop::said(format!("grouped gives a Decimal of more than {DIGITS} digits")));
+    };
+    let bytes = shown.len() + (shown.len() / 3).saturating_mul(by.len()).saturating_add(point.len());
+    held_bytes(bytes)?;
+    step(left, steps_of(bytes))?;
+    Ok(Some(Value::text(number::grouped(&shown, by, point))))
 }
 
 // How a method is told to round.

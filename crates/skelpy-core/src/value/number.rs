@@ -155,18 +155,23 @@ impl Number {
     /// anything else, and for a number the kind does not hold.
     #[must_use]
     pub fn parse(self, text: &str) -> Option<Value> {
-        if self.is_whole() {
-            let digits = text.strip_prefix('-').unwrap_or(text);
-            // 128 bits have 39 digits, and zeros before a number are part of what a person types.
-            if digits.is_empty() || digits.len() > 39 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-                return None;
-            }
-            return self.of_whole(Whole { minus: digits.len() < text.len(), size: digits.parse().ok()? });
-        }
         match self {
             Number::Decimal => Decimal::parse(text).map(Value::Decimal),
-            _ => Float::parse(text).map(Value::Float),
+            Number::Float => Float::parse(text).map(Value::Float),
+            _ => self.parse_in(text, 10),
         }
+    }
+
+    /// The whole number of this kind that a text writes in a base from 2 to 36, whose digits after 9 are letters, large
+    /// or small, `ff`, with a minus before them.
+    #[must_use]
+    pub fn parse_in(self, text: &str, base: u32) -> Option<Value> {
+        let digits = text.strip_prefix('-').unwrap_or(text);
+        // The digits of 128 bits in base 2, which zeros before a number are of, as a person may type them.
+        if digits.len() > 128 || !digits.chars().all(|digit| digit.is_digit(base)) {
+            return None;
+        }
+        self.of_whole(Whole { minus: digits.len() < text.len(), size: u128::from_str_radix(digits, base).ok()? })
     }
 
     /// The value of this kind that a number written in any form is, `1.5e3` or `1500.0`, when the kind holds it; the
@@ -289,6 +294,18 @@ impl Whole {
             Value::Fixed(n) => Some(n.whole()),
             _ => None,
         }
+    }
+
+    /// Its digits in a base from 2 to 36, those after 9 small letters: 255 in base 16 as `ff`.
+    #[must_use]
+    pub fn in_base(self, base: u32) -> String {
+        let (mut left, mut digits) = (self.size, Vec::new());
+        while left > 0 || digits.is_empty() {
+            digits.push(char::from_digit((left % u128::from(base)) as u32, base).unwrap_or_default());
+            left /= u128::from(base);
+        }
+        digits.extend(self.minus.then_some('-'));
+        digits.into_iter().rev().collect()
     }
 
     fn signed(self) -> Option<i128> {
@@ -949,6 +966,26 @@ impl Decimal {
     pub fn fixed_text(&self, places: u32) -> Option<String> {
         Some(self.round(places, Rounding::HalfEven)?.fixed(places))
     }
+}
+
+/// A number written in digits, with a text between each two groups of three of those before its point, and another in the
+/// place of the point: `-1234567.50` as `-1.234.567,50`.
+#[must_use]
+pub fn grouped(number: &str, by: &str, point: &str) -> String {
+    let (whole, part) = number.split_once('.').map_or((number, None), |(whole, part)| (whole, Some(part)));
+    let digits = whole.trim_start_matches('-');
+    let mut out = String::with_capacity(number.len() + digits.len() / 3 * by.len() + point.len());
+    out.push_str(&whole[..whole.len() - digits.len()]);
+    for (at, digit) in digits.char_indices() {
+        if at > 0 && (digits.len() - at).is_multiple_of(3) {
+            out.push_str(by);
+        }
+        out.push(digit);
+    }
+    if let Some(part) = part {
+        out.extend([point, part]);
+    }
+    out
 }
 
 impl Ord for Decimal {

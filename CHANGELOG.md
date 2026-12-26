@@ -7,6 +7,10 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 ### Added
 
 - What is asked of a list is a method that takes a function, one after another ([reference](docs/reference.md#lists), [design](docs/design/library.md)): `tracks.filter(|track| track.plays > 5).map(|track| track.title)`, and `find`, `any`, `all`, `count`, `sum`, `mean`, `fold`, `min_by`, and `max_by`. A list is put in order, in groups, in parts, and beside another, `cards.sort_by(|card| (card.suit, card.rank))`, with `sort`, `reverse`, `unique`, `unique_by`, `group_by`, `partition`, `take`, `skip`, `take_while`, `skip_while`, `slice`, `chunks`, `windows`, `enumerate`, `zip`, `filter_map`, `flat_map`, `try_map`, `with`, `has`, `index_of`, `find_index`, `min`, `max`, and `join`, and a map has `map_values`. A chain goes over its list once, makes no list on its way, and ends as soon as the answer is known; a `for` over one takes its items as they come.
+- What is asked of a text ([reference](docs/reference.md#texts), [design](docs/design/library.md#texts)): `split`, `split_once`, `lines`, `chars`, `take`, `skip`, `slice`, `index_of`, `replace`, `repeat`, `pad_start`, `pad_end`, `plain`, and its codes, all by characters. A text could be put together and not taken apart.
+- Patterns, regular expressions that the compiler reads ([reference](docs/reference.md#patterns), [design](docs/design/library.md#patterns), [pattern](docs/errors.md#pattern)): `for (name, size) in line.find_all(r"(\w+)=(\d+)")`, `matches`, `find`, `split(r",\s*")`, `replace`, `replace_by`, and a case of a `match`, `r"\d+" -> ...`. A mistake in one, and a group too many in what it finds, do not compile; and one takes time that grows with the text, whatever is written in either.
+- `1234567.grouped(",")`, `9876.5.grouped(2, ".", ",")`, and `(1234567 eur).grouped(".", ",")` write a number with its digits in threes; `255.in_base(16)` writes one in a base, and `Int.parse("ff", 16)` reads it ([reference](docs/reference.md#numbers)).
+- A text knows `\r` and any character by its number, `\u{e9}` ([text](docs/errors.md#text)).
 - `pow`, `modulo`, and `clamp` of numbers ([reference](docs/reference.md#the-library), [design](docs/design/library.md#numbers)): `2.pow(10)`, exact or stopped as `*` is; `(-1).modulo(7) == 6`, which a calendar or a board whose edges meet needs and `%` does not give; `level.clamp(0, 100)`.
 - [`examples/life`](examples/life), the Game of Life on a board that every window shares.
 - `let some(order) = orders[id] else { reject "there is no order" }` names what a shape that may not hold holds, for the lines after it, and its `else` leaves them: with a `reject` in an effect, and with a `return`, a `continue`, or a `break` in a pure ([reference](docs/reference.md#a-shape-that-may-not-hold), [design](docs/design/results.md#shapes), [let-else](docs/errors.md#let-else)). Each thing that may be missing put the rest of an effect one brace deeper, and its refusal at the far end.
@@ -94,6 +98,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Changed
 
+- A text in a hole of another is written as anywhere, `"{names.join(", ")}"`, where its quotes were escaped, `\"`, which is now a mistake there. A mistake inside a hole is said at its own place, and a hole that is not closed where it opens.
 - Sums and products of `Decimal`s take less than half the time, and a time read in a zone that the program writes, `at.in_zone("Europe/Rome").hour()`, half. `for`, `match`, and `filter_map` make no `Option` for one that an `if` gives and they only look into.
 - The forms `map`, `fold`, `sum`, `count`, `mean`, `first`, and `last` with a block, `sum(orders) { o in o.total where o.paid }`, are gone: `orders.filter(|o| o.paid).sum(|o| o.total)` is the one way to write it. `first(xs) { ... } by turn` is `xs.filter(...).min_by(|x| x.turn)`, and `last ... by` is `max_by`. Their names are free, so a program may have a pure `count`. A sum of amounts needs no start: that of none is the zero of its currency.
 - `length()` says how many a list holds, and `count(f)` for how many `f` is true; one written for the other is said, with the edit, and so are `sum(xs)`, `xs.reduce(...)`, and the other names a list's methods have elsewhere.
@@ -216,6 +221,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A method asked of an `Option`, `found.length()`, is told how what it holds is named, or what to give for one that holds none. It was told that an `Option` has no methods, which it has.
 - A line that only names again a part of a shape, `|(a, b)| { let c = a }`, was taken for a part of the shape: as the last line it was not refused, though it gives no value, and an error that showed the lines left it out.
 - A test that says what its state starts from, `stock = 9`, kept it over a restart of the server only once an event had written the value: `skelpy test --simulate` said that a test does not hold when the server stopped before.
 - A slip inside a hole of a text, as a kind written `List<Int>`, was read past without a word, and the program compiled.

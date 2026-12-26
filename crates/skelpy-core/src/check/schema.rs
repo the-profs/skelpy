@@ -233,6 +233,7 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
         ExprKind::Number(crate::value::Value::Duration(ms)) => node("int", vec![("n", Json::Text(ms.to_string()))]),
         ExprKind::Number(n) => node("number", vec![("kind", text(&n.kind_name())), ("n", text(&n.show()))]),
         ExprKind::Text(s) => node("text", vec![("s", text(s))]),
+        ExprKind::Pattern(written) => node("pattern", vec![("s", text(written))]),
         ExprKind::Interp(parts) => node(
             "interp",
             vec![(
@@ -279,7 +280,7 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
         }
         ExprKind::Index { a, i } => node("index", vec![("a", sub(a)), ("i", sub(i))]),
         ExprKind::Preview { name, args } => node("preview", vec![("name", name_of(name)), ("args", all(args))]),
-        ExprKind::Method { recv, name, args, kind, as_, in_, purpose } => {
+        ExprKind::Method { recv, name, args, kind, as_, in_, purpose, .. } => {
             let mut fields = vec![("recv", sub(recv)), ("name", text(name)), ("args", all(args))];
             maybe(&mut fields, "kind", kind.as_deref().map(|kind| type_json(kind, before)));
             maybe(&mut fields, "as", as_.as_deref().map(text));

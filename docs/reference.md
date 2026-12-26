@@ -229,7 +229,7 @@ test "each number is of its kind" {
 | --- | --- |
 | `K.of(x)` | `x` in the kind `K`; it stops the effect when `K` does not hold it, `u8.of(n)` of 300, `Int.of(rate)` of 2.5. `Float.of` gives the nearest `Float`, and `Decimal.of` a `Float` the number it is shown as |
 | `K.holds(x)` | A `Bool`: whether `K.of(x)` gives a value |
-| `K.parse(t)` | An `Option[K]` of the number the text `t` writes, digits with a minus before them and nothing else; a `Decimal` and a `Float` may have a point with digits on both sides, and a `Float` an exponent, `1.5e-3`. `none` for anything else, `_` and `0x` among it, and for a number `K` does not hold |
+| `K.parse(t)` | An `Option[K]` of the number the text `t` writes, digits with a minus before them and nothing else; `K.parse(t, 16)` of a whole one in another base, from 2 to 36, whose letters may be small or capital; a `Decimal` and a `Float` may have a point with digits on both sides, and a `Float` an exponent, `1.5e-3`. `none` for anything else, `_` and `0x` among it, and for a number `K` does not hold |
 | `K.wrap(x)` | Of a whole `x`, the bits that fit: `u8.wrap(300)` is 44. `Int` and the fixed sizes have it |
 
 **Operators.** Both sides are of one kind, and two kinds do not compile together.
@@ -249,7 +249,88 @@ The count of a shift is an `Int`, from 0 to one less than the bits of the kind. 
 
 **The methods** of each kind are in [the library](#forms). The functions of a `Float`, `sin` or `pow`, are computed by code of Skelpy's own and not by the machine's library, so each gives the same bits on every system, in a window as on the server, and a replay gives what the first run gave.
 
-A number is shown by its digits, `{rate}` as `0.22`; a `Float` as its shortest digits that read back to it, `1000` and `0.1`, with an exponent from `1e+21` up and from `1e-7` down. `fixed(2)` shows as many digits after the point as it says, `2.50`.
+A number is shown by its digits, `{rate}` as `0.22`; a `Float` as its shortest digits that read back to it, `1000` and `0.1`, with an exponent from `1e+21` up and from `1e-7` down. `fixed(2)` shows as many digits after the point as it says, `2.50`; `grouped` parts the digits in threes, with the signs the program gives it, `1234567.grouped(",")` as `1,234,567` and `9876.5.grouped(2, ".", ",")` as `9.876,50`; and `in_base(16)` writes a whole number in another base, from 2 to 36, `255.in_base(16)` as `ff`.
+
+### Texts
+
+A `Text` is characters of Unicode one after another: letters of every language, signs, spaces, and ends of lines. Its places are counted in characters, from 0.
+
+It is written between `"`, and may run over lines. `\n` is the end of a line, `\t` a tab, and `\r` the character that Windows writes before the end of a line; `\\`, `\"`, `\{`, and `\}` stand for themselves; and `\u{e9}` is the character of that number in Unicode, one to six digits of base 16, `é`. Any other letter after `\` is a mistake ([text](errors.md#text)).
+
+`{...}` is a hole, in any text that is a value, and shows the value of an expression: `{n} left` in a template, `reject "only {left} left"` in an effect, or `let line = "{qty} x {name}"`. What is in a hole is written as it is anywhere, a text in it too: `"{names.join(", ")}."`. A hole shows a number, a text, a `Bool`, an amount, a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tag, or an `Id`; a value that may be missing is tested with `is some(name)` first, a record is shown by its fields, a list, a tuple, a map, a set, or a `Result` by what it holds, and a secret is never shown. A refusal does not show a personal value, since whoever called reads it. A brace that is not a hole is written `\{` or `\}`; one that is not closed, or that closes nothing, is a mistake. A text that is a name and not a value, as the name of a test, an input's hint, or a file to download, has no holes.
+
+| Method | Gives |
+| --- | --- |
+| `length()` | How many characters it has, an `Int` |
+| `take(n)`, `skip(n)`, `slice(from, to)` | Its first `n` characters; those after them; and those from a place up to another: `"harbour".slice(1, 4)` is `"arb"`. What is outside a text is not there: `"tea".take(9)` is `"tea"`, and a count below zero is none |
+| `chars()`, `lines()` | A list of its characters, each a `Text`; and of its lines, without the `\n` or the `\r\n` that ends each |
+| `codes()`, `Text.of_codes(list)` | The numbers of its characters in Unicode, a `List[Int]`; and the text of such a list, an `Option`, `none` when one of them is the number of no character |
+| `contains(t)`, `starts_with(t)`, `ends_with(t)` | A `Bool` |
+| `index_of(t)` | The place where `t` is first, an `Option[Int]` |
+| `split(t)` | A list of what is between one `t` and the next: `"a,,b".split(",")` is `["a", "", "b"]`, and `split("")` is its characters |
+| `split_once(t)` | What is before the first `t` and what is after it, an `Option[(Text, Text)]`: `"size=30".split_once("=")` is `some(("size", "30"))` |
+| `replace(t, with)` | The text with `with` in place of each `t` |
+| `repeat(n)` | The text `n` times over |
+| `pad_start(to)`, `pad_end(to)` | The text with spaces before it, or after it, up to `to` characters; `pad_start(to, "0")` with another text |
+| `trim()`, `lower()`, `upper()` | The text without the spaces at its ends, in small letters, in capital ones |
+| `plain()` | Its letters without their accents, in small letters, as a sort reads them: two texts that a person takes for the same word have one `plain()` |
+| `bytes()` | Its [bytes](#bytes), in UTF-8 |
+
+`xs.join(", ")` makes one text of a [list](#lists).
+
+### Patterns
+
+A pattern says what a text looks like, a regular expression: `r"\d{4}-\d\d"` is four digits, a dash, and two digits. What is between its quotes is as it is written, a `\` and a brace too; a quote is written `\"`. A pattern is read with the program, so a mistake in one is told with the others, at its place ([pattern](errors.md#pattern)). It is no value: a method of a text is given one, or a [match](#match) asks it.
+
+```sky
+enum Token { Number(Int), Word(Text), Sign(Text) }
+
+pure token(text: Text) -> Token {
+  match text {
+    r"\d+" -> Number(Int.parse(text).default(0))
+    r"\p{L}+" -> Word(text)
+    _ -> Sign(text)
+  }
+}
+
+pure settings(line: Text) -> Map[Text, Text] {
+  Map.of(line.find_all(r"(\w+)=(\S+)"))
+}
+
+test "texts are read by their patterns" {
+  expect "width x 2".split(r"\s+").map(token) == [Word("width"), Word("x"), Number(2)]
+  expect settings("width=30 color=red") == ["width": "30", "color": "red"]
+  expect "2 cups, 10 spoons".replace_by(r"\d+", |n| "{Int.parse(n).default(0) * 2}") == "4 cups, 20 spoons"
+}
+```
+
+| Method | Gives |
+| --- | --- |
+| `matches(p)` | A `Bool`: whether the whole text is of the pattern |
+| `contains(p)` | A `Bool`: whether any part of it is |
+| `find(p)`, `find_all(p)` | The first match, an `Option`; and a list of every match, each looked for from where the one before ends |
+| `index_of(p)`, `split(p)`, `split_once(p)`, `replace(p, with)` | What they give of a text, of what the pattern finds |
+| `replace_by(p, f)` | The text with, in place of each match, what the function `f` gives of it |
+
+**What is found** is the text of the match, when the pattern has no group; what its group takes, when it has one; and when it has more, a tuple of what each takes: `for (name, size) in line.find_all(r"(\w+)=(\d+)")`. A group that a match may go past, `r"(-)?\d+"`, or one of two sides, is an `Option`. So the kind of what is found is known before the program runs, and a tuple of three names given to a pattern of two groups does not compile.
+
+**As a shape** in a [match](#match), or inside another shape, `some(r"\d+")`, a pattern is of the whole text, as with `matches`. A case names no part of it: `find` does.
+
+| In a pattern | Is |
+| --- | --- |
+| `a`, `é`, `\.` | That character. One of <code>\ . + * ? ( ) [ ] { } ^ $ &#124;</code> has a `\` before it |
+| `.` | Any character but the end of a line |
+| `[abc]`, `[a-z_]`, `[^a-z]` | One of these; one of a range; any that is none of them |
+| `\d`, `\w`, `\s` | A digit, from `0` to `9`; a letter or a digit of any language, or `_`; a space, or any other that `trim` takes away. `\D`, `\W`, and `\S` are any but these |
+| `\p{L}` | A letter; `\p{Lu}` a capital one, `\p{Ll}` a small one, `\p{M}` a mark on one, `\p{N}` a number, `\p{Nd}` a digit of any language, `\p{P}` punctuation, `\p{S}` a sign. `\P{L}` is any but these |
+| `\n`, `\t`, `\r`, `\u{e9}` | The character they are in a text |
+| `a*`, `a+`, `a?`, `a{3}`, `a{2,}`, `a{2,5}` | Any number of them, one or more, one or none, three, two or more, two to five: as many as there are, or with a `?` after, `a*?`, as few as will do |
+| <code>ab&#124;cd</code> | One or the other, the first when both are |
+| `(ab)`, `(?:ab)` | A group, whose text is given; and one that only holds together what is in it |
+| `^`, `$`, `\b`, `\B` | The start of the text, its end, the edge of a word, and where there is none |
+| `(?i)`, `(?m)`, `(?s)` | First in the pattern, one or more, `(?im)`: letters in any case; `^` and `$` at each line; a `.` for the end of a line too |
+
+**The time it takes** grows with the text alone, whatever the pattern and whatever the text, so nobody can write a text that holds a server. For that a pattern does not look ahead or behind, and does not ask again for what a group took, `\1`. It is of 2,000 parts at most, each counted for every time it is repeated. No pattern can tell whether an address of mail is anyone's: `r"[^@\s]+@[^@\s]+"` says as much as is known before a letter is sent.
 
 ### Time and the calendar
 
@@ -581,6 +662,7 @@ A shape says what a value holds, and names it. It is written the same wherever a
 | `none`, `some`, `ok`, `err` | What an `Option` or a `Result` is |
 | `some(...)`, `ok(...)`, `err(...)` | That, by a shape of what it holds |
 | `3`, `-3`, `1.5`, `"tea"`, `true`, `5 eur`, `10.min` | That value |
+| `r"\d+"` | A text that is all of that [pattern](#patterns) |
 | `(Large, 1)` | A tuple, by a shape of each value |
 | `Slot { left: 0, size }` | A record, by the fields it names; `size` alone names the field as it is |
 | `found` | Anything, and names it |
@@ -1059,7 +1141,7 @@ The runtime counts the steps of what it works out, so that a loop that does not 
 | --- | --- |
 | A turn of a loop, a call of a pure or of a function | One, and one more for each 16 small operations of its lines after the first 16, on the longest way through them. A name or a test is one of them, an operator or a field two, `some(x)` or `rows[0]` four, a record or a list eight |
 | A text with holes; a method of a text, an amount, a `Decimal`, a day or an instant, a map, a set, or bytes; an operator between two `Decimal`s | One, besides what it reads and makes |
-| What an operation reads or makes | One for each item of a list, a tuple, a record, a map, or a set, for each 64 bytes of a text or of bytes, and for each 16 of a number or a day written out. Of two values compared, eight of what they hold are one. A key looked for among a thousand, `prices["tea"]`, is ten, the times they are halved |
+| What an operation reads or makes | One for each item of a list, a tuple, a record, a map, or a set, for each 64 bytes of a text or of bytes, and for each 16 of a number or a day written out. A [pattern](#patterns) reads 8 characters of a text in one, and takes a few more where it matches, by its size. Of two values compared, eight of what they hold are one. A key looked for among a thousand, `prices["tea"]`, is ten, the times they are halved |
 
 The lines of a loop inside another are counted at its own turns, and a small pure, which the compiler writes in the place of its call, counts as the operations it is.
 
@@ -1084,7 +1166,7 @@ error: Item has no field lable
   = help: did you mean `label`?
 ```
 
-A text is written between `"`. `\n` is a new line, `\t` a tab, and `\\`, `\"`, `\{`, and `\}` stand for themselves; any other letter after `\` is a mistake. In any text that is a value, `{...}` is a hole that shows the value of an expression: `{n} left` in a template, `reject "only {left} left"` in an effect, or `let line = "{qty} x {name}"`. A hole shows a number, a text, a `Bool`, an amount, a `Time`, a `Duration`, a `Date`, a `Zoned`, `Bytes`, a tag, or an `Id`; a value that may be missing is tested with `is some(name)` first, a record is shown by its fields, a list, a tuple, a map, a set, or a `Result` by what it holds, and a secret is never shown. A refusal does not show a personal value, since whoever called reads it. A quote inside a hole is written `\"`. A brace that is not a hole is written `\{` or `\}`; one that is not closed, or that closes nothing, is a mistake. A text that is a name and not a value, as the name of a test, an input's hint, or a file to download, has no holes. An expression, a block, or a chain of operators is nested at most 200 deep; deeper is a mistake at its place, which a `let` or a `pure` splits.
+An expression, a block, or a chain of operators is nested at most 200 deep; deeper is a mistake at its place, which a `let` or a `pure` splits. So is a text in the hole of another at most 50 deep.
 
 Every kind is known before the program runs, from what the program writes and what it declares, and a value whose kind nothing says is a mistake (`kind-unknown`). A shared value takes its kind from its start and from every write of its effects and of the first lines of its tests, `xs = ["a"]`, followed to the end of a chain of values written from each other; what an effect gives, the kind it says or the kind its body gives, is known to every body that calls it, wherever it is declared. A query names the kind of its rows, `db.query[Item](...)`: the columns its select names are the fields of that record, each one, except an `Option` it may leave out; and `check --fix` writes the record whose fields are the columns it selects. In a screen, `presence.count` is an `Int`, the windows on the same screen with the same arguments, and `presence.cursor` is a `List` of what the other windows there put in `presence cursor`; a presence declared with `across` after its start value, `presence online = false across`, is shared on the whole screen whatever its arguments. In a `test`, `history` and `presence` are known: `history.empty`, `history.last.name`, `history.last.who`, `history.names`, `history.of(effect)`, and `presence.count`, which there counts the windows the test has open; each line of a test reads them, and the name of an effect, `buy`, is the `Text` of its name, so `history.last.name == buy`. An effect, a pure, or a view reads neither. A collection of records is read by the `Id` of a row, `orders[id]`; a list of anything else by a position, `xs[0]`, and a shared one never by a position, which moves when someone else writes it; a map is read by a key, `prices["tea"]`. A record cannot hold itself, directly or through other records, except through an `Option`, a `List`, or a `Map`. In the condition of an `if`, `Name {` opens the block, so a record there is written in parentheses: `if found == (Point { x: 1 }) {`. A window is never sent a collection, so a screen reads rows through a flow, `s-for="row in mine"`, and not `rows[id]`, `rows.length()`, or a pure that reads the collection; each of those does not compile. Whether the caller has a row is a flow whose `where` is `id == caller`. A program with tests and no screen runs its tests. A step of a `migrate` reads the fields the record had, which the program no longer declares. The first step says them with their kinds, `migrate Order 1 -> 2 (id: Id, price: Int)`, as the log's rows hold them: a name it reads that it does not say does not compile, and a log whose rows hold another kind, or no such field, is refused when it opens, as `check --log` says first; a record changed without a step is told the step to write, with the fields the log holds. The first step says each field once. A later step reads what the step before it wrote, `cents` and `n` below, says nothing of it, and a name that step did not write does not compile; a log whose rows are at that step's version is held to what it reads, and is refused when they have no such field or hold it as another kind. The last step is held to the record, and the earlier ones are a record literal held to their own expressions and not to the record, because the record they make is not the one the program declares. A record a row holds, `lines: List[Line]`, goes through its own steps first, so a step of the row reads it, and says its kind, as the program declares it now. A step that stops on a row, as a division by zero, refuses the log, and so does a row a step does not make whole, a row without a field a step reads, and a row the last step makes that is not the record. A kind the header wrote is read as the program reads it now: `Money[eur]` is `Money[EUR]`, and a record or an enum renamed with `was` is the one it became. `orders[id]` is an Option, and so is a field of it, `orders[id].total`. An Option is not added, ordered, or compared: it is tested with `is some` or `is none`, or named with `is some(held)`. An `expect` reads `orders[id].total` as the field, because a row that is not there fails the line, whatever the line does with the field, and the failure names the row; `is some` and `is none` of it ask whether it is there, as anywhere.
 
@@ -1508,7 +1590,7 @@ A screen or a component may be a `.skyview` file, as a Vue file is: `<skelpy set
 
 ### The template of a view
 
-- `{expr}` is a hole in a text or an attribute, shown as text and never as markup. `:name="expr"` is an attribute whose value is the expression; `class` and `:class` are one class, as `style` and `:style` are. A text inside an attribute is written between single quotes, `'Ada'`, and a character by its HTML name, `&amp;`, `&lt;`, `&lbrace;`, or its number.
+- `{expr}` is a hole in a text or an attribute, shown as text and never as markup. `:name="expr"` is an attribute whose value is the expression; `class` and `:class` are one class, as `style` and `:style` are. A text inside an attribute is written between single quotes, `'tea'`, and a pattern too, `r'\d+'`, and a character by its HTML name, `&amp;`, `&lt;`, `&lbrace;`, or its number.
 - `@click`, `@submit`, `@input`, `@change`, `@enter`, and `@cancel`, Escape on a `<dialog>`, take an action: an effect called, `go Screen(...)`, `back`, `name = expr` on a `local` or an `own` value, or the name of an action a component was given, `on_close`. `when` after it is a `Bool` without which the event does nothing: `@enter="join(address) when has_at(address)"`.
 - A `<dialog>` is shown as the page's dialog when it comes, the rest of the page out of reach and the focus in it, which Tab keeps inside it, and gives the focus back to what had it when it goes; Escape runs its `@cancel` and closes it only if the template stops showing it.
 - `s-if`, `s-else-if`, and `s-else` on elements side by side are one condition. `s-for="b in flow key b.id"` repeats an element for each row of a flow, and `s-for="Booking { id, seats } in flow key id"` names the fields of each ([Shapes](#shapes)). It walks a list the window has, too: a list that is a field of a row, `s-for="tag in b.tags"`, or a `local`, and the list a value gives, `s-for="e in prices.entries()"` of a shared map, `s-for="tag in b.labels.list()"` of a set. `s-model="name"` binds an input, a textarea, or a select to a `local` or `own` value, or to a field of a record it holds, `s-model="draft.item"`, so a form of ten inputs is one value, given to its effect as one. What it is bound to is a `Text`, a number of any kind, an amount, a `Date`, a `Duration`, a `Bool`, an `Id`, a tag of an enum, or an `Option` of one: `local seats = 1` is an `Int`, `local rate = 0.22` a `Decimal`, `local mask = u8.of(1)` a `u8`, `local due = Date.of(2026, 12, 25)` a `Date`, which `<input type="date" s-model="due" />` shows and sets by the browser's calendar, and `local length = 30.min` a `Duration`, typed by its units, `1h 30min`. An amount, `local price = 0 eur`, is typed without its currency, `12.5`, with no more digits after the point than the currency has, and shown as `12.50`; with `type="number" step="0.01"` a browser takes the comma of its language too. An empty control gives `none` to an `Option`, which is how a choice not made yet is held, `local customer: Option[Id] = none`; a personal field is bound by no control, as what is typed is the window's and an effect takes it as a person's. A checkbox holds a `Bool`, ticked or not. A radio, `<input type="radio" value="Small" s-model="size" />`, and a select choose a value by the `value` they are given, or by an option's text: a tag by its own name, a row by its `Id`, `<option s-for="one in people key one.id" :value="one.id">{one.name}</option>`, and a choice that is no value of the kind does not compile, but the empty one, which stands for none yet; the radios bound to one value are one group, which the arrows go through. A control shows its value from the first paint and each time the program changes it, also while it has the focus: what a person is typing is theirs until then. A `<select multiple>` and an input of a file are not bound. `s-live="300.ms"` makes its `@input` wait, and it reads the window's values as they are when it runs. What a window sets is shown at once, and is the window's until the server has it: a patch that crosses a key typed since says the value before it, and the window keeps its own, so an `@input` always sends what the input holds. An `@input` call names its input, and one that a newer key of the same input overtakes before it commits appends nothing; a window that closes commits the last one it made. `s-scroll="flow"` makes an element the window of a flow, and `s-form` clears its inputs when a call of its buttons commits. `tell focus "draft.item"` names a control as `s-model` does.
@@ -1698,7 +1780,7 @@ The library is closed: a method not on it does not compile.
 
 | Of | Method | Gives |
 | --- | --- | --- |
-| `Text` | `length()`, in characters; `trim()`, `lower()`, `upper()`; `contains(t)`, `starts_with(t)`, `ends_with(t)`; `bytes()`, in UTF-8 | `Int`; `Text`; `Bool`; `Bytes` |
+| a `Text` | what is in [Texts](#texts) and [Patterns](#patterns): `length()`, `trim()`, `split(t)`, `find(p)`, and the others | as each says |
 | an `Option`, a `Result` | `default(v)`: what it holds, or `v` | what it holds |
 | an `Option` | `or_err(why)`: `ok` of what it holds, or `err(why)` | a `Result` |
 | a `List` | what is in [Lists](#lists): `length()`, `first()`, `filter(f)`, `sort_by(f)`, and the others | as each says |
@@ -1707,13 +1789,15 @@ The library is closed: a method not on it does not compile.
 | an amount | `divide(n, "half_even")`: the amount over an `Int` or a `Decimal`, rounded once, to the smallest unit, as it says | the amount |
 | an amount | `divide(b, places, "half_even")`: how many times the amount `b`, of its currency, goes in it, with at most `places` digits after the point | `Decimal` |
 | an amount | `split(n)`: `n` parts, from 1 to 10000, which sum back to the amount; the units left over go one each to the first parts | a `List` of amounts |
+| an amount | `grouped(by, point)`: written out with its digits in threes and those of its cents, `(1234567 eur).grouped(".", ",")` as `12.345,67` | `Text` |
 | an `Id` | `short()`: eight letters to read | `Text` |
 | `Int`, a fixed size | `abs()`; `pow(n)`, to a power from 0; `modulo(b)`, what is left over with the sign of `b`, `(-1).modulo(7) == 6`, where `-1 % 7` is `-1`; `clamp(least, most)`, the nearest from the least to the most | its kind |
 | `Int`, a fixed size | `wrapping_add(b)`, `wrapping_sub(b)`, `wrapping_mul(b)`, which keep the bits that fit; `rotate_left(n)`, `rotate_right(n)` | its kind |
 | `Int`, a fixed size | `count_ones()`, `leading_zeros()`, `trailing_zeros()`, of its bits | `Int` |
+| `Int`, a fixed size | `grouped(by)`: with its digits in threes; `in_base(base)`: in a base from 2 to 36 | `Text` |
 | `Decimal` | `abs()`; `pow(n)`, to a power from 0, every digit kept; `clamp(least, most)`; `divide(b, places, "half_even")`; `round(places, "half_even")`: with at most `places` digits after the point, rounded as it says | `Decimal` |
 | `Float` | `abs()`; `modulo(b)`, `clamp(least, most)`; `floor()`, `ceil()`, `trunc()`; `round()`, to the nearest whole, the even one at a half; `sqrt()`, `cbrt()`, `pow(b)`, `hypot(b)`; `exp()`, `ln()`, `log2()`, `log10()`; `sin()`, `cos()`, `tan()`, `asin()`, `acos()`, `atan()`, `atan2(x)`, in radians; `sinh()`, `cosh()`, `tanh()` | `Float` |
-| `Decimal`, `Float` | `fixed(places)`: exactly `places` digits after the point, rounded to the nearer and to the even one when halfway | `Text` |
+| `Decimal`, `Float` | `fixed(places)`: exactly `places` digits after the point, rounded to the nearer and to the even one when halfway; `grouped(places, by, point)`: the same, with its digits in threes | `Text` |
 | a kind of number | `K.of(x)`, `K.wrap(x)`; `K.holds(x)`; `K.parse(t)` ([Numbers](#numbers)) | its kind; `Bool`; an `Option` of its kind |
 | `Id` | `Id.parse(t)`: the identity `t` writes in 32 hex digits, as a page shows `caller` and `skelpy call` prints one, with spaces around it | `Option[Id]`, `none` for anything else |
 | `Time` | `in_zone(zone)`: the instant read in a zone | `Zoned` |

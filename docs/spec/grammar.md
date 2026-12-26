@@ -109,17 +109,21 @@ three_letters := [a-z] [a-z] [a-z]
 currency := three_letters - ("was" | "key" | "for" | "not" | "and" | "let" | "use" | "var")
 ```
 
-A text is between double quotes, and a backslash writes `\n`, `\t`, `\\`, `\"`, `\{`, and `\}`. A text that is a value
-may have holes, `"{n} left"`: each is an expression, and a text inside a hole has its quotes written `\"`. A text that
-names something, a file, a test, or a variable of the environment, has none.
+A text is between double quotes, and a backslash writes `\n`, `\r`, `\t`, `\\`, `\"`, `\{`, and `\}`, and a character by its
+number in Unicode, `\u{e9}`. A text that is a value may have holes, `"{n} left"`: each is an expression, whose texts are
+written as any other, `"{names.join(", ")}"`, with holes of their own. A text that names something, a file, a test, or a
+variable of the environment, has none. A pattern, `r"\d+"`, stands where a text does, on one line, and all of it is as it
+is written: a backslash keeps a quote after it in the pattern.
 
 ```ebnf
-text := "\"" (text_char | escape | hole)* "\""
-hole := "{" inline_space? inline(full(hole_text)) inline_space? "}"
-hole_text := "\\\"" (text_char | "\\" [nt])* "\\\""
+text := "\"" (text_char | escape | hole)* "\"" | pattern
+pattern := "r\"" ([^"\\\r\n] | "\\" [^\r\n])* "\""
+hole := "{" inline_space? inline(full(text)) inline_space? "}"
 plain := "\"" (text_char | escape)* "\""
 text_char := [^"\\{}]
-escape := "\\" [nt\\"{}]
+escape := "\\" ([nrt\\"{}] | by_number)
+by_number := "u{" hex hex? hex? hex? hex? hex? "}"
+hex := [0-9a-fA-F]
 ```
 
 ## A module
@@ -503,23 +507,25 @@ component_tag := [A-Z] [A-Za-z0-9]*
 ```
 
 A text of the template is its characters, the characters HTML names, and holes, each an expression between braces;
-a text in a hole is between single quotes or double quotes.
+a text in a hole, and a pattern, is between single quotes or double quotes, and its own holes are as that one.
 
 ```ebnf
 markup_char := [^<{}&]
 entity := "&" (("amp" | "lt" | "gt" | "quot" | "apos" | "nbsp" | "lbrace" | "rbrace") ";" | "#" [0-9]+ ";"
   | "#x" [0-9a-fA-F]+ ";" | [A-Za-z]* [^A-Za-z;#<{}&"'])
 text_hole := "{" inline_space? inline(full(view_text)) inline_space? "}"
-view_text := single_quoted | "\"" ([^"\\{}] | escape)* "\""
-single_quoted := "'" ([^'"\\{}] | "\\" [nt\\{}] | "{" inline_space? inline(full(NOTHING)) inline_space? "}")* "'"
-double_quoted := "\"" ([^"'\\{}] | escape | "{" inline_space? inline(full(quoted_in_hole)) inline_space? "}")* "\""
-quoted_in_hole := "\\\"" ([^"'\\{}] | "\\" [nt])* "\\\""
+view_text := "'" ([^'\\{}] | escape | "\\'" | text_hole)* "'" | "\"" (text_char | escape | text_hole)* "\""
+  | "r'" ([^'\\\r\n] | "\\" [^\r\n])* "'" | pattern
 ```
 
 An attribute's value is between double quotes or single quotes. One that is Skelpy writes its texts between the other
-quotes: `@click="name = 'Ada'"`.
+quotes, those in their holes too: `@click="name = 'Ada'"`.
 
 ```ebnf
+single_quoted := "'" ([^'"\\{}] | "\\" ([nrt'\\{}] | by_number)
+  | "{" inline_space? inline(full(single_quoted)) inline_space? "}")* "'" | "r'" ([^'"\\\r\n] | "\\" [^"\r\n])* "'"
+double_quoted := "\"" ([^"'\\{}] | escape | "{" inline_space? inline(full(double_quoted)) inline_space? "}")* "\""
+  | "r\"" ([^"'\\\r\n] | "\\" [^'\r\n])* "\""
 dq_value(v) := "\"" v(single_quoted) "\""
 sq_value(v) := "'" v(double_quoted) "'"
 code(t) := inline_space? inline(full(t)) inline_space?
@@ -589,9 +595,10 @@ refused, with the mistake that says which.
 | `let-else` | The lines of the `else` of a `let` end by leaving those around them, its shape is not one that always holds, it is no line of a test, and no case of a `match` that is one line |
 | `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`: a statement after it starts a line of its own |
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
-| `depth` | An expression, or a block, is nested at most 200 deep |
+| `depth` | An expression, or a block, is nested at most 200 deep, and a text in the holes of others at most 50 |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |
 | `header` | The header a service knows a post by, `once by "Idempotency-Key"`, is a name of HTTP, and none that Skelpy writes itself |
-| `character` | A character HTML writes by its number, `&#...;`, is a character |
+| `character` | A character HTML writes by its number, `&#...;`, is a character, and so is one of a text, `\u{...}` |
+| `pattern` | A name `r` right before a text, with nothing between them, is the start of a pattern, and not a name |
 | `link` | An address of an attribute, `href` or `src`, is of the web, `mailto:`, or a path, and an animation of SVG does not set one |
 | `setup-end` | The setup of a view holds no `</skelpy>` before its end |

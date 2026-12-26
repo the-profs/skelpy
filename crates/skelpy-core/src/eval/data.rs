@@ -54,6 +54,16 @@ pub(crate) enum Ask {
     Windows,
     IndexOf,
     Join,
+    Chars,
+    Lines,
+    Codes,
+    Plain,
+    Split,
+    SplitOnce,
+    Replace,
+    Repeat,
+    PadStart,
+    PadEnd,
 }
 
 impl Ask {
@@ -99,6 +109,15 @@ impl Ask {
             "windows" => Ask::Windows,
             "index_of" => Ask::IndexOf,
             "join" => Ask::Join,
+            "chars" => Ask::Chars,
+            "lines" => Ask::Lines,
+            "codes" => Ask::Codes,
+            "plain" => Ask::Plain,
+            "split_once" => Ask::SplitOnce,
+            "replace" => Ask::Replace,
+            "repeat" => Ask::Repeat,
+            "pad_start" => Ask::PadStart,
+            "pad_end" => Ask::PadEnd,
             _ => return None,
         })
     }
@@ -117,6 +136,7 @@ pub(crate) enum Make {
     BytesOfBase64,
     Map,
     Set,
+    TextOfCodes,
 }
 
 impl Make {
@@ -133,6 +153,7 @@ impl Make {
             ("Bytes", "of_base64") => Make::BytesOfBase64,
             ("Map", "of") => Make::Map,
             ("Set", "of") => Make::Set,
+            ("Text", "of_codes") => Make::TextOfCodes,
             _ => return None,
         })
     }
@@ -215,6 +236,14 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
                 None => return Ok(None),
             }
         }
+        // One of a number that is no character is no text.
+        (Make::TextOfCodes, [Value::List(items)]) => {
+            let c = |item: &Value| match item.reveal() {
+                Value::Int(n) => u32::try_from(*n).ok().and_then(char::from_u32),
+                _ => None,
+            };
+            option(items.iter().map(c).collect::<Option<String>>().map(Value::text))
+        }
         (Make::Set, [Value::List(items)]) => {
             Value::Set(set_of(items.iter().filter_map(|item| sought(item).transpose()).collect::<Result<_, _>>()?))
         }
@@ -239,7 +268,6 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
 pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
     Ok(Some(match (recv, what, args) {
         (Value::Time(at), Ask::InZone, [Value::Text(name)]) => Value::Zoned(Zoned { at: *at, zone: zone(name)? }),
-        (Value::Text(text), Ask::Bytes, []) => Value::Bytes(text.as_bytes().into()),
         (Value::Date(date), ..) => return of_date(*date, what, args),
         (Value::Zoned(at), ..) => return of_zoned(*at, what, args),
         (Value::Bytes(bytes), ..) => return Ok(of_bytes(bytes, what, args)),

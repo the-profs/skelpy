@@ -136,6 +136,7 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
             as_: None,
             in_: None,
             purpose: None,
+            of_text: false,
         },
         _ => return None,
     };
@@ -430,6 +431,8 @@ struct Notes {
     model_kind: HashMap<usize, ModelKind>,
     // The value of each number written whose kind is not `Int`, and of a sum without a start the zero it starts from.
     number: HashMap<u32, Value>,
+    // The methods asked of a text.
+    of_text: HashSet<u32>,
     // What is wrong with the numbers written, by the expression: said once every place has said its kind.
     unheld: HashMap<u32, TypeError>,
 }
@@ -2887,6 +2890,15 @@ impl<'a> Checker<'a> {
             ExprKind::Number(Value::Time(_)) => time(),
             ExprKind::Number(value) => Number::of_value(value).map_or_else(Ty::any, number),
             ExprKind::Text(_) => text(),
+            // One given to a method that takes it is read there, as one a case asks is.
+            ExprKind::Pattern(_) => {
+                self.err(
+                    &e.span,
+                    "a pattern is no value: a method of a text is given one, or a case asks it",
+                    Some(methods::patterns_go()),
+                );
+                Ty::any()
+            }
             ExprKind::Interp(parts) => {
                 for part in parts {
                     if let Part::Expr(inner) = part {
@@ -3362,7 +3374,9 @@ impl<'a> Checker<'a> {
                 return Ty::opt(number(Number::Fixed(Width::U8)));
             }
             _ => {
-                self.err(span, format!("{} is not indexed", show(t)), None);
+                let help = (t.kind == TyKind::Text)
+                    .then(|| "text.slice(0, 1) is its first character, and text.chars() a list of them".to_string());
+                self.err(span, format!("{} is not indexed", show(t)), help);
                 return Ty::any();
             }
         };
@@ -3493,7 +3507,8 @@ impl<'a> Checker<'a> {
             let both = matches!((ka, kb), (TyKind::Opt(_), TyKind::Opt(_)));
             let known = is_literal(left) || is_literal(right);
             let one = matches!(ka, TyKind::Opt(_)) || matches!(kb, TyKind::Opt(_));
-            if one && !(both && (self.asserting || there(left) || there(right))) {
+            let unknown = a.is_any() || b.is_any();
+            if one && !unknown && !(both && (self.asserting || there(left) || there(right))) {
                 let (missing, other) =
                     if matches!(ka, TyKind::Opt(_)) && !is_literal(left) { (left, right) } else { (right, left) };
                 let help = if matches!(left.kind, ExprKind::None) || matches!(right.kind, ExprKind::None) {
@@ -4979,6 +4994,9 @@ fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
             };
         }
         return;
+    }
+    if let ExprKind::Method { of_text, .. } = &mut e.kind {
+        *of_text = notes.of_text.contains(&id);
     }
     if let ExprKind::Field { rec, blank, base, .. } = &mut e.kind {
         *base = notes.base.get(&id).copied().unwrap_or(Base::There);

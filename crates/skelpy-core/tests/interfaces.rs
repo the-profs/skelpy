@@ -79,7 +79,7 @@ pure largest[T: Shape](all: List[T]) -> Option[T] {
   }
   found
 }
-pure titled[T: Shape + Named](one: T) -> Text { \"{one.area()}: {one.label(\\\"m2\\\")}\" }
+pure titled[T: Shape + Named](one: T) -> Text { \"{one.area()}: {one.label(\"m2\")}\" }
 pure applied[T](x: T, by: pure(T) -> Float) -> Float { by(x) }
 ";
 

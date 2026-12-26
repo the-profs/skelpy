@@ -17,7 +17,7 @@ use skelpy_core::package::manifest::FRONT;
 use skelpy_core::package::read::{manifest_in, read_all_units, read_units, resolve_program};
 use skelpy_core::package::{Failure, Overlay, Tree};
 use skelpy_core::syntax::ast::{Alias, Interface, Item, ItemKind};
-use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex};
+use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex, lex_view};
 use skelpy_core::syntax::parser::{item_kind, parse};
 use skelpy_core::syntax::view::{parse_view, view_code};
 use skelpy_core::text::own_name;
@@ -95,24 +95,18 @@ fn items_of(text: &str, file: &str) -> Out<Vec<Item>> {
 // Every token of a file, those inside the holes of its texts too, each with its place in the text: of a module, the
 // whole text; of a view, the code of its setup and of its template, where each piece is written.
 fn tokens(text: &str, file: &str) -> Out<Vec<Tok>> {
-    fn walk(list: Vec<Tok>, out: &mut Vec<Tok>) -> Out<()> {
-        for tok in list {
+    fn walk(read: Result<Vec<Tok>, CompileError>, out: &mut Vec<Tok>) -> Out<()> {
+        for tok in read.map_err(|err| MoveError::Said(err.reason))? {
             if tok.kind == TokKind::Eof {
                 continue;
             }
-            let holes: Vec<(String, skelpy_core::errors::Span)> = match &tok.kind {
-                TokKind::Str { parts, .. } => parts
-                    .iter()
-                    .filter_map(|part| match part {
-                        StrPart::Hole { src, span } => Some((src.clone(), span.clone())),
-                        StrPart::Lit(_) => None,
-                    })
-                    .collect(),
-                _ => Vec::new(),
-            };
+            let at = out.len();
             out.push(tok);
-            for (src, span) in holes {
-                walk(lex(&src, &span).map_err(|err| MoveError::Said(err.reason))?, out)?;
+            let TokKind::Str { parts, .. } = &out[at].kind else { continue };
+            for part in parts.clone() {
+                if let StrPart::Hole { toks, .. } = part {
+                    walk(Ok(toks), out)?;
+                }
             }
         }
         Ok(())
@@ -121,10 +115,10 @@ fn tokens(text: &str, file: &str) -> Out<Vec<Tok>> {
     if is_view(file) {
         let name: Arc<str> = file.into();
         for (src, at) in view_code(text, &name).map_err(|err| MoveError::Said(shown(&err, file)))? {
-            walk(lex(&src, &at).map_err(|err| MoveError::Said(err.reason))?, &mut out)?;
+            walk(lex_view(&src, &at), &mut out)?;
         }
     } else {
-        walk(lex(text, &Span::at(1, 1, None)).map_err(|err| MoveError::Said(err.reason))?, &mut out)?;
+        walk(lex(text, &Span::at(1, 1, None)), &mut out)?;
     }
     Ok(out)
 }

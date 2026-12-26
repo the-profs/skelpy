@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":22,\"reason\":\"\\\\q is not an escape: a text knows \\\\n, \\\\t, \\\\\\\\, \\\\\\\", \\\\{, and \\\\}\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":1,\"col\":22,\"reason\":\"\\\\q is not an escape: a text knows \\\\n, \\\\t, \\\\r, \\\\u{e9}, \\\\\\\\, \\\\\\\", \\\\{, and \\\\}\",\"kind\":\"text\"}]}\n"

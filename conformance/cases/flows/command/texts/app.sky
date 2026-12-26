@@ -1,0 +1,65 @@
+// What a program reads out of texts, and how it writes numbers.
+enum Token { Number(Int), Word(Text), Sign(Text) }
+record Color { red: Int, green: Int, blue: Int }
+
+pure token(text: Text) -> Token {
+  match text {
+    r"\d+" -> Number(Int.parse(text).default(0))
+    "if" | "else" -> Sign(text)
+    r"\p{L}[\p{L}\d]*" | r"_+" -> Word(text)
+    _ -> Sign(text)
+  }
+}
+
+// #1e90ff, a color as a page writes it.
+pure color(text: Text) -> Option[Color] {
+  let (red, green, blue) = text.find(r"(?i)^#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$")?
+  some(Color { red: Int.parse(red, 16)?, green: Int.parse(green, 16)?, blue: Int.parse(blue, 16)? })
+}
+
+pure written(of: Color) -> Text {
+  "#{[of.red, of.green, of.blue].map(|part| part.in_base(16).pad_start(2, "0")).join("")}"
+}
+
+// name = value, a line each; what is after a # is a remark.
+pure settings(file: Text) -> List[(Text, Text)] {
+  file.lines().filter_map(|line| line.replace(r"\s*#.*$", "").split_once(r"\s*=\s*"))
+}
+
+// A number at the end goes one up, and a name without one gets a 2.
+pure next(name: Text) -> Text {
+  match name.find(r"^(.*?)(\d+)$") {
+    some((start, n)) -> "{start}{Int.parse(n).default(0) + 1}"
+    none -> "{name} 2"
+  }
+}
+
+test "a line is read into its tokens" {
+  expect "12 if x2 + _ è".split(" ").map(token) == [Number(12), Sign("if"), Word("x2"), Sign("+"), Word("_"), Word("è")]
+}
+
+test "a color is read, and written again" {
+  expect color("#1E90ff") == some(Color { red: 30, green: 144, blue: 255 })
+  expect color("#1E90f") == none
+  expect written(Color { red: 0, green: 7, blue: 16 }) == "#000710"
+}
+
+test "a file is read by its lines" {
+  expect settings("width = 30 # in cells\n\n# nothing\r\nheight=20\n") == [("width", "30"), ("height", "20")]
+}
+
+test "a copy of a level has a name of its own" {
+  expect ["level 9", "level", "3"].map(next) == ["level 10", "level 2", "4"]
+}
+
+test "a text is written with its escapes, and a text in a hole as anywhere" {
+  expect "\u{e9}\t\"\{\}\"".codes() == [233, 9, 34, 123, 125, 34]
+  expect "{["a", "b"].map(|x| "<{x}>").join("\", \"")}!" == "<a>\", \"<b>!"
+  expect "a\r\nb".length() == 4
+}
+
+test "a number is written for who reads it" {
+  expect 1234567.grouped(".") == "1.234.567"
+  expect 9876.5.grouped(2, ",", ".") == "9,876.50"
+  expect (1234567 eur).grouped(".", ",") == "12.345,67"
+}
