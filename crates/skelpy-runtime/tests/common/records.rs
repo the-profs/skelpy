@@ -235,7 +235,7 @@ pub fn value_of(
             };
             fields.push((Arc::from(field.name.as_str()), value));
         }
-        let version = prog.version.get(&ty.name).copied().unwrap_or(1);
+        let version = prog.version_of(&ty.name);
         return Some(Value::Rec(Rec::sorted_as(fields, Some((Arc::from(ty.name.as_str()), version)))));
     }
     if let Some(kind) = prog.enum_of(&ty.name)

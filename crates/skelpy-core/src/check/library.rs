@@ -7,6 +7,7 @@
 use super::types::{Ty, TyKind, plain};
 use crate::syntax::ast::{Expr, ExprKind, FUNCTION, KindParam, SELF, SType, TUPLE};
 use crate::syntax::parser::{parse_kind, parse_signature};
+use crate::value::json::JSON;
 use crate::value::number::{Number, ROUNDINGS};
 use std::sync::OnceLock;
 
@@ -208,7 +209,11 @@ static OF_VALUES: [Asked; 15] = [
         fixed(places: Int) -> Text
         grouped(places: Int, by: Text, point: Text) -> Text",
     ),
-    asked_of("Time", "in_zone(zone: Zone) -> Zoned"),
+    asked_of(
+        "Time",
+        "in_zone(zone: Zone) -> Zoned
+        unix() -> Int",
+    ),
     asked_of("Duration", "abs() -> Duration"),
     asked_of(
         "Date",
@@ -276,7 +281,11 @@ static OF_VALUES: [Asked; 15] = [
 // What a kind is asked of itself, by its name.
 static OF_KINDS: [Asked; 10] = [
     asked_of("Text", "of_codes(codes: List[Int]) -> Option[Text]"),
-    asked_of("Time", "parse(typed: Text) -> Option[Time]"),
+    asked_of(
+        "Time",
+        "parse(typed: Text) -> Option[Time]
+        of_unix(seconds: Int) -> Time",
+    ),
     asked_of("Duration", "parse(typed: Text) -> Option[Duration]"),
     asked_of(
         "Date",
@@ -470,9 +479,10 @@ pub(super) fn kinds_with(method: &str) -> Vec<&'static str> {
     OF_VALUES.iter().filter(|of| of.lines().iter().any(|line| line.name == method)).map(Asked::kind).collect()
 }
 
-/// Whether a name is a kind that is asked something itself, `Id.new()`, `u8.of(x)`, `Date.parse(text)`.
+/// Whether a name is a kind that is asked something itself, `Id.new()`, `u8.of(x)`, `Date.parse(text)`,
+/// `Json.write(order)`.
 pub(super) fn is_asked(name: &str) -> bool {
-    name == "Id" || Number::of(name).is_some() || asked(name).is_some()
+    matches!(name, "Id" | JSON) || Number::of(name).is_some() || asked(name).is_some()
 }
 
 /// What a kind is asked of itself, by its name.

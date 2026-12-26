@@ -246,6 +246,7 @@ fn settle_entries(prog: &mut Program) {
             name: method.into(),
             args,
             kind: None,
+            reads: None,
             as_: None,
             in_: None,
             purpose: None,

@@ -372,7 +372,7 @@ postfix(t, r) = number(t, r) | atom(t, r) step(t, r)*
 step(t, r) = "." field_name
   | "." place
   | "." name ~ arguments(t) (~ "for" name)?
-  | "." ("query" | "one" | "get" | "post" | "ask") "[" ((name ".")* capital_name ("[" type "]")? | sized) "]" ~ arguments(t)
+  | "." ("query" | "one" | "get" | "post" | "ask" | "read") "[" ((name ".")* capital_name ("[" type ("," type)* ","? "]")? | sized | "(" type ("," type)+ ","? ")") "]" ~ arguments(t)
     (~ "for" name)?
   | ~ "[" expr(t, r) "]"
   | ~ currency

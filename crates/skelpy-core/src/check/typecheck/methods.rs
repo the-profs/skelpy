@@ -18,10 +18,10 @@ use crate::errors::{Replace, Span, foreign};
 use crate::pattern::Pattern;
 use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Source};
 use crate::syntax::show::{quoted_pattern, show_expr};
-use crate::value::Currency;
-use crate::value::Value;
+use crate::value::json::JSON;
 use crate::value::number::{Number, ROUNDINGS, Width};
 use crate::value::time::Date;
+use crate::value::{Currency, Value};
 
 // A call that says no rounding, with one, as its help writes it.
 fn rounded_call(recv: &Expr, name: &str, args: &[Expr]) -> String {
@@ -96,6 +96,55 @@ impl<'a> Checker<'a> {
             self.err(&e.span, format!("{shown}.{name} takes {takes}"), Some(format!("{shown}.{name}({example})")));
         }
         result
+    }
+
+    // `Json.read[Order](text)`, what a text of JSON says as a kind, or what is wrong of it, and `Json.write(value)`, the
+    // JSON of a value.
+    fn of_json(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
+        let ExprKind::Method { name, args, kind, .. } = &e.kind else { unreachable!("what Json is asked") };
+        let mut given = Vec::with_capacity(args.len());
+        for arg in args {
+            self.ask(arg, &Ty::any());
+            given.push(self.expr(arg, scope));
+        }
+        let shown = args.iter().map(show_expr).collect::<Vec<_>>().join(", ");
+        match (name.as_str(), given.as_slice(), kind) {
+            ("read", [of], Some(kind)) if fits(of, &text()) => Ty::result(self.read_as(e, kind), text()),
+            ("read", [_], None) => {
+                let help = format!("Json.read[Order]({shown}), and Json.read[Json]({shown}) of JSON of any form");
+                self.err(&e.span, "Json.read says the kind that it reads a text as", Some(help));
+                Ty::any()
+            }
+            ("read", ..) => {
+                self.err(&e.span, "Json.read takes the Text to read", Some("Json.read[Order](text)".into()));
+                Ty::any()
+            }
+            ("write", [of], _) => {
+                if of.kind == TyKind::Secret {
+                    self.err(&args[0].span, "a secret is never written", None);
+                }
+                self.read_whole(of, "written", &e.span);
+                text().with_marks([&compared(self.prog, of)])
+            }
+            ("write", ..) => {
+                self.err(&e.span, "Json.write takes the value to write", Some("Json.write(order)".into()));
+                text()
+            }
+            (other, ..) => {
+                let ours = match other {
+                    "parse" | "loads" | "load" | "decode" | "deserialize" | "of" => "read",
+                    "stringify" | "dumps" | "dump" | "encode" | "serialize" => "write",
+                    _ => "",
+                };
+                let help = match ours {
+                    "read" => format!("Json.read[Order]({shown})"),
+                    "write" => format!("Json.write({shown})"),
+                    _ => "Json.read[Order](text), and Json.write(order)".into(),
+                };
+                self.err(&e.span, format!("Json has read and write, and not {other}"), Some(help));
+                Ty::any()
+            }
+        }
     }
 
     // `Date.of(2026, 12, 25)`, `Set.of(items)`: a value of a kind made of others, or read from a text.
@@ -235,7 +284,7 @@ impl<'a> Checker<'a> {
             // Each value is compared whole with one, as `==` compares two.
             "has" | "index_of" if matches!(of.kind, TyKind::List(_)) => {
                 let item = given.put(&Ty::taken(&kinds[0]), &Ty::any());
-                self.compared_whole(&item, &e.span);
+                self.read_whole(&item, "compared", &e.span);
                 made.with_marks([&compared(self.prog, &item)])
             }
             _ => {
@@ -599,6 +648,9 @@ impl<'a> Checker<'a> {
                 self.err(&e.span, "Id.parse takes the Text to read", Some("Id.parse(typed)".into()));
             }
             return Ty::opt(id());
+        }
+        if recv_name == Some(JSON) {
+            return self.of_json(e, scope);
         }
         if let Some(kind) = recv_name.filter(|name| !scope.has(name)).and_then(Number::of) {
             return self.of_kind(e, kind, name, args, scope);

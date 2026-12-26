@@ -286,6 +286,42 @@
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":1,"broken":null,"steps":16,"trace":"64b90874e3b09d7aa89fd68d"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":2,"broken":null,"steps":16,"trace":"4634df37dbb4a9e62c92cfb2"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a kind asks for what the language says of its own","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"a0177860bc3cc1a7614dc63f"}
+{"file":"flows/command/json/levels.sky","test":"a level is read from what an editor writes","nodes":2,"seed":1,"broken":null,"steps":12,"trace":"5eb68043a8353b8a898ee4fe"}
+{"file":"flows/command/json/levels.sky","test":"a level is read from what an editor writes","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"ed22b9d08a08b94625d31fa3"}
+{"file":"flows/command/json/levels.sky","test":"a level is read from what an editor writes","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"79ed82512a59619d02cd26ed"}
+{"file":"flows/command/json/levels.sky","test":"a level is read from what an editor writes","nodes":3,"seed":1,"broken":null,"steps":20,"trace":"7313180ed9be7b399d1a4634"}
+{"file":"flows/command/json/levels.sky","test":"a level is read from what an editor writes","nodes":3,"seed":2,"broken":null,"steps":21,"trace":"deaaa483384670637a5f3722"}
+{"file":"flows/command/json/levels.sky","test":"a level is read from what an editor writes","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"e049db12d094fa228c80316b"}
+{"file":"flows/command/json/levels.sky","test":"a text that is not a level says what is wrong, and where","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"5fac288df2ba184d94037d34"}
+{"file":"flows/command/json/levels.sky","test":"a text that is not a level says what is wrong, and where","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"a59ac053f0693f101914fb77"}
+{"file":"flows/command/json/levels.sky","test":"a text that is not a level says what is wrong, and where","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"a59ac053f0693f101914fb77"}
+{"file":"flows/command/json/levels.sky","test":"a text that is not a level says what is wrong, and where","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"1aed83070a47c6b6d31e1050"}
+{"file":"flows/command/json/levels.sky","test":"a text that is not a level says what is wrong, and where","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"5abb0b1fa5e522aec19a9599"}
+{"file":"flows/command/json/levels.sky","test":"a text that is not a level says what is wrong, and where","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"fbd11ad74b86e523fd6141d1"}
+{"file":"flows/command/json/levels.sky","test":"each kind has one form","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"a0ca2b67654e77df2650fcc2"}
+{"file":"flows/command/json/levels.sky","test":"each kind has one form","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"1824b69d88462b0c0a8fbd99"}
+{"file":"flows/command/json/levels.sky","test":"each kind has one form","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"1824b69d88462b0c0a8fbd99"}
+{"file":"flows/command/json/levels.sky","test":"each kind has one form","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"e02fe1b74aee1860ab48be88"}
+{"file":"flows/command/json/levels.sky","test":"each kind has one form","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"5b8c57ec48d185a6f8cf1394"}
+{"file":"flows/command/json/levels.sky","test":"each kind has one form","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"ff5c7585ebfb666d525fa371"}
+{"file":"flows/command/json/levels.sky","test":"what is written is read back","nodes":2,"seed":1,"broken":null,"steps":10,"trace":"d19ec4d0bd03ef5649eacf8a"}
+{"file":"flows/command/json/levels.sky","test":"what is written is read back","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"69856ed9f937d361a0202926"}
+{"file":"flows/command/json/levels.sky","test":"what is written is read back","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"69856ed9f937d361a0202926"}
+{"file":"flows/command/json/levels.sky","test":"what is written is read back","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"6943eed449548ae5f3ff4dee"}
+{"file":"flows/command/json/levels.sky","test":"what is written is read back","nodes":3,"seed":2,"broken":null,"steps":14,"trace":"a4c76bca91924e7246f34e55"}
+{"file":"flows/command/json/levels.sky","test":"what is written is read back","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"390f50a496130f50b913fa7c"}
+{"file":"flows/command/json/levels.sky","test":"a number is one of its kind","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"15f0cad4e172f8cbca9eab00"}
+{"file":"flows/command/json/levels.sky","test":"a number is one of its kind","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"5d75a7645f603747f5066dbb"}
+{"file":"flows/command/json/levels.sky","test":"a number is one of its kind","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"5d75a7645f603747f5066dbb"}
+{"file":"flows/command/json/levels.sky","test":"a number is one of its kind","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"43f8fc347b6babc2133487d5"}
+{"file":"flows/command/json/levels.sky","test":"a number is one of its kind","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"0fffe13ac942ea9758ea60ce"}
+{"file":"flows/command/json/levels.sky","test":"a number is one of its kind","nodes":3,"seed":3,"broken":null,"steps":12,"trace":"887cc665c11327e17a8e1635"}
+{"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"e99f39b28fa8a754bd0fdf6d"}
+{"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"c0179c3ebfc21b8f150cd53e"}
+{"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"885d9afe3006bb208cc9effa"}
+{"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"a5d919431695856c6ffc875c"}
+{"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":3,"seed":2,"broken":null,"steps":19,"trace":"26b40745316bac3e673db75b"}
+{"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"365871991db5e36258006388"}
 {"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":1,"broken":null,"steps":45,"trace":"981f6598cd0a5c343e28c85a"}
 {"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":2,"broken":null,"steps":32,"trace":"f18b13ea6cdb9eb4f0434b7d"}
 {"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"047b4bf5cf95e602272ab6a4"}

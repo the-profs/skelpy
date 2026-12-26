@@ -7,6 +7,7 @@
 use crate::map::Map;
 use crate::value::time::Date;
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 use std::sync::OnceLock;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -321,18 +322,11 @@ pub fn iso_instant(instant: i64) -> String {
     let days = instant.div_euclid(86_400_000);
     let ms = instant.rem_euclid(86_400_000);
     let (y, m, d) = civil(days);
-    let year = if (0..=9999).contains(&y) {
-        format!("{y:04}")
-    } else {
-        format!("{}{:06}", if y < 0 { '-' } else { '+' }, y.abs())
-    };
-    format!(
-        "{year}-{m:02}-{d:02}T{:02}:{:02}:{:02}.{:03}Z",
-        ms / 3_600_000,
-        ms / 60_000 % 60,
-        ms / 1000 % 60,
-        ms % 1000
-    )
+    let mut out = String::with_capacity(27);
+    let _ = if (0..=9999).contains(&y) { write!(out, "{y:04}") } else { write!(out, "{y:+07}") };
+    let (hour, minute, second) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
+    let _ = write!(out, "-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", ms % 1000);
+    out
 }
 
 #[cfg(test)]

@@ -8,9 +8,8 @@ use crate::window::Window;
 use skelpy_client::holes::Binding;
 use skelpy_client::session::Session;
 use skelpy_core::sentences::{INVALID, sentence};
-use skelpy_core::value::json::{Json, parse_json};
-use skelpy_core::value::number::Number;
-use skelpy_core::value::{Value, unbase64};
+use skelpy_core::value::Value;
+use skelpy_core::value::json::{Extra, How, Reads};
 use skelpy_core::wire::model_kind;
 use std::sync::Arc;
 
@@ -28,30 +27,6 @@ fn list_of(value: Option<&Value>, name: &str) -> Vec<Value> {
 // Whether an action, as the server sends it, reads a name.
 fn reads(action: &Value, name: &str) -> bool {
     action.any(&|held| text_of(Some(held), "k") == "name" && text_of(Some(held), "n") == name)
-}
-
-// A value a widget gave for a parameter of a kind: a number, by its digits where a double does not hold it, a text of at
-// most 4096 characters, a `Bool`, an `Id` as its 32 hex digits, a time and a length of time in milliseconds, a day, a
-// time of day, and a zone as its text, and bytes in base64, each as a widget is given one; anything else is not one.
-fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
-    if let Some(kind) = Number::of(kind) {
-        return match raw {
-            Json::Int(n) => kind.convert(&Value::Int(*n)),
-            Json::Number(_) | Json::Digits(_) => kind.read(&raw.line()),
-            Json::Text(digits) => kind.parse(digits),
-            _ => None,
-        };
-    }
-    match (kind, raw) {
-        ("Text", Json::Text(text)) if text.encode_utf16().count() <= 4096 => Some(Value::text(text.as_str())),
-        ("Bool", Json::Bool(b)) => Some(Value::Bool(*b)),
-        ("Id", Json::Text(text)) if text.len() == 32 => Value::id_of_hex(text),
-        ("Time", Json::Int(at)) => Some(Value::Time(*at)),
-        ("Duration", Json::Int(ms)) => Some(Value::Duration(*ms)),
-        ("Date" | "TimeOfDay" | "Zone", Json::Text(text)) => Value::typed(kind, text),
-        ("Bytes", Json::Text(text)) => unbase64(text).map(|bytes| Value::Bytes(bytes.into())),
-        _ => None,
-    }
 }
 
 // A record with the field a path names changed, through the records that hold it.
@@ -262,8 +237,8 @@ impl Window {
         self.ops.bare(ops::PAINT);
     }
 
-    /// An event a widget gave: one its import declares, with a value of each kind its parameters say, as JSON, or
-    /// nothing is done.
+    /// An event a widget gave: one its import declares, with the JSON list of a value of each kind its parameters say, or
+    /// nothing is done, and the console says why.
     pub fn widget_event(&mut self, id: u32, name: &str, args: &str) {
         let Some(node) = self.page.nodes.get(&id) else { return };
         let widget = text_of(Some(&node.spec), "name").to_string();
@@ -273,25 +248,16 @@ impl Window {
             return;
         };
         let mut captured = node.captured.to_vec();
-        let given = match parse_json(args) {
-            Ok(Json::List(given)) => given,
-            _ => Vec::new(),
+        let Some(reads) = on.field("reads").and_then(Reads::of_value) else { return };
+        let at = format!("what the widget {widget} gave {name}");
+        let given = match reads.read(args, How { at: &at, extra: Extra::Refused, shows: true, version: &|_| 1 }) {
+            Ok(Value::Tuple(given)) => given,
+            Ok(_) => return,
+            Err(why) => return self.warn(&why),
         };
-        let params = list_of(Some(&on), "params");
-        if given.len() != params.len() {
-            let message =
-                format!("the widget {widget} gave {name} {} values, and it takes {}", given.len(), params.len());
-            self.warn(&message);
-            return;
-        }
-        for (param, raw) in params.iter().zip(&given) {
-            let kind = text_of(Some(param), "kind");
-            let param_name = text_of(Some(param), "name");
-            let Some(value) = widget_value(kind, raw) else {
-                self.warn(&format!("the widget {widget} gave {name} a {param_name} that is not {kind}"));
-                return;
-            };
-            captured.push(Binding { name: param_name.into(), value, own: None });
+        for (param, value) in list_of(Some(&on), "params").iter().zip(given.iter()) {
+            let Value::Text(param) = param else { continue };
+            captured.push(Binding { name: (&**param).into(), value: value.clone(), own: None });
         }
         if let Some(action) = on.field("action") {
             self.act(&action.clone(), &captured, None);

@@ -32,7 +32,7 @@ pub const TEXT_BYTES_MOST: usize = GIVEN_BYTES_MOST;
 /// The steps the pures and the expressions of one call of an effect take, when it says no `steps`: a turn of a loop, a
 /// call of a pure or of a function, an operation that takes as long as sixteen additions, or an item or 64 bytes that
 /// one reads or makes is one. A server runs one call at a time, so a loop that does not end, or one over what a caller
-/// sent, would hold every other. They take from a tenth of a second to one and a half.
+/// sent, would hold every other. They take from a tenth of a second to about one.
 pub const STEPS: i64 = 10_000_000;
 /// The fewest an effect may say.
 pub const STEPS_LEAST: i64 = 1_000;

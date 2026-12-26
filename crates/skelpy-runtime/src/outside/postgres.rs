@@ -10,7 +10,6 @@ use super::wire::{Address, Reader, dial};
 use super::{Fault, Written};
 use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
-use skelpy_core::value::json::Json;
 use skelpy_core::value::time::Date;
 use skelpy_core::value::{base64, hex, unbase64, unhex};
 use skelpy_core::zones::days_of;
@@ -228,7 +227,7 @@ fn texts(rows: &[Row], at: usize) -> Vec<String> {
     rows.iter()
         .map(|row| match row.get(at).map(|(_, cell)| cell) {
             Some(Cell::Text(text)) => text.clone(),
-            Some(Cell::Integer(n) | Cell::Number(Json::Int(n))) => n.to_string(),
+            Some(Cell::Integer(n)) => n.to_string(),
             _ => String::new(),
         })
         .collect()
@@ -378,15 +377,14 @@ mod oid {
     pub const JSONB: u32 = 3802;
 }
 
-// What a column's text holds, as the program reads it: a whole number of 64 bits as one, a smaller one as a number, a
-// float, a truth, bytes, a day, a time of day, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as
-// text. A day or a time no kind holds, `infinity` or one before the year 1, is said and not read.
+// What a column's text holds, as the program reads it: a whole number, a float, a truth, bytes, a day, a time of day, a
+// time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as text. A day or a time no kind
+// holds, `infinity` or one before the year 1, is said and not read.
 fn cell(kind: u32, text: &[u8]) -> Cell {
     let text = String::from_utf8_lossy(text).into_owned();
     match kind {
         oid::BOOL => Cell::Bool(text == "t"),
-        oid::INT8 => text.parse().map_or(Cell::Text(text), Cell::Integer),
-        oid::INT2 | oid::INT4 | oid::OID => text.parse().map_or(Cell::Text(text), |n| Cell::Number(Json::Int(n))),
+        oid::INT2 | oid::INT4 | oid::INT8 | oid::OID => text.parse().map_or(Cell::Text(text), Cell::Integer),
         // A real is the 32-bit number its text is nearest to, which a double holds whole.
         oid::FLOAT4 => text.parse::<f32>().map_or(Cell::Text(text), |n| Cell::Float(f64::from(n))),
         oid::FLOAT8 => text.parse::<f64>().map_or(Cell::Text(text), Cell::Float),

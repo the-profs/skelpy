@@ -1,5 +1,5 @@
 <skelpy setup screen home>
-  import app { all, is_late, place, split, table, visit }
+  import app { all, is_late, place, split, table, told, visit }
   local day = Date.of(2026, 3, 29)
   local long = 90.min
   local opens: TimeOfDay = "09:30"
@@ -23,7 +23,7 @@
     </ul>
     <p id="tea"><span s-if='table["tea"] is some(price)'>{price}</span></p>
     <ul id="visits">
-      <li s-for="r in all key r.id"><span class="day">{r.day}</span> <span class="long">{r.long}</span> <span class="hour">{r.where.hour()}</span> <span class="server">{r.said}</span> <span class="window">{place(r.day, r.opens, r.place)}</span> <span class="tags">{r.tags.length()}</span> <button type="button" @click="go On(r.day, r.opens, r.place, r.long)">Open {r.day}</button></li>
+      <li s-for="r in all key r.id"><span class="day">{r.day}</span> <span class="long">{r.long}</span> <span class="hour">{r.where.hour()}</span> <span class="server">{r.said}</span> <span class="window">{place(r.day, r.opens, r.place)}</span> <span class="tags">{r.tags.length()}</span> <span class="json">{r.json}</span> <span class="told">{told(r.day, r.opens, r.place, r.long, r.tags)}</span> <span class="row">{Json.write(r)}</span> <button type="button" @click="go On(r.day, r.opens, r.place, r.long)">Open {r.day}</button></li>
     </ul>
   </main>
 </template>

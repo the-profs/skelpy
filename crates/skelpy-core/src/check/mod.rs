@@ -22,6 +22,7 @@ mod functions;
 pub mod given;
 mod growing;
 pub mod interfaces;
+pub mod json;
 mod library;
 pub(crate) mod lines;
 pub mod markup;

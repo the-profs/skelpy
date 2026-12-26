@@ -10,7 +10,13 @@ record Visit {
   said: Text
   tags: Set[Text]
   prices: Map[Text, Int]
+  json: Text
 }
+
+// What a visit is in JSON, with a tag, a number that a double does not hold, and what may be missing.
+enum Plan { Free, Paid(Decimal), Shared(Int, Option[Text]) }
+
+record Told { day: Date, opens: TimeOfDay, zone: Zone, long: Duration, tags: Set[Text], plans: List[Plan] }
 
 export view Row(Visit) {
   allow anyone
@@ -23,6 +29,7 @@ export view Row(Visit) {
   said
   tags
   prices
+  json
 }
 
 shared visits: List[Visit] = []
@@ -38,6 +45,16 @@ pure worked_out(at: Zoned, start: Zoned) -> Text {
   "{at} {at.offset()} {at.time_of_day()} {start} {at.plus_months(1).date()} {at.time()} {(at - start) / 1.min}"
 }
 
+export pure told(day: Date, opens: TimeOfDay, zone: Zone, long: Duration, tags: Set[Text]) -> Text {
+  let plans = [Free, Paid(0.1), Shared(9007199254740993, none), Shared(1, some("è \"one\""))]
+  let json = Json.write(Told { day: day, opens: opens, zone: zone, long: long, tags: tags, plans: plans })
+  match Json.read[Told](json) {
+    ok(Told { plans: read }) if read == plans -> json
+    ok(_) -> "not as it was written"
+    err(why) -> why
+  }
+}
+
 export pure split(n: Int) -> (Int, Text) { (n / 60, "{n % 60} min") }
 
 export pure is_late(opens: TimeOfDay) -> Bool { opens >= "12:00" }
@@ -47,7 +64,7 @@ export effect visit(day: Date, opens: TimeOfDay, long: Duration, zone: Zone) {
   let id = Id.new()
   visits[id] <- Visit {
     id: id, day: day, opens: opens, place: zone, long: long, where: day.at(opens, zone), said: place(day, opens, zone),
-    tags: Set.of(["{zone}", "all"]), prices: ["day": day.day()]
+    tags: Set.of(["{zone}", "all"]), prices: ["day": day.day()], json: told(day, opens, zone, long, Set.of(["{zone}", "all"]))
   }
   table <- table.with("{zone}", day.weekday())
 }

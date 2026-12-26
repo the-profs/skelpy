@@ -8,7 +8,6 @@ mod numbers;
 
 use numbers::{number, number_read};
 use skelpy_core::value::Value;
-use skelpy_core::value::json::Json;
 use skelpy_runtime::outside::postgres::{Failure, Postgres};
 use skelpy_runtime::outside::rows::Cell;
 use skelpy_runtime::outside::{Again, Fault, Written};
@@ -42,7 +41,7 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     let cell = |name: &str| rows[0].iter().find(|(held, _)| held == name).map(|(_, cell)| format!("{cell:?}"));
     assert_eq!(cell("name"), Some(format!("{:?}", Cell::Text("tea".into()))));
     assert_eq!(cell("price_cents"), Some(format!("{:?}", Cell::Integer(i64::MAX))));
-    assert_eq!(cell("small"), Some(format!("{:?}", Cell::Number(Json::Int(7)))));
+    assert_eq!(cell("small"), Some(format!("{:?}", Cell::Integer(7))));
     assert_eq!(cell("ok"), Some(format!("{:?}", Cell::Bool(true))));
     assert_eq!(cell("added"), Some(format!("{:?}", Cell::Time(1_796_554_800_000))));
     assert_eq!(cell("note"), Some(format!("{:?}", Cell::Null)));
@@ -263,7 +262,7 @@ fn a_read_and_a_write_on_a_connection_the_server_closed_are_done_on_a_new_one() 
         before
             .iter()
             .map(|row| match &row[0].1 {
-                Cell::Number(Json::Int(pid)) | Cell::Integer(pid) => format!("'{pid}'"),
+                Cell::Integer(pid) => format!("'{pid}'"),
                 other => panic!("a pid is a number: {other:?}"),
             })
             .collect::<Vec<_>>()

@@ -12,7 +12,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::log::event::Event;
 use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
-use skelpy_core::value::json::{Json, json_of};
+use skelpy_core::value::json::{Json, Private, json_of};
 use skelpy_core::value::personal::is_of;
 use skelpy_core::zones::iso_instant;
 use skelpy_runtime::world::World;
@@ -170,10 +170,11 @@ fn names(value: &Value, id: &Value) -> bool {
 // hold what is several people's.
 fn json(value: &Value, id: &Value) -> Json {
     json_of(value, &mut |personal| match personal {
-        Value::Personal(own) if own.subject == *id => json(&own.value, id),
-        Value::Locked(locked) if locked.subject == *id => Json::Text("sealed, and its key is gone".into()),
-        Value::Personal(shared) if is_of(&shared.subject, id) => Json::Text("a value of several people".into()),
-        _ => Json::Text("another person's value".into()),
+        Value::Personal(own) if own.subject == *id => Private::Open,
+        Value::Forgotten => Private::Said("forgotten"),
+        Value::Locked(locked) if locked.subject == *id => Private::Said("sealed, and its key is gone"),
+        Value::Personal(shared) if is_of(&shared.subject, id) => Private::Said("a value of several people"),
+        _ => Private::Said("another person's value"),
     })
 }
 

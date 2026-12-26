@@ -1,0 +1,131 @@
+// The levels of a game, read from the JSON that an editor writes and written as the JSON that a player's machine reads.
+enum Tile {
+  Wall
+  Door(Text)
+  Water(Int, Float)
+}
+
+record Level {
+  id: Id
+  name: Text
+  size: (Int, Int)
+  tiles: List[Tile]
+  made: Date
+  best: Option[Duration]
+}
+
+// What the editor writes of a level, which has no id yet.
+record Drawn {
+  name: Text
+  size: (Int, Int)
+  tiles: List[Tile]
+  made: Date
+  best: Option[Duration]
+}
+
+shared levels: List[Level] = []
+shared settings: Json = Json.Null
+
+effect load(text: Text) -> Result[Int, Text] {
+  allow anyone
+  let drawn = Json.read[List[Drawn]](text)?
+  for level in drawn limit 100 {
+    let id = Id.new()
+    levels[id] <- Level {
+      id: id, name: level.name, size: level.size, tiles: level.tiles, made: level.made, best: level.best
+    }
+  }
+  ok(drawn.length())
+}
+
+effect save(name: Text) -> Text locks levels {
+  allow anyone
+  let some(level) = levels.find(|level| level.name == name) else { reject "no such level" }
+  Json.write(Drawn { name: level.name, size: level.size, tiles: level.tiles, made: level.made, best: level.best })
+}
+
+effect set(text: Text) -> Result[Text, Text] locks settings {
+  allow anyone
+  let json = Json.read[Json](text)?
+  settings <- json
+  ok(names(json).join(", "))
+}
+
+// The names of all the fields of JSON of any form, however deep.
+pure names(json: Json) -> List[Text] {
+  match json {
+    Json.Object(fields) -> fields.entries().flat_map(|field| [field.0] + names(field.1))
+    Json.List(items) -> items.flat_map(|item| names(item))
+    _ -> []
+  }
+}
+
+pure read(text: Text) -> Text {
+  match Json.read[Drawn](text) {
+    ok(level) -> "{level.name} of {level.size.0} by {level.size.1}"
+    err(why) -> why
+  }
+}
+
+test "a level is read from what an editor writes" {
+  let text = "\{\"name\": \"Cave\", \"size\": [8, 5], \"tiles\": [\"Wall\", \{\"Door\": \"red\"\}], \"made\": \"2026-12-25\"\}"
+  expect read(text) == "Cave of 8 by 5"
+  let many = load("[{text}]")
+  expect many == ok(1)
+  expect levels.map(|level| level.tiles) == [[Wall, Door("red")]]
+  let saved = save("Cave")
+  expect saved == "\{\"best\":null,\"made\":\"2026-12-25\",\"name\":\"Cave\",\"size\":[8,5],\"tiles\":[\"Wall\",\{\"Door\":\"red\"\}]\}"
+}
+
+test "a text that is not a level says what is wrong, and where" {
+  expect read("") == "the JSON is not JSON: line 1, column 1"
+  expect read("[]") == "the JSON is a list, where Drawn is asked for"
+  expect read("\{\"name\": \"Cave\", \"size\": [8], \"made\": \"2026-12-25\"\}") == "size of the JSON is a list of 1, where (Int, Int) is asked for"
+  expect read("\{\"name\": \"Cave\", \"size\": [8, 5], \"tiles\": [\"Lava\"], \"made\": \"2026-12-25\"\}") == "item 1 of tiles of the JSON is \"Lava\", which is not a tag of Tile"
+  expect read("\{\"name\": \"Cave\", \"size\": [8, 5], \"tiles\": [\{\"Water\": [1]\}], \"made\": \"2026-12-25\"\}") == "item 1 of tiles of the JSON is Water, which holds 2 values, and is written \{\"Water\": [..., ...]\}"
+  expect read("\{\"name\": \"Cave\", \"size\": [8, 5], \"made\": \"25/12/2026\"\}") == "made of the JSON is \"25/12/2026\", where Date is asked for, a day of the calendar, 2026-12-25"
+  expect read("\{\"name\": \"Cave\", \"size\": [8, 5]\}") == "the JSON has no made, which Drawn asks for"
+  expect read("\{\"name\": \"Cave\",\n \"size\": [8, 5],\}") == "the JSON is not JSON: line 2, column 17"
+}
+
+test "each kind has one form" {
+  expect Json.write((Wall, Door("red"), Water(3, 0.5))) == "[\"Wall\",\{\"Door\":\"red\"\},\{\"Water\":[3,0.5]\}]"
+  expect Json.write([1.hour + 30.min, 250.ms]) == "[\"PT1H30M\",\"PT0.250S\"]"
+  expect Json.write((0.1, Decimal.of(0.1), 9_007_199_254_740_993, 1250 eur)) == "[\"0.1\",\"0.1\",\"9007199254740993\",\{\"amount\":\"12.50\",\"currency\":\"EUR\"\}]"
+  expect Json.write(Time.of_unix(1_766_655_000)) == "\"2025-12-25T09:30:00.000Z\""
+  expect Json.write(Map.of([((1, "a"), true)])) == "\{\"[1,\\\"a\\\"]\":true\}"
+  expect Json.write(some("a")) == "\"a\""
+  expect Json.write("è \"\n") == "\"è \\\"\\n\""
+}
+
+test "what is written is read back" {
+  let tiles = [Wall, Door("a \"red\" one"), Water(-3, 0.1)]
+  expect Json.read[List[Tile]](Json.write(tiles)) == ok(tiles)
+  let apart = [(9_007_199_254_740_993, 0.30000000000000004), (0, 1e300)]
+  expect Json.read[List[(Int, Float)]](Json.write(apart)) == ok(apart)
+  let prices = ["tea": 250 eur, "cocoa": 99 eur]
+  expect Json.read[Map[Text, Money[eur]]](Json.write(prices)) == ok(prices)
+  let result: Result[Int, Text] = err("late")
+  expect Json.read[Result[Int, Text]](Json.write(result)) == ok(result)
+}
+
+test "a number is one of its kind" {
+  expect Json.read[u8]("256") == err("the JSON is 256, which u8 does not hold")
+  expect Json.read[Int]("1.5") == err("the JSON is 1.5, which Int does not hold")
+  expect Json.read[Int]("1.5e1") == ok(15)
+  expect Json.read[Decimal]("12.50") == ok(12.5)
+  expect Json.read[Decimal]("\"0.1\"") == ok(0.1)
+  expect Json.read[Duration]("5") == err("the JSON is 5, where Duration is asked for, a length of time by its units, 1h 30min")
+}
+
+test "JSON of any form" {
+  let found = set("\{\"sound\": \{\"music\": 0.5, \"on\": true\}, \"keys\": [\"w\", null]\}")
+  expect found == ok("keys, sound, music, on")
+  expect settings == Json.Object([
+    "sound": Json.Object(["music": Json.Number(0.5), "on": Json.Bool(true)]),
+    "keys": Json.List([Json.Text("w"), Json.Null])
+  ])
+  expect Json.write(settings) == "\{\"keys\":[\"w\",null],\"sound\":\{\"music\":0.5,\"on\":true\}\}"
+  let none_found = set("nothing")
+  expect none_found == err("the JSON is not JSON: line 1, column 1")
+}

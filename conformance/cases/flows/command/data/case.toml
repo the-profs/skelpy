@@ -107,7 +107,7 @@ stdout = "ok\n1 /w== no text\n"
 [[step]]
 run = ["call", "data.sky", "digest", "xy"]
 exit = 2
-stderr = "skelpy: raw is Bytes: \"xy\" is not bytes in hex. usage: skelpy call data.sky digest <raw: Bytes>\n"
+stderr = "skelpy: raw is Bytes: \"xy\" is not bytes in hex, 00ff. usage: skelpy call data.sky digest <raw: Bytes>\n"
 
 [[step]]
 run = ["call", "data.sky", "many"]

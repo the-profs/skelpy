@@ -2,6 +2,7 @@
 //! it is put, so a program that is right is never refused for what the checker could not tell.
 
 use crate::syntax::ast::KindParam;
+use crate::value::json::JSON;
 use crate::value::number::Number;
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -28,10 +29,11 @@ pub const KINDS: [&str; 18] = [
     "Personal",
 ];
 
-/// Whether a name is a kind of the language, which no record, enum, view, or message takes.
+/// Whether a name is a kind of the language, which no record, enum, view, or message takes: `Json` is one too, an enum
+/// that the linker gives a program which names it.
 #[must_use]
 pub fn is_kind(name: &str) -> bool {
-    KINDS.contains(&name) || Number::of(name).is_some()
+    KINDS.contains(&name) || name == JSON || Number::of(name).is_some()
 }
 
 /// The kind of the language of a name that holds no other and is no number.

@@ -16,6 +16,7 @@ use std::sync::Arc;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ask {
     InZone,
+    Unix,
     Year,
     Month,
     Day,
@@ -72,6 +73,7 @@ impl Ask {
     pub(crate) fn of(name: &str) -> Option<Ask> {
         Some(match name {
             "in_zone" => Ask::InZone,
+            "unix" => Ask::Unix,
             "year" => Ask::Year,
             "month" => Ask::Month,
             "day" => Ask::Day,
@@ -142,6 +144,7 @@ pub(crate) enum Make {
     Map,
     Set,
     TextOfCodes,
+    TimeOfUnix,
 }
 
 impl Make {
@@ -162,6 +165,7 @@ impl Make {
             ("Map", "of") => Make::Map,
             ("Set", "of") => Make::Set,
             ("Text", "of_codes") => Make::TextOfCodes,
+            ("Time", "of_unix") => Make::TimeOfUnix,
             _ => return None,
         })
     }
@@ -217,6 +221,10 @@ fn found<'m, V: Clone>(held: &'m Tree<Key, V>, at: &Value) -> Result<Option<&'m 
 pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
     Ok(Some(match (what, args) {
         (Make::Time, [Value::Text(text)]) => option(read_time(text).map(Value::Time)),
+        (Make::TimeOfUnix, [Value::Int(seconds)]) => {
+            let ms = seconds.checked_mul(1000);
+            Value::Time(ms.ok_or_else(|| Stop::said("Time.of_unix goes past what a Time holds"))?)
+        }
         (Make::Duration, [Value::Text(text)]) => option(parse_duration(text).map(Value::Duration)),
         (Make::Date, [Value::Text(text)]) => option(Date::parse(text).map(Value::Date)),
         (Make::Zoned, [Value::Text(text)]) => option(Zoned::parse(text).map(Value::Zoned)),
@@ -280,6 +288,8 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
 pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
     Ok(Some(match (recv, what, args) {
         (Value::Time(at), Ask::InZone, [Value::Zone(zone)]) => Value::Zoned(Zoned { at: *at, zone: *zone }),
+        // The second a time is in, whatever part of it is past.
+        (Value::Time(at), Ask::Unix, []) => Value::Int(at.div_euclid(1000)),
         (Value::TimeOfDay(time), ..) => return Ok(of_time(*time, what, args)),
         (Value::Date(date), ..) => return of_date(*date, what, args),
         (Value::Zoned(at), ..) => return of_zoned(*at, what, args),

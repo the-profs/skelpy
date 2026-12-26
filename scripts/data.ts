@@ -1,6 +1,6 @@
 // Opens a program of days, times of day, lengths of time, zones, a map, and a set in a real browser and checks that the window works
 // out the calendar of a zone as the server does, from the table of zones its page is given; that an input holds a day
-// and a length of time and says a text that is neither; that a map is drawn, and drawn again as it changes; that an
+// and a length of time and says a text that is neither; that both read and write the same JSON; that a map is drawn, and drawn again as it changes; that an
 // address holds a day; and that a program that reads no zone is not given the table.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
@@ -76,6 +76,11 @@ try {
   for (const [of, , server, window] of apart) console.log(`  ${of}\n    server ${server}\n    window ${window}`);
   report.check("half past nine is nine by the clock of each", parts.every(([, hour]) => hour === "9"));
   report.check("a set is counted, and a length of time shown", parts.every(([, , , , tags]) => tags === "2"));
+  const json = await rows.evaluateAll((all) => all.map((row) => ["json", "told", "row"].map((part) => row.querySelector(`.${part}`)?.textContent ?? "")));
+  report.check("the window and the server write the same JSON, and read it back", json.length === visits.length && json.every(([server, window]) => server !== "" && server === window));
+  const told = JSON.parse(json[0]?.[0] ?? "null");
+  report.check("which is what JSON is elsewhere", told.long === "PT45M" && JSON.stringify(told.plans) === '["Free",{"Paid":"0.1"},{"Shared":["9007199254740993",null]},{"Shared":[1,"è \\"one\\""]}]');
+  report.check("a row is written with the fields that its view shows", json.every(([, , row]) => Object.keys(JSON.parse(row ?? "null")).join() === "day,id,json,long,opens,place,prices,said,tags,where"));
   report.check("the rows are sorted by their day", parts.map(([on]) => on).join() === visits.map(([on]) => on).sort().join());
   report.check("a map that grew is drawn again", (await page.locator("#table li").allTextContents()).includes("Asia/Kolkata: 7"));
 

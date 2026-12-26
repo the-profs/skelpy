@@ -74,9 +74,9 @@ stderr = "skelpy: state is State: \"Gone\" is not one of Open, Closed. usage: sk
 [[step]]
 run = ["call", "words.sky", "take", "true", "Open", "none", "[1]", "{}", "{}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 exit = 2
-stderr = "skelpy: item 1 of names is a number, where Text is asked for. usage: skelpy call words.sky take <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
+stderr = "skelpy: item 1 of names is 1, where Text is asked for. usage: skelpy call words.sky take <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
 
 [[step]]
 run = ["call", "words.sky", "take", "true", "Open", "none", "[]", "{}", "{}", "2026-12-25T09:30:00+01:00 Europe/Rome"]
 exit = 2
-stderr = "skelpy: line has no name, which Line asks for. usage: skelpy call words.sky take <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"
+stderr = "skelpy: line has no count, which Line asks for. usage: skelpy call words.sky take <on: Bool> <state: State> <left: Option[Int]> <names: List[Text]> <fees: Map[(Int, Bool), Decimal]> <line: Line> <at: Zoned>\n"

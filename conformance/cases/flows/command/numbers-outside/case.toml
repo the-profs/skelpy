@@ -61,7 +61,7 @@ stdout = "ok\nsome({ id: 5, rate: 12.5, serial: 9223372036854775807 })\n"
 [[step]]
 run = ["call", "app.sky", "as_u8", "300"]
 exit = 1
-stderr = "as_u8: crm: the answer of crm is the number 300, which u8 does not hold, where u8 is asked for (line 83)\nunavailable\n"
+stderr = "as_u8: crm: the answer of crm is a number, which u8 does not hold (line 83)\nunavailable\n"
 
 [[step]]
 run = ["call", "app.sky", "sent"]

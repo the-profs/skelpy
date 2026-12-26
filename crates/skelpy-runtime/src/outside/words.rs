@@ -1,10 +1,12 @@
 //! An effect's arguments given as words, one for each: what `skelpy call` is given on its command line, and another
 //! system sends a gate.
 
-use super::rows::{answer_value, json_form};
+use skelpy_core::check::given::Said;
+use skelpy_core::check::json::reads_of;
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{Param, SType};
 use skelpy_core::syntax::show::{show_type, written_name};
+use skelpy_core::value::json::{Extra, How, form_of};
 use skelpy_core::value::number::Number;
 use skelpy_core::value::{Currency, Value};
 use std::sync::Arc;
@@ -90,34 +92,28 @@ fn word_value(prog: &Program, effect: &str, name: &str, ty: &SType, word: &str) 
             _ => Err(format!("{name} of {effect} is {} cents, which is outside 64 bits", big(word))),
         },
         "Id" => Value::id_of_hex(word).map_or_else(|| bad(format!("\"{word}\" is not 32 hex digits")), Ok),
-        kind @ ("Time" | "Duration" | "Date" | "TimeOfDay" | "Zoned" | "Zone" | "Bytes") => Value::typed(kind, word)
-            .map_or_else(
-                || {
-                    let form = match kind {
-                        "Time" => "a time with its zone, 2026-12-25T09:30:00Z",
-                        "Duration" => "a length of time by its units, 1h 30min",
-                        "Date" => "a day of the calendar, 2026-12-25",
-                        "TimeOfDay" => "a time of day, 09:30",
-                        "Zoned" => "a time in a zone, 2026-12-25T09:30:00+01:00 Europe/Rome",
-                        "Zone" => "a time zone, Europe/Rome",
-                        _ => "bytes in hex",
-                    };
-                    bad(format!("\"{word}\" is not {form}"))
-                },
-                Ok,
-            ),
+        kind if let Some(form) = Value::typed_form(kind) => {
+            Value::typed(kind, word).map_or_else(|| bad(format!("\"{word}\" is not {form}")), Ok)
+        }
         kind => match prog.enum_of(kind) {
             // A tag that holds values is JSON, as a service answers one.
-            Some(_) if word.starts_with('{') => answer_value(prog, ty, word, name),
+            Some(_) if word.starts_with('{') => json_value(prog, ty, word, name),
             // A tag of another module is named without it, as an answer and a column name one.
             Some(of) => match of.own_tag(word) {
                 Some(tag) if tag.holds.is_empty() => Ok(Value::Tag(tag.name.as_str().into())),
-                Some(tag) => bad(format!("{word} {}", json_form(tag))),
+                Some(tag) => bad(format!("{word} {}", form_of(&tag.name, tag.holds.len()))),
                 None => bad(format!("\"{word}\" is not one of {}", of.names().collect::<Vec<_>>().join(", "))),
             },
-            None => answer_value(prog, ty, word, name),
+            None => json_value(prog, ty, word, name),
         },
     }
+}
+
+// A word of JSON read as a kind. A field its record does not have is a mistake of who wrote it.
+fn json_value(prog: &Program, ty: &SType, word: &str, name: &str) -> Result<Value, String> {
+    let reads = reads_of(prog, Said::new(ty)).map_err(|of| format!("{name} holds {}, which no word says", of.name))?;
+    let version = |record: &str| prog.version_of(record);
+    reads.read(word, How { at: name, extra: Extra::Refused, shows: true, version: &version })
 }
 
 // Whether a word is a whole number, with a minus or without.
@@ -189,8 +185,8 @@ mod tests {
         assert_eq!(with(2, "some(7)").expect("it reads")[2].show(), "some(7)");
         assert_eq!(with(0, "yes").err().as_deref(), Some("on is Bool: \"yes\" is not true or false"));
         assert_eq!(with(1, "Gone").err().as_deref(), Some("state is State: \"Gone\" is not one of Open, Closed"));
-        assert_eq!(with(3, "a").err().as_deref(), Some("names is not JSON"));
-        assert_eq!(with(4, "[1]").err().as_deref(), Some("pair is not a list of 2, which (Int, Text) is read from"));
+        assert_eq!(with(3, "a").err().as_deref(), Some("names is not JSON: line 1, column 1"));
+        assert_eq!(with(4, "[1]").err().as_deref(), Some("pair is a list of 1, where (Int, Text) is asked for"));
     }
 
     #[test]

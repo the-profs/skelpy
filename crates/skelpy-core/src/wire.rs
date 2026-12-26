@@ -10,6 +10,7 @@ use crate::syntax::ast::{
     StmtKind, Ui, UiKind, Unop,
 };
 use crate::syntax::show::written_name;
+use crate::value::json::Reads;
 use crate::value::list::List;
 use crate::value::number::Number;
 use crate::value::{Currency, Rec, Value, codec, hex};
@@ -128,12 +129,14 @@ fn one_ui(node: &Ui, draws: &Draws) -> Value {
             (
                 "on",
                 list(widget.on.iter().map(|on| {
-                    let params = list(
-                        on.params
-                            .iter()
-                            .map(|param| rec(vec![("name", text(&param.name)), ("kind", text(&param.ty.name))])),
-                    );
-                    rec(vec![("event", text(&on.event)), ("params", params), ("action", action_value(&on.action))])
+                    let params = list(on.params.iter().map(|param| text(&param.name)));
+                    let reads = on.reads.as_ref().map_or(Value::None, |reads| reads.value());
+                    rec(vec![
+                        ("event", text(&on.event)),
+                        ("params", params),
+                        ("reads", reads),
+                        ("action", action_value(&on.action)),
+                    ])
                 })),
             ),
             ("attrs", attrs_value(&widget.attrs)),
@@ -348,10 +351,11 @@ pub fn expr_value(e: &Expr) -> Value {
             node("is", fields)
         }
         ExprKind::Call { name, args, .. } => node("call", vec![("name", text(name)), ("args", exprs(args))]),
-        ExprKind::Method { recv, name, args, of_text, .. } => {
+        ExprKind::Method { recv, name, args, of_text, reads, .. } => {
             let mut fields = vec![("recv", expr_value(recv)), ("name", text(name)), ("args", exprs(args))];
             // Which `take` it is, that of a text or of a list, the window cannot tell before it has the value.
             fields.extend(of_text.then_some(("text", Value::Bool(true))));
+            fields.extend(reads.as_ref().map(|reads| ("reads", reads.value())));
             node("method", fields)
         }
         ExprKind::If { cond, then, els } => {
@@ -518,6 +522,7 @@ pub fn expr_of(v: &Value) -> Expr {
             name: text_at("name", ""),
             args: args("args"),
             kind: None,
+            reads: v.field("reads").and_then(Reads::of_value).map(Arc::new),
             as_: None,
             in_: None,
             purpose: None,

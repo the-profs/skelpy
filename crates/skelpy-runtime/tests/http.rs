@@ -10,7 +10,7 @@ mod service;
 
 use service::{Answer, Request, service};
 use skelpy_core::syntax::ast::{Secret, Source};
-use skelpy_core::value::json::{Json, parse_json};
+use skelpy_core::value::json::parse_json;
 use skelpy_runtime::outside::http::{Client, path_of};
 use skelpy_runtime::outside::{Again, Asked, Fault, Outside};
 use std::sync::{Arc, Mutex};
@@ -85,7 +85,7 @@ fn a_path_read_is_asked_again_when_the_service_was_busy_and_a_post_it_may_have_d
     let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
     assert_eq!(crm.answer(&Asked::Get("/status".into())).unwrap(), "fine");
     assert_eq!(server.sent.lock().unwrap().len(), 3);
-    let failed = crm.answer(&Asked::Post("/tickets".into(), Json::Object(Vec::new()), String::new())).unwrap_err();
+    let failed = crm.answer(&Asked::Post("/tickets".into(), "{}".into(), String::new())).unwrap_err();
     assert_eq!(failed, Fault { why: "the service answered 503".into(), again: Again::Repeats });
     let sent = server.sent.lock().unwrap();
     assert_eq!(sent.len(), 4);
@@ -97,7 +97,7 @@ fn a_path_read_is_asked_again_when_the_service_was_busy_and_a_post_it_may_have_d
 fn a_post_the_service_did_not_take_may_be_sent_later() {
     let server = serve(vec![(429, String::new()), (422, String::new())]);
     let crm = Client::new(&secret(Source::Http, &server.address), "token").unwrap();
-    let post = Asked::Post("/tickets".into(), Json::Int(1), String::new());
+    let post = Asked::Post("/tickets".into(), "1".into(), String::new());
     assert_eq!(crm.answer(&post).unwrap_err(), Fault::for_now("the service answered 429"));
     assert_eq!(crm.answer(&post).unwrap_err(), Fault::for_good("the service answered 422"));
     assert_eq!(server.sent.lock().unwrap().len(), 2);
@@ -108,7 +108,7 @@ fn a_post_a_service_knows_by_its_key_is_sent_again_with_it() {
     let server = serve(vec![(503, String::new()), (200, "taken".into())]);
     let secret = Secret { once_by: Some("Idempotency-Key".into()), ..secret(Source::Http, &server.address) };
     let crm = Client::new(&secret, "token").unwrap();
-    let post = Asked::Post("/charges".into(), Json::Int(5), "k1".into());
+    let post = Asked::Post("/charges".into(), "5".into(), "k1".into());
     assert_eq!(crm.answer(&post).unwrap(), "taken");
     let sent = server.sent.lock().unwrap();
     assert_eq!(sent.len(), 2);
@@ -151,7 +151,7 @@ fn a_system_that_cannot_be_reached_is_asked_again_and_then_fails() {
     let failed = crm.answer(&Asked::Delete("/people/7".into())).unwrap_err();
     assert_eq!(failed.again, Again::Helps);
     // Nothing was sent, so a post may be sent later too.
-    let failed = crm.answer(&Asked::Post("/tickets".into(), Json::Int(1), String::new())).unwrap_err();
+    let failed = crm.answer(&Asked::Post("/tickets".into(), "1".into(), String::new())).unwrap_err();
     assert_eq!(failed.again, Again::Helps);
 }
 
@@ -181,7 +181,7 @@ fn a_path_stays_under_the_service_address() {
 fn the_world_asks_a_stand_in_at_memory_and_a_client_elsewhere() {
     let mut outside = Outside::default();
     let stand_in = secret(Source::Http, "memory://crm");
-    outside.answer(&stand_in, "", &Asked::Post("/a".into(), Json::Int(1), String::new())).unwrap();
+    outside.answer(&stand_in, "", &Asked::Post("/a".into(), "1".into(), String::new())).unwrap();
     assert_eq!(outside.answer(&stand_in, "", &Asked::Get("/a".into())).unwrap(), "1");
     let server = serve(vec![(200, "first".into()), (200, "second".into())]);
     let mut real = secret(Source::Http, &server.address);
@@ -253,7 +253,7 @@ fn a_service_answer_is_read_as_the_kind_the_call_names_and_a_failure_fails_the_c
         ),
         (
             200,
-            r#"[{"title":"A","count":1,"price":{"amount":"1","currency":"EUR"}},{"title":"B","count":2,"price":5}]"#
+            r#"[{"title":"A","count":1,"price":{"amount":"1","currency":"EUR"}},{"title":"B","count":2,"price":{"amount":"0.05","currency":"EUR"},"new":{"a":[1]}}]"#
                 .into(),
         ),
         (503, String::new()),
@@ -261,12 +261,12 @@ fn a_service_answer_is_read_as_the_kind_the_call_names_and_a_failure_fails_the_c
         (503, String::new()),
         (200, order),
         (200, "3".into()),
-        (200, format!(r#"{{"id":"{id}","items":[{{"name":"pen","qty":2,"colour":"red"}}],"total":5}}"#)),
+        (200, format!(r#"{{"id":"{id}","items":[{{"name":"pen","qty":2}}],"total":5}}"#)),
     ]);
     let mut world = world_of_service(&server.address);
     let last = |world: &skelpy_runtime::world::World| world.logs.lines.last().cloned().unwrap_or_default();
     assert_eq!(world.call("all", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
-    assert!(last(&world).contains("crm: count of item 2 of the answer of crm is a boolean"), "{}", last(&world));
+    assert!(last(&world).contains("crm: count of item 2 of the answer of crm is true or false"), "{}", last(&world));
     let Outcome::Done(Value::List(all)) = world.call("all", "anna", Vec::new(), None) else { panic!("it reads") };
     let shown: Vec<String> = all.iter().map(Value::show).collect();
     assert_eq!(shown, ["{ count: 1, price: EUR 1.00, title: A }", "{ count: 2, price: EUR 0.05, title: B }"]);
@@ -279,7 +279,7 @@ fn a_service_answer_is_read_as_the_kind_the_call_names_and_a_failure_fails_the_c
     assert_eq!(world.call("count", "anna", Vec::new(), None), Outcome::Done(Value::Int(3)));
     assert_eq!(world.call("order", "anna", Vec::new(), None), Outcome::Failed("unavailable".into()));
     assert!(
-        last(&world).contains("crm: item 1 of items of the answer of crm has colour, which is not a field of Item"),
+        last(&world).contains("crm: total of the answer of crm is a number, where Money[eur] is asked for, "),
         "{}",
         last(&world)
     );

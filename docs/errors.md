@@ -208,6 +208,29 @@ pure first(year: Int) -> Option[Date] { Date.of_parts(year, 1, 1) }
 
 One that is worked out is known only when the program runs, and is an `Option`: `Date.of_parts(y, m, d)`, `TimeOfDay.of_parts(hour, minute)`, and, of a text, `Date.parse(text)`, `TimeOfDay.parse(text)`, `Zone.parse(text)`, `Time.parse(text)`, and `Duration.parse(text)`. A `Text` given where a `Zone` or a `TimeOfDay` is asked for is a [wrong-kind](#wrong-kind).
 
+## json
+
+A text of JSON read, or a value written as JSON, in a way that says too little. `Json.read[Tile](text)` names the kind that the text is read as, and gives a `Result`: the value, or what is wrong with the text and where. `Json.write(value)` gives the text.
+
+- **`Json.read says the kind that it reads a text as`.** The kind stands between brackets, `Json.read[List[Tile]](text)`. JSON whose form is not known before is read as `Json`, an enum of what JSON holds, which a `match` takes apart.
+- **`Json has read and write, and not parse`.** Other languages call them `parse` and `stringify`, or `loads` and `dumps`.
+- **`JSON is read as a kind that is known where it is written, and T is another in each call`.** A pure that takes kinds is given what reads the text, `read: pure(Text) -> Result[T, Text]`.
+- **`JSON is read as a value, a record, an enum, or a list, and secret is not one`.** A key comes from the environment, and is read from no text.
+
+```sky wrong
+record Tile { colour: Text, side: Int }
+pure tiles(text: Text) -> List[Tile] { Json.read(text) }
+pure line(tile: Tile) -> Text { Json.stringify(tile) }
+```
+
+```sky
+record Tile { colour: Text, side: Int }
+pure tiles(text: Text) -> Result[List[Tile], Text] { Json.read[List[Tile]](text) }
+pure line(tile: Tile) -> Text { Json.write(tile) }
+```
+
+What each kind is in JSON is in the [reference](reference.md#json).
+
 ## endless
 
 A record that holds one of itself, by a field or through another record, can never be made: the first would need a second, and the second a third. So can no value of an enum whose every tag holds one of it. A `List`, a `Map`, a `Set`, and an `Option` may be empty, which ends it, and so does a tag that holds none.

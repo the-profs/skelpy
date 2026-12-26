@@ -4,7 +4,7 @@
 
 use skelpy_core::value::Value;
 use skelpy_core::value::codec::{decode, encode};
-use skelpy_core::value::json::{Json, json_of, parse_json};
+use skelpy_core::value::json::{Json, Private, json_of, parse_json};
 use skelpy_core::value::number::{
     BitsOp, Decimal, Fixed, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, Width, bits_op, one_op, whole_op,
 };
@@ -378,7 +378,7 @@ fn every_number_is_read_from_its_bytes_its_text_and_its_json() {
             let kind = Number::of_value(&value).expect("a number");
             assert_eq!(decode(&encode(&value).expect("bytes")), Ok(value.clone()));
             assert_eq!(kind.parse(&value.show()), Some(value.clone()), "{}", value.show());
-            let line = json_of(&value, &mut |_| Json::Null).line();
+            let line = json_of(&value, &mut |_| Private::Open).line();
             let back = match parse_json(&line).expect("JSON") {
                 Json::Int(n) => kind.convert(&Value::Int(n)),
                 Json::Number(n) => Float::of(n).map(Value::Float),

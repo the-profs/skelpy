@@ -65,7 +65,7 @@ impl StandIns {
         let (method, with) = match asked {
             Asked::Ask(prompt) => ("ask", vec![prompt.clone()]),
             Asked::Get(path) => ("get", vec![path.clone()]),
-            Asked::Post(path, body, _) => ("post", vec![path.clone(), body.line()]),
+            Asked::Post(path, body, _) => ("post", vec![path.clone(), body.clone()]),
             Asked::Delete(path) => {
                 let within = format!("{path}/");
                 if let Some(kept) = self.kept.get_mut(name) {

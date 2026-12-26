@@ -16,6 +16,7 @@ const SMALL: u64 = 16;
 // How many of the smallest operations one is worth, by the time it takes: a value moved or asked about is one, what works
 // out a number or finds a value two, what makes a small value to hold others four, and what makes a text or reads one,
 // asks a calendar, or asks something of the server a whole step.
+#[allow(clippy::too_many_lines)]
 fn weight(op: &Op, code: &Code) -> u64 {
     match op {
         Op::Move { .. }
@@ -115,6 +116,8 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Verify { .. }
         | Op::IdNew { .. }
         | Op::IdParse { .. }
+        | Op::ReadJson { .. }
+        | Op::WriteJson { .. }
         | Op::OfKind { .. }
         | Op::Make { .. } => SMALL,
     }

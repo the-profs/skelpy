@@ -70,9 +70,9 @@ effect as_time(crm: secret, text: Text) -> Time {
   crm.post[Time]("/time", text)
 }
 
-effect as_duration(crm: secret, n: Decimal) -> Duration {
+effect as_duration(crm: secret, text: Text) -> Duration {
   allow anyone
-  crm.post[Duration]("/duration", n)
+  crm.post[Duration]("/duration", text)
 }
 
 effect as_dates(crm: secret, days: List[Text]) -> List[Date] {
@@ -120,9 +120,9 @@ test "a service gives back each kind it was sent" {
   expect at == Time.epoch + 1798024320000.ms
   as_time("2026-12-23T12:12:00") as operator
   expect failure unavailable
-  let took = as_duration(1500) as operator
+  let took = as_duration("PT1.5S") as operator
   expect took == 1500.ms
-  as_duration(0.5) as operator
+  as_duration("0.5") as operator
   expect failure unavailable
   let days = as_dates(["2026-12-25", "0001-01-01"]) as operator
   expect days == [Date.of(2026, 12, 25), Date.of(1, 1, 1)]

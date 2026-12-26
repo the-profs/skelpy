@@ -21,7 +21,7 @@ use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, ItemKind, Place, ST
 use skelpy_core::syntax::show::{show_duration, show_lines, show_param, show_shape_written, show_tag, show_type};
 use skelpy_core::syntax::show::{show_written, written_name};
 use skelpy_core::text::own_name;
-use skelpy_core::value::json::Json;
+use skelpy_core::value::json::{JSON, Json};
 use skelpy_core::value::time::write_duration;
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
@@ -1398,9 +1398,11 @@ fn kept_for(field: &ast::Field) -> Option<String> {
     (!said.is_empty()).then(|| said.join(" "))
 }
 
-// Each enum with its tags. One that takes kinds is one for each kind it is used with, and is written once.
+// Each enum of the program with its tags, and so not the one of the language. One that takes kinds is one for each kind
+// it is used with, and is written once.
 fn enum_maps(prog: &Program) -> Vec<EnumMap> {
     declared(prog, &prog.enums, |kind| if let ItemKind::Enum(one) = kind { Some(one) } else { None })
+        .filter(|one| one.name != JSON)
         .map(|one| EnumMap {
             name: one.name.clone(),
             tags: one.tags.iter().map(show_tag).collect(),

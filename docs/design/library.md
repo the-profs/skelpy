@@ -1,6 +1,6 @@
 # The library
 
-Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list), [of a number](#numbers), and [of a text](#texts), [patterns](#patterns), and [times that may be none](data.md#the-calendar). JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
+Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list), [of a number](#numbers), and [of a text](#texts), [patterns](#patterns), [times that may be none](data.md#the-calendar), and [JSON](#json). Hashes and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
 
 The library is what the language's own kinds can do. It is closed, as the kinds are: a method that is not in it does not compile, a program adds pures and interfaces of its own beside it, and a package can change what neither means. It does no I/O and reads no clock, so what it gives follows from what it is given, on a server, in a window, and on a replay of the log.
 
@@ -74,3 +74,17 @@ What holds of a pure holds of these, since they are such calls: what a function 
 - **What goes in place is a function's to say.** `replace_by(r"\d+", |n| ...)` is given what was found, where other languages have signs of their own in the text that is put, `$1`, which one that holds a `$` by chance breaks. `replace` puts the text as it is.
 - **It is a shape.** A case of a `match` asks whether a text is all of a pattern, `r"\d+" -> ...`, beside the texts it may be. It names nothing that it finds: a name in a shape is a value that is there, and what `find` gives has a kind of its own.
 - **There is one sign for each thing.** Flags come first and hold for all of the pattern, a group has no name, since what it takes is named where it is found, and an escape that means nothing is a mistake, which tells who comes from another language what is written here.
+
+## JSON
+
+`Json.read[Cave](text)` gives a `Cave`, or says why the text is none; `Json.write(cave)` gives the text.
+
+- **The kind says what is read.** Most languages read JSON as a value of any form, which the program then looks into, and learns at the first text that is another where it was wrong. Here the program names a kind that it declares, the text is held to all of it at once, and what comes after is as sure as any other value. What the kind is, is known where it is written, so the reader of each is worked out once, by the compiler, and is sent to a window with the pure that reads.
+- **A mistake is a value, and says where.** `item 1 of tiles of the JSON is "Lava", which is not a tag of Tile`. A text comes from outside, so one that is wrong is no mistake of the program, and does not stop it.
+- **JSON has one form for each kind, in one place.** What `Json.write` writes, a service is sent, a widget is given, and `skelpy person` prints; what `Json.read` reads, an answer, an event of a widget, and a word of `skelpy call` are read as. There were four readers, each with a rule of its own for a time, a tag, or a list that is long.
+- **What is written is what others read.** A `Time` is the text of ISO 8601, as JavaScript, Python, Go, and most services write one, and so is a `Duration`; both were a number of milliseconds, which another system reads as seconds as soon as not. So a number is read as neither, and no unit is guessed: one that counts seconds is an `Int`, and `Time.of_unix(seconds)` says so.
+- **No number changes on its way.** JSON has one kind of number and says nothing of its size, and most readers make each a double, in which `9007199254740993` is another number and `0.1 + 0.2` is not `0.3`. A `Decimal`, and a whole number that a double does not hold, are written as the text of their digits, as most interfaces of money do. What is read is read by its digits, whichever way they come.
+- **A name that no field has is passed by,** since what writes the text grows without a word to who reads it. A word of `skelpy call` and an event of a widget are written for the program they are given to, and there such a name is a mistake, which is said.
+- **JSON of any form is an enum,** as any program would declare it, `Json.Object(fields)`, and `match` takes it apart. It is the language's so that packages agree on it. Its tags always have its name before them, since `Text(...)` and `List(...)` alone would be read as the kinds.
+- **There is no `to_json` of a record,** and no way to say another name or another form for a field. What a program sends is a record it declares for that, with the names the other side reads, and a pure from one to the other says every difference where it is seen.
+- **It costs what a loop over the text costs.** A text is gone over once, and a value is made as it is read, with nothing between the two. Reading takes a step for each 8 bytes and writing one for each 16.

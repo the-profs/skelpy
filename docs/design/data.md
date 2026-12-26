@@ -84,7 +84,7 @@ A key, and what a set holds, is a value that is equal or not to another whole: a
 ## Where they go
 
 - **The bytes of a value** gain kinds 20 to 27, 31, and 32, and with those of the numbers they are of the log's format 6.
-- **JSON.** A `Time` and a `Duration` are their milliseconds, as a `Time` was; a `Date`, a `TimeOfDay`, a `Zone`, and a `Zoned` their text; `Bytes` base64; a tuple and a set an array; a map an object, each key named by its own JSON as a text, `"2"` or `"[\"a\",1]"`, so no two are one.
+- **JSON.** A `Time`, a `Date`, a `TimeOfDay`, a `Zone`, and a `Zoned` are their text; a `Duration` is as ISO 8601 writes it; `Bytes` base64; a tuple and a set an array; a map an object, each key that is no text named by its own JSON, `"2"` or `"[\"a\",1]"`, so no two are one ([JSON](library.md#json)).
 - **Databases.** A `Date` is read from a `date`, a `TimeOfDay` from a `time`, a `Zone` from a text, `Bytes` from `bytea`, a `BLOB`, or a `VARBINARY`, a `Duration` from a number of milliseconds as a `Time` may be. A tuple, a map, a set, and a `Zoned` are no column, and neither is a time kept without its zone, which is no instant.
 - **An address of a screen** holds a `Date`, a `Time`, a `Duration`, a `TimeOfDay`, and a `Zone`; a map, a set, a tuple, and bytes are not part of one.
 - **A person's value** forgotten is read as the empty one of its kind: no bytes, an empty map or set, and no time for a `Duration`. A `Time`, a `Date`, a `TimeOfDay`, a `Zone`, a `Zoned`, and a tuple have no empty value, and show as nothing.

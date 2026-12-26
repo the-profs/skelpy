@@ -1,5 +1,6 @@
-// A chart drawn by code Skelpy does not write: a bar for each point, which gives `pick` with its day when pressed. It
-// also says what it can reach of the page it is on, which a check in a browser reads: nothing.
+// A chart drawn by code Skelpy does not write: a bar for each point, which gives `pick` with its day when pressed, and a
+// button that gives `choose` with the days of all of them and a time of JavaScript. It also says what it can reach of
+// the page it is on, which a check in a browser reads: nothing.
 export default function chart(root, props, emit) {
   const reach = document.createElement("p");
   reach.className = "reach";
@@ -34,7 +35,11 @@ export default function chart(root, props, emit) {
     wrong.className = "wrong";
     wrong.textContent = "wrong kind";
     wrong.onclick = () => emit("pick", "not a day");
-    bars.append(wrong);
+    const all = document.createElement("button");
+    all.className = "all";
+    all.textContent = "all";
+    all.onclick = () => emit("choose", given.points.map((point) => point.day), new Date(5000));
+    bars.append(wrong, all);
   };
   draw(props);
   return { update: draw };

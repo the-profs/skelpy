@@ -39,7 +39,7 @@ fn said(prog: &Program, name: &str) -> Option<String> {
         return Some(format!("{kinds}{}", one.tags.iter().map(show_tag).collect::<Vec<_>>().join(" | ")));
     }
     let record = &prog.record_behind(name)?.name;
-    let version = prog.version.get(record).copied().unwrap_or(1);
+    let version = prog.version_of(record);
     let fields: Vec<String> =
         prog.fields_of(name).map(|field| format!("{} {}", field.name, show_type(&field.ty))).collect();
     Some(format!("{kinds}{version} {}", fields.join(", ")))

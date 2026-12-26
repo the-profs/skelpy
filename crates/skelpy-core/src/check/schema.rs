@@ -93,7 +93,7 @@ pub fn schema_header(prog: &Program) -> Vec<RecordHeader> {
                 .collect();
             Some(RecordHeader {
                 name: name.to_string(),
-                version: prog.version.get(name).copied().unwrap_or(1),
+                version: prog.version_of(name),
                 hash: migrate_hash(prog, name, &Renames::default()),
                 kinds: record.kinds.iter().map(|kind| kind.name.clone()).collect(),
                 fields: Some(fields),

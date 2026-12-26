@@ -19,8 +19,9 @@ use crate::syntax::ast::{
     self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SELF,
     SType, Stmt, StmtKind, TAKEN, TUPLE, TextsRead, Ui, UiKind,
 };
-use crate::syntax::parser::item_kind;
+use crate::syntax::parser::{item_kind, parse};
 use crate::text::{own_name, starts_upper};
+use crate::value::json::{JSON, JSON_ENUM, is_json};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A file of the program. `path` is its module name, `orders` or `billing.invoices`, and `""` for the entry; `file` is
@@ -196,6 +197,16 @@ fn declared(unit: &Unit) -> Ordered<Decl> {
     own
 }
 
+// The names every file has of the language itself, as if it declared them: `Json`, the enum for JSON of any form, and its
+// tags, each by it alone, since a program has tags of its own named as they are.
+fn of_the_language(json: &Item) -> Vec<(String, Decl)> {
+    let unit = Unit { items: vec![json.clone()], ..Unit::default() };
+    let named = |key: &str| key == JSON || is_json(key);
+    let all = declared(&unit);
+    let own = all.iter().filter(|(key, _)| named(key));
+    own.map(|(key, decl)| (key.to_string(), Decl { name: key.to_string(), span: None, ..decl.clone() })).collect()
+}
+
 struct Linker {
     // The file of each module, where it is not the module's path: a package's.
     files: HashMap<String, String>,
@@ -203,6 +214,8 @@ struct Linker {
     unused: Vec<Unused>,
     // The fields that each step of a migration makes, by its record and its version, which the step after it reads.
     made: HashMap<(String, i64), HashSet<String>>,
+    // Whether a file names `Json` as a kind, or a tag of it: the program has the enum then.
+    json: bool,
 }
 
 impl Linker {
@@ -351,7 +364,8 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
     // A program that keeps organisations apart binds `tenant` in every file.
     let kept_apart =
         units.iter().any(|unit| unit.items.iter().any(|item| matches!(item.kind, ItemKind::Tenant { .. })));
-    let mut linker = Linker { files: HashMap::new(), errors: Vec::new(), unused: Vec::new(), made: HashMap::new() };
+    let mut linker =
+        Linker { files: HashMap::new(), errors: Vec::new(), unused: Vec::new(), made: HashMap::new(), json: false };
     for unit in &units {
         if let Some(file) = &unit.file {
             linker.files.insert(unit.path.clone(), file.clone());
@@ -368,7 +382,14 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
         .filter(|unit| unit.items.iter().any(|item| works_unnamed(&item.kind)))
         .map(|unit| unit.path.clone())
         .collect();
-    let owns: HashMap<String, Ordered<Decl>> = units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
+    let mut owns: HashMap<String, Ordered<Decl>> =
+        units.iter().map(|unit| (unit.path.clone(), declared(unit))).collect();
+    let mut json = parse(JSON_ENUM, None).expect("the enum of JSON").remove(0);
+    let of_the_language = of_the_language(&json);
+    let entry = owns.entry(String::new()).or_default();
+    for (name, decl) in &of_the_language {
+        entry.insert(name.clone(), decl.clone());
+    }
     let mut exports: Exports = HashMap::new();
     // A view's screen or component is one name of the whole program, as the address of a screen is.
     let mut views: HashMap<String, Decl> = HashMap::new();
@@ -454,7 +475,7 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
         let mut aliases: Vec<(String, String, Span)> = Vec::new();
         // A tag brought with its enum: using the tag uses the name the enum was brought by.
         let mut tag_of: HashMap<String, String> = HashMap::new();
-        for (name, decl) in own.iter() {
+        for (name, decl) in of_the_language.iter().map(|(name, decl)| (name.as_str(), decl)).chain(own.iter()) {
             names.set(name, decl.clone(), None);
         }
         let import_at: Vec<usize> = unit
@@ -771,6 +792,15 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
             }
         }
     }
+    if linker.json {
+        // Its tags are by its name wherever they are read, as those of a module are by the module's.
+        if let ItemKind::Enum(one) = &mut json.kind {
+            for tag in &mut one.tags {
+                tag.name = format!("{JSON}.{}", tag.name);
+            }
+        }
+        out.push(json);
+    }
     Linked { items: out, seen, brought, unused: linker.unused, wrong: linker.errors }
 }
 
@@ -871,6 +901,7 @@ impl Resolver<'_> {
             self.linker.shared_tag(span, name, "", &decl.among);
         }
         let resolved = full(decl);
+        self.linker.json |= resolved == JSON;
         self.note(name);
         resolved
     }
@@ -1412,6 +1443,7 @@ impl Resolver<'_> {
                         name: (*parts.last().expect("a part")).to_string(),
                         args: std::mem::take(args),
                         kind: None,
+                        reads: None,
                         as_: as_.take(),
                         in_: in_.take().map(Box::new),
                         purpose: None,
@@ -1555,7 +1587,8 @@ impl Resolver<'_> {
 
     // What a name alone reads.
     fn named(&mut self, name: &str, span: &Span) -> ExprKind {
-        if self.made.contains(name) {
+        // `Json` by itself is what `Json.read` and `Json.write` are asked of, which need no enum.
+        if self.made.contains(name) || name == JSON {
             return ExprKind::Name(name.to_string());
         }
         // `offline` in a view is the state of its window, which no name of the view hides.

@@ -740,9 +740,8 @@ impl Value {
     }
 
     /// The value a person types for a kind besides `Text`, in an input of a page or as a word of a command: a number as a
-    /// program writes one, a day `2026-12-25`, a time of day `09:30`, a length of time `1h 30min`, an instant with its
-    /// zone `2026-12-25T09:30:00Z`, a zone `Europe/Rome`, bytes in hex, and `true` or `false`. None for a text that is not one, and for a kind no
-    /// one types.
+    /// program writes one, `true` or `false`, bytes in hex, and a kind of time as `typed_form` says it. None for a text
+    /// that is not one, and for a kind no one types.
     #[must_use]
     pub fn typed(kind: &str, text: &str) -> Option<Value> {
         match kind {
@@ -760,6 +759,22 @@ impl Value {
             "Bytes" => unhex(text).map(|bytes| Value::Bytes(bytes.into())),
             _ => Number::of(kind)?.parse(text),
         }
+    }
+
+    /// How a kind that is typed is written, as a mistake says it: `a day of the calendar, 2026-12-25`. None of a number, a
+    /// `Bool`, and a kind no one types.
+    #[must_use]
+    pub fn typed_form(kind: &str) -> Option<&'static str> {
+        Some(match kind {
+            "Time" => "a time with its zone, 2026-12-25T09:30:00Z",
+            "Duration" => "a length of time by its units, 1h 30min",
+            "Date" => "a day of the calendar, 2026-12-25",
+            "TimeOfDay" => "a time of day, 09:30",
+            "Zoned" => "a time in a zone, 2026-12-25T09:30:00+01:00 Europe/Rome",
+            "Zone" => "a time zone, Europe/Rome",
+            "Bytes" => "bytes in hex, 00ff",
+            _ => return None,
+        })
     }
 
     /// The tag of an enum that a text names, by the name it is shown with: `Open` for `orders.Open`.
@@ -780,6 +795,16 @@ impl Value {
             *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
         }
         Some(Value::Id(bytes))
+    }
+
+    /// The `Id` that a uuid writes, `8-4-4-4-12` hex digits, or none for a text that is not one.
+    #[must_use]
+    pub fn id_of_uuid(text: &str) -> Option<Value> {
+        let groups = [8, 4, 4, 4, 12];
+        if !text.split('-').map(str::len).eq(groups) {
+            return None;
+        }
+        Value::id_of_hex(&text.replace('-', ""))
     }
 
     /// An `Id` as a person reads it: eight characters of its last forty bits, in two groups, `7KQH-3MZP`. It is to

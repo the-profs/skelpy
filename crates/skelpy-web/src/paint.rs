@@ -15,8 +15,9 @@ use skelpy_client::holes::Binding;
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
-use skelpy_core::value::json::{Json, json_of};
+use skelpy_core::value::json::{Private, write_json};
 use skelpy_core::value::list::List;
+use skelpy_core::value::rec::Rec;
 use skelpy_core::wire::rows_name;
 use std::borrow::Cow;
 use std::fmt::Write as _;
@@ -91,15 +92,6 @@ fn is_safe(text: &str) -> bool {
     let trimmed = text.trim().as_bytes();
     let starts = |scheme: &[u8]| trimmed.len() >= scheme.len() && trimmed[..scheme.len()].eq_ignore_ascii_case(scheme);
     starts(b"http:") || starts(b"https:") || starts(b"mailto:")
-}
-
-/// A value as a widget is given it: a person's own value as it is, and another's, which the window holds sealed, as null.
-#[must_use]
-pub fn prop_json(value: &Value) -> Json {
-    json_of(value, &mut |held| match held {
-        Value::Personal(personal) => prop_json(&personal.value),
-        _ => Json::Null,
-    })
 }
 
 // Whether an attribute says which option a <select> holds, which is set once its options are there.
@@ -336,18 +328,14 @@ impl Window {
         };
         self.placed(placing, key, id);
         self.fill(id, node, drawn);
-        let props: Vec<(String, Json)> = list_of(node, "props")
-            .map(|props| {
-                props
-                    .iter()
-                    .map(|prop| {
-                        let value = prop.field("expr").map_or(Value::None, |expr| self.value(expr));
-                        (text_of(prop, "name").to_string(), prop_json(&value))
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        let props = Json::Object(props).line();
+        let mut props = Vec::new();
+        for prop in list_of(node, "props").into_iter().flatten() {
+            let value = prop.field("expr").map_or(Value::None, |expr| self.value(expr));
+            props.push((arc_of(prop, "name"), value));
+        }
+        // A person's own value is as it is, and another's, which the window holds sealed, null.
+        let props = Value::Rec(Rec::new(props, None));
+        let props = write_json(&props, usize::MAX, &mut |_| Private::Open).unwrap_or_default();
         if let Some(held) = self.page.nodes.get_mut(&id)
             && held.props != props
         {

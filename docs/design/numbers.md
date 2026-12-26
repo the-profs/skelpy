@@ -63,7 +63,7 @@ A rounding is one of the four a `Money` has, written as a text: `"half_even"`, `
 
 - **The bytes of a value** gain three kinds, 17, 18, and 19 ([the bytes of a value](../spec/values.md)). A reader refuses a `Float` that is not finite or a negative zero, and a `Decimal` not in its one form.
 - **The log.** The bytes of the new kinds are of format 6, which every log is of from the first event this build writes in it, and which an earlier build refuses as newer and does not call damaged.
-- **JSON.** A `Float` is a number; a `Decimal` is its digits as a text, since who reads JSON as doubles would change it; a whole number is a number when a double holds it and its digits as a text when not, as `Int` is.
+- **JSON.** A `Float` is a number; a `Decimal` is its digits as a text, since who reads JSON as doubles would change it; a whole number is a number when a double holds it and its digits as a text when not, as `Int` is ([JSON](library.md#json)).
 - **Databases.** A `Float` is read from `double precision`, `real`, and SQLite's `REAL`; a `Decimal` from `numeric` and `DECIMAL`, and in SQLite, which has no exact decimal, from a text column; a fixed size from any integer column or a `numeric`, each number held to its range.
 - **A person's value** forgotten is read as 0 of its kind.
 

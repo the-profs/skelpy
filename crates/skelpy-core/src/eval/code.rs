@@ -12,7 +12,8 @@ use super::texts::Matching;
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
 use crate::pattern::Pattern;
-use crate::syntax::ast::{Expr, SType};
+use crate::syntax::ast::Expr;
+use crate::value::json::Reads;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
 use crate::zones::Zone;
@@ -182,6 +183,10 @@ pub(crate) enum Op {
     IdNew { dst: u16 },
     /// `Id.parse(text)`.
     IdParse { dst: u16, src: Src },
+    /// `Json.read[Order](text)`, a text of JSON read as a kind.
+    ReadJson { dst: u16, src: Src, at: u32 },
+    /// `Json.write(value)`.
+    WriteJson { dst: u16, src: Src },
     /// `K.of(x)`, `K.holds(x)`, `K.parse(text)`, and `K.wrap(x)`, of a kind of number.
     OfKind { dst: u16, kind: Number, asks: Asks, src: Src },
     /// What a kind makes of the values in places one after another, `Date.of(2026, 12, 25)`; stops with the text when
@@ -327,10 +332,11 @@ pub(crate) struct QueryCode {
     pub(crate) read: Read,
 }
 
-/// A model or a service asked: the method, the kind its answer is read as, and whether it is sent a person's data.
+/// A model or a service asked: the method, how the JSON of its answer is read as the kind that the call names, and
+/// whether it is sent a person's data.
 pub(crate) struct OutsideCode {
     pub(crate) method: u32,
-    pub(crate) kind: Option<SType>,
+    pub(crate) reads: Option<Arc<Reads>>,
     pub(crate) personal: bool,
 }
 
@@ -376,6 +382,7 @@ pub struct Code {
     pub(crate) totals: Vec<Totalled>,
     pub(crate) queries: Vec<QueryCode>,
     pub(crate) outside: Vec<OutsideCode>,
+    pub(crate) reads: Vec<Arc<Reads>>,
     /// What tells this code from every other made in the process, by which a machine knows the code it ran last.
     pub(crate) serial: u64,
 }
@@ -440,6 +447,7 @@ impl Code {
             totals: Vec::new(),
             queries: Vec::new(),
             outside: Vec::new(),
+            reads: Vec::new(),
         };
         // Each pure has its place before any is compiled, so a pure calls itself, and one declared after it.
         let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();

@@ -7,11 +7,16 @@ use super::program::Program;
 use super::walk::{each_stmt_mut, line_shapes_mut, shapes_mut, walk_expr_mut, walk_item_mut};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, Pattern, Shape, ShapeKind, Stmt};
 use crate::text::own_name;
+use crate::value::json::JSON;
 use std::collections::HashMap;
 
-/// The own name of a tag of an enum in the whole program: `tokens.If`, of the tag `tokens.Token.If`.
+/// The own name of a tag of an enum in the whole program: `tokens.If`, of the tag `tokens.Token.If`. One of `Json` is
+/// told from those of the program by its enum always, `Json.Text`.
 #[must_use]
 pub fn plain_tag(of: &str, tag: &str) -> String {
+    if of == JSON {
+        return format!("{JSON}.{}", own_name(tag));
+    }
     format!("{}{}", &of[..of.len() - own_name(of).len()], own_name(tag))
 }
 

@@ -25,6 +25,8 @@ try {
   report.check("the widget draws again when its props change", await seen(chart.locator("button.bar", { hasText: "7: 5" })));
   await chart.locator("button.bar", { hasText: "7: 5" }).click();
   report.check("an event runs its action with the value the widget gave", await seen(page.locator("p.picked", { hasText: "Picked 7" })));
+  await chart.locator("button.all").click();
+  report.check("an event gives a list, and a Date of JavaScript is a Time", await seen(page.locator("p.chosen", { hasText: 'Chosen ["1970-01-01T00:00:05.000Z",[7]]' })));
   await chart.locator("button.wrong").click();
   await new Promise((done) => setTimeout(done, 300));
   report.check("an event whose value is not of its kind does nothing", (await page.locator("p.picked").textContent()) === "Picked 7");

@@ -3,6 +3,7 @@
 
 use super::show::written_name;
 use crate::errors::Span;
+use crate::value::json::Reads;
 use crate::value::{Currency, Value};
 use std::sync::Arc;
 
@@ -219,6 +220,8 @@ pub enum ExprKind {
         args: Vec<Expr>,
         /// The kind its answer is read as.
         kind: Option<Box<SType>>,
+        /// How JSON is read as that kind, as the checker finds, where JSON is what is read.
+        reads: Option<Arc<Reads>>,
         /// Who calls, in a test.
         as_: Option<String>,
         /// The organisation it runs in.
@@ -2122,6 +2125,9 @@ pub struct WidgetOn {
     pub event: String,
     /// What the widget gives with it.
     pub params: Vec<Param>,
+    /// How the JSON list of what it gives is read; none when a parameter is of a kind that JSON is not read as, which the
+    /// checker refuses.
+    pub reads: Option<Arc<Reads>>,
     /// What it does.
     pub action: Action,
     /// Where.

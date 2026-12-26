@@ -15,6 +15,7 @@ use super::expr::{is_database, second_statement, unknown_tag};
 use super::given::{Given, Said};
 use super::growing::Turns;
 use super::interfaces::{asked_name, asks};
+use super::json::reads_of;
 use super::library::{asked, is_asked};
 use super::personal::{personal_access, personal_of};
 use super::program::{Program, WindowName};
@@ -42,6 +43,7 @@ use crate::syntax::show::{
 };
 use crate::text::own_name;
 use crate::value::Value;
+use crate::value::json::{JSON, Reads};
 use crate::value::number::{DIGITS, NUMBERS, Number, Width, an};
 use crate::value::time::UNITS;
 use crate::zones::Zone;
@@ -50,6 +52,7 @@ use lines::{Gives, Lines, Wanted};
 use rows::{Known, Stood, Unshown};
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::rc::Rc;
+use std::sync::Arc;
 
 mod asks;
 mod lines;
@@ -135,6 +138,7 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
             name: "of".into(),
             args: vec![Expr::new(span.clone(), ExprKind::List(Vec::new()))],
             kind: None,
+            reads: None,
             as_: None,
             in_: None,
             purpose: None,
@@ -452,6 +456,8 @@ struct Notes {
     number: HashMap<u32, Value>,
     // The methods asked of a text.
     of_text: HashSet<u32>,
+    // How JSON is read as the kind that a call names.
+    reads: HashMap<u32, Arc<Reads>>,
     // What is wrong with the numbers written, by the expression: said once every place has said its kind.
     unheld: HashMap<u32, TypeError>,
 }
@@ -3298,7 +3304,11 @@ impl<'a> Checker<'a> {
         }
         // A kind is named only before what it is asked, `u8.of(x)`, which method() reads.
         if is_asked(n) {
-            if let Some(methods) = asked(n) {
+            if n == JSON {
+                let help =
+                    "Json.read[Json](text) reads one, and Json.Null, Json.Text(text), and its other tags are some";
+                self.err(&e.span, "Json is a kind, and is not a value", Some(help.into()));
+            } else if let Some(methods) = asked(n) {
                 let names: Vec<String> = methods.names().iter().map(|name| format!("{n}.{name}(...)")).collect();
                 let help = match names.as_slice() {
                     [first @ .., last] if first.len() > 1 => format!("{}, or {last}", first.join(", ")),
@@ -3602,8 +3612,8 @@ impl<'a> Checker<'a> {
                 };
                 self.err(&e.span, format!("cannot compare {} with {}", show(&a), show(&b)), help);
             }
-            self.compared_whole(&a, &e.span);
-            self.compared_whole(&b, &e.span);
+            self.read_whole(&a, "compared", &e.span);
+            self.read_whole(&b, "compared", &e.span);
             // Two values compared whole are compared in all they hold, a personal field too.
             return boolean().with_marks([&compared(prog, &a), &compared(prog, &b)]);
         }
@@ -4372,10 +4382,7 @@ impl<'a> Checker<'a> {
         // with records and lists inside.
         let answer = |checker: &mut Self| match kind {
             None => text(),
-            Some(kind) => {
-                checker.answer_kind(Said::new(kind), &mut HashSet::new());
-                checker.declared(kind)
-            }
+            Some(kind) => checker.read_as(e, kind),
         };
         let one_text = args.len() == 1 && fits(&args[0], &text());
         if secret.source == Source::Model {
@@ -4468,28 +4475,44 @@ impl<'a> Checker<'a> {
         }
     }
 
-    // A kind an answer of JSON is read as: what a value holds, a record of such kinds, or a list, an Option, a Result, a
-    // set, a map, or a tuple of them.
-    fn answer_kind(&mut self, said: Said, seen: &mut HashSet<String>) {
-        let kind = said.ty;
-        if ["Option", "Result", "List", "Set", "Map", TUPLE].contains(&kind.name.as_str()) && !kind.args.is_empty() {
-            said.args().for_each(|arg| self.answer_kind(arg, seen));
-            return;
+    // The kind that a call reads JSON as: a number, a text, or another value, a record or an enum of such kinds, or a
+    // list, an Option, a Result, a set, a map, or a tuple of them.
+    pub(super) fn read_as(&mut self, e: &Expr, kind: &SType) -> Ty {
+        let (read, how) = self.json_kind(kind);
+        if let Some(how) = how {
+            self.found.reads.insert(e.id, Arc::new(how));
         }
-        let prog = self.prog;
-        if Number::of(&kind.name).is_some() || COLUMN_KINDS.contains(&kind.name.as_str()) || kind.name == "Zoned" {
-            return;
+        read
+    }
+
+    // A kind and how JSON is read as it; none of one it is not read as, or that is not there, which is a mistake.
+    fn json_kind(&mut self, kind: &SType) -> (Ty, Option<Reads>) {
+        let mistakes = self.errors.len();
+        let read = self.declared(kind);
+        // A kind that is not there is said already.
+        if self.errors.len() > mistakes {
+            return (read, None);
         }
-        if !prog.enums.contains(&kind.name) && !prog.records.contains(&kind.name) {
-            self.err(
-                &kind.span,
-                format!("an answer is read as a record, a list, an Option, or a value, and {} is not one", kind.name),
-                None,
-            );
-        } else if seen.insert(said.shown()) {
-            let used = said.used(prog.kinds_of(&kind.name));
-            prog.parts_of(&kind.name).for_each(|held| self.answer_kind(used.place(held), seen));
+        match reads_of(self.prog, Said::new(kind)) {
+            Ok(reads) => return (read, Some(reads)),
+            Err(wrong) => {
+                let (message, help) = match wrong.taken() {
+                    Some(name) => (
+                        format!(
+                            "JSON is read as a kind that is known where it is written, and {name} is another in each call"
+                        ),
+                        Some(format!("take what reads it: read: pure(Text) -> Result[{name}, Text]")),
+                    ),
+                    None => (
+                        format!("JSON is read as a value, a record, an enum, or a list, and {} is not one", wrong.name),
+                        None,
+                    ),
+                };
+                let at = if wrong.span == Span::default() { &kind.span } else { &wrong.span };
+                self.err(at, message, help);
+            }
         }
+        (read, None)
     }
 
     // The kind of a query's rows: a record whose fields a column can hold, each an Int, a Text, a Bool, an amount, an
@@ -4767,22 +4790,8 @@ impl<'a> Checker<'a> {
                     for on in &widget.on {
                         let mut inner = scope.inner();
                         for param in &on.params {
-                            if Number::of(&param.ty.name).is_none()
-                                && !["Text", "Bool", "Id", "Time", "Duration", "Date", "TimeOfDay", "Zone", "Bytes"]
-                                    .contains(&param.ty.name.as_str())
-                            {
-                                self.err(
-                                    &param.span,
-                                    format!(
-                                        "{} of the event {} is {}, and a widget gives a number, a Text, a Bool, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, or Bytes",
-                                        param.name,
-                                        on.event,
-                                        show_type(&param.ty)
-                                    ),
-                                    None,
-                                );
-                            }
-                            let t = self.declared(&param.ty);
+                            // What it gives is JSON.
+                            let (t, _) = self.json_kind(&param.ty);
                             inner.set(param.name.clone(), t);
                         }
                         self.action(&on.action, &mut inner);
@@ -5085,8 +5094,9 @@ fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
         }
         return;
     }
-    if let ExprKind::Method { of_text, .. } = &mut e.kind {
+    if let ExprKind::Method { of_text, reads, .. } = &mut e.kind {
         *of_text = notes.of_text.contains(&id);
+        *reads = notes.reads.remove(&id);
     }
     if let ExprKind::Field { rec, blank, base, .. } = &mut e.kind {
         *base = notes.base.get(&id).copied().unwrap_or(Base::There);

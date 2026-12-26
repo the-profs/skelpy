@@ -72,7 +72,7 @@ stderr = "skelpy: Circle of shape is \"wide\", where Float is asked for. usage: 
 [[step]]
 run = ["call", "tags.sky", "draw", '{"Dot": 1}']
 exit = 2
-stderr = "skelpy: shape is Dot, which holds nothing, and is written \"Dot\". usage: skelpy call tags.sky draw <shape: Shape>\n"
+stderr = "skelpy: shape is Dot with a value, which holds none, and is written \"Dot\". usage: skelpy call tags.sky draw <shape: Shape>\n"
 
 [[step]]
 run = ["call", "tags.sky", "place", "800", '{"Voucher": ["spring", {"amount": "10.00", "currency": "EUR"}]}']

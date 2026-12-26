@@ -61,7 +61,7 @@ stderr = "skelpy: generics.sky.log is new: this call is the first the program ha
 [[step]]
 run = ["call", "generics.sky", "add", "[]", '{"Moved": ["up", 2]}']
 exit = 2
-stderr = "skelpy: item 1 of Moved of change is a string, where Int is asked for. usage: skelpy call generics.sky add <names: List[Text]> <change: Change[Int, Text]>\n"
+stderr = "skelpy: item 1 of Moved of change is \"up\", where Int is asked for. usage: skelpy call generics.sky add <names: List[Text]> <change: Change[Int, Text]>\n"
 
 [[step]]
 run = ["call", "generics.sky", "said"]
@@ -74,7 +74,7 @@ stdout = "ok\n"
 [[step]]
 run = ["call", "generics.sky", "shelve", "top", '{"Moved": [1, {"Moved": [3, true]}]}']
 exit = 2
-stderr = "skelpy: item 1 of Moved of item 2 of Moved of change is a number, where Text is asked for. usage: skelpy call generics.sky shelve <name: Text> <change: Change[Int, Change[Text, Bool]]>\n"
+stderr = "skelpy: item 1 of Moved of item 2 of Moved of change is 3, where Text is asked for. usage: skelpy call generics.sky shelve <name: Text> <change: Change[Int, Change[Text, Bool]]>\n"
 
 [[step]]
 run = ["call", "generics.sky", "prices"]

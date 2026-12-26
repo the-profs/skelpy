@@ -10,7 +10,6 @@ use super::wire::{Address, Reader, dial};
 use super::{Fault, Written};
 use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
-use skelpy_core::value::json::Json;
 use skelpy_core::value::number::Number;
 use skelpy_core::value::time::{Date, TimeOfDay};
 use std::collections::HashMap;
@@ -865,23 +864,30 @@ fn fixed<const N: usize>(reader: &mut Reader<'_>) -> Result<[u8; N], Failure> {
     Ok(out)
 }
 
-// A column of a row, as the program reads it: a BIGINT whole, a smaller whole number as a number, a float,
-// a DECIMAL and a text as text, a binary column as bytes, a day, a time as its milliseconds, and a TIME as a time of day.
+// A column of a row, as the program reads it: a whole number, a float, a DECIMAL and a text as text, a binary column as
+// bytes, a day, a time as its milliseconds, and a TIME as a time of day.
 fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure> {
     let unsigned = column.flags & 32 != 0;
-    let number = |n: i64| Cell::Number(Json::Int(n));
     Ok(match column.kind {
         1 => {
             let [byte] = fixed::<1>(reader)?;
-            number(if unsigned { i64::from(byte) } else { i64::from(byte.cast_signed()) })
+            Cell::Integer(if unsigned { i64::from(byte) } else { i64::from(byte.cast_signed()) })
         }
         2 | 13 => {
             let bytes = fixed::<2>(reader)?;
-            number(if unsigned { i64::from(u16::from_le_bytes(bytes)) } else { i64::from(i16::from_le_bytes(bytes)) })
+            Cell::Integer(if unsigned {
+                i64::from(u16::from_le_bytes(bytes))
+            } else {
+                i64::from(i16::from_le_bytes(bytes))
+            })
         }
         3 | 9 => {
             let bytes = fixed::<4>(reader)?;
-            number(if unsigned { i64::from(u32::from_le_bytes(bytes)) } else { i64::from(i32::from_le_bytes(bytes)) })
+            Cell::Integer(if unsigned {
+                i64::from(u32::from_le_bytes(bytes))
+            } else {
+                i64::from(i32::from_le_bytes(bytes))
+            })
         }
         8 => {
             let bytes = fixed::<8>(reader)?;

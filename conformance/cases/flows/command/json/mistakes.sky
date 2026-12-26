@@ -1,0 +1,15 @@
+record Tile { colour: Text, side: Int }
+
+pure tiles(text: Text) -> List[Tile] { Json.read(text) }
+pure line(tile: Tile) -> Text { Json.stringify(tile) }
+pure old(tile: Tile) -> Text { JSON.stringify(tile) }
+pure any_of[T](text: Text) -> Option[T] { Json.read[T](text).ok() }
+pure bare(text: Text) -> Json { Json }
+pure number(n: Int) -> Json { Number(n) }
+pure not_a_text(n: Int) -> Result[Int, Text] { Json.read[Int](n) }
+pure as_kind(text: Text) -> Tile { Json.read[Tile](text) }
+pure method(tile: Tile) -> Text { tile.to_json() }
+pure not_all(json: Json) -> Text { match json { Json.Text(text) -> text, Json.Null -> "" } }
+secret key = env("SHOP_KEY")
+effect told() -> Text { allow anyone
+  Json.write(key) }

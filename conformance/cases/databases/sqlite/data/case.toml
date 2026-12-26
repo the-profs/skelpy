@@ -33,7 +33,7 @@ stderr = "visit: shop: rest of row 1 of a query of shop is the number 0.5, which
 [[step]]
 run = ["call", "app.sky", "visit", "5"]
 exit = 1
-stderr = "visit: shop: photo of row 1 of a query of shop is a string, where Bytes is asked for (line 30)\nunavailable\n"
+stderr = "visit: shop: photo of row 1 of a query of shop is a text, where Bytes is asked for (line 30)\nunavailable\n"
 
 [[step]]
 run = ["call", "app.sky", "found", "2026-12-25", "00ff275c", "2026-12-23T11:12:00.250Z", "1h 30min"]
@@ -49,24 +49,24 @@ stdout = "ok\nsome({ at: 1969-12-31T23:59:59.999Z, born: 9999-12-31, died: some(
 
 [[step]]
 run = ["call", "app.sky", "sent", "2026-12-23T12:12:00+01:00", "00ff80"]
-stdout = "ok\n{\"at\":1798024320000,\"born\":\"2026-12-25\",\"died\":null,\"id\":1,\"made\":0,\"photo\":\"AP+A\",\"rest\":-1,\"took\":5400000}\n"
+stdout = "ok\n{\"at\":\"2026-12-23T11:12:00.000Z\",\"born\":\"2026-12-25\",\"died\":null,\"id\":1,\"made\":\"1970-01-01T00:00:00.000Z\",\"photo\":\"AP+A\",\"rest\":\"-PT0.001S\",\"took\":\"PT1H30M\"}\n"
 
 [[step]]
 run = ["call", "app.sky", "as_time", "2026-12-23T11:12:00"]
 exit = 1
-stderr = "as_time: crm: the answer of crm is \"2026-12-23T11:12:00\", which is no instant with its zone, where Time is asked for (line 70)\nunavailable\n"
+stderr = "as_time: crm: the answer of crm is a text, where Time is asked for, a time with its zone, 2026-12-25T09:30:00Z (line 70)\nunavailable\n"
 
 [[step]]
 run = ["call", "app.sky", "as_bytes", "A"]
 exit = 1
-stderr = "as_bytes: crm: the answer of crm is a text that is not base64, where Bytes is asked for (line 85)\nunavailable\n"
+stderr = "as_bytes: crm: the answer of crm is a text, where Bytes is asked for, bytes in base64, AAEC (line 85)\nunavailable\n"
 
 [[step]]
 run = ["call", "app.sky", "as_duration", "0.5"]
 exit = 1
-stderr = "as_duration: crm: the answer of crm is a string, where Duration is asked for (line 75)\nunavailable\n"
+stderr = "as_duration: crm: the answer of crm is a text, where Duration is asked for, a length of time by its units, 1h 30min (line 75)\nunavailable\n"
 
 [[step]]
 run = ["call", "app.sky", "as_dates", "[\"2026-12-25\", \"2026-02-29\"]"]
 exit = 1
-stderr = "as_dates: crm: item 2 of the answer of crm is \"2026-02-29\", which is no day, where Date is asked for (line 80)\nunavailable\n"
+stderr = "as_dates: crm: item 2 of the answer of crm is a text, where Date is asked for, a day of the calendar, 2026-12-25 (line 80)\nunavailable\n"

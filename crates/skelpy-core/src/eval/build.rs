@@ -17,6 +17,7 @@ use crate::syntax::ast::{
 use crate::syntax::show::show_written;
 use crate::text::own_name;
 use crate::value::func;
+use crate::value::json::{JSON, Reads};
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
 use std::collections::{BTreeSet, HashSet};
@@ -1235,9 +1236,9 @@ impl Builder<'_> {
                     self.fail(format!("unknown pure {name}"));
                 }
             }
-            ExprKind::Method { recv, name, args, kind, purpose, .. } => match Chain::of(e) {
+            ExprKind::Method { recv, name, args, kind, reads, purpose, .. } => match Chain::of(e) {
                 Some(chain) => self.chain(e, &chain, dst),
-                None => self.method(recv, name, args, kind.as_deref(), purpose.is_some(), dst),
+                None => self.method(recv, (name, args), (kind.as_deref(), reads.as_ref()), purpose.is_some(), dst),
             },
             ExprKind::Block(lines) => self.lines(lines, Some(dst)),
             ExprKind::Lambda(it) => self.function(it, dst),
@@ -1483,7 +1484,14 @@ impl Builder<'_> {
     }
 
     #[allow(clippy::too_many_lines)]
-    fn method(&mut self, recv: &Expr, name: &str, args: &[Expr], kind: Option<&SType>, personal: bool, dst: u16) {
+    fn method(
+        &mut self,
+        recv: &Expr,
+        (name, args): (&str, &[Expr]),
+        (kind, reads): (Option<&SType>, Option<&Arc<Reads>>),
+        personal: bool,
+        dst: u16,
+    ) {
         let unknown = format!("{name} is not a value expression");
         let recv_name = match &recv.kind {
             ExprKind::Name(n) => Some(n.as_str()),
@@ -1514,8 +1522,20 @@ impl Builder<'_> {
             self.op(Op::Server(text));
             let (_, n) = self.all(args);
             let method = self.code.str(name.to_string());
-            self.code.outside.push(OutsideCode { method, kind: kind.cloned(), personal });
+            self.code.outside.push(OutsideCode { method, reads: reads.cloned(), personal });
             self.op(Op::Outside { dst, at: place(self.code.outside.len() - 1), first: system, n });
+            return;
+        }
+        if let (Some(JSON), [value]) = (recv_name, args) {
+            let src = self.src(value);
+            match (name, reads) {
+                ("write", _) => _ = self.op(Op::WriteJson { dst, src }),
+                ("read", Some(reads)) => {
+                    self.code.reads.push(reads.clone());
+                    self.op(Op::ReadJson { dst, src, at: place(self.code.reads.len() - 1) });
+                }
+                _ => self.fail(unknown),
+            }
             return;
         }
         // A kind of number asked of one value, unless a name of the body is called as the kind is.

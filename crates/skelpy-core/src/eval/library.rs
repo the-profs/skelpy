@@ -434,6 +434,11 @@ pub(crate) fn written(bytes: usize) -> u64 {
     bytes as u64 / 16
 }
 
+/// How many steps so many bytes of a text are that is taken apart into values, of a few letters each at the least.
+pub(crate) fn taken_apart(bytes: usize) -> u64 {
+    bytes as u64 / 8
+}
+
 /// How many steps an operation that reads a value whole takes for what is in it, besides its own.
 pub(crate) fn whole(value: &Value) -> u64 {
     match value {

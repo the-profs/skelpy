@@ -20,8 +20,8 @@ mod common;
 struct Server<'p>(&'p Program);
 
 impl Hooks for Server<'_> {
-    fn version(&self, record: &str) -> Option<i64> {
-        self.0.version.get(record).copied()
+    fn version(&self, record: &str) -> i64 {
+        self.0.version_of(record)
     }
 }
 

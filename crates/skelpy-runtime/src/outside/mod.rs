@@ -16,7 +16,6 @@ pub mod wire;
 pub mod words;
 
 use skelpy_core::value::Value;
-use skelpy_core::value::json::Json;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -67,24 +66,23 @@ pub enum Asked {
     Ask(String),
     /// A path read.
     Get(String),
-    /// A path sent a value, with the key the service knows it by when it comes again, empty when its secret names none.
-    Post(String, Json, String),
+    /// A path sent a value, as its line of JSON, with the key the service knows it by when it comes again, empty when its
+    /// secret names none.
+    Post(String, String, String),
     /// What a path holds of a person deleted, as `forget` asks a service.
     Delete(String),
 }
 
 impl Asked {
-    /// The request as JSON, as the first build writes it to know it again.
+    /// What a call run again knows the answer by, of one system: what it asks of it, and how.
     #[must_use]
-    pub fn json(&self) -> Json {
-        let text = |text: &str| Json::Text(text.to_string());
-        let fields = match self {
-            Asked::Ask(prompt) => vec![("method", text("ask")), ("prompt", text(prompt))],
-            Asked::Get(path) => vec![("method", text("get")), ("path", text(path))],
-            Asked::Post(path, body, _) => vec![("method", text("post")), ("path", text(path)), ("body", body.clone())],
-            Asked::Delete(path) => vec![("method", text("delete")), ("path", text(path))],
-        };
-        Json::Object(fields.into_iter().map(|(key, value)| (key.to_string(), value)).collect())
+    pub fn known_by(&self) -> String {
+        match self {
+            Asked::Ask(prompt) => format!("ask {prompt}"),
+            Asked::Get(path) => format!("get {path}"),
+            Asked::Post(path, body, _) => format!("post {path}\0{body}"),
+            Asked::Delete(path) => format!("delete {path}"),
+        }
     }
 }
 

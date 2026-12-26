@@ -31,7 +31,7 @@ impl<'p> Earlier<'p> {
     pub fn of(prog: &'p Program) -> Earlier<'p> {
         let now = prog.records.keys().filter_map(|name| prog.record(name)).map(|record| {
             let fields: Fields = record.fields.iter().map(|field| (field.name.as_str(), &field.ty)).collect();
-            (record.name.as_str(), prog.version.get(&record.name).copied().unwrap_or(1), fields)
+            (record.name.as_str(), prog.version_of(&record.name), fields)
         });
         let made = prog.made.iter().map(|((name, version), fields)| {
             (name.as_str(), *version, fields.iter().map(|(name, ty)| (name.as_str(), ty)).collect())
@@ -96,7 +96,7 @@ impl<'p> Earlier<'p> {
                     None => (ty.map_or("", |ty| ty.name.as_str()), 0),
                 };
                 let versions = self.fields.get(name)?;
-                let now = || self.prog.version.get(name).copied().unwrap_or(1);
+                let now = || self.prog.version_of(name);
                 let version = if version > 0 { version } else { schema.get(name).copied().unwrap_or_else(now) };
                 // Of a version the program knows nothing of, nothing is.
                 let fields = versions.get(&version)?.iter();

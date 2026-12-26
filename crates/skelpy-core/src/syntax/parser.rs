@@ -462,6 +462,7 @@ fn asked(shape: &ast::Shape, at: &Expr, made: &mut usize, out: &mut Vec<Expr>) -
                     name: "matches".into(),
                     args: vec![value],
                     kind: None,
+                    reads: None,
                     as_: None,
                     in_: None,
                     purpose: None,
@@ -1489,13 +1490,22 @@ impl Parser {
     // an index.
     fn query_kind(&mut self) -> Result<Option<SType>> {
         let start = self.i;
-        if !self.is_id_tok(1) {
+        let tuple = self.sym_at(1, "(");
+        if !tuple && !self.is_id_tok(1) {
             return Ok(None);
         }
         self.eat_sym("[")?;
-        let kind = self.type_in()?;
+        let kind = match self.type_in() {
+            Ok(kind) => kind,
+            // A row looked for by a tuple of values, and not by one of kinds.
+            Err(_) if tuple => {
+                self.i = start;
+                return Ok(None);
+            }
+            Err(wrong) => return Err(wrong),
+        };
         let own = own_name(&kind.name);
-        let named = starts_upper(own) || Number::of(own).is_some();
+        let named = tuple || starts_upper(own) || Number::of(own).is_some();
         if !named || !self.is_sym("]") || !self.sym_at(1, "(") {
             self.i = start;
             return Ok(None);
@@ -4668,11 +4678,12 @@ impl Parser {
                 let name = self.eat_field()?;
                 // `db.query[Product](...)` names the kind of the rows a query gives, and `crm.get[Order](...)` the
                 // kind a service's answer is read as.
-                let kind = if ["query", "one", "get", "post", "ask"].contains(&name.as_str()) && self.is_sym("[") {
-                    self.query_kind()?.map(Box::new)
-                } else {
-                    None
-                };
+                let kind =
+                    if ["query", "one", "get", "post", "ask", "read"].contains(&name.as_str()) && self.is_sym("[") {
+                        self.query_kind()?.map(Box::new)
+                    } else {
+                        None
+                    };
                 if self.is_sym("(") && self.on_line() {
                     let args = self.args()?;
                     let (mut as_, mut in_) = (None, None);
@@ -4692,7 +4703,17 @@ impl Parser {
                     let in_ = in_.map(Box::new);
                     e = holding(
                         span,
-                        ExprKind::Method { recv: Box::new(e), name, args, kind, as_, in_, purpose, of_text: false },
+                        ExprKind::Method {
+                            recv: Box::new(e),
+                            name,
+                            args,
+                            kind,
+                            reads: None,
+                            as_,
+                            in_,
+                            purpose,
+                            of_text: false,
+                        },
                     )?;
                 } else if let Some(kind) = kind {
                     return fail_help(

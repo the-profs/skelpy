@@ -35,6 +35,7 @@ pub fn kind(name: &str) -> Option<&'static str> {
         "ZoneId" | "TimeZone" | "Timezone" | "ZoneInfo" => "Zone",
         "UUID" | "Uuid" | "uuid" => "Id",
         "Blob" | "Buffer" | "bytes" => "Bytes",
+        "JSON" | "json" | "JsonValue" | "JsonNode" | "Any" | "any" => "Json",
         _ => return None,
     })
 }
@@ -46,6 +47,7 @@ pub fn value(name: &str) -> Option<&'static str> {
         "null" | "nil" | "undefined" | "None" | "Nothing" | "NULL" => "none",
         "True" | "TRUE" => "true",
         "False" | "FALSE" => "false",
+        "JSON" | "json" => "Json",
         _ => return None,
     })
 }
@@ -130,6 +132,9 @@ pub fn method(name: &str) -> Option<&'static str> {
         "to_string" | "toString" | "str" | "format" => "a text shows a value in a hole: \"{x}\"",
         "to_upper" | "toUpperCase" | "to_uppercase" => "text.upper()",
         "to_lower" | "toLowerCase" | "to_lowercase" => "text.lower()",
+        "json" | "to_json" | "toJson" | "toJSON" | "stringify" | "from_json" | "fromJson" | "of_json" => {
+            "Json.write(x) is the JSON of a value, and Json.read[Order](text) the Order that a text of JSON says"
+        }
         "strip" => "text.trim()",
         "trimStart" | "trim_start" | "lstrip" | "trimLeft" => "text.replace(r\"^\\s+\", \"\")",
         "trimEnd" | "trim_end" | "rstrip" | "trimRight" => "text.replace(r\"\\s+$\", \"\")",
@@ -282,6 +287,11 @@ mod tests {
             ("pure f(a: Text) -> Text { a.replaceAll(\"-\", \"\") }", "text.replace(\"a\", \"b\")"),
             ("pure f(a: Text) -> Text { a.substring(1, 4) }", "text.slice(1, 4)"),
             ("pure f(a: Text) -> Text { a[0] }", "text.slice(0, 1)"),
+            ("pure f(a: List[Int]) -> Text { a.to_json() }", "Json.write(x)"),
+            ("pure f(a: List[Int]) -> Text { JSON.stringify(a) }", "it is written Json"),
+            ("pure f(a: Text) -> Text { json.loads(a) }", "it is written Json"),
+            ("pure f(a: List[Int]) -> Text { Json.dumps(a) }", "Json.write(a)"),
+            ("record P { x: Int }\npure f(a: Text) -> P { P.parse(a) }", "Json.read[P](text)"),
             ("pure f(a: Text) -> Bool { a.matches(/\\d+/) }", "r\"\\d+\""),
             ("pure f(a: Text) -> Bool { a.matches(\"\\\\d+\") }", "r\"\\d+\""),
             ("pure f(a: Text) -> Bool { a.starts_with(r\"a|b\") }", "a.contains(r\"^(?:a|b)\")"),

@@ -10,17 +10,17 @@ use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Site, Stop, Totalled};
 use skelpy_core::log::event::record;
 use skelpy_core::value::number::Number;
-use skelpy_core::value::{Personal, Rec, Value, codec};
+use skelpy_core::value::{Personal, Rec, Value};
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use crate::outside::rows::{Cell, Cells, answer_value, row_value};
+use crate::outside::rows::{Cell, Cells, row_value};
 use crate::outside::{Again, Asked, Fault};
 use skelpy_core::bounds::{GIVEN_BYTES_MOST, QUERY_ROWS, READ_STEPS, written_count};
-use skelpy_core::syntax::ast::{SType, Source as Reached};
+use skelpy_core::syntax::ast::Source as Reached;
 use skelpy_core::syntax::show::show_type;
-use skelpy_core::value::json::{Json, json_of};
+use skelpy_core::value::json::{Extra, How, Private, Reads, write_json};
 
 // The name of the secret a value of a secret is.
 fn secret_name(value: &Value) -> Option<&str> {
@@ -35,30 +35,24 @@ fn unavailable(detail: String) -> Stop {
     Stop::Halt { failure: "unavailable".into(), detail: Some(detail) }
 }
 
-// A value as another system is sent it: a person's value open, since the program says what for, and a sealed one not
-// at all.
-pub(crate) fn open(value: &Value) -> Result<Json, String> {
+// A value as the line of JSON another system is sent of it: a person's value open, since the program says what for, and
+// a sealed one not at all. None of one that is longer than what a call may send.
+pub(crate) fn sent(value: &Value) -> Result<Option<String>, String> {
     let mut sealed = false;
-    let mut opened = |held: &Value| {
-        if let Value::Personal(personal) = held
-            && let Ok(json) = open(&personal.value)
-        {
-            return json;
-        }
-        sealed = true;
-        Json::Null
-    };
-    let json = json_of(value, &mut opened);
-    if sealed { Err("a sealed value is not sent".into()) } else { Ok(json) }
+    let line = write_json(value, GIVEN_BYTES_MOST, &mut |held| {
+        sealed |= matches!(held, Value::Sealed | Value::Locked(_));
+        Private::Open
+    });
+    if sealed { Err("a sealed value is not sent".into()) } else { Ok(line) }
 }
 
-// The answer of a model or a service as the call reads it: its text, or the kind it asks for.
-fn read_answer(prog: &Program, name: &str, kind: Option<&SType>, answer: &str) -> Result<Value, Stop> {
-    match kind {
-        None => Ok(Value::text(answer)),
-        Some(kind) => answer_value(prog, kind, answer, &format!("the answer of {name}"))
-            .map_err(|why| unavailable(format!("{name}: {why}"))),
-    }
+// The answer of a model or a service as the call reads it: its text, or the kind it asks for. What it says may be a
+// person's, so a mistake of it, which the server's log says, shows none of it.
+fn read_answer(prog: &Program, name: &str, reads: Option<&Reads>, answer: &str) -> Result<Value, Stop> {
+    let Some(reads) = reads else { return Ok(Value::text(answer)) };
+    let version = |record: &str| prog.version_of(record);
+    let how = How { at: &format!("the answer of {name}"), extra: Extra::Passed, shows: false, version: &version };
+    reads.read(answer, how).map_err(|why| unavailable(format!("{name}: {why}")))
 }
 
 /// What a call run again with the answers of other systems holds of one: what it read it as, why it was not answered,
@@ -515,10 +509,10 @@ impl Hooks for Server<'_> {
         }
     }
 
-    fn version(&self, record: &str) -> Option<i64> {
+    fn version(&self, record: &str) -> i64 {
         match self.made_at {
-            Some((made, version)) if made == record => Some(version),
-            _ => self.prog.version.get(record).copied(),
+            Some((made, version)) if made == record => version,
+            _ => self.prog.version_of(record),
         }
     }
 
@@ -570,7 +564,7 @@ impl Hooks for Server<'_> {
         system: &Value,
         method: &str,
         args: Vec<Value>,
-        kind: Option<&SType>,
+        reads: Option<&Reads>,
         personal: bool,
     ) -> Result<Value, Stop> {
         if !self.inside {
@@ -582,9 +576,8 @@ impl Hooks for Server<'_> {
             .secret(name)
             .filter(|secret| matches!(secret.source, Reached::Model | Reached::Http))
             .ok_or_else(|| Stop::said(format!("{name} is not a model or a service")))?;
-        let text = |value: Option<&Value>| match value.map(open) {
-            Some(Ok(Json::Text(text))) => Ok(text),
-            Some(Err(why)) => Err(Stop::said(why)),
+        let text = |value: Option<&Value>| match value.map(Value::reveal) {
+            Some(Value::Text(text)) => Ok(text.to_string()),
             _ => Err(Stop::said(format!("{method} takes a Text"))),
         };
         // What a call posted is known by its place among what it posts, and not by what it sends: run again, it has
@@ -595,11 +588,9 @@ impl Hooks for Server<'_> {
             "get" => Asked::Get(text(args.first())?),
             _ => {
                 let path = text(args.first())?;
-                let body = args.get(1).unwrap_or(&Value::None);
-                if codec::size_within(body, GIVEN_BYTES_MOST).is_none() {
-                    return Err(Stop::said(format!("what {name} is posted is above {GIVEN_BYTES_MOST} bytes")));
-                }
-                let body = open(body).map_err(Stop::said)?;
+                let body = sent(args.get(1).unwrap_or(&Value::None)).map_err(Stop::said)?;
+                let long = || Stop::said(format!("what {name} is posted is above {GIVEN_BYTES_MOST} bytes"));
+                let body = body.ok_or_else(long)?;
                 let nth = self.outside.asking.place_of_post(name, &path);
                 place = Some(format!("{name}\0post {path}\0{nth}"));
                 let once = secret.once_by.is_some();
@@ -613,10 +604,10 @@ impl Hooks for Server<'_> {
         let key = at.and_then(|at| self.st.material.get(at)).map_or("", String::as_str);
         // A server's call waits for a model or a service off the world, as for a database.
         let read = if self.outside.waits && crate::outside::Outside::reached(secret) {
-            let asking = place.unwrap_or_else(|| format!("{name}\0{}", asked.json().line()));
-            let how = kind.map_or_else(String::new, show_type);
+            let asking = place.unwrap_or_else(|| format!("{name}\0{}", asked.known_by()));
+            let how = reads.map_or_else(String::new, Reads::shown);
             let held = held_answer(&mut self.outside.answers, &asking, &how, |answer| match answer {
-                crate::outside::Answer::Text(text) => read_answer(prog, name, kind, text).map(Some),
+                crate::outside::Answer::Text(text) => read_answer(prog, name, reads, text).map(Some),
                 _ => Ok(None),
             });
             self.outside.asking.posted |= unknown && !matches!(held, Ok(Held::Failed(_) | Held::Missing));
@@ -638,7 +629,7 @@ impl Hooks for Server<'_> {
                 Err(fault) => return Err(self.unanswered(name, &fault)),
             };
             self.outside.asking.posted |= unknown;
-            read_answer(prog, name, kind, &answer)?
+            read_answer(prog, name, reads, &answer)?
         };
         self.keep_answer(name, personal, &read);
         Ok(read)

@@ -6,7 +6,7 @@ use super::tenant::Given;
 use super::{Outcome, World};
 use crate::log::keys::person_of;
 use skelpy_core::log::why::{fields_at, part_of, value_path};
-use skelpy_core::value::json::{Json, json_of};
+use skelpy_core::value::json::{Json, Private, json_of};
 use skelpy_core::value::{Value, codec, hex};
 use skelpy_core::zones::iso_instant;
 
@@ -272,7 +272,7 @@ impl World {
                 }
             }
         }
-        let shown = json_of(&fields_at(&value, &found.fields), &mut |_| Json::Text(PERSON.into()));
+        let shown = json_of(&fields_at(&value, &found.fields), &mut |_| Private::Said(PERSON));
         Ok(Json::Object(vec![
             ("path".into(), Json::Text(path.into())),
             ("found".into(), Json::Bool(true)),

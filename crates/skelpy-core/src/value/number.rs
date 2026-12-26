@@ -16,6 +16,7 @@
 use super::Value;
 use super::json::js_number;
 use std::cmp::Ordering;
+use std::fmt::Write as _;
 
 // The same code over the machine's own number of a width, named `$t`.
 macro_rules! of_width {
@@ -178,7 +179,8 @@ impl Number {
     /// nearest for a `Float`.
     #[must_use]
     pub fn read(self, digits: &str) -> Option<Value> {
-        if self == Number::Float { self.parse(digits) } else { self.parse(&written_out(digits)?) }
+        // Nearly every number is written as its kind writes it.
+        self.parse(digits).or_else(|| self.parse(&written_out(digits)?))
     }
 
     /// A whole number in this kind, when it holds it; the nearest for a `Float`.
@@ -809,7 +811,13 @@ impl Decimal {
         if whole.len() + part.len() > DIGITS as usize {
             return None;
         }
-        let size = format!("0{whole}{part}").parse().ok()?;
+        // Digits that a u64 holds are added up in one, and those of a longer number in a u128, which is slower.
+        let all = whole.bytes().chain(part.bytes()).map(|b| b - b'0');
+        let size = if whole.len() + part.len() < 20 {
+            all.fold(0u64, |size, digit| size * 10 + u64::from(digit)).into()
+        } else {
+            all.fold(0u128, |size, digit| size * 10 + u128::from(digit))
+        };
         Decimal::made(digits.len() < text.len(), size, u32::try_from(part.len()).ok()?)
     }
 
@@ -955,10 +963,25 @@ impl Decimal {
     fn fixed(&self, places: u32) -> String {
         let (minus, size) = self.sign();
         let (scale, places) = (usize::from(self.scale), places as usize);
-        let digits = format!("{size:0>width$}", width = scale + 1);
-        let (whole, part) = digits.split_at(digits.len() - scale);
-        let sign = if minus { "-" } else { "" };
-        if places == 0 { format!("{sign}{whole}") } else { format!("{sign}{whole}.{part:0<places$}") }
+        let one = ten_to(u32::from(self.scale));
+        // Two numbers that a u64 holds, as nearly all are, are divided and written several times faster than in a u128.
+        let (whole, part) = match (u64::try_from(size), u64::try_from(one)) {
+            (Ok(size), Ok(one)) => (u128::from(size / one), u128::from(size % one)),
+            _ => (size / one, size % one),
+        };
+        let mut out = String::with_capacity(places + 24);
+        if minus {
+            out.push('-');
+        }
+        let _ = write!(out, "{whole}");
+        if places > 0 {
+            out.push('.');
+        }
+        if scale > 0 {
+            let _ = write!(out, "{part:0scale$}");
+        }
+        out.extend(std::iter::repeat_n('0', places.saturating_sub(scale)));
+        out
     }
 
     /// The number rounded, to the even one at a half, and with exactly this many digits after its point.

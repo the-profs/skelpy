@@ -186,7 +186,7 @@ drops or places a row or an entry that is not there, takes none of it: it asks f
 | `for` | `item`, `flow`, `by`, `args`, `key`, `source`, `children`: `flow` is the name the rows are held by, and `by`, when it is there, the arguments whose values come after it |
 | `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, fields, kind, maybe, tags, cur}`, or none: `fields` the field it is bound to, and the one of the record that holds, when it is not the value itself; `kind` being `Text`, the name of a kind of number, `Date`, `TimeOfDay`, `Duration`, `Zone`, `Bool`, or `Id`, by which the window reads what is typed or ticked, `Money`, an amount of `cur`, or `Tag`, one of `tags`; and `maybe` when it is an `Option` of that, none when the control is empty), `scroll` and `scroll_by`, as `flow` and `by` of a `for`, `form`, `live`, `resets` (each `{name, init}`), `children` |
 | `given` | `owns` (each `{name, init}`), `children`: a component's own values, which the window keeps for it |
-| `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, action}`), `attrs` |
+| `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, reads, action}`: the names of its parameters, and the kind that the list of what `emit` gives is [read as](#the-kinds-json-is-read-as)), `attrs` |
 
 An action is `{k: "back"}`; `{k: "assign", name, expr}`; or `{k, name, args, in}`, `k` `call` or `go`. An expression is
 a record whose `k` is its kind, as the parser reads it:
@@ -218,7 +218,7 @@ a record whose `k` is its kind, as the parser reads it:
 | `map` | `list`, `item`, `body`, `agg`, `init`, `by`, `where` |
 | `call` | `name`, `args` |
 | `rows` | `name`, `by`: the rows of a flow drawn for each value of `by`, which the window holds by a name of its own for each |
-| `method` | `recv`, `name`, `args` |
+| `method` | `recv`, `name`, `args`; and `reads` of `Json.read`, the kind it [reads](#the-kinds-json-is-read-as) |
 | `if` | `cond`, `then`, `else` |
 | `match` | `of`, what is matched; `held`, the name it has in `body`, or none when it is a name itself; `body`, its cases, each an `if` in the `else` of the one before |
 | `unmatched` | The end of the `body` of a `match`: what a forgotten value no case takes gives, forgotten |
@@ -238,6 +238,15 @@ A line of a `block` is a record too:
 | `while` | `cond`, `lines` |
 | `value`, `return` | `value` |
 | `break`, `continue`, `unmatched` | |
+
+### The kinds JSON is read as
+
+What a pure or a widget reads JSON as is a tuple of two: the kind, and the list of the records and the enums it holds,
+however far in, each once. A kind is a list of its name and of the kinds it holds, `["Map", ["Text"], ["Int"]]`, with
+`()` the name of a tuple and `["Money", "EUR"]` an amount; and one of the program is its place in that list, a number
+from 0, so a kind may hold itself. A record or an enum is a tuple of four: its name in a value, as `shapes.Tile`; the
+name that a mistake says, `Page[Tile]`; whether it is a record; and its parts, each a tuple of two, a field with its kind,
+in the order of their names, or a tag with the list of the kinds of what it holds.
 
 ## The person of a device
 

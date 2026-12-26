@@ -12,6 +12,7 @@ use crate::eval::Stop;
 use crate::syntax::ast::{Expr, ExprKind, Record, SType, Secret, Source};
 use crate::syntax::show::{is_held, is_shape};
 use crate::text::starts_upper;
+use crate::value::json::JSON;
 
 /// Whether a secret is a connection to a database: the memory stand-in, or a database a program reads and writes.
 #[must_use]
@@ -76,10 +77,15 @@ pub fn asks_first<'a>(prog: &'a Program, effect: &str) -> Option<&'a Secret> {
 /// A tag that no enum has: the one that was probably meant, or else those there are, of the enum it is asked of or of the
 /// only one of the program.
 pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str, of: Option<&str>) -> CompileError {
+    let of_json = format!("{JSON}.{name}");
+    if prog.tags.contains(&of_json) {
+        return CompileError::new(at.clone(), format!("unknown tag {name}"))
+            .help(format!("{of_json}, as the tags of {JSON} are written with its name"));
+    }
     let near = foreign::value(name)
         .map_or_else(|| prog.near(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));
     let told = near.told(at, format!("unknown tag {name}"));
-    let mut enums = prog.enums.keys();
+    let mut enums = prog.enums.keys().filter(|name| *name != JSON);
     let of = of.or_else(|| enums.next().filter(|_| enums.next().is_none()));
     match of.and_then(|of| prog.enum_of(of)) {
         Some(of) if told.help.is_none() => {
@@ -122,6 +128,11 @@ pub fn check_value_expr(e: &Expr, prog: &Program) -> Result<()> {
         ExprKind::Name(n)
             if starts_upper(n) && !is_held(n) && !is_shape(n) && !is_asked(n) && !prog.tags.contains(n) =>
         {
+            if let Some(record) = prog.record(n) {
+                let first = record.fields.first().map_or("id", |field| &field.name);
+                return Err(CompileError::new(e.span.clone(), format!("{n} is a record, and is not a value"))
+                    .help(format!("{n} {{ {first}: ... }} makes one, and Json.read[{n}](text) reads one from JSON")));
+            }
             return Err(unknown_tag(prog, &e.span, n, None));
         }
         ExprKind::Method { recv, name, args, kind, .. }

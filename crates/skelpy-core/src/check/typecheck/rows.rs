@@ -191,9 +191,9 @@ impl<'a> Checker<'a> {
         });
     }
 
-    /// Two values compared whole, in a pure given rows of a view in the places of those of its record: that reads the
-    /// fields the rows have not.
-    pub(super) fn compared_whole(&mut self, t: &Ty, span: &Span) {
+    /// A value compared or written whole, in a pure given rows of a view in the places of those of its record: that reads
+    /// the fields the rows have not.
+    pub(super) fn read_whole(&mut self, t: &Ty, done: &str, span: &Span) {
         fn rows<'t>(t: &'t Ty, standing: &[String]) -> Option<&'t str> {
             match &t.kind {
                 TyKind::Rec(of) if standing.contains(&of.name) => Some(&of.name),
@@ -205,7 +205,7 @@ impl<'a> Checker<'a> {
         let Some(record) = prog.record_behind(&of) else { return };
         let known = self.fields_of(&of);
         let Some(field) = record.fields.iter().find(|field| !known.contains(&field.name)) else { return };
-        let message = format!("a {} is compared whole, and {} is not in {}", record.name, field.name, said(prog, &of));
+        let message = format!("a {} is {done} whole, and {} is not in {}", record.name, field.name, said(prog, &of));
         self.unshown(span, message, &field.name, &of);
     }
 

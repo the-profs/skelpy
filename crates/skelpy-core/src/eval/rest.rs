@@ -7,7 +7,7 @@ use super::code::{Code, CopyCode, Op, Piece, Src};
 use super::data::{self, Ask};
 use super::library::{
     Bin, Lib, bin, compared, depth, goes_before, held_bytes, library, mean, of_kind, one, order, step, steps_of,
-    unknown, walked, whole, written,
+    taken_apart, unknown, walked, whole, written,
 };
 use super::lists;
 use super::machine::{At, Copied, Machine, Run};
@@ -18,6 +18,7 @@ use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
 use crate::value::codec::VALUE_DEPTH;
 use crate::value::func::Func as Function;
+use crate::value::json::{Extra, How, Private, write_json};
 use crate::value::key::map_of;
 use crate::value::tree::Tree;
 use crate::value::{Held, Rec, Shape, Value};
@@ -241,7 +242,7 @@ impl Machine {
         let code = run.code;
         let made = &code.records[record as usize];
         step!(self, u64::from(made.given));
-        let version = run.hooks.version(&made.name).unwrap_or(1);
+        let version = run.hooks.version(&made.name);
         let shape = match &self.shapes[record as usize] {
             Some((of, shape)) if *of == version => shape.clone(),
             _ => {
@@ -279,7 +280,7 @@ impl Machine {
         let code = run.code;
         let CopyCode { made, .. } = &code.copies[copy as usize];
         step!(self, made.fields.len() as u64);
-        let version = run.hooks.version(&made.name).unwrap_or(1);
+        let version = run.hooks.version(&made.name);
         let of = self.own(code, at, of)?;
         let row = Value::Rec(self.copied(code, copy, version, of, at.base + usize::from(first))?);
         if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
@@ -556,7 +557,7 @@ impl Machine {
                 let asked = &code.outside[asked as usize];
                 let system = &self.frames[at.base + usize::from(first)];
                 let method = &code.strs[asked.method as usize];
-                put!(self, at, dst, run.hooks.outside(system, method, args, asked.kind.as_ref(), asked.personal)?);
+                put!(self, at, dst, run.hooks.outside(system, method, args, asked.reads.as_deref(), asked.personal)?);
             }
             Op::Verify { dst, secret, text } => {
                 let (secret, text) = (get!(self, code, at, secret), get!(self, code, at, text));
@@ -575,6 +576,37 @@ impl Machine {
                     _ => return Err(Stop::said("Id.parse takes a Text").into()),
                 };
                 put!(self, at, dst, id.map_or(Value::None, |id| Value::Some(Arc::new(id))));
+            }
+            Op::ReadJson { dst, src, at: reads } => {
+                let text = match get!(self, code, at, src).reveal() {
+                    Value::Text(text) => &**text,
+                    // What was forgotten is read as the empty text, which is no JSON.
+                    Value::Forgotten => "",
+                    _ => return Err(Stop::said("Json.read takes a Text").into()),
+                };
+                step!(self, taken_apart(text.len()));
+                let version = |record: &str| run.hooks.version(record);
+                let how = How { at: "the JSON", extra: Extra::Passed, shows: true, version: &version };
+                let read = match code.reads[reads as usize].read(text, how) {
+                    Ok(value) => Value::Ok(Arc::new(value)),
+                    Err(why) => Value::Err(Arc::new(Value::text(why))),
+                };
+                put!(self, at, dst, read);
+            }
+            Op::WriteJson { dst, src } => {
+                let value = get!(self, code, at, src).reveal();
+                if let Value::Forgotten | Value::Sealed = value {
+                    let value = value.clone();
+                    put!(self, at, dst, value);
+                    return Ok(next);
+                }
+                // No more is written than the steps left are for.
+                let most = usize::try_from(self.left.saturating_mul(16)).unwrap_or(usize::MAX);
+                let Some(line) = write_json(value, most.min(TEXT_BYTES_MOST), &mut |_| Private::Open) else {
+                    return Err(if most < TEXT_BYTES_MOST { Stop::Spent } else { Stop::said(Stop::too_long()) }.into());
+                };
+                step!(self, written(line.len()));
+                put!(self, at, dst, Value::text(line));
             }
             Op::OfKind { dst, kind, asks, src } => {
                 step!(self, whole(get!(self, code, at, src).reveal()));

@@ -1,6 +1,5 @@
-//! Each kind of number and of data between a program and another system (docs/design/numbers.md, data.md): read from
-//! what a database, a model, or a service gives, given to a database, sent to a service, and held by `skelpy check --db`
-//! to the columns of each database. Nothing is changed on the way without a word: a number a kind does not hold is
+//! Each kind of number and of data between a program and a database (docs/design/numbers.md, data.md): read from what it
+//! gives, given to it, and held by `skelpy check --db` to the columns of each. Nothing is changed on the way without a word: a number a kind does not hold is
 //! refused by its digits, and a day that is none by what the database writes. The tests of a server run when
 //! `SKELPY_TEST_POSTGRES` or `SKELPY_TEST_MYSQL` names one.
 
@@ -12,16 +11,15 @@ use skelpy_core::check::given::Said;
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::Value;
-use skelpy_core::value::json::{Json, json_of};
 use skelpy_core::value::time::{Date, TimeOfDay, Zoned};
 use skelpy_core::zones::Zone;
 use skelpy_runtime::outside::check::{Column, Description, Dialect, problems_of, statements_of};
-use skelpy_runtime::outside::rows::{Cell, Cells, answer_value, cell_value};
+use skelpy_runtime::outside::rows::{Cell, Cells, cell_value};
 use skelpy_runtime::outside::{Again, Fault, Link, Written, memory, mysql, postgres, sqlite};
 
 const KINDS: [&str; 12] = ["Int", "i8", "i16", "i32", "i128", "u8", "u16", "u32", "u64", "u128", "Decimal", "Float"];
 
-/// The kinds of data a column and an answer hold beside the numbers.
+/// The kinds of data a column holds beside the numbers.
 const DATA: [&str; 6] = ["Time", "Duration", "Date", "TimeOfDay", "Zone", "Bytes"];
 
 fn program(source: &str) -> Program {
@@ -49,10 +47,6 @@ fn kind_of(prog: &Program, field: &str) -> SType {
 // What a cell reads as in a kind: the value, or what is wrong with it.
 fn read(prog: &Program, kind: &str, cell: &Cell) -> Result<Value, String> {
     cell_value(prog, Said::new(&kind_of(prog, &format!("{}_", low(kind)))), cell, &|| "x".into(), Cells::default())
-}
-
-fn answer(prog: &Program, kind: &str, json: &str) -> Result<Value, String> {
-    answer_value(prog, &kind_of(prog, &format!("{}_", low(kind))), json, "x")
 }
 
 fn text(digits: &str) -> Cell {
@@ -108,7 +102,7 @@ fn an_integer_is_read_in_any_kind_that_holds_it() {
     let prog = kinds();
     for kind in KINDS {
         assert_eq!(read(&prog, kind, &Cell::Integer(100)), Ok(number(kind, "100")), "{kind}");
-        assert_eq!(read(&prog, kind, &Cell::Number(Json::Int(0))), Ok(number(kind, "0")), "{kind}");
+        assert_eq!(read(&prog, kind, &Cell::Integer(0)), Ok(number(kind, "0")), "{kind}");
     }
     assert_eq!(read(&prog, "Decimal", &Cell::Integer(i64::MIN)), Ok(number("Decimal", "-9223372036854775808")));
     assert_eq!(read(&prog, "Float", &Cell::Integer(i64::MIN)), Ok(number("Float", "-9223372036854775808")));
@@ -174,78 +168,6 @@ fn an_option_of_each_kind_is_null_or_its_number() {
         // The stand-in is held to the kind inside an Option too.
         assert!(read_option(&Cell::Value(Value::text("7"))).is_err_and(|why| why.contains("x is a text")));
         assert_eq!(read(&prog, kind, &Cell::Null), Err("x is NULL, and is not an Option".into()));
-    }
-}
-
-#[test]
-fn a_number_of_json_is_read_by_its_digits() {
-    let prog = kinds();
-    for (kind, json, want) in [
-        ("Decimal", "0.1", "0.1"),
-        ("Decimal", "12.50", "12.5"),
-        ("Decimal", "\"12.50\"", "12.5"),
-        ("Decimal", "1e3", "1000"),
-        ("Decimal", "9007199254740993", "9007199254740993"),
-        ("Decimal", "1.23456789012345678901E+5", "123456.789012345678901"),
-        ("Decimal", "12345678901234567890e-22", "0.001234567890123456789"),
-        ("Decimal", "1e23", "100000000000000000000000"),
-        ("Float", "0.1", "0.1"),
-        ("Float", "12.50", "12.5"),
-        ("Float", "1e3", "1000"),
-        ("Float", "-0", "0"),
-        ("Float", "-0.0", "0"),
-        // JSON writes a double, and a Float takes the nearest, as a text of its digits does.
-        ("Float", "0.10000000000000001", "0.1"),
-        ("Float", "9007199254740993", "9007199254740992"),
-        ("Float", "\"0.10000000000000001\"", "0.1"),
-        ("Int", "1e3", "1000"),
-        ("Int", "9007199254740993", "9007199254740993"),
-        ("Int", "\"9007199254740993\"", "9007199254740993"),
-        ("Int", "9007199254740993.0", "9007199254740993"),
-        ("Int", "1e18", "1000000000000000000"),
-        ("u64", "1e3", "1000"),
-        ("u64", "9007199254740993", "9007199254740993"),
-        ("u64", "\"18446744073709551615\"", "18446744073709551615"),
-        ("u64", "1.8446744073709551615e19", "18446744073709551615"),
-        // The double nearest to it is 99999999999999991611392, which is not what the answer says.
-        ("u128", "1e23", "100000000000000000000000"),
-        ("u8", "42.0", "42"),
-    ] {
-        assert_eq!(answer(&prog, kind, json).map(|value| value.show()), Ok(want.into()), "{json} in {kind}");
-    }
-    for (kind, json, said) in [
-        ("u8", "300", "the number 300, which u8 does not hold"),
-        ("u8", "\"300\"", "the number 300, which u8 does not hold"),
-        ("u64", "-1", "the number -1, which u64 does not hold"),
-        ("u64", "0.5", "the number 0.5, which u64 does not hold"),
-        ("Int", "0.5", "the number 0.5, which is not a whole one"),
-        ("Int", "9223372036854775808", "outside 64 bits"),
-        ("Float", "1e400", "the number 1e400, which Float does not hold"),
-        ("Decimal", "1e99999999999", "the number 1e99999999999, which Decimal does not hold"),
-        ("Decimal", "true", "a boolean"),
-        ("Float", "\"NaN\"", "\"NaN\""),
-    ] {
-        assert_eq!(answer(&prog, kind, json), Err(format!("x is {said}, where {kind} is asked for")), "{json}");
-    }
-}
-
-#[test]
-fn a_service_is_sent_a_number_as_who_reads_doubles_keeps_it() {
-    let prog = kinds();
-    for (kind, digits, want) in [
-        ("Float", "0.1", "0.1"),
-        ("Float", "1e21", "1e+21"),
-        ("Decimal", "12.50", "\"12.5\""),
-        ("Decimal", "5", "\"5\""),
-        ("u8", "255", "255"),
-        ("u64", "9007199254740991", "9007199254740991"),
-        ("u64", "9007199254740993", "\"9007199254740993\""),
-        ("i128", "-9007199254740993", "\"-9007199254740993\""),
-    ] {
-        let value = number(kind, digits);
-        let sent = json_of(&value, &mut |_| Json::Null).line();
-        assert_eq!(sent, want, "{digits} of {kind}");
-        assert_eq!(answer(&prog, kind, &sent), Ok(value), "{sent} comes back as it went");
     }
 }
 
@@ -412,7 +334,6 @@ fn a_time_is_read_from_a_time_its_milliseconds_or_a_text_with_its_zone() {
     for cell in [
         Cell::Time(AT),
         Cell::Integer(AT),
-        Cell::Number(Json::Int(AT)),
         // An amount of milliseconds in a column of floats, as SQLite may keep it, and in a numeric.
         Cell::Float(1_798_024_320_000.0),
         text("1798024320000"),
@@ -432,7 +353,7 @@ fn a_time_is_read_from_a_time_its_milliseconds_or_a_text_with_its_zone() {
     }
     for (cell, said) in [
         (Cell::Date(Date::FIRST), "a day"),
-        (Cell::Bool(true), "a boolean"),
+        (Cell::Bool(true), "true or false"),
         (Cell::Bytes(vec![1]), "bytes"),
         (Cell::Float(0.5), "the number 0.5, which is not a whole one"),
         (text("9223372036854775808"), "outside 64 bits"),
@@ -447,13 +368,13 @@ fn a_time_is_read_from_a_time_its_milliseconds_or_a_text_with_its_zone() {
 #[test]
 fn a_duration_is_read_from_a_whole_number_of_milliseconds() {
     let prog = kinds();
-    for cell in [Cell::Integer(90_000), Cell::Number(Json::Int(90_000)), Cell::Float(90_000.0), text("90000")] {
+    for cell in [Cell::Integer(90_000), Cell::Float(90_000.0), text("90000")] {
         assert_eq!(read(&prog, "Duration", &cell), Ok(Value::Duration(90_000)), "{cell:?}");
     }
     assert_eq!(read(&prog, "Duration", &Cell::Integer(i64::MIN)), Ok(Value::Duration(i64::MIN)));
     for (cell, said) in [
         (Cell::Float(1.5), "the number 1.5, which is not a whole one"),
-        (text("00:01:30"), "a string"),
+        (text("00:01:30"), "a text"),
         (Cell::Time(90_000), "a time"),
     ] {
         assert_eq!(read(&prog, "Duration", &cell), Err(format!("x is {said}, where Duration is asked for")));
@@ -472,7 +393,7 @@ fn a_date_is_read_from_a_day_or_its_text() {
     for (cell, said) in [
         // A time is on one day here and on another there.
         (Cell::Time(AT), "a time"),
-        (Cell::Integer(20_261_225), "a bigint"),
+        (Cell::Integer(20_261_225), "a whole number"),
         (Cell::no_day("0000-00-00"), "the day 0000-00-00, which is no day of the years 1 to 9999"),
     ] {
         assert_eq!(read(&prog, "Date", &cell), Err(format!("x is {said}, where Date is asked for")));
@@ -497,7 +418,7 @@ fn a_time_of_day_and_a_zone_are_read_from_what_a_column_of_them_holds() {
         (text("09:30:00.25"), "\"09:30:00.25\", which is no time of day"),
         (Cell::time_of_day("24:00:00"), "the time 24:00:00, which is no time of day"),
         (Cell::time_of_day("-101:02:03.004567"), "the time -101:02:03.004567, which is no time of day"),
-        (Cell::Integer(34_200_000), "a bigint"),
+        (Cell::Integer(34_200_000), "a whole number"),
         (Cell::Time(AT), "a time"),
     ] {
         assert_eq!(read(&prog, "TimeOfDay", &cell), Err(format!("x is {said}, where TimeOfDay is asked for")));
@@ -521,8 +442,8 @@ fn bytes_are_read_from_bytes_alone() {
         assert_eq!(read(&prog, "Bytes", &Cell::Bytes(held.to_vec())), Ok(bytes(held)));
     }
     for (cell, said) in [
-        (text("00ff"), "a string"),
-        (Cell::Integer(1), "a bigint"),
+        (text("00ff"), "a text"),
+        (Cell::Integer(1), "a whole number"),
         (Cell::Strange("a JSON value".into()), "a JSON value"),
     ] {
         assert_eq!(read(&prog, "Bytes", &cell), Err(format!("x is {said}, where Bytes is asked for")));
@@ -549,121 +470,6 @@ fn an_option_of_each_kind_of_data_is_null_or_what_it_holds() {
         assert!(read_option(&Cell::no_day("0000-00-00")).is_err());
         assert_eq!(read(&prog, kind, &Cell::Null), Err("x is NULL, and is not an Option".into()));
     }
-}
-
-#[test]
-fn an_answer_is_read_as_each_kind_of_data() {
-    let prog = kinds();
-    for (kind, json, want) in [
-        ("Time", "1798024320000", Value::Time(AT)),
-        ("Time", "1.79802432e12", Value::Time(AT)),
-        ("Time", "\"1798024320000\"", Value::Time(AT)),
-        ("Time", "\"2026-12-23T12:12:00+01:00\"", Value::Time(AT)),
-        ("Duration", "-1500", Value::Duration(-1500)),
-        ("Duration", "\"9223372036854775807\"", Value::Duration(i64::MAX)),
-        ("Date", "\"2026-12-25\"", day("2026-12-25")),
-        ("TimeOfDay", "\"09:30\"", clock("09:30")),
-        ("Zone", "\"Europe/Rome\"", zone("Europe/Rome")),
-        ("Bytes", "\"AP+A\"", bytes(&[0, 255, 128])),
-        ("Bytes", "\"AP8=\"", bytes(&[0, 255])),
-        ("Bytes", "\"\"", bytes(&[])),
-    ] {
-        assert_eq!(answer(&prog, kind, json), Ok(want), "{json} in {kind}");
-    }
-    for (kind, json, said) in [
-        ("Time", "\"2026-12-23T11:12:00\"", "\"2026-12-23T11:12:00\", which is no instant with its zone"),
-        ("Time", "0.5", "the number 0.5, which is not a whole one"),
-        ("Duration", "\"1h\"", "a string"),
-        ("Date", "1798024320000", "a number"),
-        ("TimeOfDay", "34200000", "a number"),
-        ("TimeOfDay", "\"half past nine\"", "\"half past nine\", which is no time of day"),
-        ("Zone", "\"CEST\"", "\"CEST\", which is no time zone"),
-        ("Date", "\"2026-12-23T11:12:00Z\"", "\"2026-12-23T11:12:00Z\", which is no day"),
-        // A text cut short, one without its padding, one with bits past its last byte, and that of addresses.
-        ("Bytes", "\"A\"", "a text that is not base64"),
-        ("Bytes", "\"AP8\"", "a text that is not base64"),
-        ("Bytes", "\"AP9=\"", "a text that is not base64"),
-        ("Bytes", "\"AP-A\"", "a text that is not base64"),
-        ("Bytes", "7", "a number"),
-    ] {
-        assert_eq!(answer(&prog, kind, json), Err(format!("x is {said}, where {kind} is asked for")), "{json}");
-    }
-}
-
-#[test]
-fn a_service_gives_back_each_kind_of_data_it_was_sent() {
-    let prog = program(
-        "record Visit {\n  at: Time\n  took: Option[Duration]\n  day: Date\n  photo: Bytes\n}\nrecord Held {\n  visits: List[Visit]\n}\n",
-    );
-    let json = r#"[{"at":1798024320000,"took":90000,"day":"2026-12-25","photo":"AP8="},{"at":-1,"took":null,"day":"0001-01-01","photo":""}]"#;
-    let read = answer_value(&prog, &kind_of(&prog, "visits"), json, "x").expect("two visits");
-    let fields = |at: i64, took: Option<i64>, on: &str, photo: &[u8]| {
-        let took = took.map_or(Value::None, |ms| Value::Some(Value::Duration(ms).into()));
-        [("at", Value::Time(at)), ("took", took), ("day", day(on)), ("photo", bytes(photo))]
-    };
-    let want = [fields(AT, Some(90_000), "2026-12-25", &[0, 255]), fields(-1, None, "0001-01-01", &[])];
-    for (visit, want) in read.items().iter().zip(want) {
-        for (name, value) in want {
-            assert_eq!(visit.field(name), Some(&value), "{name}");
-        }
-    }
-    let sent = json_of(&read, &mut |_| Json::Null).line();
-    assert_eq!(answer_value(&prog, &kind_of(&prog, "visits"), &sent, "x"), Ok(read), "{sent} comes back as it went");
-    let wrong = r#"[{"at":0,"took":null,"day":"2026-13-01","photo":""}]"#;
-    assert_eq!(
-        answer_value(&prog, &kind_of(&prog, "visits"), wrong, "x"),
-        Err("day of item 1 of x is \"2026-13-01\", which is no day, where Date is asked for".into())
-    );
-}
-
-#[test]
-fn a_tag_that_holds_values_is_an_object_of_its_name() {
-    let prog = program(
-        "enum Shape { Circle(Float), Rect(Int, Int), Of(List[Shape]), Named(Option[Text]), Dot }
-enum Seat { Row(Int, Int), Standing }
-record Held {
-  shape: Shape
-  by: Map[Seat, Int]
-}
-",
-    );
-    let shape = kind_of(&prog, "shape");
-    let read = |json: &str| answer_value(&prog, &shape, json, "x");
-    for (json, shown) in [
-        (r#"{"Circle":1.5}"#, "Circle(1.5)"),
-        (r#"{"Rect":[3,4]}"#, "Rect(3, 4)"),
-        (r#""Dot""#, "Dot"),
-        (r#"{"Named":null}"#, "Named(none)"),
-        (r#"{"Named":"a"}"#, "Named(some(a))"),
-        // One value is what is there, so one that is a list is that list.
-        (r#"{"Of":["Dot",{"Of":[]},{"Rect":[1,2]}]}"#, "Of([Dot, Of([]), Rect(1, 2)])"),
-    ] {
-        let value = read(json).unwrap_or_else(|why| panic!("{json}: {why}"));
-        assert_eq!(value.show(), shown, "{json}");
-        assert_eq!(json_of(&value, &mut |_| Json::Null).line(), json, "it goes as it came");
-    }
-    for (json, said) in [
-        (
-            r#""Circle""#,
-            "x is \"Circle\", which holds one value, and is written {\"Circle\": ...}, where Shape is asked for",
-        ),
-        (r#"{"Rect":[3]}"#, "x is Rect, which holds 2 values, and is written {\"Rect\": [..., ...]}"),
-        (r#"{"Rect":3}"#, "x is Rect, which holds 2 values, and is written {\"Rect\": [..., ...]}"),
-        (r#"{"Rect":[3,"a"]}"#, "item 2 of Rect of x is a string, where Int is asked for"),
-        (r#"{"Circle":[1]}"#, "Circle of x is a list, which no field of a row holds"),
-        (r#"{"Dot":null}"#, "x is Dot, which holds nothing, and is written \"Dot\""),
-        (r#"{"Disc":1}"#, "x is Disc, which is not a tag of Shape"),
-        (r#"{"Circle":1,"Dot":null}"#, "x is not an object of one tag alone, which Shape is read from"),
-        ("{}", "x is not an object of one tag alone, which Shape is read from"),
-    ] {
-        assert_eq!(read(json), Err(said.to_string()), "{json}");
-    }
-    // A key of a map is a text, which is the JSON of what the key is.
-    let by = kind_of(&prog, "by");
-    let json = r#"{"{\"Row\":[1,2]}":3,"Standing":4}"#;
-    let map = answer_value(&prog, &by, json, "x").expect("a map");
-    assert_eq!(map.show(), "[Row(1, 2): 3, Standing: 4]");
-    assert_eq!(answer_value(&prog, &by, &json_of(&map, &mut |_| Json::Null).line(), "x"), Ok(map));
 }
 
 #[test]
@@ -971,11 +777,9 @@ fn postgres_keeps_each_kind_of_data() {
     assert_eq!(db.read("Date", "born", "1 = 1", &[]), Ok(given[2].clone()));
     assert_eq!(db.write("update T set at = '0044-03-15 12:00:00+00 BC', note = '{\"a\": 1}'", &[]), Ok(Written::Done));
     assert_eq!(db.read("Time", "at", "1 = 1", &[]), Ok(Value::Time(-63_517_780_800_000)));
-    for (kind, column, said) in [
-        ("Bytes", "note", "a JSON value"),
-        ("Duration", "took", "a string"),
-        ("Bytes", "cast('a' as text)", "a string"),
-    ] {
+    for (kind, column, said) in
+        [("Bytes", "note", "a JSON value"), ("Duration", "took", "a text"), ("Bytes", "cast('a' as text)", "a text")]
+    {
         assert_eq!(db.read(kind, column, "1 = 1", &[]), Err(format!("x is {said}, where {kind} is asked for")));
     }
     for strange in ["infinity", "-infinity", "0044-03-15 BC", "10000-01-01"] {

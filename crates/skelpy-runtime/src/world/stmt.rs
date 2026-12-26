@@ -3,7 +3,7 @@
 //! does not hold stops the test with what it expected.
 
 use super::compile::{After, Invoke, Replied, Shape, Sk, St, Wait, Write};
-use super::scope::{Mode, open};
+use super::scope::{Mode, sent};
 use super::test::Called;
 use super::{Outcome, Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
@@ -11,7 +11,6 @@ use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
 use skelpy_core::errors::Span;
 use skelpy_core::log::event::{crossing_text, record};
 use skelpy_core::syntax::show::quoted;
-use skelpy_core::value::json::Json;
 use skelpy_core::value::list::same_row;
 use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
 use skelpy_core::value::time::Zoned;
@@ -114,9 +113,14 @@ impl World {
                 }
             }
             Sk::Answers { system, method, args, reply } => {
-                let sent = |world: &mut World, ex| {
+                // A path, a prompt, and an answer that is a text are themselves, and any other value the JSON it is.
+                let said = |world: &mut World, ex, itself: bool| {
                     let value = world.eval(ex, frame, mode, caller)?;
-                    open(&value).map_err(Thrown::Error)
+                    if itself && let Value::Text(text) = value.reveal() {
+                        return Ok(text.to_string());
+                    }
+                    let long = || format!("what a test says {system} is posted or answers is too long");
+                    sent(&value).and_then(|line| line.ok_or_else(long)).map_err(Thrown::Error)
                 };
                 let mut with = Vec::new();
                 for (at, arg) in args.iter().enumerate() {
@@ -124,17 +128,10 @@ impl World {
                         with.push(None);
                         continue;
                     };
-                    // A path and a prompt are texts, and the body of a post is known as the JSON it is.
-                    with.push(Some(match sent(self, arg)? {
-                        Json::Text(text) if at == 0 => text,
-                        body => body.line(),
-                    }));
+                    with.push(Some(said(self, arg, at == 0)?));
                 }
                 let reply = match reply {
-                    Replied::Value(value) => Reply::Text(match sent(self, value)? {
-                        Json::Text(text) => text,
-                        json => json.line(),
-                    }),
+                    Replied::Value(value) => Reply::Text(said(self, value, true)?),
                     Replied::Status(status) => Reply::Status(*status),
                     Replied::Nothing => Reply::Nothing,
                 };

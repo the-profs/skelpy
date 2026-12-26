@@ -466,6 +466,12 @@ impl Program {
         self.enum_of(self.tags.get(name)?)?.tag(name)
     }
 
+    /// The version of a record: 1 until the program migrates it.
+    #[must_use]
+    pub fn version_of(&self, record: &str) -> i64 {
+        self.version.get(record).copied().unwrap_or(1)
+    }
+
     /// Whether a name is an enum whose tags hold nothing, each of which is then a name and no more.
     #[must_use]
     pub fn is_plain(&self, name: &str) -> bool {

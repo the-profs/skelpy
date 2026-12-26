@@ -324,7 +324,7 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Method { recv, name, args, kind, purpose, .. } => format!(
             "{}.{name}{}({}){}",
             operand(recv, VALUE),
-            kind.as_ref().map_or_else(String::new, |kind| format!("[{}]", kind.name)),
+            kind.as_ref().map_or_else(String::new, |kind| format!("[{}]", show_type(kind))),
             given_by_the_program(expr, args, written),
             purpose.as_ref().map_or_else(String::new, |purpose| format!(" for {}", purpose.name))
         ),

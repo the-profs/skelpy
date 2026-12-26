@@ -426,7 +426,7 @@ impl World {
         let mut moved = value.map_changed(&mut |child| self.migrated(child, of));
         let Value::Rec(row) = value else { return moved };
         let Some((name, ver)) = row.ty().clone() else { return moved };
-        let now = self.prog.version.get(&*name).copied().unwrap_or(1);
+        let now = self.prog.version_of(&name);
         let written = if ver > 0 { ver } else { of.schema.get(&*name).copied().unwrap_or(now) };
         let mut version = written;
         let steps = version < now;

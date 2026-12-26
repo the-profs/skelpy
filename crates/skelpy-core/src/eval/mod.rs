@@ -22,6 +22,7 @@ pub(crate) use build::{places, places_of};
 use crate::errors::Span;
 use crate::syntax::ast::SType;
 use crate::value::Value;
+use crate::value::json::Reads;
 use std::collections::HashMap;
 use std::hash::BuildHasher;
 
@@ -163,9 +164,9 @@ pub trait Hooks {
     /// A name the code does not make was read: of the program's state, or of the call.
     fn read(&mut self, _name: Global<'_>) {}
 
-    /// The version a record is made at, when it is not the first.
-    fn version(&self, _record: &str) -> Option<i64> {
-        None
+    /// The version a record is made at.
+    fn version(&self, _record: &str) -> i64 {
+        1
     }
 
     /// A new identity, `Id.new()`.
@@ -219,7 +220,8 @@ pub trait Hooks {
         Err(Stop::said("verify is only available on the server"))
     }
 
-    /// What a model or a service answers, `helper.ask(prompt)`, `crm.get(path)`, `crm.post(path, value)`.
+    /// What a model or a service answers, `helper.ask(prompt)`, `crm.get(path)`, `crm.post(path, value)`: a text, or the
+    /// JSON of one read as a kind.
     ///
     /// # Errors
     /// When it does not answer, or there is none here.
@@ -228,7 +230,7 @@ pub trait Hooks {
         _system: &Value,
         method: &str,
         _args: Vec<Value>,
-        _kind: Option<&SType>,
+        _reads: Option<&Reads>,
         _personal: bool,
     ) -> Result<Value, Stop> {
         Err(Stop::said(format!("{method} is only available on the server")))

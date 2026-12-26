@@ -8,7 +8,6 @@ mod numbers;
 
 use numbers::{number, number_read};
 use skelpy_core::value::Value;
-use skelpy_core::value::json::Json;
 use skelpy_runtime::outside::mysql::Mysql;
 use skelpy_runtime::outside::rows::Cell;
 use skelpy_runtime::outside::{Again, Fault, Written};
@@ -37,8 +36,8 @@ fn rows_of_every_kind_come_back_and_a_write_runs_once_by_its_key() {
     assert_eq!(cell("id"), Some(format!("{:?}", Cell::Bytes(vec![0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1]))));
     assert_eq!(cell("name"), Some(format!("{:?}", Cell::Text("tea".into()))));
     assert_eq!(cell("price_cents"), Some(format!("{:?}", Cell::Integer(i64::MAX))));
-    assert_eq!(cell("small"), Some(format!("{:?}", Cell::Number(Json::Int(7)))));
-    assert_eq!(cell("fresh"), Some(format!("{:?}", Cell::Number(Json::Int(1)))));
+    assert_eq!(cell("small"), Some(format!("{:?}", Cell::Integer(7))));
+    assert_eq!(cell("fresh"), Some(format!("{:?}", Cell::Integer(1))));
     assert_eq!(cell("added"), Some(format!("{:?}", Cell::Time(1_796_554_800_250))));
     assert_eq!(cell("note"), Some(format!("{:?}", Cell::Null)));
     assert_eq!(cell("worth"), Some(format!("{:?}", Cell::Text("12.50".into()))));
@@ -191,7 +190,7 @@ fn a_read_and_a_write_on_a_connection_the_server_closed_are_done_on_a_new_one() 
     let ids = |db: &mut Mysql| -> Vec<i64> {
         let rows = db.read(&format!("select id from {table} union all select connection_id()"), &[], 10);
         let id = |cell: &Cell| match cell {
-            Cell::Integer(id) | Cell::Number(Json::Int(id)) => *id,
+            Cell::Integer(id) => *id,
             // One of a union with an unsigned column comes as a decimal.
             Cell::Text(id) => id.parse().expect("an id"),
             other => panic!("an id is a number: {other:?}"),

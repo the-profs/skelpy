@@ -56,7 +56,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "tag-values",
-        r"^\S+ holds (nothing|one value|\d+ values), and (is written alone$|this says )|^\S+ is a record, and is made with its fields$",
+        r"^\S+ holds (nothing|one value|\d+ values), and (is written alone$|this says )|^\S+ is a record, and is (made with its fields|not a value)$",
         None,
     ),
     ("question-mark", r"^\? (ends|asks) |^this \? may end |^or_err makes a Result of |^default is ", None),
@@ -245,6 +245,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^a function (is not a value to keep|is not kept, |reads no secret$|publishes nothing$|makes no id$|is given one value or more$)",
         None,
     ),
+    (
+        "json",
+        r"^Json(\.read|\.write| has read and write| is a kind, and is not a value$)|^JSON is read as |^a secret is never written$",
+        None,
+    ),
     ("endless", r" cannot contain itself$|^\S+ contains itself: ", None),
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
@@ -420,6 +425,11 @@ mod tests {
             ("total is not a var, and only a var is changed", "pure-lines"),
             ("an effect has no while, and a pure does", "pure-lines"),
             ("a function is not kept, and is not sent", "function-value"),
+            ("Json.read says the kind that it reads a text as", "json"),
+            ("Json has read and write, and not parse", "json"),
+            ("JSON is read as a kind that is known where it is written, and T is another in each call", "json"),
+            ("Json is a kind, and is not a value", "json"),
+            ("Tile is a record, and is not a value", "tag-values"),
             ("a function makes no id", "function-value"),
             ("a test has no var, and a pure does", "pure-lines"),
             ("nothing reads this let, as these lines end with it", "pure-lines"),

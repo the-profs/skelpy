@@ -73,6 +73,8 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::FieldOf { dst, src, .. }
         | Op::Currency { dst, src, .. }
         | Op::IdParse { dst, src }
+        | Op::ReadJson { dst, src, .. }
+        | Op::WriteJson { dst, src }
         | Op::OfKind { dst, src, .. }
         | Op::Place { dst, src, .. }
         | Op::Short { dst, src }

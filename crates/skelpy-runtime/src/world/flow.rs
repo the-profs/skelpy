@@ -87,8 +87,8 @@ impl Hooks for WindowHooks<'_> {
         *self.left = self.left.saturating_sub(taken);
     }
 
-    fn version(&self, record: &str) -> Option<i64> {
-        self.prog.version.get(record).copied()
+    fn version(&self, record: &str) -> i64 {
+        self.prog.version_of(record)
     }
 }
 

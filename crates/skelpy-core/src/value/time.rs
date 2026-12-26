@@ -72,20 +72,67 @@ pub fn show_duration(ms: i64) -> String {
     out
 }
 
-/// The length of time a text says by its units, the longest first and each once, `1d 2h 30min`, `90min`, `-5s`; none
-/// of a text that is not one, or that 64 bits of milliseconds do not hold.
+/// The length of time a text says by its units, the longest first and each once, `1d 2h 30min`, `90min`, `-5s`, or as
+/// ISO 8601 writes one, `PT1H30M`; none of a text that is not one, or that 64 bits of milliseconds do not hold.
 #[must_use]
 pub fn parse_duration(text: &str) -> Option<i64> {
     let (minus, body) = text.strip_prefix('-').map_or((false, text), |rest| (true, rest));
-    let mut units = SHOWN.iter();
+    let size = if let Some(iso) = body.strip_prefix('P') { iso_size(iso)? } else { sum(body.split(' '), &SHOWN)? };
+    i64::try_from(if minus { -size } else { size }).ok()
+}
+
+// The milliseconds of parts that are each digits and a unit, the longest unit first and each once.
+fn sum<'t>(parts: impl Iterator<Item = &'t str>, units: &[(&str, u64)]) -> Option<i128> {
+    let mut units = units.iter();
     let mut total: i128 = 0;
-    for part in body.split(' ') {
-        let digits = part.bytes().take_while(u8::is_ascii_digit).count();
-        let (count, unit) = part.split_at(digits);
+    for part in parts {
+        let (count, unit) = part.split_at(part.bytes().take_while(u8::is_ascii_digit).count());
         let (_, size) = units.find(|(name, _)| *name == unit)?;
         total = total.checked_add(i128::from(count.parse::<u64>().ok()?).checked_mul(i128::from(*size))?)?;
     }
-    i64::try_from(if minus { -total } else { total }).ok()
+    Some(total)
+}
+
+// The milliseconds of what ISO 8601 writes after the `P` of a length of time: weeks and days, of 24 hours each, and after
+// a `T` hours, minutes, and seconds, which may have a part, to the thousandth. Years and months are of no one length.
+fn iso_size(text: &str) -> Option<i128> {
+    let units = |text| str::split_inclusive(text, |letter: char| letter.is_ascii_uppercase());
+    let (days, clock) = text.split_once('T').map_or((text, None), |(days, clock)| (days, Some(clock)));
+    if clock.unwrap_or(days).is_empty() {
+        return None;
+    }
+    let days = sum(units(days), &[("W", 604_800_000), ("D", 86_400_000)])?;
+    let clock = clock.unwrap_or_default();
+    let (clock, part) = match clock.split_once('.') {
+        Some((whole, part)) => {
+            let part = part.strip_suffix('S')?.trim_end_matches('0');
+            let digits = part.len() <= 3 && part.bytes().all(|b| b.is_ascii_digit());
+            (format!("{whole}S"), digits.then(|| format!("{part:0<3}").parse::<i128>().ok()).flatten()?)
+        }
+        None => (clock.to_string(), 0),
+    };
+    Some(days + sum(units(&clock), &[("H", 3_600_000), ("M", 60_000), ("S", 1000)])? + part)
+}
+
+/// A length of time as ISO 8601 writes one, in hours, minutes, and seconds, `PT1H30M`, `-PT5.250S`; none of it is `PT0S`.
+/// A day is 24 hours there, since a day of a calendar may be of another length.
+#[must_use]
+pub fn iso_duration(ms: i64) -> String {
+    let size = ms.unsigned_abs();
+    let (hours, minutes, seconds, part) = (size / 3_600_000, size / 60_000 % 60, size / 1000 % 60, size % 1000);
+    let mut out = String::from(if ms < 0 { "-PT" } else { "PT" });
+    if hours > 0 {
+        let _ = write!(out, "{hours}H");
+    }
+    if minutes > 0 {
+        let _ = write!(out, "{minutes}M");
+    }
+    if part > 0 {
+        let _ = write!(out, "{seconds}.{part:03}S");
+    } else if seconds > 0 || size < 1000 {
+        let _ = write!(out, "{seconds}S");
+    }
+    out
 }
 
 /// A day of the calendar, from the year 1 to the year 9999, as its count of days since 1970.
@@ -358,8 +405,33 @@ impl Ord for Zoned {
 
 #[cfg(test)]
 mod tests {
-    use super::{Date, TimeOfDay, Zoned, parse_duration, show_duration, write_duration};
+    use super::{Date, TimeOfDay, Zoned, iso_duration, parse_duration, show_duration, write_duration};
     use crate::zones::Zone;
+
+    #[test]
+    fn a_duration_is_written_as_iso_8601_does_and_read_back() {
+        for (ms, text) in [
+            (0, "PT0S"),
+            (1, "PT0.001S"),
+            (-300_000, "-PT5M"),
+            (5_400_000, "PT1H30M"),
+            (90_061_001, "PT25H1M1.001S"),
+            (i64::MAX, "PT2562047788015H12M55.807S"),
+            (i64::MIN, "-PT2562047788015H12M55.808S"),
+        ] {
+            assert_eq!(iso_duration(ms), text);
+            assert_eq!(parse_duration(text), Some(ms), "{text}");
+        }
+        for (ms, text) in [(86_400_000, "P1D"), (694_800_000, "P1W1DT1H"), (90_000, "PT90S"), (1500, "PT1.50000S")] {
+            assert_eq!(parse_duration(text), Some(ms), "{text}");
+        }
+        // A year and a month are of no one length, and what is under a millisecond is not dropped.
+        for wrong in
+            ["P", "PT", "P1Y", "P1M", "P1DT", "PT1", "PT1M1H", "P1H", "PT.5S", "PT1.0001S", "PT1.5M", "PT1h", "p1D"]
+        {
+            assert_eq!(parse_duration(wrong), None, "{wrong}");
+        }
+    }
 
     #[test]
     fn a_duration_is_shown_by_its_units_and_read_back() {

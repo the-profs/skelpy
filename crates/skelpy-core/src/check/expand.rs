@@ -4,6 +4,8 @@
 //! worked out again where each is read, and the names a component reads, which it is given or the program declares.
 
 use super::fresh::{copy, copy_condition};
+use super::given::Said;
+use super::json::reads_of;
 use super::program::Program;
 use super::walk::{
     bound_by, each_ui, free_places, inner_uis, inner_uis_mut, renew, renew_ui, ui_actions, ui_actions_mut, ui_exprs,
@@ -12,7 +14,8 @@ use super::walk::{
 use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    self, Action, Arg, Attr, Expr, ExprKind, Given, Model, Part, Stmt, StmtKind, Ui, UiKind, WidgetOn, WidgetUse,
+    self, Action, Arg, Attr, Expr, ExprKind, Given, Model, Part, SType, Stmt, StmtKind, TUPLE, Ui, UiKind, WidgetOn,
+    WidgetUse,
 };
 use crate::syntax::show::{AGAIN, written_name};
 use crate::text::own_name;
@@ -97,7 +100,7 @@ pub fn expand_ui(
             continue;
         };
         let made = match prog.widget(name) {
-            Some(widget) => widget_node(widget, node),
+            Some(widget) => widget_node(prog, widget, node),
             None => component_node(node, prog, made, depth, chain, found),
         };
         match made {
@@ -185,7 +188,7 @@ fn component_node(
 
 // A widget used: each prop it is given, each event's action, and the attributes of its frame. It is given nothing to
 // show inside it, which it draws itself, and each prop it takes that is not an Option.
-fn widget_node(widget: &ast::Widget, node: Ui) -> Result<Ui> {
+fn widget_node(prog: &Program, widget: &ast::Widget, node: Ui) -> Result<Ui> {
     let span = node.span;
     let UiKind::Component { args, attrs, slots, .. } = node.kind else { unreachable!() };
     let short = own_name(&widget.name);
@@ -204,13 +207,18 @@ fn widget_node(widget: &ast::Widget, node: Ui) -> Result<Ui> {
     let mut is_slip = false;
     for arg in args {
         let event = arg.name.strip_prefix("on_").and_then(|name| widget.events.iter().find(|one| one.name == name));
-        let prop = widget.props.iter().find(|one| one.name == arg.name);
-        match (arg, event, prop) {
+        let asked = widget.props.iter().find(|one| one.name == arg.name);
+        match (arg, event, asked) {
             (Arg { action: Some(action), span, .. }, Some(event), _) => {
-                on.push(WidgetOn { event: event.name.clone(), params: event.params.clone(), action, span });
+                let params = event.params.clone();
+                // A widget gives a list of what its event takes.
+                let kinds = params.iter().map(|param| param.ty.clone()).collect();
+                let all = SType { name: TUPLE.into(), args: kinds, span: span.clone() };
+                let reads = reads_of(prog, Said::new(&all)).ok().map(Arc::new);
+                on.push(WidgetOn { event: event.name.clone(), params, reads, action, span });
             }
-            (Arg { expr: Some(expr), .. }, _, Some(prop)) => {
-                props.push(Given { name: prop.name.clone(), expr, ty: prop.ty.clone() });
+            (Arg { expr: Some(expr), .. }, _, Some(asked)) => {
+                props.push(Given { name: asked.name.clone(), expr, ty: asked.ty.clone() });
             }
             (arg, ..) => {
                 is_slip = true;

@@ -317,7 +317,7 @@ impl Client {
                         {
                             post = post.header(header, known);
                         }
-                        post.send(body.line())
+                        post.send(body.as_str())
                     }
                     Asked::Delete(path) => agent.delete(&url(path)?).header("authorization", &bearer).call(),
                 };
