@@ -115,7 +115,7 @@ fn keeps<'p>(prog: &'p Program, screen: &'p Screen) -> impl Iterator<Item = &'p 
     let mut owns = Vec::new();
     each_ui(&screen.ui, &mut |node| {
         if let UiKind::Given { owns: given, .. } = &node.kind {
-            owns.extend(given.iter().map(|(name, _)| name.as_str()));
+            owns.extend(given.iter().map(|own| own.name.as_str()));
         }
     });
     let params = screen.params.iter().map(|param| param.name.as_str());

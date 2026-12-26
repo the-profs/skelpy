@@ -61,15 +61,20 @@ fn the_result_of_an_effect_declared_later_is_known() {
     assert!(said.contains("n is Int, found Text"), "{said}");
 }
 
-// The same with a result the effect does not say: what its body gives is known in either order.
+// Whoever calls an effect reads what it gives, on each way through it: the effect says that it gives something.
 #[test]
-fn the_result_an_effect_gives_is_known_in_either_order() {
-    let a = "effect a() locks n {\n  allow anyone\n  let r = b()\n  n <- r\n}\n";
-    let b = "effect b() {\n  allow anyone\n  \"text\"\n}\n";
-    let first = check(&format!("shared n = 0\n{b}{a}"));
-    let second = check(&format!("shared n = 0\n{a}{b}"));
-    assert!(first.contains("n is Int, found Text"), "{first}");
-    assert!(second.contains("n is Int, found Text"), "{second}");
+fn an_effect_that_gives_a_result_says_so() {
+    let wrong = |body: &str, says: &str| {
+        let said = check(&format!("shared n = 0\neffect a(b: Bool) {{\n  allow anyone\n  {body}\n}}\n"));
+        assert!(said.contains(says), "{body}: {said}");
+    };
+    wrong("\"text\"", "a gives Text, and its header says no result");
+    wrong("if b { n <- 1 } else { 3 }", "a gives Int, and its header says no result");
+    wrong("if b { return 3 }\n  n <- 1", "a gives Int, and its header says no result");
+    wrong("if b { ok(1) } else { err(\"no\") }", "a gives Result[Int, Text], and its header says no result");
+    let named = "effect a() {\n  allow anyone\n  let r = b()\n}\neffect b() {\n  allow anyone\n}\n";
+    let said = check(named);
+    assert!(said.contains("b gives no result"), "{said}");
 }
 
 // A shared value takes its kind from its start and from every write of its effects and tests: a test writes one by

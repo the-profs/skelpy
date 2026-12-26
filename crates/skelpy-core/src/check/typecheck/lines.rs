@@ -10,10 +10,11 @@
 
 use super::super::through::{Adds, Through};
 use super::super::walk::{any_stmt, each_stmt, stmt_exprs, values_of, walk_expr};
-use super::{Checker, Ctx, Scope, more_known, refine};
+use super::{Checker, Scope, more_known, refine};
 use crate::check::types::{Marks, Ty, TyKind, fits, join, show};
+use crate::errors::Span;
 use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, SType, Stmt, StmtKind};
-use crate::syntax::show::show_expr;
+use crate::syntax::show::show_written;
 use std::collections::HashMap;
 
 /// What a body gives, which `?` and `return` end early.
@@ -24,6 +25,9 @@ pub(super) struct Gives<'a> {
     pub(super) kind: Wanted<'a>,
     /// Whether it is an effect, whose lines may call another.
     pub(super) effect: bool,
+    /// The first value a way through it gives, and the kind of all that were read, but for the last line of a pure or of
+    /// a function.
+    pub(super) found: Option<(&'a Expr, Ty)>,
 }
 
 /// What is known of the kind a body gives before it is read.
@@ -211,9 +215,9 @@ impl<'a> Checker<'a> {
                 self.bind_pattern(cond, &mut inner);
                 self.turns(line, cond, body, &mut inner);
             }
-            StmtKind::Return(value) => self.returned(value, scope),
+            StmtKind::Return(value) => self.returned(value.as_ref(), &line.span, scope),
             StmtKind::Break | StmtKind::Continue => self.lines.through.cut(),
-            _ => self.stmt(line, scope, &mut Ctx::none()),
+            _ => self.stmt(line, scope, false),
         }
     }
 
@@ -303,8 +307,28 @@ impl<'a> Checker<'a> {
         }
     }
 
-    // `return value`, which ends the pure or the function it is in.
-    fn returned(&mut self, value: &'a Expr, scope: &mut Scope) {
+    /// `return value`, which ends the pure, the function, or the effect it is in, or the `return` alone of an effect that
+    /// gives nothing.
+    pub(super) fn returned(&mut self, value: Option<&'a Expr>, at: &Span, scope: &mut Scope) {
+        if self.gives.is_none() {
+            let message = "a return ends the pure, the function, or the effect it is in, and there is none here";
+            self.err(at, message, Some("the last line of each branch is its value".into()));
+        }
+        if let Some(value) = value {
+            return self.gives_back(value, scope);
+        }
+        if let Some(Gives { name, kind: Wanted::Said(want), .. }) = &self.gives {
+            let help = if matches!(want.kind, TyKind::Result(..)) {
+                "say it on the line of the return: return err(...)"
+            } else {
+                "say it on the line of the return"
+            };
+            self.err(at, format!("{name} returns {}, and this return gives no result", show(want)), Some(help.into()));
+        }
+    }
+
+    /// The value of a `return`, or of the last line of an effect. An effect that gives one says so where it is declared.
+    pub(super) fn gives_back(&mut self, value: &'a Expr, scope: &mut Scope) {
         let want = match &self.gives {
             Some(Gives { name, kind: Wanted::Said(want), .. }) => Some((name.clone(), want.clone())),
             _ => None,
@@ -312,10 +336,17 @@ impl<'a> Checker<'a> {
         if let Some((_, want)) = &want {
             self.ask(value, want);
         }
-        let got = self.expr(value, scope);
+        let mut got = self.expr(value, scope);
         if let Some((name, want)) = want {
-            self.given(&name, value, got, &want);
-        } else if let Some(Gives { kind: Wanted::Open { returns, .. }, .. }) = &mut self.gives {
+            got = self.given(&name, value, got, &want);
+        }
+        let Some(Gives { kind, found, .. }) = &mut self.gives else { return };
+        // `ok(id)` says what it holds when it was done, and another way what it holds when it was not.
+        *found = Some(match found.take() {
+            Some((first, before)) => (first, refine(&before, &got).unwrap_or(before)),
+            None => (value, got.clone()),
+        });
+        if let Wanted::Open { returns, .. } = kind {
             returns.push((value, got));
         }
     }
@@ -416,7 +447,7 @@ impl<'a> Checker<'a> {
             None => Wanted::Open { returns: Vec::new(), tried: Ty::any() },
         };
         let name = "the function";
-        let outer = self.gives.replace(Gives { name: name.into(), kind, effect: false });
+        let outer = self.gives.replace(Gives { name: name.into(), kind, effect: false, found: None });
         // Nothing else asks for what it gives when nothing says it.
         if let Some(want) = &want {
             self.ask(&it.body, want);
@@ -464,7 +495,7 @@ impl<'a> Checker<'a> {
                     self.ask(arg, &Ty::any());
                     self.expr(arg, scope);
                 }
-                let shown = show_expr(of);
+                let shown = show_written(of);
                 if let TyKind::Func(takes, gives) = t.kind {
                     let word = if takes.len() == 1 { "argument" } else { "arguments" };
                     self.err(&e.span, format!("{shown} takes {} {word}, found {}", takes.len(), args.len()), None);
@@ -481,7 +512,7 @@ impl<'a> Checker<'a> {
             let got = self.expr(arg, scope);
             let got = self.settle(arg, got, want);
             if !fits(&got, want) {
-                let message = format!("{} takes {}, found {}", show_expr(of), show(want), show(&got));
+                let message = format!("{} takes {}, found {}", show_written(of), show(want), show(&got));
                 self.err(&arg.span, message, self.turned(&got, want));
             }
         }

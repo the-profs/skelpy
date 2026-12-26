@@ -13,7 +13,7 @@ record Line of Order {
 shared orders: List[Order] = []
 shared lines: List[Line] = []
 
-effect open(product: Text, price: Int) {
+effect open(product: Text, price: Int) -> Id {
   allow anyone
   let o = Id.new()
   orders[o] <- Order { id: o, owner: caller, total: price }
@@ -59,7 +59,7 @@ effect shut(order: Id) locks orders[order] {
 
 replica all_lines of lines = []
 
-effect report() reads all_lines {
+effect report() -> Int reads all_lines {
   allow anyone
   all_lines.length()
 }

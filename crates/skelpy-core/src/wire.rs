@@ -110,7 +110,10 @@ fn one_ui(node: &Ui, draws: &Draws) -> Value {
         UiKind::El(el) => element_value(el, draws),
         UiKind::Given { owns, children, .. } => rec(vec![
             ("k", text("given")),
-            ("owns", list(owns.iter().map(|(name, expr)| rec(vec![("name", text(name)), ("init", expr_value(expr))])))),
+            (
+                "owns",
+                list(owns.iter().map(|own| rec(vec![("name", text(&own.name)), ("init", expr_value(&own.expr))]))),
+            ),
             ("children", nodes(children, draws)),
         ]),
         UiKind::Widget(widget) => rec(vec![
@@ -258,6 +261,9 @@ pub fn action_value(action: &Action) -> Value {
 pub fn expr_value(e: &Expr) -> Value {
     let node = |k: &str, mut fields: Vec<(&str, Value)>| {
         fields.push(("k", text(k)));
+        if let Some(once) = e.once {
+            fields.push(("once", Value::Int(once.into())));
+        }
         rec(fields)
     };
     match &e.kind {
@@ -272,8 +278,10 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Bool(v) => node("bool", vec![("v", Value::Bool(*v))]),
         ExprKind::Money { cents, cur } => node("money", vec![("cents", Value::Int(*cents)), ("cur", text(cur))]),
         ExprKind::Name(n) => node("name", vec![("n", text(n))]),
-        ExprKind::Pending(name) => node("pending", vec![("name", text(name))]),
-        ExprKind::Refusal { name, err } => node("refusal", vec![("name", text(name)), ("err", Value::Bool(*err))]),
+        ExprKind::Pending { name, args } => node("pending", vec![("name", text(name)), ("args", exprs(args))]),
+        ExprKind::Refusal { name, args, err } => {
+            node("refusal", vec![("name", text(name)), ("args", exprs(args)), ("err", Value::Bool(*err))])
+        }
         ExprKind::Offline => node("offline", Vec::new()),
         // Rows that are one for the window are the value of a name; else its name for them starts with this one.
         ExprKind::Rows { held, by, .. } if by.is_empty() => node("name", vec![("n", text(held))]),
@@ -401,7 +409,7 @@ fn line_value(line: &Stmt) -> Option<Value> {
         }
         StmtKind::While { cond, body } => node("while", vec![("cond", expr_value(cond)), ("lines", lines_value(body))]),
         StmtKind::Result(value) => node("value", vec![("value", expr_value(value))]),
-        StmtKind::Return(value) => node("return", vec![("value", expr_value(value))]),
+        StmtKind::Return(value) => node("return", value.iter().map(|value| ("value", expr_value(value))).collect()),
         StmtKind::Break => node("break", Vec::new()),
         StmtKind::Continue => node("continue", Vec::new()),
         StmtKind::Unmatched => node("unmatched", Vec::new()),
@@ -414,7 +422,11 @@ fn line_value(line: &Stmt) -> Option<Value> {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn expr_of(v: &Value) -> Expr {
-    let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0, said: None };
+    let once = match v.field("once") {
+        Some(Value::Int(once)) => u32::try_from(*once).ok(),
+        _ => None,
+    };
+    let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0, said: None, once };
     let boxed = |name: &str| Box::new(v.field(name).map_or_else(|| expr_of(&Value::None), expr_of));
     let text_at = |name: &str, or: &str| match v.field(name) {
         Some(Value::Text(s)) => s.to_string(),
@@ -445,10 +457,12 @@ pub fn expr_of(v: &Value) -> Expr {
             cur: text_at("cur", "EUR"),
         },
         "name" => ExprKind::Name(text_at("n", "")),
-        "pending" => ExprKind::Pending(text_at("name", "")),
-        "refusal" => {
-            ExprKind::Refusal { name: text_at("name", ""), err: matches!(v.field("err"), Some(Value::Bool(true))) }
-        }
+        "pending" => ExprKind::Pending { name: text_at("name", ""), args: args("args") },
+        "refusal" => ExprKind::Refusal {
+            name: text_at("name", ""),
+            args: args("args"),
+            err: matches!(v.field("err"), Some(Value::Bool(true))),
+        },
         "offline" => ExprKind::Offline,
         "rows" => {
             let (held, args) = (text_at("name", ""), args("by"));
@@ -586,7 +600,7 @@ fn line_of(v: &Value) -> Option<StmtKind> {
         "for" => StmtKind::Each { item: text_at("item"), shape: None, list: at("list"), body: lines("lines") },
         "while" => StmtKind::While { cond: at("cond"), body: lines("lines") },
         "value" => StmtKind::Result(at("value")),
-        "return" => StmtKind::Return(at("value")),
+        "return" => StmtKind::Return(v.field("value").map(expr_of)),
         "break" => StmtKind::Break,
         "continue" => StmtKind::Continue,
         "unmatched" => StmtKind::Unmatched,

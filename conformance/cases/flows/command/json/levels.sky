@@ -78,14 +78,14 @@ test "a level is read from what an editor writes" {
 }
 
 test "a text that is not a level says what is wrong, and where" {
-  expect read("") == "the JSON is not JSON: line 1, column 1"
+  expect read("") == "the JSON is not JSON: it is empty"
   expect read("[]") == "the JSON is a list, where Drawn is asked for"
   expect read("\{\"name\": \"Cave\", \"size\": [8], \"made\": \"2026-12-25\"\}") == "size of the JSON is a list of 1, where (Int, Int) is asked for"
   expect read("\{\"name\": \"Cave\", \"size\": [8, 5], \"tiles\": [\"Lava\"], \"made\": \"2026-12-25\"\}") == "item 1 of tiles of the JSON is \"Lava\", which is not a tag of Tile"
   expect read("\{\"name\": \"Cave\", \"size\": [8, 5], \"tiles\": [\{\"Water\": [1]\}], \"made\": \"2026-12-25\"\}") == "item 1 of tiles of the JSON is Water, which holds 2 values, and is written \{\"Water\": [..., ...]\}"
   expect read("\{\"name\": \"Cave\", \"size\": [8, 5], \"made\": \"25/12/2026\"\}") == "made of the JSON is \"25/12/2026\", where Date is asked for, a day of the calendar, 2026-12-25"
   expect read("\{\"name\": \"Cave\", \"size\": [8, 5]\}") == "the JSON has no made, which Drawn asks for"
-  expect read("\{\"name\": \"Cave\",\n \"size\": [8, 5],\}") == "the JSON is not JSON: line 2, column 17"
+  expect read("\{\"name\": \"Cave\",\n \"size\": [8, 5],\}") == "the JSON is not JSON: \"\}\" at line 2, column 17"
 }
 
 test "each kind has one form" {
@@ -127,5 +127,5 @@ test "JSON of any form" {
   ])
   expect Json.write(settings) == "\{\"keys\":[\"w\",null],\"sound\":\{\"music\":0.5,\"on\":true\}\}"
   let none_found = set("nothing")
-  expect none_found == err("the JSON is not JSON: line 1, column 1")
+  expect none_found == err("the JSON is not JSON: \"n\" at line 1, column 1")
 }

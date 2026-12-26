@@ -5,11 +5,13 @@ use super::data::{self, Ask};
 use super::{Stop, lists, texts};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
+use crate::value::key::Key;
 use crate::value::list::List;
 use crate::value::number::{
     self, BitsOp, DIGITS, Decimal, Float, FloatOp, Number, OneOp, Rounding, Whole, WholeOp, bits_of, bits_op, one_op,
     whole_op,
 };
+use crate::value::time::TimeOfDay;
 use crate::value::{Currency, Text, Value};
 use std::cmp::Ordering;
 use std::sync::Arc;
@@ -264,9 +266,18 @@ pub(crate) fn of_kind(kind: Number, asks: Asks, value: &Value) -> Result<Value, 
         }
         _ if Number::of_value(value).is_none() => Err(Stop::said(format!("{name} is asked of a number"))),
         Asks::Holds => Ok(Value::Bool(kind.convert(value).is_some())),
-        Asks::Of => kind
-            .convert(value)
-            .ok_or_else(|| Stop::said(format!("{} is not held by {name}, which holds {}", value.show(), kind.range()))),
+        Asks::Of => kind.convert(value).ok_or_else(|| {
+            let rounded = match value {
+                Value::Float(n) if n.get().fract() != 0.0 => "round()",
+                Value::Decimal(n) if n.round(0, Rounding::HalfEven).as_ref() != Some(n) => "round(0, \"half_even\")",
+                _ => "",
+            };
+            Stop::said(if kind.is_whole() && !rounded.is_empty() {
+                format!("{} is not whole, as {name} is: x.{rounded} is the nearest that is", value.show())
+            } else {
+                format!("{} is not held by {name}, which holds {}", value.show(), kind.range())
+            })
+        }),
         Asks::Wrap => kind.wrap(value).ok_or_else(|| Stop::said(format!("{name}.wrap takes a whole number"))),
     }
 }
@@ -476,9 +487,10 @@ pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
         // The nodes on the way to one of its values, as to one of a map; what else is asked of a list says its own, and
         // so does what is asked of a text as of one.
         (Value::List(items), Lib::Data(Ask::With), _) => u64::from(usize::BITS - items.len().leading_zeros()) / 4,
-        (Value::Text(_), Lib::Data(_) | Lib::Split, _)
+        (Value::Text(_), Lib::Data(_) | Lib::Split | Lib::Length, _)
         | (Value::List(_), ..)
-        | (Value::Map(_) | Value::Set(_) | Value::Bytes(_), Lib::Length, _) => 0,
+        | (Value::Map(_) | Value::Set(_), Lib::Length | Lib::First | Lib::Last, _)
+        | (Value::Bytes(_), Lib::Length, _) => 0,
         (Value::Map(map), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, map.len()),
         (Value::Set(set), Lib::Data(Ask::Has | Ask::With | Ask::Without), [key, ..]) => sought(key, set.len()),
         (Value::Text(_), Lib::StartsWith | Lib::EndsWith, [part, ..]) => compared(recv, part),
@@ -506,6 +518,16 @@ pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
         (_, Lib::Split, [Value::Int(n), ..]) if *n <= MOST_PARTS => u64::try_from(*n).unwrap_or(0),
         _ => whole(recv),
     }
+}
+
+// The nearest to a value from the least to the most, of one kind.
+fn clamped(value: &Value, least: &Value, most: &Value) -> Result<Value, Stop> {
+    if order(least, most)?.is_gt() {
+        let (least, most) = (least.show(), most.show());
+        return Err(Stop::said(format!("clamp takes the least and then the most, and {least} is more than {most}")));
+    }
+    let raised = if order(value, least)?.is_lt() { least } else { value };
+    Ok(if order(raised, most)?.is_gt() { most.clone() } else { raised.clone() })
 }
 
 /// How many steps so many bytes take to be hashed: one for each 16 of them, and the few of the last block.
@@ -634,6 +656,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
             steps_of(x.len() + y.len())
         }
         (Value::Text(_) | Value::Tuple(_), _) if op.order(Ordering::Equal).is_some() => compared(a, b),
+        (Value::List(x), Value::List(y)) if op == Bin::Add => x.joined(y) as u64,
         (Value::List(_), _) => whole(b),
         _ => 0,
     };
@@ -729,7 +752,7 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value], left: &mut u64) ->
         _ => None,
     };
     let made = match (recv, lib) {
-        (Value::Text(s), Lib::Length) => Some(Value::Int(i64::try_from(s.chars().count()).unwrap_or(i64::MAX))),
+        (Value::Text(s), Lib::Length) => Some(Value::Int(i64::try_from(s.length()).unwrap_or(i64::MAX))),
         // A text without spaces at its ends is itself, and is not copied.
         (Value::Text(s), Lib::Trim) => {
             let trimmed = text::trim(s);
@@ -762,7 +785,31 @@ pub(crate) fn library(recv: &Value, lib: Lib, args: &[Value], left: &mut u64) ->
             Some(n) => Some(split(*amount, *currency, n)?),
             None => None,
         },
+        (Value::Map(map), Lib::First | Lib::Last) => {
+            let end = if lib == Lib::First { map.nth(0) } else { map.last() };
+            let entry = |(key, value): (&Key, &Value)| Value::Tuple([key.value().clone(), value.clone()].into());
+            Some(end.map_or(Value::None, |end| Value::Some(Arc::new(entry(end)))))
+        }
+        (Value::Set(set), Lib::First | Lib::Last) => {
+            let end = if lib == Lib::First { set.nth(0) } else { set.last() };
+            Some(end.map_or(Value::None, |(item, ())| Value::Some(Arc::new(item.value().clone()))))
+        }
+        (Value::Time(_) | Value::Duration(_) | Value::TimeOfDay(_), Lib::Float(op)) => match args {
+            [Value::Duration(step)] => stepped(recv, op, *step)?,
+            _ => None,
+        },
         (Value::Duration(ms), Lib::Abs) => Some(Value::Duration(checked(ms.checked_abs(), "abs")?)),
+        (Value::Money { amount, currency }, Lib::Abs) => {
+            Some(Value::Money { amount: checked(amount.checked_abs(), "abs")?, currency: *currency })
+        }
+        (Value::Duration(_), Lib::Clamp) => match args {
+            [least @ Value::Duration(_), most @ Value::Duration(_)] => Some(clamped(recv, least, most)?),
+            _ => None,
+        },
+        (Value::Money { .. }, Lib::Clamp) => match args {
+            [least @ Value::Money { .. }, most @ Value::Money { .. }] => Some(clamped(recv, least, most)?),
+            _ => None,
+        },
         (Value::Text(text), Lib::ReadIn(kind)) => match args {
             [Value::Int(base)] => {
                 let read = kind.parse_in(text, base_of(*base)?);
@@ -833,6 +880,25 @@ fn grouped(recv: &Value, args: &[Value], left: &mut u64) -> Result<Option<Value>
     held_bytes(bytes)?;
     step(left, steps_of(bytes))?;
     Ok(Some(Value::text(number::grouped(&shown, by, point))))
+}
+
+// A time to a step of time: the last whole number of steps from where it is counted, the start of 1970, of the day, or of
+// the length, `floor`, or the next one when it is between two, `ceil`.
+fn stepped(value: &Value, op: FloatOp, step: i64) -> Result<Option<Value>, Stop> {
+    let to = |ms: i64| {
+        if step <= 0 {
+            return Err(Stop::said(format!("{} takes a step longer than 0s", op.name())));
+        }
+        let past = ms.rem_euclid(step);
+        let to = if op == FloatOp::Ceil && past > 0 { ms.checked_add(step - past) } else { ms.checked_sub(past) };
+        checked(to, op.name())
+    };
+    Ok(match (value, op) {
+        (Value::Time(ms), FloatOp::Floor | FloatOp::Ceil) => Some(Value::Time(to(*ms)?)),
+        (Value::Duration(ms), FloatOp::Floor | FloatOp::Ceil) => Some(Value::Duration(to(*ms)?)),
+        (Value::TimeOfDay(time), FloatOp::Floor) => TimeOfDay::of_ms(to(time.ms())?).map(Value::TimeOfDay),
+        _ => None,
+    })
 }
 
 // How a method is told to round.
@@ -931,13 +997,7 @@ fn number_library(recv: &Value, lib: Lib, args: &[Value]) -> Result<Option<Value
         },
         (_, Lib::Clamp) => match args {
             [least, most] if [least, most].iter().all(|one| Number::of_value(one) == Some(kind)) => {
-                if order(least, most)?.is_gt() {
-                    let (least, most) = (least.show(), most.show());
-                    let reason = format!("clamp takes the least and then the most, and {least} is more than {most}");
-                    return Err(Stop::said(reason));
-                }
-                let raised = if order(recv, least)?.is_lt() { least } else { recv };
-                Some(if order(raised, most)?.is_gt() { most.clone() } else { raised.clone() })
+                Some(clamped(recv, least, most)?)
             }
             _ => return Ok(None),
         },

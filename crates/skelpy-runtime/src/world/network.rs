@@ -4,7 +4,8 @@
 //! node and starts it again from its log. A sender keeps a message until the other node has said it took it, so
 //! nothing is lost: what the network loses is sent again.
 
-use super::node::{Reach, Routed, said};
+use super::compile::Compiled;
+use super::node::{Node, Reach, Routed, said};
 use super::simulate::Random;
 use super::{Ids, Outcome, Thrown, World};
 use crate::cluster::Placed;
@@ -114,40 +115,40 @@ pub struct SimNetwork {
 }
 
 impl SimNetwork {
-    /// A cluster of the nodes of `names`, each a world of the program with the identities `ids` gives it.
-    ///
-    /// # Errors
-    /// A program that cannot be placed on many nodes, with why.
+    /// A cluster of the nodes of `placed`, each a world of the program with the identities `ids` gives it.
     pub fn new(
         prog: &Arc<Program>,
-        names: &[String],
+        c: &Arc<Compiled>,
+        placed: &[Arc<Placed>],
         roll: Random,
         ids: impl Fn(&str) -> Ids,
-    ) -> Result<SimNetwork, String> {
+    ) -> SimNetwork {
         let people = Arc::new(Mutex::new(HashMap::new()));
         // The nodes reach the same systems, as servers of one program do: those of a test.
         let outside = crate::outside::Outside::default();
         outside.of_a_test();
-        let mut placed = Vec::new();
-        for name in names {
-            placed.push(Arc::new(Placed::new(prog, name, names)?));
-        }
         let nodes = Arc::new_cyclic(|weak: &Weak<Nodes>| {
             let worlds = placed
-                .into_iter()
+                .iter()
                 .map(|placed| {
                     let reach: Arc<dyn Reach> = Arc::new(Over(weak.clone()));
                     let ids = ids(&placed.own);
-                    let mut world = World::on_node(prog.clone(), ids, placed, Some(people.clone()), Some(reach));
+                    let node = Node::new(placed.clone(), Some(people.clone()), Some(reach));
+                    let mut world = World::of_a_node(prog.clone(), c.clone(), ids, node);
                     world.delivery.auto = false;
                     world.logs.echo = false;
                     world.outside = outside.sharing();
                     Mutex::new(world)
                 })
                 .collect();
-            Nodes { names: names.to_vec(), worlds, trace: Mutex::new(Vec::new()), ran_on: Mutex::new(None) }
+            Nodes {
+                names: placed.iter().map(|placed| placed.own.clone()).collect(),
+                worlds,
+                trace: Mutex::new(Vec::new()),
+                ran_on: Mutex::new(None),
+            }
         });
-        Ok(SimNetwork { nodes, roll, silent: Vec::new(), presence_sent: HashMap::new() })
+        SimNetwork { nodes, roll, silent: Vec::new(), presence_sent: HashMap::new() }
     }
 
     /// The names of the nodes.

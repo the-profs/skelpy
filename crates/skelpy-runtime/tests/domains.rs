@@ -2,6 +2,7 @@
 //! a window and a restart see, and what a call in a domain costs among many domains.
 
 use skelpy_core::check::program::Program;
+use skelpy_core::package::Failure;
 use skelpy_core::value::Value;
 use skelpy_runtime::world::{Ids, Outcome, World};
 use std::sync::Arc;
@@ -40,7 +41,7 @@ record Line of Order {
 shared orders: List[Order] = []
 shared lines: List[Line] = []
 
-effect open(price: Int) {
+effect open(price: Int) -> Id {
   allow anyone
   let o = Id.new()
   orders[o] <- Order { id: o, total: price }
@@ -86,7 +87,8 @@ fn all_lines(world: &World) -> usize {
     rows.len()
 }
 
-fn compiles(name: &str, extra: &str) -> bool {
+// Why the base with more does not compile, or nothing when it does.
+fn refused(name: &str, extra: &str) -> Option<String> {
     let source = format!("{BASE}\n{extra}");
     let read = skelpy_core::syntax::lexer::read_source(&source);
     let dir = std::env::temp_dir().join(format!("skelpy-domains-{name}-{}", std::process::id()));
@@ -96,7 +98,11 @@ fn compiles(name: &str, extra: &str) -> bool {
     let tree = skelpy_runtime::disk::DiskTree::new(dir.clone());
     let compiled = skelpy_core::package::read::resolve_program(&read, &tree, "app.sky", false).0;
     let _ = std::fs::remove_dir_all(&dir);
-    compiled.is_ok()
+    match compiled {
+        Ok(_) => None,
+        Err(Failure::Mistake(mistake)) => Some(mistake.reason),
+        Err(other) => panic!("{other:?}"),
+    }
 }
 
 // An effect of no domain that calls one in a domain: inside, `lines` are that order's, and what it wrote is put back
@@ -128,7 +134,7 @@ fn a_call_into_a_domain_from_none_keeps_the_other_orders_lines() {
 #[test]
 fn a_call_into_the_domain_of_an_order_just_made_reads_its_first_line() {
     let mut world = world_of(
-        "effect open_two(price: Int) {
+        "effect open_two(price: Int) -> Id {
   allow anyone
   let o = Id.new()
   orders[o] <- Order { id: o, total: price }
@@ -167,25 +173,32 @@ effect outer(order: Id) {{
 // A root is dropped in its domain: outside it, nothing would hold its lines.
 #[test]
 fn a_root_is_dropped_in_its_domain_only() {
-    assert!(!compiles(
-        "kill",
-        "effect kill(order: Id) {
+    assert_eq!(
+        refused(
+            "kill",
+            "effect kill(order: Id) {
   allow anyone
   drop orders[order]
 }
 "
-    ));
+        )
+        .as_deref(),
+        Some(
+            "orders is the roots of domains, and effect kill drops a row of it in that row's domain, which holds the rows that go with it"
+        )
+    );
 }
 
 // Outside its domain, a line is a first line of an order made with it, built in the effect: one a pure built may say
 // another order.
 #[test]
 fn a_line_written_outside_its_domain_is_built_in_the_effect() {
-    assert!(!compiles(
-        "pure",
-        "pure mk(id: Id, o: Id, price: Int) -> Line { Line { id: id, order: o, price: price } }
+    assert_eq!(
+        refused(
+            "pure",
+            "pure mk(id: Id, o: Id, price: Int) -> Line { Line { id: id, order: o, price: price } }
 
-effect open_into(other: Id, price: Int) {
+effect open_into(other: Id, price: Int) -> Id {
   allow anyone
   let o = Id.new()
   orders[o] <- Order { id: o, total: price }
@@ -194,10 +207,16 @@ effect open_into(other: Id, price: Int) {
   o
 }
 "
-    ));
-    assert!(compiles(
-        "built",
-        "effect open_built(price: Int) {
+        )
+        .as_deref(),
+        Some(
+            "lines written outside its domain is a row of the domain of a row of orders made with it, by a new Id, as Line { ..., order: o } with o the Id made for the root"
+        )
+    );
+    assert_eq!(
+        refused(
+            "built",
+            "effect open_built(price: Int) -> Id {
   allow anyone
   let o = Id.new()
   orders[o] <- Order { id: o, total: price }
@@ -207,20 +226,27 @@ effect open_into(other: Id, price: Int) {
   o
 }
 "
-    ));
+        )
+        .as_deref(),
+        None
+    );
 }
 
 // The field of a domain is the server's: written once, when a line is made.
 #[test]
 fn the_field_of_a_domain_is_not_written_by_hand() {
-    assert!(!compiles(
-        "move",
-        "effect move(order: Id, id: Id, to: Id) locks orders[order] {
+    assert_eq!(
+        refused(
+            "move",
+            "effect move(order: Id, id: Id, to: Id) locks orders[order] {
   allow anyone
   lines[id].order <- to
 }
 "
-    ));
+        )
+        .as_deref(),
+        Some("order of a row of lines is the Order it belongs to, and the compiler adds it")
+    );
 }
 
 // An order with more lines than one commit holds is dropped: its lines go in events of a bounded size after it.

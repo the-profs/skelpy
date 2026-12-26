@@ -13,7 +13,7 @@
  Id.new() }
     effect me() -> Id { allow anyone
  caller }
-    effect peek() { allow caller == clock
+    effect peek() -> Int { allow caller == clock
  ticks }
     every 1.min { peek() }
   

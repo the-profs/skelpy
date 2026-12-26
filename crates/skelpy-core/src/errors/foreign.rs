@@ -68,6 +68,97 @@ pub fn of_option(name: &str) -> Option<&'static str> {
     })
 }
 
+/// What a program writes for a method that a `Map` has in another language.
+#[must_use]
+pub fn of_map(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "insert" | "set" | "put" | "add" | "update" | "push" | "append" => {
+            "m.with(key, value) is the map with it, and an effect writes prices[key] <- value"
+        }
+        "remove" | "delete" | "pop" | "drop" | "discard" => "m.without(key)",
+        "get" | "get_or" | "getOrDefault" | "lookup" | "find" => {
+            "m[key] is an Option of the value there, and m[key].default(0) says what stands for one that is not"
+        }
+        "contains" | "contains_key" | "containsKey" | "has_key" | "hasKey" | "includes" => "m.has(key)",
+        "items" | "iter" | "list" | "to_list" | "toList" | "pairs" => {
+            "m.entries() is a List of each key with its value, (key, value)"
+        }
+        "map" | "mapValues" => {
+            "m.map_values(|value| value + 1) is a Map, and m.entries().map(|(key, value)| key) a List"
+        }
+        "filter" | "any" | "all" | "count" | "sort" | "sort_by" | "fold" | "min_by" | "max_by" | "each"
+        | "for_each" | "forEach" => {
+            "it is asked of m.entries(), a List of (key, value), or of m.values(), and Map.of(pairs) makes a Map again"
+        }
+        "sum" | "mean" | "max" | "min" => "it is asked of m.values(), a List: m.values().sum()",
+        "merge" | "union" | "concat" | "extend" => "a + b is both maps, with the value of b where both have a key",
+        "is_empty" | "isEmpty" | "empty" => "m.length() == 0",
+        "len" | "size" => "m.length()",
+        _ => return None,
+    })
+}
+
+/// What a program writes for a method that a `Set` has in another language.
+#[must_use]
+pub fn of_set(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "insert" | "add" | "push" | "append" => "s.with(x)",
+        "remove" | "delete" | "pop" | "drop" | "discard" => "s.without(x)",
+        "contains" | "includes" => "s.has(x)",
+        "union" | "merge" | "extend" | "concat" => "a | b",
+        "intersection" | "intersect" => "a & b",
+        "difference" | "minus" | "subtract" => "a - b",
+        "is_subset" | "isSubsetOf" | "isSubset" | "issubset" => "a.within(b)",
+        "is_superset" | "isSupersetOf" | "issuperset" => "b.within(a)",
+        "is_empty" | "isEmpty" | "empty" => "s.length() == 0",
+        "len" | "size" => "s.length()",
+        "iter" | "to_list" | "toList" | "values" | "items" => "s.list()",
+        "map" | "filter" | "any" | "all" | "count" | "sum" | "mean" | "fold" | "min" | "max" | "sort" | "sort_by"
+        | "each" | "for_each" | "forEach" | "find" => {
+            "it is asked of s.list(), a List in order, and Set.of(list) makes a Set again"
+        }
+        _ => return None,
+    })
+}
+
+/// What a program writes for a method, or a function, that a number has in another language.
+#[must_use]
+pub fn of_number(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "log" => "x.ln() is the natural logarithm, x.log10() that of base 10, and x.log2() that of base 2",
+        "log1p" => "(1.0 + x).ln()",
+        "expm1" => "x.exp() - 1.0",
+        "exp2" => "2.0.pow(x)",
+        "exp10" => "10.0.pow(x)",
+        "square" | "sqr" => "x * x",
+        "sign" | "signum" => "if x > 0 { 1 } else if x < 0 { -1 } else { 0 }",
+        "to_int" | "toInt" | "as_int" | "int" | "truncate" => {
+            "Int.of(n) is a whole number as an Int, and Int.of(x.trunc()) one without what is after its point"
+        }
+        "to_float" | "toFloat" | "toDouble" | "float" => "Float.of(n)",
+        "to_decimal" | "toDecimal" | "decimal" => "Decimal.of(n)",
+        "toFixed" | "to_fixed" => "x.fixed(2) is a Text with 2 digits after the point",
+        _ => return None,
+    })
+}
+
+/// What a program writes for a method, or a function, that a text has in another language, besides those of `method`.
+#[must_use]
+pub fn of_text(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "to_int" | "toInt" | "parse_int" | "parseInt" | "int" | "atoi" | "parse" => {
+            "Int.parse(text) is an Option of the number that a text writes"
+        }
+        "to_float" | "toFloat" | "toDouble" | "parse_float" | "parseFloat" | "float" => {
+            "Float.parse(text) is an Option of the number that a text writes"
+        }
+        "to_decimal" | "toDecimal" | "decimal" => "Decimal.parse(text) is an Option of the number that a text writes",
+        "characters" | "graphemes" | "iter" => "text.chars() is a List of its characters",
+        "len" | "size" | "count" => "text.length() is how many characters it has",
+        _ => return None,
+    })
+}
+
 /// What a program writes for a method, or a call, that another language has: the method of ours when it is one of the
 /// same name's sense, and the form that does it otherwise.
 #[must_use]
@@ -127,7 +218,7 @@ pub fn method(name: &str) -> Option<&'static str> {
         }
         "forEach" | "for_each" | "each" => "for x in xs { ... } is a line of a pure, and of an effect with a limit",
         "with" | "copy" | "copyWith" => CHANGED,
-        "push" | "append" | "add" | "concat" => "xs + [x], or rows <- append(rows, row)",
+        "push" | "append" | "add" | "concat" => "xs + [x], and xs + ys of two lists",
         "get" => "xs[at] is an Option of what is there",
         "to_string" | "toString" | "str" | "format" => "a text shows a value in a hole: \"{x}\"",
         "to_upper" | "toUpperCase" | "to_uppercase" => "text.upper()",
@@ -183,6 +274,17 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         (_, "=", ">") | (_, "->", _) => "a function names what it takes between bars, |x| x + 1",
         ("(" | "," | "=", "/", _) => "a pattern is written r\"\\d+\"",
         (_, "#", _) => "a comment starts with //",
+        // What a page or a word processor writes in place of a sign of the keyboard.
+        (_, "–" | "—" | "−", _) => "a minus is written with the sign of the keyboard, -",
+        (_, "“" | "”" | "„" | "«" | "»" | "‘" | "’", _) => {
+            "a text is between two of the straight quotes, \"tea\""
+        }
+        (_, "×", _) => "a product is written a * b",
+        (_, "÷", _) => "a division is written a / b",
+        (_, "≤" | "≥" | "≠", _) => "what compares is written a <= b, a >= b, and a != b",
+        (_, "\u{a0}" | "\u{2007}" | "\u{202f}" | "\u{3000}" | "\u{200b}" | "\u{feff}", _) => {
+            "it looks like a space or like nothing, and is no space of a program: write it again"
+        }
         (_, ";", _) => "a line ends where it ends, with nothing to close it",
         (_, "'" | "`", _) => {
             "a text is between double quotes, \"tea\", or, with quotes in it or of several lines, between \"\"\""
@@ -262,7 +364,6 @@ mod tests {
             ("# a\nshared a = 1", "//"),
             ("shared a = 'tea'", "double quotes"),
             ("fn f(a: Int) -> Int { a }", "pure f"),
-            ("effect f() -> Int {\n  allow anyone\n  return 1\n}", "the last line"),
             ("effect f() {\n  allow anyone\n  while true { }\n}", "limit 20"),
             ("effect f() {\n  allow anyone\n  var n = 1\n}", "let names a value"),
             ("pure f() -> Int { mut n = 1 n }", "var total = 1"),
@@ -286,6 +387,14 @@ mod tests {
             ),
             ("pure f(a: Int, b: Int) -> Int { a.min(b) }", "min(a, b)"),
             ("struct Order { total: Int }", "record Order"),
+            ("pure why() -> Text { \"no\" }\neffect f() {\n  allow anyone\n  reject why()\n}", "reject \"{why()}\""),
+            ("pure f(a: Int) -> Int { a – 1 }", "the sign of the keyboard, -"),
+            ("pure f() -> Text { “tea” }", "straight quotes"),
+            ("pure f(a: Int) -> Int { a\u{a0}+ 1 }", "no space of a program"),
+            ("pure f(a: Text) -> Text { -a }", "xs.sort_by(|x| x.name).reverse()"),
+            ("pure f(a: Date) -> Date { -a }", "-(day - Date.of(2000, 1, 1))"),
+            ("pure f(a: Option[Int]) -> Result[Int, Text] { a }", "found.or_err(\"why\")"),
+            ("pure f(a: Option[Int]) -> Result[Int, Text] { ok(a) }", "ok(total)"),
             ("trait Priced { }", "interface Priced"),
             ("pure f(a: Option[Int]) -> Int { a.unwrap() }", "x.default(0)"),
             ("pure f(a: Int) -> Text { \"n \" + a }", "\"n {a}\""),
@@ -302,6 +411,32 @@ mod tests {
             ("pure f(a: Text) -> Bool { a.matches(\"\\\\d+\") }", "r\"\\d+\""),
             ("pure f(a: Text) -> Bool { a.starts_with(r\"a|b\") }", "a.contains(r\"^(?:a|b)\")"),
             ("pure f(a: Text) -> Text { a.replace(\"-\", |x| x) }", "a.replace_by(r\"-\", |x| x)"),
+            ("pure f(a: List[Int]) -> Bool { 3 in a }", "a.has(3)"),
+            ("record R { tags: List[Text] }\npure f(r: R) -> Bool { \"a\" in r.tags }", "r.tags.has(\"a\")"),
+            ("pure f(a: List[List[Int]]) -> Int { a[0][1] }", "a[0].default([])[1]"),
+            ("pure f(m: Map[Text, Int]) -> Map[Text, Int] { m.insert(\"a\", 1) }", "m.with(key, value)"),
+            ("pure f(m: Map[Text, Int]) -> Map[Text, Int] { m.filter(|n| n > 1) }", "m.entries()"),
+            ("pure f(s: Set[Int]) -> Set[Int] { s.add(1) }", "s.with(x)"),
+            ("pure f(s: Set[Int]) -> Set[Int] { s.map(|n| n + 1) }", "s.list()"),
+            ("pure f(a: Set[Int], b: Set[Int]) -> Set[Int] { a + b }", "a | b"),
+            ("pure f(a: List[Int], b: List[Int]) -> List[Int] { a - b }", "a.filter(|x| not b.has(x))"),
+            ("pure f(a: List[Text], b: Text) -> List[Text] { a + b }", "a + [b]"),
+            ("pure f(a: Float) -> Float { log(a) }", "x.ln()"),
+            ("pure f(a: Float) -> Float { a.expm1() }", "x.exp() - 1.0"),
+            ("pure f(a: Float) -> Decimal { 3 / 2.0 }", "3.0.divide(2.0, 4, \"half_even\")"),
+            ("pure f(a: Text) -> Int { a.to_int() }", "Int.parse(text)"),
+            ("pure f(a: Text) -> Int { parseInt(a) }", "Int.parse(text)"),
+            ("pure f(a: Text) -> Int { Int(a) }", "Int.parse(text)"),
+            ("pure f(a: Text) -> Int { Int.of(a) }", "Int.parse(a)"),
+            ("pure f(a: Text) -> Int { a }", "Int.parse(text)"),
+            ("pure f(a: Int) -> Decimal { a }", "Decimal.of(n)"),
+            ("pure f(a: Int) -> Money[eur] { a }", "n eur"),
+            ("pure f(a: Int) -> Result[Int, Text] { a }", "ok(total)"),
+            ("pure f(a: Text) -> Int { a.length }", ".length()"),
+            ("pure f(a: Text) -> Int { var n = 0\n for c in a { n = n + 1 }\n n }", "chars()"),
+            ("pure f(a: Int) -> Text { \"{a:02}\" }", "pad_start(2, \"0\")"),
+            ("enum S { A, B }\npure f(a: S) -> Bool { a is not A }", "not a is A"),
+            ("pure f() -> Int { var (a, b) = (1, 2)\n a }", "let (a, b) = pair"),
         ] {
             assert!(help(program).contains(says), "{program}: {}", help(program));
         }

@@ -1,0 +1,12 @@
+test "half a turn is not whole" {
+  expect Int.of(2.5) == 2
+}
+
+test "a Float past the largest Int" {
+  expect Int.of(1e30) == 2
+}
+
+test "a Float that is worked out" {
+  let turns: Float = 7.0 / 2.0
+  expect Int.of(turns) == 3
+}

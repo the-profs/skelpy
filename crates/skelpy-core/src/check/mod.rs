@@ -28,6 +28,7 @@ pub(crate) mod lines;
 pub mod markup;
 pub mod modules;
 pub mod names;
+mod once;
 pub mod payload;
 pub mod personal;
 mod personal_effect;

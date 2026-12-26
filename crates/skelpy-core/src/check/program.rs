@@ -12,7 +12,9 @@ use crate::errors::{CompileError, Span};
 use crate::log::rename::Renames;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, SType, TextTable};
+use crate::value::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::fmt;
 use std::sync::OnceLock;
 
 /// How an effect holds what it needs while it runs: alone, or beside others that hold rows of it.
@@ -24,8 +26,63 @@ pub enum Mode {
     Intent,
 }
 
-/// What an effect holds while it runs: a scalar (level 0), a collection (2), or a row of one (3), by the parameter that
-/// names the row.
+/// Where a call says which row it is of: a parameter, or a part of what it gives there, `part?` of an `Option[Id]`,
+/// `move.piece` of a record, `pair.0` of a tuple; or `caller`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RowOf {
+    /// The parameter, or `caller`.
+    pub param: String,
+    /// The steps to the part, from the whole.
+    pub within: Vec<Within>,
+}
+
+/// A step to a part of a value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Within {
+    /// What an Option holds, or a Result that went well.
+    Held,
+    /// A field of a record, or a place of a tuple.
+    Field(String),
+}
+
+impl RowOf {
+    /// What a parameter, or `caller`, is.
+    #[must_use]
+    pub fn whole(param: &str) -> RowOf {
+        RowOf { param: param.to_string(), within: Vec::new() }
+    }
+
+    /// A part of it. The caller of a call that touches a row by it is there, and is one with what it holds.
+    #[must_use]
+    pub fn part(mut self, steps: impl IntoIterator<Item = Within>) -> RowOf {
+        self.within.extend(steps.into_iter().filter(|_| self.param != "caller"));
+        self
+    }
+
+    /// The part of what the parameter was given, or none where nothing is there on the way to it.
+    #[must_use]
+    pub fn within<'v>(&self, given: &'v Value) -> Option<&'v Value> {
+        self.within.iter().try_fold(given, |value, step| match (step, value.reveal()) {
+            (Within::Held, Value::Some(held) | Value::Ok(held)) => Some(&**held),
+            (Within::Held, _) => None,
+            (Within::Field(place), Value::Tuple(held)) => held.get(place.parse::<usize>().ok()?),
+            (Within::Field(name), value) => value.field(name),
+        })
+    }
+}
+
+impl fmt::Display for RowOf {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.param)?;
+        self.within.iter().try_for_each(|step| match step {
+            Within::Held => write!(f, "?"),
+            Within::Field(name) => write!(f, ".{name}"),
+        })
+    }
+}
+
+/// What an effect holds while it runs: a scalar (level 0), a collection (2), or a row of one (3), by what names the
+/// row.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct QueueNeed {
     /// The level, which orders what is taken.
@@ -36,8 +93,8 @@ pub struct QueueNeed {
     pub name: String,
     /// How it is held.
     pub mode: Mode,
-    /// The parameter that names the row.
-    pub param: Option<String>,
+    /// What names the row.
+    pub row: Option<RowOf>,
 }
 
 /// A name a screen keeps for its window, a `local` or a `presence`, and the kind the checker found for it.

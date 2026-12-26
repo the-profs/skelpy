@@ -1,0 +1,38 @@
+record Move {
+  piece: Text
+  to: (Int, Int)
+}
+
+record Chat {
+  text: Text
+}
+
+record Sent {
+  kind: Text
+  data: Json
+}
+
+enum Said { Moved(Move), Told(Chat) }
+
+pure said(text: Text) -> Result[Said, Text] {
+  let sent = Json.read[Sent](text)?
+  match sent.kind {
+    "move" -> ok(Moved(Json.read[Move](sent.data)?))
+    "chat" -> ok(Told(Json.read[Chat](sent.data)?))
+    kind -> err("no {kind} is known")
+  }
+}
+
+test "a part of JSON is read as the kind that another part says" {
+  expect said("""{"kind": "move", "data": {"piece": "rook", "to": [3, 4]}}""") == ok(Moved(Move { piece: "rook", to: (3, 4) }))
+  expect said("""{"kind": "chat", "data": {"text": "your turn"}}""") == ok(Told(Chat { text: "your turn" }))
+  expect said("""{"kind": "clock", "data": 3}""") == err("no clock is known")
+}
+
+test "a part that is not of the kind says what is wrong" {
+  expect said("""{"kind": "chat", "data": {"txt": "your turn"}}""") == err("the JSON has no text, which Chat asks for")
+  expect said("""{"kind": "chat", "data": null}""") == err("the JSON is null, where Chat is asked for")
+  expect Json.read[Int](Json.Number(3.0)) == ok(3)
+  let mixed = Json.List([Json.Number(3.0), Json.Text("a")])
+  expect Json.read[List[Int]](mixed) == err("item 2 of the JSON is \"a\", where Int is asked for")
+}

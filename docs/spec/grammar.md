@@ -239,15 +239,18 @@ gate = "gate" name "secret" name "key" name ":" type ("keep" duration)? was? "{"
 ## Statements
 
 The body of an effect or of a test is statements, each on a line of its own, or after another on its line when it
-cannot be read as going on from it.
+cannot be read as going on from it. A `return` with no value is the last of its line, since what followed it would be its
+value.
 
 ```ebnf
-statements = "{" (statement (/ statement | ~ statement_on_line)*)? "}"
+statements = "{" (statements_on_line (/ statements_on_line)*)? "}"
+statements_on_line = statement (~ statement_on_line)* (~ "return")? | "return"
 statement = keyword_statement | for_statement | named_statement(statement_name, line_start(text))
 statement_on_line = keyword_statement | named_statement(name_on_line, NOTHING)
 keyword_statement = "allow" value
   | "reject" text
   | "forget" value
+  | "return" ~ value
   | after
   | "stop" qname arguments(text)
   | "drop" path(statement_name)
@@ -268,6 +271,7 @@ for_statement = "for" item_name "in" condition "limit" int statements
 named_statement(n, s) = path(n) "<-" value | n "=" value
   | starting(text, record(text), n, s) | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text)))?
+  (~ "?" step(text, record(text))*)?
 answered = name ("." name)+ ~ "(" (asked_with ("," asked_with)* ","?)? ")" ~ "->" ("nothing" | "status" ~ int | value)
 asked_with = "_" | value
 after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(text, record(text)))?
@@ -276,7 +280,7 @@ after = "after" (duration | "(" value ")") qname arguments(text) ("in" postfix(t
   ("else" ("nothing" | qname arguments(text)))?
 if_statement = "if" condition statements ("else" (if_statement | statements))?
 match_statement = "match" condition cases(text, statement_name, statement_case)
-statement_case(t) = statements | statement
+statement_case(t) = statements | statement | "return"
 tell = "tell" "go" qname arguments(text)? ("in" postfix(text, record(text)))?
   | "tell" ("back" | name) (~ plain)? (~ arguments(text))?
 path(n) = n path_step* | ("key" | "then" | "session" | "close" | "gate") ("." field_name path_step*)?
@@ -292,7 +296,7 @@ any value follows `key`. What a call is given, and the `[` of what is read by a 
 follow, so a `(` or a `[` that starts a line, `line_start`, starts a value of its own: a tuple, a list, or a map. One
 after another on its line does not start with a text, which `tell` would take, nor with a `(` or a `[`, nor with three
 small letters, which would be a currency, nor is it a `for`. A call made as someone, `place(x) as anna in acme`, is the
-whole of its line, or of a `let`.
+whole of its line, or of a `let`, with the `?` that reads what it gave, `place(x) as anna?`.
 
 ```ebnf
 line_start(t) = t | bracketed(t)
@@ -324,7 +328,7 @@ next_line(t) = (bar_name | "|(" part_name ("," part_name)+ ","? ")" | bar_record
   | line(t, line_name, for_line(t), on_line(t))
 on_line(t) = starting(t, record(t), line_name_on_line, NOTHING)
   | line(t, line_name_on_line, NOTHING, on_line(t))
-line(t, n, f, m) = range(t, record(t), match_expression(t)) | if_line(t, m)
+line(t, n, f, m) = range(t, record(t), match_expression(t)) | if_line(t, m) | "return"
   | (n "=" full(t) | "let" let_name "=" full(t) | "let" let_asked(t) "=" full(t) "else" maybe_block(t) | "var" name (":" type)? "=" full(t) | "return" ~ full(t)
   | "while" expr(t, NOTHING) maybe_block(t) | "break" | "continue" | f) (~ m)?
 for_line(t) = "for" item_name "in" expr(t, NOTHING) maybe_block(t)
@@ -341,7 +345,8 @@ bar_record := "|" (name ".")* capital_name
 An expression is written with what makes its texts, `t`, and with `r`, a record, or `NOTHING` where a brace that follows
 opens a block, as in the condition of an `if`. In brackets and in the arguments of a call, a record is a record again. Its operators are written
 with its first operand, `u`, which is `unary`, or less where a line starts with it. A function goes as far as an
-expression does, so it is a whole expression, and an operand only in parentheses.
+expression does, so it is a whole expression, and an operand only in parentheses. What a `not` turns is all that is
+compared after it, `not a == b` the opposite of `a == b`, which these rules, that say only what is written, do not show.
 
 ```ebnf
 value = full(text)
@@ -368,8 +373,8 @@ unary(t, r) = operand(t, r) | if_expression(t) | match_expression(t)
 operand(t, r) = "not" unary(t, r) | "-" unary(t, r) | "~" unary(t, r) | prefixed(t, r) | postfix(t, r)
 prefixed(t, r) = "forgotten" unary(t, r)
   | "preview" qname arguments(t)?
-  | "refusal" ~ qname
-  | "pending" qname
+  | "refusal" ~ qname (~ given_first(t))?
+  | "pending" qname (~ given_first(t))?
   | "declassify" "(" expr(t, r) ("," int)? ","? ")"
 member(t, r) = (name | "history" | "presence") ("." name | ~ "[" expr(t, r) "]")* "." name
   | "(" member(t, record(t)) ")"
@@ -400,6 +405,7 @@ record(t) = record_name "{" (".." full(t) next_field(t)+ ","? | record_field(t) 
 next_field(t) = / record_field(t) | "," record_field(t)
 record_field(t) = field_name ":" full(t)
 arguments(t) = "(" (full(t) ("," full(t))* ","?)? ")"
+given_first(t) = "(" full(t) ("," full(t))* ","? ")"
 call(t) = name ~ arguments(t)
 ```
 
@@ -570,7 +576,7 @@ live_attribute := "s-live=" ("\"" live "\"" | "'" live "'")
 event_name := "click" | "submit" | "input" | "change" | "enter" | "cancel"
 model_name := [ \t\r\n]* [a-z_] [A-Za-z0-9_]* ("." [a-z_] [A-Za-z0-9_]*)* [ \t\r\n]*
 live := [ \t\r\n]* [0-9]+ "." ("ms" | "s") [ \t\r\n]*
-for_head(t) = item_name "in" postfix(t, NOTHING) ("key" full(t))?
+for_head(t) = item_name "in" full(t) ("key" full(t))?
 event(t) = action(t) ("when" starting(t, NOTHING, statement_name, t))?
 action(t) = "back" ("(" ")")?
   | "go" qname arguments(t)? ("in" postfix(t, record(t)))?
@@ -603,7 +609,8 @@ refused, with the mistake that says which.
 | `name` | A name is said once in a shape, between the bars of a function, but for `_`, which names nothing, and not in one of the shapes that `\|` parts; where a shape names the parts of what is there, no `is some(name)` inside names another as a part is named, and no line there changes the part |
 | `shape` | A field is said once in the shape of a record, a text there has no hole, and what `is` asks is not a value alone nor what always holds: `is (3)` is `== 3`, and `is (a, _)` asks nothing |
 | `let-else` | The lines of the `else` of a `let` end by leaving those around them, its shape is not one that always holds, it is no line of a test, and no case of a `match` that is one line |
-| `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`: a statement after it starts a line of its own |
+| `return` | A `return` is a line of an effect or of a pure, and not of a test, which goes through all of its lines |
+| `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`, but the `[` that touches it, `rows[0]?[1]`, nor the `as` of the call before it: a statement after it starts a line of its own |
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep, and a text in the holes of others at most 50 |
 | `address` | The address of a model or a service is one of HTTPS, or of HTTP on this machine, with no password, no `?`, and no `#`, and a model is named; or it is `memory://` and the secret's name, and a model is not named |

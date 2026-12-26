@@ -71,10 +71,52 @@ fn a_number_is_held_between_two() {
     all_give(&[
         ("(Int, Int, Int)", "(15.clamp(0, 10), (-4).clamp(0, 10), 4.clamp(0, 10))", "(10, 0, 4)"),
         ("Decimal", "1.25.clamp(0.5, 1)", "1"),
-        ("Float", "let n: Float = 2.5\n n.clamp(0, 1)", "1"),
+        ("Float", "let n: Float = 2.5\n n.clamp(0, 1)", "1.0"),
         ("Int", "3.clamp(5, 5)", "5"),
     ]);
     all_stop(&[("Int", "3.clamp(5, 1)", "clamp takes the least and then the most, and 5 is more than 1")]);
+}
+
+#[test]
+fn an_amount_and_a_length_of_time_are_held_between_two() {
+    all_give(&[
+        ("(Money[eur], Money[eur])", "((-3 eur).abs(), 3 eur.clamp(5 eur, 9 eur))", "(3 eur, 5 eur)"),
+        ("(Duration, Duration)", "((-90.min).abs(), 90.min.clamp(1.min, 1.hour))", "(1h 30min, 1h)"),
+    ]);
+    all_stop(&[
+        ("Duration", "1.s.clamp(5.s, 1.s)", "clamp takes the least and then the most"),
+        ("Duration", "(1.ms * (0 - 9_223_372_036_854_775_807) - 1.ms).abs()", "abs gives a number outside 64 bits"),
+    ]);
+}
+
+#[test]
+fn a_time_is_taken_to_a_step_of_it() {
+    all_give(&[
+        ("Duration", "(44.hours + 7.min + 13.s + 925.ms).floor(1.min)", "1d 20h 7min"),
+        ("Duration", "(44.hours + 7.min + 13.s + 925.ms).ceil(1.min)", "1d 20h 8min"),
+        ("(Duration, Duration)", "((-90.s).floor(1.min), (-90.s).ceil(1.min))", "(-2min, -1min)"),
+        ("(Duration, Duration)", "(2.min.floor(1.min), 2.min.ceil(1.min))", "(2min, 2min)"),
+        ("Option[TimeOfDay]", "some(TimeOfDay.parse(\"13:22:43.075\")?.floor(1.min))", "some(13:22)"),
+        ("Option[TimeOfDay]", "some(TimeOfDay.parse(\"23:59\")?.floor(2.days))", "some(00:00)"),
+        ("Time", "Time.of_unix(1_766_655_133).floor(5.min)", "2025-12-25T09:30:00.000Z"),
+        ("Time", "Time.of_unix(1_766_655_133).ceil(5.min)", "2025-12-25T09:35:00.000Z"),
+        ("Time", "(Time.epoch - 1.ms).floor(1.day)", "1969-12-31T00:00:00.000Z"),
+    ]);
+    all_stop(&[
+        ("Duration", "1.min.floor(0.s)", "floor takes a step longer than 0s"),
+        ("Duration", "1.min.ceil(-1.s)", "ceil takes a step longer than 0s"),
+        ("Duration", "(1.ms * 9_223_372_036_854_775_807).ceil(1.day)", "ceil gives a number outside 64 bits"),
+    ]);
+}
+
+#[test]
+fn a_map_and_a_set_have_a_first_and_a_last() {
+    all_give(&[
+        ("Option[(Text, Int)]", "[\"b\": 2, \"a\": 1].first()", "some((\"a\", 1))"),
+        ("Option[(Text, Int)]", "[\"b\": 2, \"a\": 1].last()", "some((\"b\", 2))"),
+        ("Option[Int]", "Set.of([3, 9, 1]).last()", "some(9)"),
+        ("Option[Int]", "let none_of: Set[Int] = Set.of([])\n none_of.first()", "none"),
+    ]);
 }
 
 #[test]

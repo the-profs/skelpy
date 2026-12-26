@@ -27,7 +27,7 @@ shared members: List[Member] = []
 shared projects: List[Project] = []
 shared tasks: List[Task] = []
 
-effect start(name: Text) outside tenant {
+effect start(name: Text) -> Id outside tenant {
   allow anyone
   let id = Id.new()
   companies[id] <- Company { id: id, name: name }
@@ -36,7 +36,7 @@ effect start(name: Text) outside tenant {
   id
 }
 
-effect add_project(title: Text) {
+effect add_project(title: Text) -> Id {
   allow anyone
   let p = Id.new()
   projects[p] <- Project { id: p, title: title, done: 0 }

@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":47,\"col\":16,\"reason\":\"owners is not a relation\",\"help\":\"relation owners of Project in memberships by project\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":47,\"col\":16,\"reason\":\"owners is not a relation\",\"help\":\"project.owners.has(caller) asks a list, a set, or a map, and relation owners of Project in memberships by project declares one\"}]}\n"

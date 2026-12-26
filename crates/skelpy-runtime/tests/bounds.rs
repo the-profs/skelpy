@@ -747,7 +747,7 @@ effect keep_tree(deep: Int) {
   allow anyone
   root <- tree(Id.new(), deep)
 }
-effect give_tree(deep: Int) {
+effect give_tree(deep: Int) -> Option[Node] {
   allow anyone
   tree(Id.new(), deep)
 }
@@ -763,7 +763,7 @@ effect keep_square(n: Int) locks grid {
   allow anyone
   grid <- square(n)
 }
-effect give_square(n: Int) {
+effect give_square(n: Int) -> List[List[Int]] {
   allow anyone
   square(n)
 }

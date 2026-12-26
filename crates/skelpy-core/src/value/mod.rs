@@ -1,7 +1,8 @@
 //! The values of Skelpy (docs/spec/values.md): what a program computes, the state keeps, the log writes, and a
-//! window and the server send each other, with their bytes (`codec`), their JSON (`json`), the changes a window is
+//! window and the server send each other, with where two of them differ (`apart`), their bytes (`codec`), their JSON (`json`), the changes a window is
 //! sent of a list of rows (`delta`), and a person's values (`personal`).
 
+pub mod apart;
 pub mod codec;
 pub mod delta;
 pub mod func;
@@ -679,10 +680,21 @@ impl Value {
             }
             Value::Fixed(n) => out.push_str(&n.show()),
             Value::Decimal(n) => out.push_str(&n.show()),
-            Value::Float(n) => out.push_str(&n.show()),
+            Value::Float(n) => {
+                let from = out.len();
+                out.push_str(&n.show());
+                // One that is whole is written with its point, which says that it is no `Int`.
+                if quoted && out[from..].bytes().all(|b| b.is_ascii_digit() || b == b'-') {
+                    out.push_str(".0");
+                }
+            }
             Value::Text(text) if quoted => out.push_str(&crate::syntax::show::quoted(text)),
             Value::Text(text) => out.push_str(text),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
+            // A program writes an amount in the smallest part of its currency.
+            Value::Money { amount, currency } if quoted => {
+                let _ = write!(out, "{amount} {}", currency.to_string().to_lowercase());
+            }
             Value::Money { amount, currency } => {
                 let shown = currency.write(*amount);
                 let (sign, size) = shown.strip_prefix('-').map_or(("", &*shown), |size| ("-", size));

@@ -1,0 +1,11 @@
+record Comet {
+  name: Text
+  seen: Date
+  back: Time
+}
+
+pure late(comet: Comet) -> Bool { now > comet.back }
+
+pure nights(from: Date, to: Date) -> List[Date] { (from..to).map(|night| night) }
+
+pure turns(comet: Comet) -> Int { comet.seen.week() }

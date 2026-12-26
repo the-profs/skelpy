@@ -33,7 +33,11 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend(args);
             out.extend(in_.as_deref());
         }
-        ExprKind::Preview { args, .. } | ExprKind::Phrase { args, .. } | ExprKind::Rows { args, .. } => {
+        ExprKind::Preview { args, .. }
+        | ExprKind::Phrase { args, .. }
+        | ExprKind::Rows { args, .. }
+        | ExprKind::Pending { args, .. }
+        | ExprKind::Refusal { args, .. } => {
             out.extend(args);
         }
         ExprKind::Method { recv, args, in_, .. } => {
@@ -92,7 +96,11 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend(args.iter_mut());
             out.extend(in_.as_deref_mut());
         }
-        ExprKind::Preview { args, .. } | ExprKind::Phrase { args, .. } | ExprKind::Rows { args, .. } => {
+        ExprKind::Preview { args, .. }
+        | ExprKind::Phrase { args, .. }
+        | ExprKind::Rows { args, .. }
+        | ExprKind::Pending { args, .. }
+        | ExprKind::Refusal { args, .. } => {
             out.extend(args.iter_mut());
         }
         ExprKind::Method { recv, args, in_, .. } => {
@@ -202,6 +210,23 @@ pub fn walk_own<'a>(e: &'a Expr, visit: &mut impl FnMut(&'a Expr)) {
             walk_own(child, visit);
         }
     }
+}
+
+/// What may end the pure, the function, or the effect an expression is in before its last line: each `?` of it, with what
+/// it asks, and each `return` of its lines, with what it gives when it gives something; and where each is.
+#[must_use]
+pub fn early_ends(e: &Expr) -> Vec<(Option<&Expr>, &Span)> {
+    let mut out = Vec::new();
+    walk_own(e, &mut |part| match &part.kind {
+        ExprKind::Try(of) => out.push((Some(&**of), &part.span)),
+        ExprKind::Block(lines) => each_stmt(lines, &mut |line| {
+            if let StmtKind::Return(value) = &line.kind {
+                out.push((value.as_ref(), &line.span));
+            }
+        }),
+        _ => {}
+    });
+    out
 }
 
 /// Whether an expression holds lines or a function, whose locals are each of its own name (`fresh.rs`).
@@ -366,7 +391,7 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
         StmtKind::Allow(expr)
         | StmtKind::Let { expr, .. }
         | StmtKind::Var { expr, .. }
-        | StmtKind::Return(expr)
+        | StmtKind::Return(Some(expr))
         | StmtKind::Expect(expr)
         | StmtKind::Assign { expr, .. }
         | StmtKind::Local { expr, .. }
@@ -418,7 +443,7 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
         StmtKind::Allow(expr)
         | StmtKind::Let { expr, .. }
         | StmtKind::Var { expr, .. }
-        | StmtKind::Return(expr)
+        | StmtKind::Return(Some(expr))
         | StmtKind::Expect(expr)
         | StmtKind::Assign { expr, .. }
         | StmtKind::Local { expr, .. }
@@ -528,7 +553,7 @@ pub fn ui_exprs(node: &Ui) -> Vec<&Expr> {
         }
         UiKind::Given { props, owns, .. } => {
             out.extend(props.iter().map(|prop| &prop.expr));
-            out.extend(owns.iter().map(|(_, expr)| expr));
+            out.extend(owns.iter().map(|own| &own.expr));
         }
         UiKind::Widget(widget) => {
             out.extend(widget.props.iter().map(|prop| &prop.expr));
@@ -577,7 +602,7 @@ pub fn ui_exprs_mut(node: &mut Ui) -> Vec<&mut Expr> {
         }
         UiKind::Given { props, owns, .. } => {
             out.extend(props.iter_mut().map(|prop| &mut prop.expr));
-            out.extend(owns.iter_mut().map(|(_, expr)| expr));
+            out.extend(owns.iter_mut().map(|own| &mut own.expr));
         }
         UiKind::Widget(widget) => {
             out.extend(widget.props.iter_mut().map(|prop| &mut prop.expr));

@@ -30,7 +30,7 @@ effect buy() {
 
 A name of another module is reached through it, `orders.place`, and must be exported there: see `private`. What `locks` names is a `shared`, and so is what a flow or a relation is of.
 
-A kind has the methods of [the library](reference.md#forms) and no others: the mistake lists them, or writes what is said here for a name of another language, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
+A kind has the methods of [the library](reference.md#forms) and no others: the mistake lists them, or writes what is said here for a name of another language, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. `now` is the time of the call of an effect: a pure takes the time as a parameter, `at: Time`, and a page reads one that the program keeps. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
 
 ## no-field
 
@@ -66,7 +66,7 @@ effect add(text: Text) {
 
 ## wrong-kind
 
-A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a list where a set is declared, a condition that is not a `Bool`, an effect that says what it gives, `-> Int`, and has a way through it that gives nothing. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
+A value of one kind where another is asked for: a `Text` into an `Int`, an `Int` into a `Float`, an amount of one currency into another, a list where a set is declared, a condition that is not a `Bool`, an effect that says what it gives, `-> Int`, and has a way through it that gives nothing, or that gives something and does not say it, an input of a page whose `type` gives a time where a `Date` is held. The message says what was asked and what was found. Mend the value, not the declaration, unless the declaration is what is wrong.
 
 A value that is no `Bool` does not stand for one. `if note`, `if stock`, or `allow orders[id].owner` compiles in some languages, and each takes another value for no; the condition says what it asks: `note != ""`, `stock > 0`, `lines.length() > 0`, `found is some`, `caller == operator`.
 
@@ -188,7 +188,7 @@ effect give_back(id: Id) {
 
 A day, a time zone, a time of day, or a length of time that is none, written in the program. What is written is read when the program compiles, so it never stops an effect later.
 
-- **`2026-02-30 is not a day of the calendar`.** `Date.of(2026, 2, 28)` takes a day the calendar has, from the year 1 to the year 9999. The last day of a month is the day before the first of the next, `Date.of(2026, 3, 1) - 1`.
+- **`2026-02-30 is not a day of the calendar`.** `Date.of(2026, 2, 28)` takes a day the calendar has, from the year 1 to the year 9999. The last day of a month is the day before the first of the next, `Date.of(2026, 3, 1) - 1`, and the days from one to another are `(0..to - from).map(|n| from + n)`.
 - **`Date.of writes a day in numbers, and one of these is worked out`.** `Date.of_parts(year, 1, 1)` makes a day of numbers that are worked out, an `Option`, since they may be no day.
 - **`Europe/Roma is not a time zone`.** A zone is a name of the time-zone database, `Europe/Rome`, `America/New_York`, or `UTC`, or an offset, `+01:00`.
 - **`9:30 is not a time of day`.** A time of day has two digits for each part, `"09:30"` or `"09:30:15"`, from `"00:00"` to `"23:59:59"`.
@@ -781,7 +781,7 @@ test "what they show" {
 
 ## let-else
 
-A `let` with an `else` names what may not be there, for the lines after it. When it is not, the lines of its `else` are done, and they leave those lines: with a `reject` in an effect, and with a `return`, a `continue`, or a `break` in a pure ([A shape that may not hold](reference.md#a-shape-that-may-not-hold)).
+A `let` with an `else` names what may not be there, for the lines after it. When it is not, the lines of its `else` are done, and they leave those lines: with a `return`, in an effect with a `reject` too, and in a loop of a pure with a `continue` or a `break` ([A shape that may not hold](reference.md#a-shape-that-may-not-hold)).
 
 - **`the lines after this let read what it names, and its else goes on to them`.** On some way through them the lines of the `else` come to their end, where the names would be of nothing. A value for that case is a `match`, or `found.default(0)`.
 - **`n is given what is there, whatever it is, and an else is of a shape that may not be`.** `let n = found` names the `Option` itself. `let some(n) = found else { ... }` names what it holds.
@@ -853,9 +853,9 @@ pure area(shape: Shape) -> Float {
 
 ## question-mark
 
-`value?` gives what an `Option` or a `Result` holds, and ends the pure or the effect it is in with `none` or `err(why)` when it holds nothing. So what it ends gives an `Option`, or a `Result` with a mistake of the same kind. Where there is no pure and no effect to end, a screen, an `allow`, or a test, `value.default(other)` and `match` say what to do instead.
+`value?` gives what an `Option` or a `Result` holds, and ends the pure or the effect it is in with `none` or `err(why)` when it holds nothing. So what it ends gives an `Option`, or a `Result` with a mistake of the same kind. Where there is no pure and no effect to end, a screen or an `allow`, `value.default(other)` and `match` say what to do instead. In a test it reads what is there, `let shelf = shelves[id]?`, and stops the test when nothing is.
 
-In a function, `|row| row.price?`, it ends the function and not the pure around it, and the function gives the `Option` or the `Result`.
+In a function, `|row| row.price?`, it ends the function and not the pure around it, and the function gives the `Option` or the `Result`: `rows.filter_map(|row| row.price)` takes those that are there, and `rows.try_map(price_of)?` ends the pure at the first that is not.
 
 In an effect it stands before the first change. What an effect changed before it ends is kept, so a `?` after a change would keep half of what the effect does; `reject` keeps nothing, and may stand anywhere.
 
@@ -901,7 +901,7 @@ The braces of a pure, of a function, of a branch, and of a case hold lines that 
 - a name that is not a `var` changed, a parameter or a `let`, or a part of one: a `var` is given another value, `order = Order { ..order, total: 3 }`, `pairs = pairs.with(key, value)`;
 - a `var` changed inside a value, in what a function gives, or in an `if` that is a part of an expression: those give a value, and the line that takes it changes the `var`;
 - a `while` that never ends, `while true` without a `break` or a `return`;
-- a line of an effect in a pure, a write, a `reject`, an `after`, or `limit` on a `for`, whose turns are counted in a pure; and a line of a pure in an effect, `var`, `while`, `return`: an effect changes the state, and calls a pure for what it has to work out.
+- a line of an effect in a pure, a write, a `reject`, an `after`, or `limit` on a `for`, whose turns are counted in a pure; and a line of a pure in an effect, `var` or `while`: an effect changes the state, and calls a pure for what it has to work out. A `return` ends either, and says what it gives when the header does.
 
 ```sky wrong
 record Line {
@@ -1197,7 +1197,7 @@ export flow offers(seats) as Offer limit 50
 
 ## unsaid-refusal
 
-An effect says in its header what it may fail with, `-> Result[Int, Reason]`, and the `err` it gives is told to the window that called it, where a page reads it as `refusal store` ([what a page is told](design/results.md#what-a-page-is-told)). A `Reason` is a value of the program's, and only the page has words for it: one that calls the effect and reads its `refusal` nowhere, in no part of it, would leave a button that does nothing a person can see. An `err` that is a `Text` is said by the window when the page does not, as what a `reject` says is.
+An effect says in its header what it may fail with, `-> Result[Int, Reason]`, and the `err` it gives is told to the window that called it, where a page reads it as `refusal store` ([what a page is told](design/results.md#what-a-page-is-told)). A `Reason` is a value of the program's, and only the page has words for it: one that calls the effect and reads its `refusal` nowhere, in no part of it, would leave a button that does nothing a person can see. So would one that reads it for one reason, `refusal store is some(Full(left))`, and says nothing of the others: the mistake names one it leaves out. An `err` that is a `Text` is said by the window when the page does not, as what a `reject` says is.
 
 ```skyview wrong
 <!-- app.sky -->
@@ -1211,7 +1211,7 @@ export effect store(boxes: Int) -> Result[Int, Reason] {
     err(Full(30 - used))
   } else {
     used <- used + boxes
-    ok(used + boxes)
+    ok(used)
   }
 }
 
@@ -1241,7 +1241,7 @@ export effect store(boxes: Int) -> Result[Int, Reason] {
     err(Full(30 - used))
   } else {
     used <- used + boxes
-    ok(used + boxes)
+    ok(used)
   }
 }
 
@@ -1258,6 +1258,50 @@ export effect store(boxes: Int) -> Result[Int, Reason] {
     </p>
   </main>
 </template>
+```
+
+## unread-err
+
+An effect that gives a `Result` may not have done what was asked of it, and its `err` says so. A line that calls one and reads nothing of what it gives would go on as if it had, so it does not compile. Only an effect is asked this: a test that calls one on a line of its own stops there when an `err` comes, and a window tells it on its page (`unsaid-refusal`).
+
+```sky wrong
+shared used = 0
+shared sent = 0
+
+effect store(boxes: Int) -> Result[Int, Text] {
+  allow anyone
+  if used + boxes > 30 { return err("only {30 - used} more fit") }
+  used <- used + boxes
+  ok(used)
+}
+
+effect deliver(boxes: Int) -> Result[Int, Text] {
+  allow anyone
+  store(boxes)
+  sent <- sent + 1
+  ok(sent)
+}
+```
+
+A `?` ends the effect that calls with the same `err`, when it gives one of that kind. A `match` says what follows of each, and `let _ = store(boxes)` that an `err` changes nothing here.
+
+```sky
+shared used = 0
+shared sent = 0
+
+effect store(boxes: Int) -> Result[Int, Text] {
+  allow anyone
+  if used + boxes > 30 { return err("only {30 - used} more fit") }
+  used <- used + boxes
+  ok(used)
+}
+
+effect deliver(boxes: Int) -> Result[Int, Text] {
+  allow anyone
+  store(boxes)?
+  sent <- sent + 1
+  ok(sent)
+}
 ```
 
 ## two-rows
@@ -1327,7 +1371,7 @@ effect undo(who: Id) {
 
 ## must-lock
 
-An effect that walks every row of a collection, with `filter`, `count`, or `sum`, reads the rows of a relation, `caller in project.members`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile.
+An effect that walks every row of a collection, with `filter`, `count`, or `sum`, reads the rows of a relation, `caller in project.members`, or writes the collection whole, says so with `locks` in its header: it then holds the whole collection, and no other call changes it meanwhile. So does one that writes a row that is not found by what it is given: `caller`, a parameter, or a part of one, `seats[move.seat]`, `seats[pair.0]`, and what an `Option` holds, `let some(id) = seat else { return }`, say which row it is before the call runs, and the `Id` of the first of a list does not.
 
 ```sky wrong
 record Seat {
@@ -1952,7 +1996,7 @@ test "a buy is refused when nothing is left" {
 
 ## test-line
 
-A line that only a test holds, or that a test does not. `session`, `close session`, `database`, `expect`, `at`, and what another system answers are lines of a test, which says what happens around the program; an effect is given its database and its services by who runs it. A test holds no `for`, no `allow`, and no value on a line of its own, which nothing would read: `expect` checks it. Nor does it hold what a call does once it commits, `tell`, `after`, `stop`, and `forget`, as a test is no call: it calls the effect that does.
+A line that only a test holds, or that a test does not. `session`, `close session`, `database`, `expect`, `at`, and what another system answers are lines of a test, which says what happens around the program; an effect is given its database and its services by who runs it. A test holds no `for`, no `allow`, and no value on a line of its own, which nothing would read: `expect` checks it, and a `?` after it, `shelves[id]?`, says that it is there. Nor does it hold what a call does once it commits, `tell`, `after`, `stop`, and `forget`, as a test is no call: it calls the effect that does.
 
 What a model or a service answers a test is said as the program asks it, `helper.ask(_) -> "..."`, `bank.get("/rate") -> 7`, `bank.post("/charges", _) -> "taken"`, each `_` standing for whatever is sent. The answer is a text, a value sent as JSON, `status 402`, from 400 to 599, or `nothing`. A database is given its tables, `database shop "create table ..."`, and a secret of `env` what it holds, `pin = "1234"` ([Tests](reference.md#tests)).
 
@@ -2088,9 +2132,11 @@ export effect add(a: Int, b: Int) {
 
 ## syntax
 
-The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, and the kind of a function starts with `pure`, `pure(Int) -> Bool`, both of which `skelpy check --fix` mends, every one at once; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block. `a && b` is `a and b`, `!a` is `not a`, `a ? b : c` is `if a { b } else { c }`, `elif` is `else if`, `if let some(x) = a` is `if a is some(x)`, a function is `|x| x + 1`, a comment starts with `//`, and a text is between double quotes. `n += 1` and `n--` write a value again whole: `n = n + 1` of a `var`, `n <- n - 1` of a shared value. A `let` says no kind, as it is of the kind of its value; a `var` may, `var total: Int = 0`. The kinds, the values, and the methods of other languages are said so too, `Array`, `String`, `null`, `xs.len()`, and `skelpy check --fix` writes ours for a kind and a value.
+The text is not read as Skelpy at this place: the mistake says what was expected there and what was found. What other languages write differently is said by name: a kind holds what it holds in brackets, `List[Order]`, and not in `< >`, and the kind of a function starts with `pure`, `pure(Int) -> Bool`, both of which `skelpy check --fix` mends, every one at once; and `expect reject "..."` and `expect failure ...` say how the call on the line before them ended, and take no block. `a && b` is `a and b`, `!a` is `not a`, `a ? b : c` is `if a { b } else { c }`, `elif` is `else if`, `if let some(x) = a` is `if a is some(x)`, a function is `|x| x + 1`, a comment starts with `//`, and a text is between double quotes. `n += 1` and `n--` write a value again whole: `n = n + 1` of a `var`, `n <- n - 1` of a shared value. A `let` and a `var` are of the kind of their value, and may say it, `var total: Int = 0`. The kinds, the values, and the methods of other languages are said so too, `Array`, `String`, `null`, `xs.len()`, and `skelpy check --fix` writes ours for a kind and a value.
 
-A line that works a value out ends where it ends: nothing stands after a value on its line, and three small letters after a number are its currency, `5 eur`, so a name goes on a line of its own.
+A line that works a value out ends where it ends: nothing stands after a value on its line, but who makes a call in a test, before a `?`, `store(id, 2) as anna?`, and three small letters after a number are its currency, `5 eur`, so a name goes on a line of its own.
+
+An action of a view, `@click="light(lamp.id)"`, does one thing: an effect that is called changes all that follows from it, a page tells what became of the call by `pending` and `refusal`, and a `<form>` and a `<button>` each have an action of their own.
 
 `const`, `let`, `var`, and `val` start no item. A value that the whole program reads and nothing changes is a pure, `pure seats() -> Int { 40 }`, and one that effects change is `shared seats = 40`.
 

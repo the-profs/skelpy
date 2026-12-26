@@ -3,13 +3,14 @@
 //! view. And what a condition on a person's value decides is as personal as the value: a branch of one writes, drops,
 //! refuses, sends, and calls nothing that someone else would learn the condition by, in the effect or in any it calls.
 
+use super::lines::all_leave;
 use super::personal::{carries, personal_of, whose};
 use super::program::Program;
 use super::schema::steps_of;
 use super::through::leaving;
 use super::types::Whose;
-use super::walk::{conjuncts, each_stmt, stmt_exprs, walk_own};
-use super::whose::{Asked, Facts, Known, People, called, ends, rewrites, shown};
+use super::walk::{conjuncts, each_stmt, early_ends, stmt_exprs};
+use super::whose::{Asked, Facts, Known, People, called, rewrites, shown};
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
 use crate::syntax::ast::{self, Expr, ExprKind, Path, Step, Stmt, StmtKind};
 use crate::syntax::show::{show_expr, show_path};
@@ -253,7 +254,7 @@ impl<'a> Walk<'a> {
         (!asked.yes.all_callers(people)).then(|| Under { shown: show_expr(cond), people: people.clone() })
     }
 
-    // The conditions inside a value that decide whether a `?` of it ends the effect.
+    // The conditions inside a value that decide whether a `?` or a `return` of it ends the effect.
     fn ends_under(&self, known: &Known<'a>, e: &'a Expr) -> Option<Under> {
         let ends: HashSet<u32> = leaving(e).into_iter().map(|e| e.id).collect();
         let mut under = None;
@@ -271,17 +272,9 @@ impl<'a> Walk<'a> {
     fn stmt(&self, stmt: &'a Stmt, known: &mut Known<'a>, under: Option<&Under>) -> Result<()> {
         for e in stmt_exprs(stmt) {
             made_of_one(self.prog, known, e)?;
-            // What `?` ends the effect with is its result.
+            // What a `?` or a `return` ends the effect with is its result.
             let within = joined(under, self.ends_under(known, e));
-            let mut found = Ok(());
-            walk_own(e, &mut |e| {
-                if let ExprKind::Try(of) = &e.kind
-                    && found.is_ok()
-                {
-                    found = self.gives(of, &e.span, within.as_ref());
-                }
-            });
-            found?;
+            early_ends(e).into_iter().try_for_each(|(value, at)| self.returns(value, at, within.as_ref()))?;
         }
         match &stmt.kind {
             StmtKind::Allow(expr) => {
@@ -298,6 +291,7 @@ impl<'a> Walk<'a> {
             }
             StmtKind::Let { name, expr, .. } => known.named(name, expr),
             StmtKind::Result(expr) => self.gives(expr, &stmt.span, under)?,
+            StmtKind::Return(value) => self.returns(value.as_ref(), &stmt.span, under)?,
             StmtKind::Write { path, expr, .. } => {
                 self.write(stmt, path, expr, known, under)?;
                 known.wrote(path, expr);
@@ -356,8 +350,8 @@ impl<'a> Walk<'a> {
                 let within = joined(under, self.decides(cond, &asked));
                 self.block(then, &mut asked.yes, within.as_ref())?;
                 self.block(els, &mut asked.no, within.as_ref())?;
-                // Past a branch that refuses, what kept the call out of it holds, and what it wrote is not there.
-                match (ends(then), ends(els)) {
+                // Past a branch that ends the effect, what kept the call out of it holds, and what it wrote is not there.
+                match (all_leave(then), all_leave(els)) {
                     (true, _) => known.learn(asked.no),
                     (_, true) => known.learn(asked.yes),
                     _ => {
@@ -397,6 +391,15 @@ impl<'a> Walk<'a> {
             }
         }
         Ok(())
+    }
+
+    // What the effect ends with before its last line; and that the lines after it are not run is seen by whoever sees what
+    // they change.
+    fn returns(&self, value: Option<&Expr>, at: &Span, under: Option<&Under>) -> Result<()> {
+        match value {
+            Some(value) => self.gives(value, at, under),
+            None => refused(under, at, "end an effect before its last line, which others see"),
+        }
     }
 
     // What an effect gives answers whoever calls it: another effect, the operator, or, through a gate, another system,

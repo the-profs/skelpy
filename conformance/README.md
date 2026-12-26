@@ -141,9 +141,9 @@ how many mistakes it is; `crates/skelpy-core/tests/syntax.rs`. `eval.jsonl` is w
 of the cases that compiles: the value each shared starts with, and each pure called ten times, as a server calls it,
 with the shared state, on arguments made from the kinds of its parameters, the first call on the first of each kind's
 values and the second on the last, so zero, the empty ones, the ends of 64 bits, and the longest text are reached, and
-the rest at random from a seed of the program's file: each value as its bytes in hex, and a call that stops as what it
-says. `flows/eval/library` is a program of every expression the evaluator knows, for the record to call;
-`crates/skelpy-runtime/tests/eval.rs`. `logs.jsonl` is what is read of each log of the cases and of `spec/logs/`: the
+the rest at random from a seed of the program's file: each value as its bytes in hex, or one of more than 4096 as how
+many they are and the start of their hash, and a call that stops as what it says. `flows/eval/library` is a program of
+every expression the evaluator knows, for the record to call; `crates/skelpy-runtime/tests/eval.rs`. `logs.jsonl` is what is read of each log of the cases and of `spec/logs/`: the
 form it is kept in, its bytes as the journal reads them, its frames, each person's value opened with the keys beside
 it, its events written back and read under other names, what they wrote of each name, the messages and the jobs that
 wait after them, its checkpoints read and written back, and its keys, each by its SHA-256;

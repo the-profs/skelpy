@@ -312,18 +312,35 @@ fn number(text: &str) -> Option<Json> {
     Some(if whole { Json::Int(n as i64) } else { Json::Number(n) })
 }
 
-/// Where a text stops being JSON: its line and its column, from 1.
+/// Where a text stops being JSON.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct NotJson {
-    /// The line.
-    pub line: usize,
-    /// The column, in characters.
-    pub col: usize,
+pub enum NotJson {
+    /// It holds nothing, or spaces alone.
+    Empty,
+    /// It ends before its value does, or a character is there that does not go there.
+    At {
+        /// The line, from 1.
+        line: usize,
+        /// The column, from 1, in characters.
+        col: usize,
+        /// The character; none where the text ends.
+        found: Option<char>,
+    },
 }
 
 impl fmt::Display for NotJson {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "not JSON: line {}, column {}", self.line, self.col)
+        match self {
+            NotJson::Empty => write!(f, "not JSON: it is empty"),
+            NotJson::At { line, col, found: None } => {
+                write!(f, "not JSON: it ends too soon, at line {line}, column {col}")
+            }
+            NotJson::At { line, col, found: Some(found) } => {
+                let mut written = String::new();
+                quote(&found.to_string(), &mut written);
+                write!(f, "not JSON: {written} at line {line}, column {col}")
+            }
+        }
     }
 }
 
@@ -456,15 +473,18 @@ mod tests {
         for wrong in ["", "{", "[1,]", "{\"a\" 1}", "01", "1.", "-", "\"a", "{a: 1}", "[1] 2", "'a'", "\"\t\"", "NaN"] {
             assert!(parse_json(wrong).is_err(), "{wrong}");
         }
-        for (wrong, line, col) in [
-            ("", 1, 1),
-            ("{\n  \"a\": 1,\n}", 3, 1),
-            ("{\n  \"è\" 1 }", 2, 7),
-            ("[1, tru]", 1, 5),
-            ("[1]\n// no", 2, 1),
-            ("\"é", 1, 3),
+        for (wrong, line, col, found) in [
+            ("{\n  \"a\": 1,\n}", 3, 1, Some('}')),
+            ("{\n  \"è\" 1 }", 2, 7, Some('1')),
+            ("[1, tru]", 1, 5, Some('t')),
+            ("[1]\n// no", 2, 1, Some('/')),
+            ("[1, 2", 1, 6, None),
+            ("\"é", 1, 3, None),
         ] {
-            assert_eq!(parse_json(wrong), Err(NotJson { line, col }), "{wrong}");
+            assert_eq!(parse_json(wrong), Err(NotJson::At { line, col, found }), "{wrong}");
+        }
+        for empty in ["", " \n"] {
+            assert_eq!(parse_json(empty), Err(NotJson::Empty));
         }
     }
 

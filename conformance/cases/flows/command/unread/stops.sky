@@ -1,0 +1,19 @@
+shared left: Int = 3
+
+effect cut(boards: Int) -> Result[Int, Text] {
+  allow anyone
+  if boards > left { return err("{left} left") }
+  left <- left - boards
+  ok(left)
+}
+
+test "an err that no line reads stops the test" {
+  cut(2)
+  cut(9)
+  expect left == 1
+}
+
+test "and one a line reads does not" {
+  let gave = cut(9)
+  expect gave == err("3 left")
+}

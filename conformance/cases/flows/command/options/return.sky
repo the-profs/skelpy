@@ -1,4 +1,3 @@
-effect give() -> Int {
-  allow anyone
-  return 1
+test "none" {
+  return
 }

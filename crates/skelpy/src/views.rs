@@ -610,7 +610,7 @@ impl<'a> Writer<'a> {
             | ExprKind::Call { name, .. }
             | ExprKind::Preview { name, .. }
             | ExprKind::Record { name, .. }
-            | ExprKind::Pending(name)
+            | ExprKind::Pending { name, .. }
             | ExprKind::Refusal { name, .. }
             | ExprKind::Tag { name, .. }
             | ExprKind::Is { pattern: Pattern::Tag(name, _), .. } => self.uses(name),

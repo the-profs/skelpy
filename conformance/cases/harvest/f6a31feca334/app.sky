@@ -1,7 +1,7 @@
 
     record Order { id: Id, owner: Id, total: Money[eur] }
     shared orders = []
-    effect make() {
+    effect make() -> Id {
       allow anyone
       let id = Id.new()
       orders[id] <- Order { id: id, owner: caller, total: 5 eur }

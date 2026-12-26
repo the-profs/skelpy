@@ -1,0 +1,93 @@
+enum Why { NoShelf, Full(Int), Empty }
+
+record Shelf {
+  id: Id
+  left: Int
+  tags: List[Text]
+}
+
+shared shelves: List[Shelf] = []
+shared tries: Int = 0
+
+effect make(left: Int) -> Id {
+  allow anyone
+  let id = Id.new()
+  shelves[id] <- Shelf { id: id, left: left, tags: [] }
+  id
+}
+
+effect store(id: Id, boxes: Int) -> Result[Int, Why] {
+  allow anyone
+  let some(shelf) = shelves[id] else { return err(NoShelf) }
+  if boxes > shelf.left {
+    return err(Full(shelf.left))
+  }
+  if boxes == 0 { return ok(shelf.left) }
+  shelves[id].left <- shelf.left - boxes
+  ok(shelf.left - boxes)
+}
+
+effect mark(id: Id, tags: List[Text]) -> Result[Int, Why] {
+  allow anyone
+  let held = if shelves[id] is some(shelf) { shelf.tags } else { return err(NoShelf) }
+  for tag in tags limit 10 {
+    if tag == "" { return err(Empty) }
+  }
+  match tags.length() {
+    0 -> { return ok(0) }
+    1 -> {}
+    _ -> { shelves[id].tags <- held + tags.take(1)  return ok(1) }
+  }
+  shelves[id].tags <- held + tags
+  ok(tags.length())
+}
+
+effect count(times: Int) {
+  allow anyone
+  if times == 0 { return }
+  let more = if times > 2 { return } else { times }
+  tries <- tries + more
+}
+
+effect both(id: Id) -> Result[Int, Why] {
+  allow anyone
+  if tries > 0 { return store(id, 1) }
+  store(id, 2)
+}
+
+effect settle(most: Option[Int]) {
+  allow anyone
+  match most { none -> return, some(times) -> { tries <- min(tries, times) } }
+}
+
+test "an effect ends where a return says" {
+  let id = make(5)
+  let a = store(id, 2)
+  expect a == ok(3)
+  let b = store(id, 9)
+  expect b == err(Full(3))
+  let c = store(id, 0)
+  expect c == ok(3)
+  let d = store(Id.new(), 1)
+  expect d == err(NoShelf)
+  let e = mark(id, ["a", ""])
+  expect e == err(Empty)
+  expect shelves[id] is some(held) and held.tags == []
+  let f = mark(id, ["a", "b"])
+  expect f == ok(1)
+  expect shelves[id] is some(held) and held.tags == ["a"]
+  let g = mark(Id.new(), [])
+  expect g == err(NoShelf)
+  count(0)
+  expect tries == 0
+  count(3)
+  expect tries == 0
+  count(2)
+  expect tries == 2
+  let h = both(id)
+  expect h == ok(2)
+  settle(none)
+  expect tries == 2
+  settle(some(1))
+  expect tries == 1
+}

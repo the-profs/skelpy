@@ -42,6 +42,7 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::UpTo { .. }
         | Op::Loop { .. } => 1,
         Op::Name { .. }
+        | Op::Once { .. }
         | Op::Refusal { .. }
         | Op::Forgotten { .. }
         | Op::BindSome { .. }

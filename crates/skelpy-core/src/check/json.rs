@@ -5,7 +5,7 @@ use super::given::Said;
 use super::plain::plain_tag;
 use super::program::Program;
 use crate::syntax::ast::{SType, TUPLE};
-use crate::text::order;
+use crate::text::{order, own_name};
 use crate::value::json::{Kind, Named, Parts, Reads};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -80,7 +80,9 @@ impl Made<'_> {
         } else {
             return Err(said.ty.clone());
         };
-        self.named[at] = Some(Named { name: name.as_str().into(), shown: shown.into(), of });
+        // A mistake is told to whoever wrote the JSON, to whom the modules of a program say nothing: `Page[Line]`.
+        let shown = shown.split_inclusive(|c| "[](), ".contains(c)).map(own_name).collect::<String>().into();
+        self.named[at] = Some(Named { name: name.as_str().into(), shown, of });
         Ok(at)
     }
 }

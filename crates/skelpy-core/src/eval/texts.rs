@@ -4,11 +4,12 @@
 
 use super::Stop;
 use super::data::Ask;
-use super::library::{held_bytes, step, steps_of, unknown, written};
+use super::library::{held_bytes, step, steps_of, unknown};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::pattern::{Found, Pattern, Spent};
 use crate::value::Value;
 use crate::value::order::text_key;
+use crate::value::text::Text;
 use std::sync::Arc;
 
 /// What a pattern is asked of a text.
@@ -79,23 +80,11 @@ fn list(parts: Vec<Value>) -> Value {
     Value::List(parts.into())
 }
 
-// Where the character at a place starts, or the end of a text that has fewer.
-fn byte_of(text: &str, place: usize, left: &mut u64) -> Result<usize, Stop> {
-    if place == 0 {
-        return Ok(0);
-    }
-    let read = text.len().min(place.saturating_mul(4));
-    step(left, steps_of(read))?;
-    if text.as_bytes()[..read].is_ascii() {
-        return Ok(place.min(text.len()));
-    }
-    step(left, written(read))?;
-    Ok(text.char_indices().nth(place).map_or(text.len(), |(byte, _)| byte))
-}
-
-fn part(text: &str, from: usize, to: usize, left: &mut u64) -> Result<Value, Stop> {
-    let start = byte_of(text, from, left)?;
-    let end = start + byte_of(&text[start..], to.saturating_sub(from), left)?;
+// The part of a text from a place up to another. A place is found for no steps: a long text is gone through once for all
+// of its places, as it was to be made.
+fn part(text: &Text, from: usize, to: usize, left: &mut u64) -> Result<Value, Stop> {
+    let start = text.byte_of(from);
+    let end = if to == usize::MAX { text.len() } else { text.byte_of(to).max(start) };
     step(left, steps_of(end - start))?;
     Ok(Value::text(&text[start..end]))
 }
@@ -127,15 +116,15 @@ fn replaced(text: &str, part: &str, with: &str, left: &mut u64) -> Result<Value,
 }
 
 // What is missing of a text for it to be of so many characters, of another repeated.
-fn padding(text: &str, to: i64, with: &str, left: &mut u64) -> Result<String, Stop> {
+fn padding(text: &Text, to: i64, with: &Text, left: &mut u64) -> Result<String, Stop> {
     step(left, steps_of(text.len() + with.len()))?;
-    let missing = many(to).saturating_sub(text.chars().count());
-    let size = with.chars().count();
+    let missing = many(to).saturating_sub(text.length());
+    let size = with.length();
     if missing == 0 || size == 0 {
         return Ok(String::new());
     }
     let whole = missing / size;
-    let rest = byte_of(with, missing % size, left)?;
+    let rest = with.byte_of(missing % size);
     let bytes = with.len().saturating_mul(whole).saturating_add(rest);
     held_bytes(bytes.saturating_add(text.len()))?;
     step(left, steps_of(2 * bytes + text.len()))?;
@@ -145,7 +134,7 @@ fn padding(text: &str, to: i64, with: &str, left: &mut u64) -> Result<String, St
 }
 
 /// A method asked of a text with these arguments, each revealed; none when a text has no such method.
-pub(crate) fn ask(text: &str, what: Ask, args: &[Value], left: &mut u64) -> Result<Option<Value>, Stop> {
+pub(crate) fn ask(text: &Text, what: Ask, args: &[Value], left: &mut u64) -> Result<Option<Value>, Stop> {
     Ok(Some(match (what, args) {
         (Ask::Take, [Value::Int(n)]) => part(text, 0, many(*n), left)?,
         (Ask::Skip, [Value::Int(n)]) => part(text, many(*n), usize::MAX, left)?,
@@ -176,7 +165,7 @@ pub(crate) fn ask(text: &str, what: Ask, args: &[Value], left: &mut u64) -> Resu
         }
         (Ask::IndexOf, [Value::Text(part)]) => {
             step(left, steps_of(text.len()))?;
-            text.find(&**part).map_or(Value::None, |at| some(number(text[..at].chars().count())))
+            text.find(&**part).map_or(Value::None, |at| some(number(text.place_of(at))))
         }
         (Ask::Replace, [Value::Text(part), Value::Text(with)]) => replaced(text, part, with, left)?,
         (Ask::Repeat, [Value::Int(n)]) => {
@@ -185,11 +174,11 @@ pub(crate) fn ask(text: &str, what: Ask, args: &[Value], left: &mut u64) -> Resu
             step(left, steps_of(bytes))?;
             Value::text(if bytes == 0 { String::new() } else { text.repeat(many(*n)) })
         }
-        (Ask::PadStart, [Value::Int(to)]) => Value::text(padding(text, *to, " ", left)? + text),
+        (Ask::PadStart, [Value::Int(to)]) => Value::text(padding(text, *to, &" ".into(), left)? + text),
         (Ask::PadStart, [Value::Int(to), Value::Text(with)]) => Value::text(padding(text, *to, with, left)? + text),
-        (Ask::PadEnd, [Value::Int(to)]) => Value::text([text, &padding(text, *to, " ", left)?].concat()),
+        (Ask::PadEnd, [Value::Int(to)]) => Value::text([text, &*padding(text, *to, &" ".into(), left)?].concat()),
         (Ask::PadEnd, [Value::Int(to), Value::Text(with)]) => {
-            Value::text([text, &padding(text, *to, with, left)?].concat())
+            Value::text([text, &*padding(text, *to, with, left)?].concat())
         }
         (_, args) if args.iter().any(|arg| unknown(&[arg])) => Value::Forgotten,
         _ => return Ok(None),
@@ -219,7 +208,7 @@ pub(crate) fn matched(
     left: &mut u64,
 ) -> Result<Value, Stop> {
     let text = match text {
-        Value::Text(text) => &**text,
+        Value::Text(text) => text,
         Value::Forgotten if matches!(asks, Matching::Contains | Matching::Matches) => return Ok(Value::Bool(false)),
         Value::Forgotten => return Ok(Value::Forgotten),
         other => return Err(Stop::said(format!("a pattern is asked of a Text, and not of {}", other.kind_name()))),
@@ -237,7 +226,7 @@ pub(crate) fn matched(
         Matching::Find | Matching::IndexOf | Matching::SplitOnce => pattern.each(text, left, |it| {
             one = Some(match asks {
                 Matching::Find => found(pattern, it),
-                Matching::IndexOf => number(text[..it.start].chars().count()),
+                Matching::IndexOf => number(text.place_of(it.start)),
                 _ => pair(&text[..it.start], &text[it.end..]),
             });
             false

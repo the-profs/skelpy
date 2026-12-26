@@ -1,0 +1,12 @@
+shared left: Int = 3
+
+effect empty() {
+  allow anyone
+  reject "never"
+  left <- 0
+}
+
+pure half(n: Int) -> Int {
+  if n == 0 { return }
+  n / 2
+}

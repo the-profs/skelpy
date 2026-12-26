@@ -185,7 +185,8 @@ struct RawAttr {
 
 enum RawNode {
     El(Raw),
-    Text { s: String, span: Span },
+    // `as_is` says that each space and line of it is shown as it is written.
+    Text { s: String, span: Span, as_is: bool },
 }
 
 // The markup of a template, as the tree a screen has.
@@ -240,17 +241,29 @@ impl Template<'_> {
         // `s-if`, `s-else-if`, and `s-else` are one `if`, read from the elements that stand side by side: `chain`
         // is the path, from the last node of `out`, to the last `if` of the chain, whose `else` an element may be.
         let mut chain: Option<usize> = None;
+        // The blank space since the last node, and whether it is a space of the page: a line that ends between two
+        // nodes is how the file is laid out, as in a Vue file.
+        let mut gap: Option<(Span, bool)> = None;
+        let space = |(span, shown): (Span, bool)| {
+            shown.then(|| Ui { span, kind: UiKind::Text(vec![Part::Lit(" ".to_string())]) })
+        };
         for node in raw {
             let el = match node {
-                RawNode::Text { s, span } => {
-                    if js_trim(&s).is_empty() {
+                RawNode::Text { s, span, as_is } => {
+                    if !as_is && s.trim_ascii().is_empty() {
+                        let shown =
+                            !out.is_empty() && !s.contains('\n') && gap.as_ref().is_none_or(|(_, shown)| *shown);
+                        gap = Some((span, shown));
                         continue;
                     }
                     chain = None;
+                    // A text that starts with a space of its own needs no other.
+                    let gap = gap.take().filter(|_| !s.starts_with(|c: char| c.is_ascii_whitespace()));
+                    out.extend(gap.and_then(space));
                     // Blank space is one space, as a browser shows it; each hole is read where it is written.
                     let read = self.parts(&s, &span).and_then(|parts| {
                         let shown = parts.into_iter().map(|part| match part {
-                            Part::Lit(s) => Ok(Part::Lit(entities(&collapse(&s), &span)?)),
+                            Part::Lit(s) => Ok(Part::Lit(entities(&if as_is { s } else { collapse(&s) }, &span)?)),
                             other @ Part::Expr(_) => Ok(other),
                         });
                         shown.collect::<Result<Vec<_>>>()
@@ -263,6 +276,9 @@ impl Template<'_> {
             };
             let cond =
                 el.attrs.iter().find(|attr| matches!(attr.name.as_str(), "s-if" | "s-else-if" | "s-else")).cloned();
+            // The elements of one `if` stand in one place, one at a time, with no space between them.
+            let goes_on = cond.as_ref().is_some_and(|cond| cond.name != "s-if");
+            out.extend(gap.take().filter(|_| !goes_on).and_then(space));
             match cond {
                 Some(cond) if cond.name == "s-if" => {
                     let test = self.condition(&cond);
@@ -723,12 +739,12 @@ fn bare_when(text: &str) -> Option<(String, usize)> {
     Some((name, at))
 }
 
-// Blank space as one space, as a browser shows it.
+// Blank space as one space, as a browser shows it: that of HTML, which a space that does not break a line is not of.
 fn collapse(text: &str) -> String {
     let mut out = String::new();
     let mut space = false;
     for c in text.chars() {
-        if js_space(c) {
+        if c.is_ascii_whitespace() {
             if !space {
                 out.push(' ');
             }
@@ -898,7 +914,7 @@ impl Reader<'_> {
                 if !attrs.is_empty() {
                     return fail(&span, "<template> takes no attribute");
                 }
-                let children = self.children("template")?;
+                let children = self.children("template", false)?;
                 out.push(Block {
                     tag,
                     attrs: Vec::new(),
@@ -930,7 +946,7 @@ impl Reader<'_> {
             return fail_help(&span, "an icon is one <svg> element", "<svg viewBox=\"0 0 24 24\"> ... </svg>");
         }
         let (_, attrs, closed) = self.open_tag()?;
-        let children = if closed { Vec::new() } else { self.children("svg")? };
+        let children = if closed { Vec::new() } else { self.children("svg", false)? };
         self.space()?;
         if self.i < self.src.len() {
             return fail(&self.span(), "an icon is one <svg> element, and nothing after it");
@@ -944,14 +960,19 @@ impl Reader<'_> {
             if self.space_here() {
                 self.step(1);
             } else if self.at("<!--") {
-                let Some(end) = self.find("-->", self.i) else {
-                    return fail_help(&self.span(), "a comment that is not closed", "-->");
-                };
-                self.step(end + 3 - self.i);
+                self.comment()?;
             } else {
                 return Ok(());
             }
         }
+    }
+
+    fn comment(&mut self) -> Result<()> {
+        let Some(end) = self.find("-->", self.i) else {
+            return fail_help(&self.span(), "a comment that is not closed", "-->");
+        };
+        self.step(end + 3 - self.i);
+        Ok(())
     }
 
     fn open_tag(&mut self) -> Result<(String, Vec<RawAttr>, bool)> {
@@ -1023,8 +1044,14 @@ impl Reader<'_> {
         name
     }
 
-    // What is inside an element, up to its end tag.
-    fn children(&mut self, parent: &str) -> Result<Vec<RawNode>> {
+    // What is inside an element, up to its end tag. In a <pre> each space and each line is shown as it is written, but a
+    // line that ends right after the tag.
+    fn children(&mut self, parent: &str, as_is: bool) -> Result<Vec<RawNode>> {
+        let keeps = matches!(parent, "pre" | "textarea");
+        if keeps && self.at("\n") {
+            self.step(1);
+        }
+        let as_is = as_is || keeps;
         let mut out = Vec::new();
         let mut text = String::new();
         let mut text_at = self.span();
@@ -1034,15 +1061,15 @@ impl Reader<'_> {
             }
             if self.at("<!--") {
                 if !text.is_empty() {
-                    out.push(RawNode::Text { s: std::mem::take(&mut text), span: text_at.clone() });
+                    out.push(RawNode::Text { s: std::mem::take(&mut text), span: text_at.clone(), as_is });
                 }
-                self.space()?;
+                self.comment()?;
                 text_at = self.span();
                 continue;
             }
             if self.at("</") {
                 if !text.is_empty() {
-                    out.push(RawNode::Text { s: std::mem::take(&mut text), span: text_at.clone() });
+                    out.push(RawNode::Text { s: std::mem::take(&mut text), span: text_at.clone(), as_is });
                 }
                 let span = self.span();
                 self.step(2);
@@ -1061,11 +1088,12 @@ impl Reader<'_> {
             }
             if self.at("<") {
                 if !text.is_empty() {
-                    out.push(RawNode::Text { s: std::mem::take(&mut text), span: text_at.clone() });
+                    out.push(RawNode::Text { s: std::mem::take(&mut text), span: text_at.clone(), as_is });
                 }
                 let span = self.span();
                 let (tag, attrs, closed) = self.open_tag()?;
-                let children = if closed || VOID.contains(&tag.as_str()) { Vec::new() } else { self.children(&tag)? };
+                let children =
+                    if closed || VOID.contains(&tag.as_str()) { Vec::new() } else { self.children(&tag, as_is)? };
                 out.push(RawNode::El(Raw { tag, attrs, children, span }));
                 text_at = self.span();
                 continue;

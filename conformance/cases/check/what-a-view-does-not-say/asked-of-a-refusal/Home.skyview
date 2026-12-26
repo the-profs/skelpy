@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { light }
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="light()">Light one</button>
+    <p>{refusal light.default("")}</p>
+    <p>{now}</p>
+  </main>
+</template>

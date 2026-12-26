@@ -59,6 +59,7 @@ impl<'e> Chain<'e> {
             // The sum of what a `map` makes is the sum by its function.
             if asked.by.is_none()
                 && asked.what.is_total()
+                && asked.list.once.is_none()
                 && let Some(Asked { what: Each::Map, list, by, .. }) = crate::check::each::asked(asked.list)
             {
                 (asked.list, asked.by) = (list, by);
@@ -76,7 +77,10 @@ impl<'e> Chain<'e> {
 
     fn over(mut list: &'e Expr, end: End<'e>) -> Chain<'e> {
         let mut stages = Vec::new();
-        while let Some(stage) = asked(list).filter(|stage| stage.what.goes_on()) {
+        // A list that is worked out once is made, for whatever else reads it.
+        while list.once.is_none()
+            && let Some(stage) = asked(list).filter(|stage| stage.what.goes_on())
+        {
             stages.push(stage);
             list = stage.list;
         }

@@ -989,6 +989,19 @@ impl Resolver<'_> {
         name.to_string()
     }
 
+    // The effect whose last call `pending` or `refusal` asks about. A method after the name reads as an effect of a
+    // module, `refusal place.default("")`: what is asked goes in parentheses, and the method after them.
+    fn call_asked(&mut self, word: &str, name: &str, span: &Span) -> String {
+        if let Some((effect, method)) = name.rsplit_once('.')
+            && self.declaration(effect).is_some_and(|decl| decl.kind == "effect")
+        {
+            let help = format!("({word} {effect}).{method}(...) asks it of what {word} {effect} gives");
+            self.linker.err(span, format!("effect {effect} has no method {method}"), Some(help), Vec::new());
+            return effect.to_string();
+        }
+        self.reference(name, span)
+    }
+
     // A name through a module that the file does not import: the one it meant, of those that give what it names, or the
     // import to write. What is sent to a database, `shop.exec`, is named so by the secret of its connection.
     fn no_module(&mut self, alias: &str, member: &str, span: &Span) {
@@ -1708,12 +1721,11 @@ impl Resolver<'_> {
                 self.covered(&name.clone(), &span);
                 *name = self.reference(&name.clone(), &span);
             }
-            ExprKind::Preview { name, .. }
-            | ExprKind::Record { name, .. }
-            | ExprKind::Pending(name)
-            | ExprKind::Refusal { name, .. } => {
+            ExprKind::Preview { name, .. } | ExprKind::Record { name, .. } => {
                 *name = self.reference(&name.clone(), &span);
             }
+            ExprKind::Pending { name, .. } => *name = self.call_asked("pending", name, &span),
+            ExprKind::Refusal { name, .. } => *name = self.call_asked("refusal", name, &span),
             ExprKind::Field { a, name, .. } => {
                 if let Some(pure) = self.asked(a, name, &span) {
                     e.kind = named_pure(pure, &span);

@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":19,\"col\":22,\"reason\":\"a list of Int cannot take Text\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":19,\"col\":14,\"reason\":\"cannot add List[Int] and List[Text]\",\"kind\":\"wrong-kind\"}]}\n"

@@ -94,7 +94,7 @@ impl World {
     /// stays: the keys of its people, and the windows of a test, which are its people.
     #[must_use]
     pub fn restarted(&self) -> World {
-        let mut next = World::made(self.prog.clone(), self.ids, self.origin.clone(), self.node_again());
+        let mut next = World::made(self.prog.clone(), self.c.clone(), self.ids, self.origin.clone(), self.node_again());
         // What is outside the program stays: its databases.
         next.outside = self.outside.sharing();
         if matches!(self.ids, super::Ids::Seeded(_)) {
@@ -335,8 +335,7 @@ impl World {
     /// When the events before the checkpoint the world opened from do not read.
     pub fn rewind(&mut self, until: i64) -> Result<(), String> {
         let events: Vec<Event> = self.history()?.into_iter().take_while(|event| event.time <= until).collect();
-        let fresh = World::new(self.prog.clone(), super::Ids::Random);
-        self.st.shared = fresh.st.shared;
+        self.st.shared = self.fresh().st.shared;
         // A log whose archive no longer holds every event is worked out from the newest checkpoint at or before the
         // instant, when no event between was removed.
         if let Some(mut rewinding) = self.rewinding.take() {

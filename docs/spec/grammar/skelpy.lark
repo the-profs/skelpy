@@ -142,13 +142,16 @@ unary_text_nothing: operand_text_nothing | if_expression_text | match_expression
 # operand(text, NOTHING)
 operand_text_nothing: "not" SPACE unary_text_nothing | "-" _module_2 unary_text_nothing | "~" _module_2 unary_text_nothing | prefixed_text_nothing | postfix_text_nothing
 # prefixed(text, NOTHING)
-prefixed_text_nothing: "forgotten" SPACE unary_text_nothing | "preview" SPACE qname _prefixed_text_nothing_1 | "refusal" LINE_SPACE qname | "pending" SPACE qname | "declassify" _module_2 "(" _module_2 expr_text_nothing _prefixed_text_nothing_2 _type_2 _module_2 ")"
+prefixed_text_nothing: "forgotten" SPACE unary_text_nothing | "preview" SPACE qname _prefixed_text_nothing_1 | "refusal" LINE_SPACE qname _prefixed_text_nothing_2 | "pending" SPACE qname _prefixed_text_nothing_2 | "declassify" _module_2 "(" _module_2 expr_text_nothing _prefixed_text_nothing_3 _type_2 _module_2 ")"
 _prefixed_text_nothing_1: (_module_2 arguments_text)?
-_prefixed_text_nothing_2: (_module_2 "," _module_2 INT)?
+_prefixed_text_nothing_2: (_range_text_record_operand_1 given_first_text)?
+_prefixed_text_nothing_3: (_module_2 "," _module_2 INT)?
 # arguments(text)
 arguments_text: "(" _arguments_text_2 _module_2 ")"
 _arguments_text_1: (_module_2 "," _module_2 full_text)*
 _arguments_text_2: (_module_2 full_text _arguments_text_1 _type_2)?
+# given_first(text)
+given_first_text: "(" _module_2 full_text _arguments_text_1 _type_2 _module_2 ")"
 # postfix(text, NOTHING)
 postfix_text_nothing: number_text_nothing | atom_text_nothing _postfix_text_nothing_4
 _postfix_text_nothing_1: (_range_text_record_operand_1 "for" SPACE NAME)?
@@ -296,13 +299,16 @@ unary_text_nothing_inline: operand_text_nothing_inline | if_expression_text_inli
 # operand(text, NOTHING), inline
 operand_text_nothing_inline: "not" INLINE_SPACE unary_text_nothing_inline | "-" _hole_1 unary_text_nothing_inline | "~" _hole_1 unary_text_nothing_inline | prefixed_text_nothing_inline | postfix_text_nothing_inline
 # prefixed(text, NOTHING), inline
-prefixed_text_nothing_inline: "forgotten" INLINE_SPACE unary_text_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_text_nothing_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_text_nothing_inline: "forgotten" INLINE_SPACE unary_text_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_text_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_text_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_text_nothing_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 _prefixed_text_nothing_inline_1: (_hole_1 arguments_text_inline)?
-_prefixed_text_nothing_inline_2: (_hole_1 "," _hole_1 INT)?
+_prefixed_text_nothing_inline_2: (_range_text_record_operand_1 given_first_text_inline)?
+_prefixed_text_nothing_inline_3: (_hole_1 "," _hole_1 INT)?
 # arguments(text), inline
 arguments_text_inline: "(" _arguments_text_inline_2 _hole_1 ")"
 _arguments_text_inline_1: (_hole_1 "," _hole_1 full_text_inline)*
 _arguments_text_inline_2: (_hole_1 full_text_inline _arguments_text_inline_1 _item_name_inline_2)?
+# given_first(text), inline
+given_first_text_inline: "(" _hole_1 full_text_inline _arguments_text_inline_1 _item_name_inline_2 _hole_1 ")"
 # postfix(text, NOTHING), inline
 postfix_text_nothing_inline: number_text_nothing_inline | atom_text_nothing_inline _postfix_text_nothing_inline_3
 _postfix_text_nothing_inline_1: (_range_text_record_operand_1 "for" INLINE_SPACE NAME)?
@@ -363,7 +369,7 @@ _maybe_block_text_inline_1: (_hole_1 lines_text_inline)?
 # first_line(text, NOTHING), inline
 first_line_text_nothing_inline: function_text_record_inline | range_text_record_operand_inline | line_text_name_for_line_nothing_inline
 # line(text, name, for_line(text), NOTHING), inline
-line_text_name_for_line_nothing_inline: range_text_record_match_expression_inline | if_line_text_nothing_inline | NAME _hole_1 "=" _hole_1 full_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_text_inline | "let" _line_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_text_inline INLINE_SPACE "else" _hole_1 maybe_block_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_text_inline | "return" LINE_SPACE full_text_inline | "while" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline | "break" | "continue" | for_line_text_inline
+line_text_name_for_line_nothing_inline: range_text_record_match_expression_inline | if_line_text_nothing_inline | "return" | NAME _hole_1 "=" _hole_1 full_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_text_inline | "let" _line_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_text_inline INLINE_SPACE "else" _hole_1 maybe_block_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_text_inline | "return" LINE_SPACE full_text_inline | "while" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline | "break" | "continue" | for_line_text_inline
 _line_text_name_for_line_nothing_inline_1: NAME _hole_1 "." _record_name_inline_1 _hole_1 CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_text_name_inline _asking_text_inline_3 _item_name_inline_2 _hole_1 ")" | CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_text_name_inline _asking_text_inline_3 _item_name_inline_2 _hole_1 ")"
 _line_text_name_for_line_nothing_inline_2: INLINE_SPACE "none" | INLINE_SPACE "some" | INLINE_SPACE _asking_text_inline_1 _range_text_record_operand_1 "(" _hole_1 shape_text_name_inline _hole_1 ")" | INLINE_SPACE _line_text_name_for_line_nothing_inline_1 | _hole_1 "(" _hole_1 shape_text_name_inline _hole_1 "," _hole_1 shape_text_name_inline _asking_text_inline_3 _item_name_inline_2 _hole_1 ")" | INLINE_SPACE record_name_inline _hole_1 "{" _one_shape_text_name_inline_2 _hole_1 "}"
 # range(text, record(text), match_expression(text)), inline
@@ -440,7 +446,7 @@ let_name_inline: item_name_inline | NAME _hole_1 ":" _hole_1 type_inline
 for_line_text_inline: "for" _for_line_text_inline_1 "in" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline
 _for_line_text_inline_1: INLINE_SPACE NAME INLINE_SPACE | _hole_1 "(" _hole_1 part_name_inline _hole_1 "," _hole_1 part_name_inline _item_name_inline_1 _item_name_inline_2 _hole_1 ")" _hole_1 | INLINE_SPACE record_name_inline _hole_1 part_fields_inline _hole_1
 # prefixed(text, record(text)), inline
-prefixed_text_record_inline: "forgotten" INLINE_SPACE unary_text_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_text_record_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_text_record_inline: "forgotten" INLINE_SPACE unary_text_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_text_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_text_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_text_record_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 # postfix(text, record(text)), inline
 postfix_text_record_inline: number_text_record_inline | atom_text_record_inline _postfix_text_record_inline_1
 _postfix_text_record_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_text_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_text_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_text_record_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
@@ -463,7 +469,7 @@ _record_text_inline_4: (_hole_1 _record_text_inline_3)?
 # record_field(text), inline
 record_field_text_inline: FIELD_NAME _hole_1 ":" _hole_1 full_text_inline
 # line(text, name, for_line(text), on_line(text)), inline
-line_text_name_for_line_on_line_inline: range_text_record_match_expression_inline | if_line_text_on_line_inline | _line_text_name_for_line_on_line_inline_1 _line_text_name_for_line_on_line_inline_2
+line_text_name_for_line_on_line_inline: range_text_record_match_expression_inline | if_line_text_on_line_inline | "return" | _line_text_name_for_line_on_line_inline_1 _line_text_name_for_line_on_line_inline_2
 _line_text_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_text_inline | "let" _line_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_text_inline INLINE_SPACE "else" _hole_1 maybe_block_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_text_inline | "return" LINE_SPACE full_text_inline | "while" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline | "break" | "continue" | for_line_text_inline
 _line_text_name_for_line_on_line_inline_2: (LINE_SPACE on_line_text_inline)?
 # if_line(text, on_line(text)), inline
@@ -499,7 +505,7 @@ leading_text_record_line_name_on_line_nothing_inline: "not" INLINE_SPACE unary_t
 # leading_atom(text, record(text), line_name_on_line, NOTHING), inline
 leading_atom_text_record_line_name_on_line_nothing_inline: literal_text_record_inline | record_text_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_text_inline
 # line(text, line_name_on_line, NOTHING, on_line(text)), inline
-line_text_line_name_on_line_nothing_on_line_inline: range_text_record_match_expression_inline | if_line_text_on_line_inline | _line_text_line_name_on_line_nothing_on_line_inline_1 _line_text_name_for_line_on_line_inline_2
+line_text_line_name_on_line_nothing_on_line_inline: range_text_record_match_expression_inline | if_line_text_on_line_inline | "return" | _line_text_line_name_on_line_nothing_on_line_inline_1 _line_text_name_for_line_on_line_inline_2
 _line_text_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_text_inline | "let" _line_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_text_inline INLINE_SPACE "else" _hole_1 maybe_block_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_text_inline | "return" LINE_SPACE full_text_inline | "while" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline | "break" | "continue"
 # next_line(text), inline
 next_line_text_inline: _next_line_text_inline_1 _hole_1 after_given_text_record_inline | starting_text_record_line_name_line_start_inline | line_text_line_name_for_line_on_line_inline
@@ -535,7 +541,7 @@ leading_atom_text_record_line_name_line_start_inline: line_start_text_inline | l
 # line_start(text), inline
 line_start_text_inline: text | bracketed_text_inline
 # line(text, line_name, for_line(text), on_line(text)), inline
-line_text_line_name_for_line_on_line_inline: range_text_record_match_expression_inline | if_line_text_on_line_inline | _line_text_line_name_for_line_on_line_inline_1 _line_text_name_for_line_on_line_inline_2
+line_text_line_name_for_line_on_line_inline: range_text_record_match_expression_inline | if_line_text_on_line_inline | "return" | _line_text_line_name_for_line_on_line_inline_1 _line_text_name_for_line_on_line_inline_2
 _line_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_text_inline | "let" _line_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_text_inline INLINE_SPACE "else" _hole_1 maybe_block_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_text_inline | "return" LINE_SPACE full_text_inline | "while" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline | "break" | "continue" | for_line_text_inline
 # range(text, record(text), unary(text, record(text))), inline
 range_text_record_unary_inline: or_text_record_unary_inline _range_text_record_operand_inline_1
@@ -596,7 +602,7 @@ _maybe_block_text_1: (_module_2 lines_text)?
 # first_line(text, NOTHING)
 first_line_text_nothing: function_text_record | range_text_record_operand | line_text_name_for_line_nothing
 # line(text, name, for_line(text), NOTHING)
-line_text_name_for_line_nothing: range_text_record_match_expression | if_line_text_nothing | NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 full_text SPACE "else" _module_2 maybe_block_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
+line_text_name_for_line_nothing: range_text_record_match_expression | if_line_text_nothing | "return" | NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 full_text SPACE "else" _module_2 maybe_block_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
 _line_text_name_for_line_nothing_1: NAME _module_2 "." _record_name_1 _module_2 CAPITAL_NAME _range_text_record_operand_1 "(" _module_2 shape_text_name _asking_text_2 _type_2 _module_2 ")" | CAPITAL_NAME _range_text_record_operand_1 "(" _module_2 shape_text_name _asking_text_2 _type_2 _module_2 ")"
 _line_text_name_for_line_nothing_2: SPACE "none" | SPACE "some" | SPACE _asking_text_inline_1 _range_text_record_operand_1 "(" _module_2 shape_text_name _module_2 ")" | SPACE _line_text_name_for_line_nothing_1 | _module_2 "(" _module_2 shape_text_name _module_2 "," _module_2 shape_text_name _asking_text_2 _type_2 _module_2 ")" | SPACE record_name _module_2 "{" _one_shape_text_name_2 _module_2 "}"
 # range(text, record(text), match_expression(text))
@@ -672,7 +678,7 @@ let_name: item_name | NAME _module_2 ":" _module_2 type
 for_line_text: "for" _for_line_text_1 "in" _if_expression_text_1 _module_2 maybe_block_text
 _for_line_text_1: SPACE NAME SPACE | _module_2 "(" _module_2 part_name _module_2 "," _module_2 part_name _item_name_1 _type_2 _module_2 ")" _module_2 | SPACE record_name _module_2 part_fields _module_2
 # prefixed(text, record(text))
-prefixed_text_record: "forgotten" SPACE unary_text_record | "preview" SPACE qname _prefixed_text_nothing_1 | "refusal" LINE_SPACE qname | "pending" SPACE qname | "declassify" _module_2 "(" _module_2 expr_text_record _prefixed_text_nothing_2 _type_2 _module_2 ")"
+prefixed_text_record: "forgotten" SPACE unary_text_record | "preview" SPACE qname _prefixed_text_nothing_1 | "refusal" LINE_SPACE qname _prefixed_text_nothing_2 | "pending" SPACE qname _prefixed_text_nothing_2 | "declassify" _module_2 "(" _module_2 expr_text_record _prefixed_text_nothing_3 _type_2 _module_2 ")"
 # postfix(text, record(text))
 postfix_text_record: number_text_record | atom_text_record _postfix_text_record_1
 _postfix_text_record_1: (_module_2 "." _module_2 FIELD_NAME | _module_2 "." _module_2 PLACE | _module_2 "." _module_2 NAME _range_text_record_operand_1 arguments_text _postfix_text_nothing_1 | _module_2 "." _module_2 _postfix_text_nothing_2 _module_2 "[" _module_2 _postfix_text_nothing_3 _module_2 "]" _range_text_record_operand_1 arguments_text _postfix_text_nothing_1 | _range_text_record_operand_1 "[" _module_2 expr_text_record _module_2 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
@@ -695,7 +701,7 @@ _record_text_4: (_module_2 _record_text_3)?
 # record_field(text)
 record_field_text: FIELD_NAME _module_2 ":" _module_2 full_text
 # line(text, name, for_line(text), on_line(text))
-line_text_name_for_line_on_line: range_text_record_match_expression | if_line_text_on_line | _line_text_name_for_line_on_line_1 _line_text_name_for_line_on_line_2
+line_text_name_for_line_on_line: range_text_record_match_expression | if_line_text_on_line | "return" | _line_text_name_for_line_on_line_1 _line_text_name_for_line_on_line_2
 _line_text_name_for_line_on_line_1: NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 full_text SPACE "else" _module_2 maybe_block_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
 _line_text_name_for_line_on_line_2: (LINE_SPACE on_line_text)?
 # if_line(text, on_line(text))
@@ -731,33 +737,33 @@ leading_text_record_line_name_on_line_nothing: "not" SPACE unary_text_record | "
 # leading_atom(text, record(text), line_name_on_line, NOTHING)
 leading_atom_text_record_line_name_on_line_nothing: literal_text_record | record_text | LINE_NAME_ON_LINE | "history" | "presence" | call_text
 # line(text, line_name_on_line, NOTHING, on_line(text))
-line_text_line_name_on_line_nothing_on_line: range_text_record_match_expression | if_line_text_on_line | _line_text_line_name_on_line_nothing_on_line_1 _line_text_name_for_line_on_line_2
+line_text_line_name_on_line_nothing_on_line: range_text_record_match_expression | if_line_text_on_line | "return" | _line_text_line_name_on_line_nothing_on_line_1 _line_text_name_for_line_on_line_2
 _line_text_line_name_on_line_nothing_on_line_1: LINE_NAME_ON_LINE _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 full_text SPACE "else" _module_2 maybe_block_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue"
 # next_line(text)
 next_line_text: _next_line_text_1 _module_2 after_given_text_record | starting_text_record_line_name_line_start | line_text_line_name_for_line_on_line
 _next_line_text_1: BAR_NAME | "|(" _module_2 part_name _module_2 "," _module_2 part_name _item_name_1 _type_2 _module_2 ")" | bar_record _module_2 part_fields
 # starting(text, record(text), line_name, line_start(text))
-starting_text_record_line_name_line_start: range_text_record_leading_3
+starting_text_record_line_name_line_start: range_text_record_leading
 # range(text, record(text), leading(text, record(text), line_name, line_start(text)))
-range_text_record_leading_3: or_text_record_leading_3 _range_text_record_operand_2
+range_text_record_leading: or_text_record_leading _range_text_record_operand_2
 # or(text, record(text), leading(text, record(text), line_name, line_start(text)))
-or_text_record_leading_3: and_text_record_leading_3 _or_text_record_operand_1
+or_text_record_leading: and_text_record_leading _or_text_record_operand_1
 # and(text, record(text), leading(text, record(text), line_name, line_start(text)))
-and_text_record_leading_3: compare_text_record_leading_3 _and_text_record_operand_1
+and_text_record_leading: compare_text_record_leading _and_text_record_operand_1
 # compare(text, record(text), leading(text, record(text), line_name, line_start(text)))
-compare_text_record_leading_3: bits_or_text_record_leading_3 _compare_text_record_operand_8
+compare_text_record_leading: bits_or_text_record_leading _compare_text_record_operand_8
 # bits_or(text, record(text), leading(text, record(text), line_name, line_start(text)))
-bits_or_text_record_leading_3: bits_xor_text_record_leading_3 _bits_or_text_record_operand_1
+bits_or_text_record_leading: bits_xor_text_record_leading _bits_or_text_record_operand_1
 # bits_xor(text, record(text), leading(text, record(text), line_name, line_start(text)))
-bits_xor_text_record_leading_3: bits_and_text_record_leading_3 _bits_xor_text_record_operand_1
+bits_xor_text_record_leading: bits_and_text_record_leading _bits_xor_text_record_operand_1
 # bits_and(text, record(text), leading(text, record(text), line_name, line_start(text)))
-bits_and_text_record_leading_3: shift_text_record_leading_3 _bits_and_text_record_operand_1
+bits_and_text_record_leading: shift_text_record_leading _bits_and_text_record_operand_1
 # shift(text, record(text), leading(text, record(text), line_name, line_start(text)))
-shift_text_record_leading_3: sum_text_record_leading_3 _shift_text_record_operand_2
+shift_text_record_leading: sum_text_record_leading _shift_text_record_operand_2
 # sum(text, record(text), leading(text, record(text), line_name, line_start(text)))
-sum_text_record_leading_3: product_text_record_leading_3 _sum_text_record_operand_1
+sum_text_record_leading: product_text_record_leading _sum_text_record_operand_1
 # product(text, record(text), leading(text, record(text), line_name, line_start(text)))
-product_text_record_leading_3: leading_text_record_line_name_line_start _product_text_record_operand_3
+product_text_record_leading: leading_text_record_line_name_line_start _product_text_record_operand_3
 # leading(text, record(text), line_name, line_start(text))
 leading_text_record_line_name_line_start: "not" SPACE unary_text_record | "~" _module_2 unary_text_record | prefixed_text_record | number_text_record | leading_atom_text_record_line_name_line_start _postfix_text_record_1
 # leading_atom(text, record(text), line_name, line_start(text))
@@ -765,7 +771,7 @@ leading_atom_text_record_line_name_line_start: line_start_text | literal_text_re
 # line_start(text)
 line_start_text: text | bracketed_text
 # line(text, line_name, for_line(text), on_line(text))
-line_text_line_name_for_line_on_line: range_text_record_match_expression | if_line_text_on_line | _line_text_line_name_for_line_on_line_1 _line_text_name_for_line_on_line_2
+line_text_line_name_for_line_on_line: range_text_record_match_expression | if_line_text_on_line | "return" | _line_text_line_name_for_line_on_line_1 _line_text_name_for_line_on_line_2
 _line_text_line_name_for_line_on_line_1: LINE_NAME _module_2 "=" _module_2 full_text | "let" SPACE let_name _module_2 "=" _module_2 full_text | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 full_text SPACE "else" _module_2 maybe_block_text | "var" SPACE NAME _shared_1 _module_2 "=" _module_2 full_text | "return" LINE_SPACE full_text | "while" _if_expression_text_1 _module_2 maybe_block_text | "break" | "continue" | for_line_text
 # range(text, record(text), unary(text, record(text)))
 range_text_record_unary: or_text_record_unary _range_text_record_operand_2
@@ -854,10 +860,13 @@ effect_clause: "locks" SPACE qname _effect_clause_1 | "reads" SPACE qname _effec
 _effect_clause_1: (_module_2 "[" _module_2 NAME _module_2 "]")?
 _effect_clause_2: (_module_2 "[" _module_2 value _module_2 "]")?
 statements: "{" _statements_2 _module_2 "}"
-_statements_1: (NEW_LINE statement | LINE_SPACE statement_on_line)*
-_statements_2: (_module_2 statement _statements_1)?
+_statements_1: (NEW_LINE statements_on_line)*
+_statements_2: (_module_2 statements_on_line _statements_1)?
+statements_on_line: statement _statements_on_line_1 _statements_on_line_2 | "return"
+_statements_on_line_1: (LINE_SPACE statement_on_line)*
+_statements_on_line_2: (LINE_SPACE "return")?
 statement: keyword_statement | for_statement | named_statement_statement_name_line_start
-keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE DURATION _module_2 statements | "gate" LINE_SPACE NAME SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE NAME SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_1 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_2 | answered | tell | "expect" SPACE _keyword_statement_3
+keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE DURATION _module_2 statements | "gate" LINE_SPACE NAME SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE NAME SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_1 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_2 | answered | tell | "expect" SPACE _keyword_statement_3
 _keyword_statement_1: value | acting_name
 _keyword_statement_2: SPACE "from" _module_2 plain | _module_2 plain
 _keyword_statement_3: "failure" SPACE qname | "reject" _module_2 plain | value
@@ -906,8 +915,9 @@ _long_plain_1: (long_plain_line "\n")*
 long_plain_line: _long_plain_line_1 long_marks
 _long_plain_line_1: (long_marks /[^\n"{]/)*
 # acting(name)
-acting_name: NAME _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1
+acting_name: NAME _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1 _acting_name_2
 _acting_name_1: (SPACE "in" SPACE postfix_text_record)?
+_acting_name_2: (_range_text_record_operand_1 "?" _postfix_text_record_1)?
 if_statement: "if" SPACE condition _module_2 statements _if_statement_2
 _if_statement_1: SPACE if_statement | _module_2 statements
 _if_statement_2: (_module_2 "else" _if_statement_1)?
@@ -923,7 +933,7 @@ shape_text_statement_name: one_shape_text_statement_name _shape_text_name_1
 # one_shape(text, statement_name)
 one_shape_text_statement_name: asking_text | STATEMENT_NAME | value_shape_text | record_name _module_2 "{" _one_shape_text_name_2 _module_2 "}"
 # statement_case(text)
-statement_case_text: statements | statement
+statement_case_text: statements | statement | "return"
 answered: NAME _module_2 "." _module_2 NAME _qname_1 _range_text_record_operand_1 "(" _answered_2 _module_2 ")" _range_text_record_operand_1 "->" _module_2 _answered_3
 _answered_1: (_module_2 "," _module_2 asked_with)*
 _answered_2: (_module_2 asked_with _answered_1 _type_2)?
@@ -937,66 +947,66 @@ for_statement: "for" _for_line_text_1 "in" SPACE condition SPACE "limit" SPACE I
 # named_statement(statement_name, line_start(text))
 named_statement_statement_name_line_start: path_statement_name _module_2 "<-" _module_2 value | STATEMENT_NAME _module_2 "=" _module_2 value | starting_text_record_statement_name_line_start | acting_statement_name
 # starting(text, record(text), statement_name, line_start(text))
-starting_text_record_statement_name_line_start: range_text_record_leading
+starting_text_record_statement_name_line_start: range_text_record_leading_2
 # range(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-range_text_record_leading: or_text_record_leading _range_text_record_operand_2
+range_text_record_leading_2: or_text_record_leading_2 _range_text_record_operand_2
 # or(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-or_text_record_leading: and_text_record_leading _or_text_record_operand_1
+or_text_record_leading_2: and_text_record_leading_2 _or_text_record_operand_1
 # and(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-and_text_record_leading: compare_text_record_leading _and_text_record_operand_1
+and_text_record_leading_2: compare_text_record_leading_2 _and_text_record_operand_1
 # compare(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-compare_text_record_leading: bits_or_text_record_leading _compare_text_record_operand_8
+compare_text_record_leading_2: bits_or_text_record_leading_2 _compare_text_record_operand_8
 # bits_or(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-bits_or_text_record_leading: bits_xor_text_record_leading _bits_or_text_record_operand_1
+bits_or_text_record_leading_2: bits_xor_text_record_leading_2 _bits_or_text_record_operand_1
 # bits_xor(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-bits_xor_text_record_leading: bits_and_text_record_leading _bits_xor_text_record_operand_1
+bits_xor_text_record_leading_2: bits_and_text_record_leading_2 _bits_xor_text_record_operand_1
 # bits_and(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-bits_and_text_record_leading: shift_text_record_leading _bits_and_text_record_operand_1
+bits_and_text_record_leading_2: shift_text_record_leading_2 _bits_and_text_record_operand_1
 # shift(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-shift_text_record_leading: sum_text_record_leading _shift_text_record_operand_2
+shift_text_record_leading_2: sum_text_record_leading_2 _shift_text_record_operand_2
 # sum(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-sum_text_record_leading: product_text_record_leading _sum_text_record_operand_1
+sum_text_record_leading_2: product_text_record_leading_2 _sum_text_record_operand_1
 # product(text, record(text), leading(text, record(text), statement_name, line_start(text)))
-product_text_record_leading: leading_text_record_statement_name_line_start _product_text_record_operand_3
+product_text_record_leading_2: leading_text_record_statement_name_line_start _product_text_record_operand_3
 # leading(text, record(text), statement_name, line_start(text))
 leading_text_record_statement_name_line_start: "not" SPACE unary_text_record | "~" _module_2 unary_text_record | prefixed_text_record | number_text_record | leading_atom_text_record_statement_name_line_start _postfix_text_record_1
 # leading_atom(text, record(text), statement_name, line_start(text))
 leading_atom_text_record_statement_name_line_start: line_start_text | literal_text_record | record_text | STATEMENT_NAME | "history" | "presence" | call_text
 # acting(statement_name)
-acting_statement_name: STATEMENT_NAME _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1
+acting_statement_name: STATEMENT_NAME _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1 _acting_name_2
 statement_on_line: keyword_statement | named_statement_name_on_line_nothing
 # named_statement(name_on_line, NOTHING)
 named_statement_name_on_line_nothing: path_name_on_line _module_2 "<-" _module_2 value | NAME_ON_LINE _module_2 "=" _module_2 value | starting_text_record_name_on_line_nothing | acting_name_on_line
 # path(name_on_line)
 path_name_on_line: NAME_ON_LINE _path_statement_name_1 | _path_statement_name_2 _path_statement_name_3
 # starting(text, record(text), name_on_line, NOTHING)
-starting_text_record_name_on_line_nothing: range_text_record_leading_2
+starting_text_record_name_on_line_nothing: range_text_record_leading_3
 # range(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-range_text_record_leading_2: or_text_record_leading_2 _range_text_record_operand_2
+range_text_record_leading_3: or_text_record_leading_3 _range_text_record_operand_2
 # or(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-or_text_record_leading_2: and_text_record_leading_2 _or_text_record_operand_1
+or_text_record_leading_3: and_text_record_leading_3 _or_text_record_operand_1
 # and(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-and_text_record_leading_2: compare_text_record_leading_2 _and_text_record_operand_1
+and_text_record_leading_3: compare_text_record_leading_3 _and_text_record_operand_1
 # compare(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-compare_text_record_leading_2: bits_or_text_record_leading_2 _compare_text_record_operand_8
+compare_text_record_leading_3: bits_or_text_record_leading_3 _compare_text_record_operand_8
 # bits_or(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-bits_or_text_record_leading_2: bits_xor_text_record_leading_2 _bits_or_text_record_operand_1
+bits_or_text_record_leading_3: bits_xor_text_record_leading_3 _bits_or_text_record_operand_1
 # bits_xor(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-bits_xor_text_record_leading_2: bits_and_text_record_leading_2 _bits_xor_text_record_operand_1
+bits_xor_text_record_leading_3: bits_and_text_record_leading_3 _bits_xor_text_record_operand_1
 # bits_and(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-bits_and_text_record_leading_2: shift_text_record_leading_2 _bits_and_text_record_operand_1
+bits_and_text_record_leading_3: shift_text_record_leading_3 _bits_and_text_record_operand_1
 # shift(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-shift_text_record_leading_2: sum_text_record_leading_2 _shift_text_record_operand_2
+shift_text_record_leading_3: sum_text_record_leading_3 _shift_text_record_operand_2
 # sum(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-sum_text_record_leading_2: product_text_record_leading_2 _sum_text_record_operand_1
+sum_text_record_leading_3: product_text_record_leading_3 _sum_text_record_operand_1
 # product(text, record(text), leading(text, record(text), name_on_line, NOTHING))
-product_text_record_leading_2: leading_text_record_name_on_line_nothing _product_text_record_operand_3
+product_text_record_leading_3: leading_text_record_name_on_line_nothing _product_text_record_operand_3
 # leading(text, record(text), name_on_line, NOTHING)
 leading_text_record_name_on_line_nothing: "not" SPACE unary_text_record | "~" _module_2 unary_text_record | prefixed_text_record | number_text_record | leading_atom_text_record_name_on_line_nothing _postfix_text_record_1
 # leading_atom(text, record(text), name_on_line, NOTHING)
 leading_atom_text_record_name_on_line_nothing: literal_text_record | record_text | NAME_ON_LINE | "history" | "presence" | call_text
 # acting(name_on_line)
-acting_name_on_line: NAME_ON_LINE _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1
+acting_name_on_line: NAME_ON_LINE _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1 _acting_name_2
 flow: "flow" SPACE NAME _module_2 "(" _module_2 qname _flow_1 _type_2 _module_2 ")" _module_2 "as" SPACE qname _flow_2 _flow_3 _flow_4
 _flow_1: (_module_2 "," _module_2 NAME _module_2 ":" _module_2 type)*
 _flow_2: (SPACE "limit" SPACE INT)?
@@ -1185,20 +1195,9 @@ dq_value_code_for: "\"" code_for_single_quoted "\""
 # code_for(single_quoted)
 code_for_single_quoted: _hole_1 for_head_single_quoted_inline _hole_1
 # for_head(single_quoted), inline
-for_head_single_quoted_inline: _for_head_single_quoted_inline_1 "in" INLINE_SPACE postfix_single_quoted_nothing_inline _for_head_single_quoted_inline_2
+for_head_single_quoted_inline: _for_head_single_quoted_inline_1 "in" INLINE_SPACE full_single_quoted_inline _for_head_single_quoted_inline_2
 _for_head_single_quoted_inline_1: NAME INLINE_SPACE | "(" _hole_1 part_name_inline _hole_1 "," _hole_1 part_name_inline _item_name_inline_1 _item_name_inline_2 _hole_1 ")" _hole_1 | record_name_inline _hole_1 part_fields_inline _hole_1
 _for_head_single_quoted_inline_2: (INLINE_SPACE "key" INLINE_SPACE full_single_quoted_inline)?
-# postfix(single_quoted, NOTHING), inline
-postfix_single_quoted_nothing_inline: number_single_quoted_nothing_inline | atom_single_quoted_nothing_inline _postfix_single_quoted_nothing_inline_1
-_postfix_single_quoted_nothing_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_single_quoted_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
-# number(single_quoted, NOTHING), inline
-number_single_quoted_nothing_inline: INT _number_single_quoted_nothing_inline_1 | DURATION _postfix_single_quoted_nothing_inline_1 | FRACTION _number_single_quoted_nothing_inline_2
-_number_single_quoted_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_single_quoted_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_single_quoted_nothing_inline _hole_1 "]" _postfix_single_quoted_nothing_inline_1 | _hole_1 after_int_single_quoted_nothing_inline _postfix_single_quoted_nothing_inline_1)?
-_number_single_quoted_nothing_inline_2: (_range_text_record_operand_1 "[" _hole_1 expr_single_quoted_nothing_inline _hole_1 "]" _postfix_single_quoted_nothing_inline_1 | _hole_1 after_int_single_quoted_nothing_inline _postfix_single_quoted_nothing_inline_1)?
-# arguments(single_quoted), inline
-arguments_single_quoted_inline: "(" _arguments_single_quoted_inline_2 _hole_1 ")"
-_arguments_single_quoted_inline_1: (_hole_1 "," _hole_1 full_single_quoted_inline)*
-_arguments_single_quoted_inline_2: (_hole_1 full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2)?
 # full(single_quoted), inline
 full_single_quoted_inline: expr_single_quoted_record_inline
 # expr(single_quoted, record(single_quoted)), inline
@@ -1299,8 +1298,42 @@ unary_single_quoted_nothing_inline: operand_single_quoted_nothing_inline | if_ex
 # operand(single_quoted, NOTHING), inline
 operand_single_quoted_nothing_inline: "not" INLINE_SPACE unary_single_quoted_nothing_inline | "-" _hole_1 unary_single_quoted_nothing_inline | "~" _hole_1 unary_single_quoted_nothing_inline | prefixed_single_quoted_nothing_inline | postfix_single_quoted_nothing_inline
 # prefixed(single_quoted, NOTHING), inline
-prefixed_single_quoted_nothing_inline: "forgotten" INLINE_SPACE unary_single_quoted_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_single_quoted_nothing_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_single_quoted_nothing_inline: "forgotten" INLINE_SPACE unary_single_quoted_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_single_quoted_nothing_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 _prefixed_single_quoted_nothing_inline_1: (_hole_1 arguments_single_quoted_inline)?
+_prefixed_single_quoted_nothing_inline_2: (_range_text_record_operand_1 given_first_single_quoted_inline)?
+# arguments(single_quoted), inline
+arguments_single_quoted_inline: "(" _arguments_single_quoted_inline_2 _hole_1 ")"
+_arguments_single_quoted_inline_1: (_hole_1 "," _hole_1 full_single_quoted_inline)*
+_arguments_single_quoted_inline_2: (_hole_1 full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2)?
+# given_first(single_quoted), inline
+given_first_single_quoted_inline: "(" _hole_1 full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2 _hole_1 ")"
+# postfix(single_quoted, NOTHING), inline
+postfix_single_quoted_nothing_inline: number_single_quoted_nothing_inline | atom_single_quoted_nothing_inline _postfix_single_quoted_nothing_inline_1
+_postfix_single_quoted_nothing_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_single_quoted_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
+# number(single_quoted, NOTHING), inline
+number_single_quoted_nothing_inline: INT _number_single_quoted_nothing_inline_1 | DURATION _postfix_single_quoted_nothing_inline_1 | FRACTION _number_single_quoted_nothing_inline_2
+_number_single_quoted_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_single_quoted_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_single_quoted_nothing_inline _hole_1 "]" _postfix_single_quoted_nothing_inline_1 | _hole_1 after_int_single_quoted_nothing_inline _postfix_single_quoted_nothing_inline_1)?
+_number_single_quoted_nothing_inline_2: (_range_text_record_operand_1 "[" _hole_1 expr_single_quoted_nothing_inline _hole_1 "]" _postfix_single_quoted_nothing_inline_1 | _hole_1 after_int_single_quoted_nothing_inline _postfix_single_quoted_nothing_inline_1)?
+# after_int(single_quoted, NOTHING), inline
+after_int_single_quoted_nothing_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1
+# atom(single_quoted, NOTHING), inline
+atom_single_quoted_nothing_inline: single_quoted | literal_single_quoted_nothing_inline | NAME | "history" | "presence" | call_single_quoted_inline | bracketed_single_quoted_inline
+single_quoted: "'" _single_quoted_2 "'" | "r'" _single_quoted_3 "'"
+_single_quoted_1: /['\\nrt{}]/ | BY_NUMBER
+_single_quoted_2: (/[^"'\\{}]/ | "\\" _single_quoted_1 | "{" _hole_1 full_single_quoted_inline _hole_1 "}")*
+_single_quoted_3: (/[^\n\r"'\\]/ | "\\" /[^\n\r"]/)*
+# literal(single_quoted, NOTHING), inline
+literal_single_quoted_nothing_inline: "true" | "false" | "anyone" | "none" | "some" _hole_1 "(" _hole_1 expr_single_quoted_nothing_inline _hole_1 ")"
+# call(single_quoted), inline
+call_single_quoted_inline: NAME _range_text_record_operand_1 arguments_single_quoted_inline
+# bracketed(single_quoted), inline
+bracketed_single_quoted_inline: "[" _bracketed_single_quoted_inline_3 _hole_1 "]" | "(" _hole_1 full_single_quoted_inline _bracketed_single_quoted_inline_4 _hole_1 ")"
+_bracketed_single_quoted_inline_1: (_hole_1 "," _hole_1 entry_single_quoted_inline)*
+_bracketed_single_quoted_inline_2: full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2 | entry_single_quoted_inline _bracketed_single_quoted_inline_1 _item_name_inline_2 | ":"
+_bracketed_single_quoted_inline_3: (_hole_1 _bracketed_single_quoted_inline_2)?
+_bracketed_single_quoted_inline_4: (_hole_1 "," _hole_1 full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2)?
+# entry(single_quoted), inline
+entry_single_quoted_inline: full_single_quoted_inline _hole_1 ":" _hole_1 full_single_quoted_inline
 # match_expression(single_quoted), inline
 match_expression_single_quoted_inline: "match" _if_expression_single_quoted_inline_1 _hole_1 cases_single_quoted_name_value_case_inline
 # cases(single_quoted, name, value_case), inline
@@ -1324,10 +1357,6 @@ _asking_single_quoted_inline_3: (_range_text_record_operand_1 "(" _hole_1 shape_
 _asking_single_quoted_inline_4: (_hole_1 "," _hole_1 shape_single_quoted_name_inline _asking_single_quoted_inline_2 _item_name_inline_2)?
 # value_shape(single_quoted), inline
 value_shape_single_quoted_inline: "true" | "false" | single_quoted | SIGNED_INT _value_shape_text_inline_1 | SIGNED_DURATION | SIGNED_FRACTION
-single_quoted: "'" _single_quoted_2 "'" | "r'" _single_quoted_3 "'"
-_single_quoted_1: /['\\nrt{}]/ | BY_NUMBER
-_single_quoted_2: (/[^"'\\{}]/ | "\\" _single_quoted_1 | "{" _hole_1 full_single_quoted_inline _hole_1 "}")*
-_single_quoted_3: (/[^\n\r"'\\]/ | "\\" /[^\n\r"]/)*
 # shape_field(single_quoted), inline
 shape_field_single_quoted_inline: NAME | FIELD_NAME _hole_1 ":" _hole_1 shape_single_quoted_name_inline
 # value_case(single_quoted), inline
@@ -1338,7 +1367,7 @@ _maybe_block_single_quoted_inline_1: (_hole_1 lines_single_quoted_inline)?
 # first_line(single_quoted, NOTHING), inline
 first_line_single_quoted_nothing_inline: function_single_quoted_record_inline | range_single_quoted_record_operand_inline | line_single_quoted_name_for_line_nothing_inline
 # line(single_quoted, name, for_line(single_quoted), NOTHING), inline
-line_single_quoted_name_for_line_nothing_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_nothing_inline | NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_single_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_single_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
+line_single_quoted_name_for_line_nothing_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_nothing_inline | "return" | NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_single_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_single_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
 _line_single_quoted_name_for_line_nothing_inline_1: NAME _hole_1 "." _record_name_inline_1 _hole_1 CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_single_quoted_name_inline _asking_single_quoted_inline_2 _item_name_inline_2 _hole_1 ")" | CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_single_quoted_name_inline _asking_single_quoted_inline_2 _item_name_inline_2 _hole_1 ")"
 _line_single_quoted_name_for_line_nothing_inline_2: INLINE_SPACE "none" | INLINE_SPACE "some" | INLINE_SPACE _asking_text_inline_1 _range_text_record_operand_1 "(" _hole_1 shape_single_quoted_name_inline _hole_1 ")" | INLINE_SPACE _line_single_quoted_name_for_line_nothing_inline_1 | _hole_1 "(" _hole_1 shape_single_quoted_name_inline _hole_1 "," _hole_1 shape_single_quoted_name_inline _asking_single_quoted_inline_2 _item_name_inline_2 _hole_1 ")" | INLINE_SPACE record_name_inline _hole_1 "{" _one_shape_single_quoted_name_inline_2 _hole_1 "}"
 # range(single_quoted, record(single_quoted), match_expression(single_quoted)), inline
@@ -1412,7 +1441,7 @@ product_single_quoted_record_maybe_block_inline: maybe_block_single_quoted_inlin
 # for_line(single_quoted), inline
 for_line_single_quoted_inline: "for" _for_line_text_inline_1 "in" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline
 # prefixed(single_quoted, record(single_quoted)), inline
-prefixed_single_quoted_record_inline: "forgotten" INLINE_SPACE unary_single_quoted_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_single_quoted_record_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_single_quoted_record_inline: "forgotten" INLINE_SPACE unary_single_quoted_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_single_quoted_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_single_quoted_record_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 # postfix(single_quoted, record(single_quoted)), inline
 postfix_single_quoted_record_inline: number_single_quoted_record_inline | atom_single_quoted_record_inline _postfix_single_quoted_record_inline_1
 _postfix_single_quoted_record_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_single_quoted_record_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
@@ -1434,18 +1463,8 @@ _record_single_quoted_inline_3: ".." _hole_1 full_single_quoted_inline _record_s
 _record_single_quoted_inline_4: (_hole_1 _record_single_quoted_inline_3)?
 # record_field(single_quoted), inline
 record_field_single_quoted_inline: FIELD_NAME _hole_1 ":" _hole_1 full_single_quoted_inline
-# call(single_quoted), inline
-call_single_quoted_inline: NAME _range_text_record_operand_1 arguments_single_quoted_inline
-# bracketed(single_quoted), inline
-bracketed_single_quoted_inline: "[" _bracketed_single_quoted_inline_3 _hole_1 "]" | "(" _hole_1 full_single_quoted_inline _bracketed_single_quoted_inline_4 _hole_1 ")"
-_bracketed_single_quoted_inline_1: (_hole_1 "," _hole_1 entry_single_quoted_inline)*
-_bracketed_single_quoted_inline_2: full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2 | entry_single_quoted_inline _bracketed_single_quoted_inline_1 _item_name_inline_2 | ":"
-_bracketed_single_quoted_inline_3: (_hole_1 _bracketed_single_quoted_inline_2)?
-_bracketed_single_quoted_inline_4: (_hole_1 "," _hole_1 full_single_quoted_inline _arguments_single_quoted_inline_1 _item_name_inline_2)?
-# entry(single_quoted), inline
-entry_single_quoted_inline: full_single_quoted_inline _hole_1 ":" _hole_1 full_single_quoted_inline
 # line(single_quoted, name, for_line(single_quoted), on_line(single_quoted)), inline
-line_single_quoted_name_for_line_on_line_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_on_line_inline | _line_single_quoted_name_for_line_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
+line_single_quoted_name_for_line_on_line_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_on_line_inline | "return" | _line_single_quoted_name_for_line_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
 _line_single_quoted_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_single_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_single_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
 _line_single_quoted_name_for_line_on_line_inline_2: (LINE_SPACE on_line_single_quoted_inline)?
 # if_line(single_quoted, on_line(single_quoted)), inline
@@ -1481,7 +1500,7 @@ leading_single_quoted_record_line_name_on_line_nothing_inline: "not" INLINE_SPAC
 # leading_atom(single_quoted, record(single_quoted), line_name_on_line, NOTHING), inline
 leading_atom_single_quoted_record_line_name_on_line_nothing_inline: literal_single_quoted_record_inline | record_single_quoted_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_single_quoted_inline
 # line(single_quoted, line_name_on_line, NOTHING, on_line(single_quoted)), inline
-line_single_quoted_line_name_on_line_nothing_on_line_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_on_line_inline | _line_single_quoted_line_name_on_line_nothing_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
+line_single_quoted_line_name_on_line_nothing_on_line_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_on_line_inline | "return" | _line_single_quoted_line_name_on_line_nothing_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
 _line_single_quoted_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_single_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_single_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue"
 # next_line(single_quoted), inline
 next_line_single_quoted_inline: _next_line_text_inline_1 _hole_1 after_given_single_quoted_record_inline | starting_single_quoted_record_line_name_line_start_inline | line_single_quoted_line_name_for_line_on_line_inline
@@ -1514,34 +1533,17 @@ leading_atom_single_quoted_record_line_name_line_start_inline: line_start_single
 # line_start(single_quoted), inline
 line_start_single_quoted_inline: single_quoted | bracketed_single_quoted_inline
 # line(single_quoted, line_name, for_line(single_quoted), on_line(single_quoted)), inline
-line_single_quoted_line_name_for_line_on_line_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_on_line_inline | _line_single_quoted_line_name_for_line_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
+line_single_quoted_line_name_for_line_on_line_inline: range_single_quoted_record_match_expression_inline | if_line_single_quoted_on_line_inline | "return" | _line_single_quoted_line_name_for_line_on_line_inline_1 _line_single_quoted_name_for_line_on_line_inline_2
 _line_single_quoted_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_single_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_single_quoted_inline | "let" _line_single_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_single_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_single_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_single_quoted_inline | "return" LINE_SPACE full_single_quoted_inline | "while" _if_expression_single_quoted_inline_1 _hole_1 maybe_block_single_quoted_inline | "break" | "continue" | for_line_single_quoted_inline
 # range(single_quoted, record(single_quoted), unary(single_quoted, record(single_quoted))), inline
 range_single_quoted_record_unary_inline: or_single_quoted_record_unary_inline _range_single_quoted_record_operand_inline_1
-# after_int(single_quoted, NOTHING), inline
-after_int_single_quoted_nothing_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _range_text_record_operand_1 arguments_single_quoted_inline _postfix_text_nothing_inline_1
-# atom(single_quoted, NOTHING), inline
-atom_single_quoted_nothing_inline: single_quoted | literal_single_quoted_nothing_inline | NAME | "history" | "presence" | call_single_quoted_inline | bracketed_single_quoted_inline
-# literal(single_quoted, NOTHING), inline
-literal_single_quoted_nothing_inline: "true" | "false" | "anyone" | "none" | "some" _hole_1 "(" _hole_1 expr_single_quoted_nothing_inline _hole_1 ")"
 # sq_value(code_for)
 sq_value_code_for: "'" code_for_double_quoted "'"
 # code_for(double_quoted)
 code_for_double_quoted: _hole_1 for_head_double_quoted_inline _hole_1
 # for_head(double_quoted), inline
-for_head_double_quoted_inline: _for_head_single_quoted_inline_1 "in" INLINE_SPACE postfix_double_quoted_nothing_inline _for_head_double_quoted_inline_1
+for_head_double_quoted_inline: _for_head_single_quoted_inline_1 "in" INLINE_SPACE full_double_quoted_inline _for_head_double_quoted_inline_1
 _for_head_double_quoted_inline_1: (INLINE_SPACE "key" INLINE_SPACE full_double_quoted_inline)?
-# postfix(double_quoted, NOTHING), inline
-postfix_double_quoted_nothing_inline: number_double_quoted_nothing_inline | atom_double_quoted_nothing_inline _postfix_double_quoted_nothing_inline_1
-_postfix_double_quoted_nothing_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_double_quoted_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
-# number(double_quoted, NOTHING), inline
-number_double_quoted_nothing_inline: INT _number_double_quoted_nothing_inline_1 | DURATION _postfix_double_quoted_nothing_inline_1 | FRACTION _number_double_quoted_nothing_inline_2
-_number_double_quoted_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_double_quoted_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_double_quoted_nothing_inline _hole_1 "]" _postfix_double_quoted_nothing_inline_1 | _hole_1 after_int_double_quoted_nothing_inline _postfix_double_quoted_nothing_inline_1)?
-_number_double_quoted_nothing_inline_2: (_range_text_record_operand_1 "[" _hole_1 expr_double_quoted_nothing_inline _hole_1 "]" _postfix_double_quoted_nothing_inline_1 | _hole_1 after_int_double_quoted_nothing_inline _postfix_double_quoted_nothing_inline_1)?
-# arguments(double_quoted), inline
-arguments_double_quoted_inline: "(" _arguments_double_quoted_inline_2 _hole_1 ")"
-_arguments_double_quoted_inline_1: (_hole_1 "," _hole_1 full_double_quoted_inline)*
-_arguments_double_quoted_inline_2: (_hole_1 full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2)?
 # full(double_quoted), inline
 full_double_quoted_inline: expr_double_quoted_record_inline
 # expr(double_quoted, record(double_quoted)), inline
@@ -1642,8 +1644,41 @@ unary_double_quoted_nothing_inline: operand_double_quoted_nothing_inline | if_ex
 # operand(double_quoted, NOTHING), inline
 operand_double_quoted_nothing_inline: "not" INLINE_SPACE unary_double_quoted_nothing_inline | "-" _hole_1 unary_double_quoted_nothing_inline | "~" _hole_1 unary_double_quoted_nothing_inline | prefixed_double_quoted_nothing_inline | postfix_double_quoted_nothing_inline
 # prefixed(double_quoted, NOTHING), inline
-prefixed_double_quoted_nothing_inline: "forgotten" INLINE_SPACE unary_double_quoted_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_double_quoted_nothing_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_double_quoted_nothing_inline: "forgotten" INLINE_SPACE unary_double_quoted_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_double_quoted_nothing_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 _prefixed_double_quoted_nothing_inline_1: (_hole_1 arguments_double_quoted_inline)?
+_prefixed_double_quoted_nothing_inline_2: (_range_text_record_operand_1 given_first_double_quoted_inline)?
+# arguments(double_quoted), inline
+arguments_double_quoted_inline: "(" _arguments_double_quoted_inline_2 _hole_1 ")"
+_arguments_double_quoted_inline_1: (_hole_1 "," _hole_1 full_double_quoted_inline)*
+_arguments_double_quoted_inline_2: (_hole_1 full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2)?
+# given_first(double_quoted), inline
+given_first_double_quoted_inline: "(" _hole_1 full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2 _hole_1 ")"
+# postfix(double_quoted, NOTHING), inline
+postfix_double_quoted_nothing_inline: number_double_quoted_nothing_inline | atom_double_quoted_nothing_inline _postfix_double_quoted_nothing_inline_1
+_postfix_double_quoted_nothing_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_double_quoted_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
+# number(double_quoted, NOTHING), inline
+number_double_quoted_nothing_inline: INT _number_double_quoted_nothing_inline_1 | DURATION _postfix_double_quoted_nothing_inline_1 | FRACTION _number_double_quoted_nothing_inline_2
+_number_double_quoted_nothing_inline_1: (LINE_SPACE CURRENCY _postfix_double_quoted_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_double_quoted_nothing_inline _hole_1 "]" _postfix_double_quoted_nothing_inline_1 | _hole_1 after_int_double_quoted_nothing_inline _postfix_double_quoted_nothing_inline_1)?
+_number_double_quoted_nothing_inline_2: (_range_text_record_operand_1 "[" _hole_1 expr_double_quoted_nothing_inline _hole_1 "]" _postfix_double_quoted_nothing_inline_1 | _hole_1 after_int_double_quoted_nothing_inline _postfix_double_quoted_nothing_inline_1)?
+# after_int(double_quoted, NOTHING), inline
+after_int_double_quoted_nothing_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1
+# atom(double_quoted, NOTHING), inline
+atom_double_quoted_nothing_inline: double_quoted | literal_double_quoted_nothing_inline | NAME | "history" | "presence" | call_double_quoted_inline | bracketed_double_quoted_inline
+double_quoted: "\"" _double_quoted_1 "\"" | "r\"" _double_quoted_2 "\""
+_double_quoted_1: (/[^"'\\{}]/ | ESCAPE | "{" _hole_1 full_double_quoted_inline _hole_1 "}")*
+_double_quoted_2: (/[^\n\r"'\\]/ | "\\" /[^\n\r']/)*
+# literal(double_quoted, NOTHING), inline
+literal_double_quoted_nothing_inline: "true" | "false" | "anyone" | "none" | "some" _hole_1 "(" _hole_1 expr_double_quoted_nothing_inline _hole_1 ")"
+# call(double_quoted), inline
+call_double_quoted_inline: NAME _range_text_record_operand_1 arguments_double_quoted_inline
+# bracketed(double_quoted), inline
+bracketed_double_quoted_inline: "[" _bracketed_double_quoted_inline_3 _hole_1 "]" | "(" _hole_1 full_double_quoted_inline _bracketed_double_quoted_inline_4 _hole_1 ")"
+_bracketed_double_quoted_inline_1: (_hole_1 "," _hole_1 entry_double_quoted_inline)*
+_bracketed_double_quoted_inline_2: full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2 | entry_double_quoted_inline _bracketed_double_quoted_inline_1 _item_name_inline_2 | ":"
+_bracketed_double_quoted_inline_3: (_hole_1 _bracketed_double_quoted_inline_2)?
+_bracketed_double_quoted_inline_4: (_hole_1 "," _hole_1 full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2)?
+# entry(double_quoted), inline
+entry_double_quoted_inline: full_double_quoted_inline _hole_1 ":" _hole_1 full_double_quoted_inline
 # match_expression(double_quoted), inline
 match_expression_double_quoted_inline: "match" _if_expression_double_quoted_inline_1 _hole_1 cases_double_quoted_name_value_case_inline
 # cases(double_quoted, name, value_case), inline
@@ -1667,9 +1702,6 @@ _asking_double_quoted_inline_3: (_range_text_record_operand_1 "(" _hole_1 shape_
 _asking_double_quoted_inline_4: (_hole_1 "," _hole_1 shape_double_quoted_name_inline _asking_double_quoted_inline_2 _item_name_inline_2)?
 # value_shape(double_quoted), inline
 value_shape_double_quoted_inline: "true" | "false" | double_quoted | SIGNED_INT _value_shape_text_inline_1 | SIGNED_DURATION | SIGNED_FRACTION
-double_quoted: "\"" _double_quoted_1 "\"" | "r\"" _double_quoted_2 "\""
-_double_quoted_1: (/[^"'\\{}]/ | ESCAPE | "{" _hole_1 full_double_quoted_inline _hole_1 "}")*
-_double_quoted_2: (/[^\n\r"'\\]/ | "\\" /[^\n\r']/)*
 # shape_field(double_quoted), inline
 shape_field_double_quoted_inline: NAME | FIELD_NAME _hole_1 ":" _hole_1 shape_double_quoted_name_inline
 # value_case(double_quoted), inline
@@ -1680,7 +1712,7 @@ _maybe_block_double_quoted_inline_1: (_hole_1 lines_double_quoted_inline)?
 # first_line(double_quoted, NOTHING), inline
 first_line_double_quoted_nothing_inline: function_double_quoted_record_inline | range_double_quoted_record_operand_inline | line_double_quoted_name_for_line_nothing_inline
 # line(double_quoted, name, for_line(double_quoted), NOTHING), inline
-line_double_quoted_name_for_line_nothing_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_nothing_inline | NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_double_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_double_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
+line_double_quoted_name_for_line_nothing_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_nothing_inline | "return" | NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_double_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_double_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
 _line_double_quoted_name_for_line_nothing_inline_1: NAME _hole_1 "." _record_name_inline_1 _hole_1 CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_double_quoted_name_inline _asking_double_quoted_inline_2 _item_name_inline_2 _hole_1 ")" | CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_double_quoted_name_inline _asking_double_quoted_inline_2 _item_name_inline_2 _hole_1 ")"
 _line_double_quoted_name_for_line_nothing_inline_2: INLINE_SPACE "none" | INLINE_SPACE "some" | INLINE_SPACE _asking_text_inline_1 _range_text_record_operand_1 "(" _hole_1 shape_double_quoted_name_inline _hole_1 ")" | INLINE_SPACE _line_double_quoted_name_for_line_nothing_inline_1 | _hole_1 "(" _hole_1 shape_double_quoted_name_inline _hole_1 "," _hole_1 shape_double_quoted_name_inline _asking_double_quoted_inline_2 _item_name_inline_2 _hole_1 ")" | INLINE_SPACE record_name_inline _hole_1 "{" _one_shape_double_quoted_name_inline_2 _hole_1 "}"
 # range(double_quoted, record(double_quoted), match_expression(double_quoted)), inline
@@ -1754,7 +1786,7 @@ product_double_quoted_record_maybe_block_inline: maybe_block_double_quoted_inlin
 # for_line(double_quoted), inline
 for_line_double_quoted_inline: "for" _for_line_text_inline_1 "in" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline
 # prefixed(double_quoted, record(double_quoted)), inline
-prefixed_double_quoted_record_inline: "forgotten" INLINE_SPACE unary_double_quoted_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_double_quoted_record_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_double_quoted_record_inline: "forgotten" INLINE_SPACE unary_double_quoted_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_double_quoted_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_double_quoted_record_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 # postfix(double_quoted, record(double_quoted)), inline
 postfix_double_quoted_record_inline: number_double_quoted_record_inline | atom_double_quoted_record_inline _postfix_double_quoted_record_inline_1
 _postfix_double_quoted_record_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_double_quoted_record_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
@@ -1776,18 +1808,8 @@ _record_double_quoted_inline_3: ".." _hole_1 full_double_quoted_inline _record_d
 _record_double_quoted_inline_4: (_hole_1 _record_double_quoted_inline_3)?
 # record_field(double_quoted), inline
 record_field_double_quoted_inline: FIELD_NAME _hole_1 ":" _hole_1 full_double_quoted_inline
-# call(double_quoted), inline
-call_double_quoted_inline: NAME _range_text_record_operand_1 arguments_double_quoted_inline
-# bracketed(double_quoted), inline
-bracketed_double_quoted_inline: "[" _bracketed_double_quoted_inline_3 _hole_1 "]" | "(" _hole_1 full_double_quoted_inline _bracketed_double_quoted_inline_4 _hole_1 ")"
-_bracketed_double_quoted_inline_1: (_hole_1 "," _hole_1 entry_double_quoted_inline)*
-_bracketed_double_quoted_inline_2: full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2 | entry_double_quoted_inline _bracketed_double_quoted_inline_1 _item_name_inline_2 | ":"
-_bracketed_double_quoted_inline_3: (_hole_1 _bracketed_double_quoted_inline_2)?
-_bracketed_double_quoted_inline_4: (_hole_1 "," _hole_1 full_double_quoted_inline _arguments_double_quoted_inline_1 _item_name_inline_2)?
-# entry(double_quoted), inline
-entry_double_quoted_inline: full_double_quoted_inline _hole_1 ":" _hole_1 full_double_quoted_inline
 # line(double_quoted, name, for_line(double_quoted), on_line(double_quoted)), inline
-line_double_quoted_name_for_line_on_line_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_on_line_inline | _line_double_quoted_name_for_line_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
+line_double_quoted_name_for_line_on_line_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_on_line_inline | "return" | _line_double_quoted_name_for_line_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
 _line_double_quoted_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_double_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_double_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
 _line_double_quoted_name_for_line_on_line_inline_2: (LINE_SPACE on_line_double_quoted_inline)?
 # if_line(double_quoted, on_line(double_quoted)), inline
@@ -1823,7 +1845,7 @@ leading_double_quoted_record_line_name_on_line_nothing_inline: "not" INLINE_SPAC
 # leading_atom(double_quoted, record(double_quoted), line_name_on_line, NOTHING), inline
 leading_atom_double_quoted_record_line_name_on_line_nothing_inline: literal_double_quoted_record_inline | record_double_quoted_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_double_quoted_inline
 # line(double_quoted, line_name_on_line, NOTHING, on_line(double_quoted)), inline
-line_double_quoted_line_name_on_line_nothing_on_line_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_on_line_inline | _line_double_quoted_line_name_on_line_nothing_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
+line_double_quoted_line_name_on_line_nothing_on_line_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_on_line_inline | "return" | _line_double_quoted_line_name_on_line_nothing_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
 _line_double_quoted_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_double_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_double_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue"
 # next_line(double_quoted), inline
 next_line_double_quoted_inline: _next_line_text_inline_1 _hole_1 after_given_double_quoted_record_inline | starting_double_quoted_record_line_name_line_start_inline | line_double_quoted_line_name_for_line_on_line_inline
@@ -1856,16 +1878,10 @@ leading_atom_double_quoted_record_line_name_line_start_inline: line_start_double
 # line_start(double_quoted), inline
 line_start_double_quoted_inline: double_quoted | bracketed_double_quoted_inline
 # line(double_quoted, line_name, for_line(double_quoted), on_line(double_quoted)), inline
-line_double_quoted_line_name_for_line_on_line_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_on_line_inline | _line_double_quoted_line_name_for_line_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
+line_double_quoted_line_name_for_line_on_line_inline: range_double_quoted_record_match_expression_inline | if_line_double_quoted_on_line_inline | "return" | _line_double_quoted_line_name_for_line_on_line_inline_1 _line_double_quoted_name_for_line_on_line_inline_2
 _line_double_quoted_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_double_quoted_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_double_quoted_inline | "let" _line_double_quoted_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_double_quoted_inline INLINE_SPACE "else" _hole_1 maybe_block_double_quoted_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_double_quoted_inline | "return" LINE_SPACE full_double_quoted_inline | "while" _if_expression_double_quoted_inline_1 _hole_1 maybe_block_double_quoted_inline | "break" | "continue" | for_line_double_quoted_inline
 # range(double_quoted, record(double_quoted), unary(double_quoted, record(double_quoted))), inline
 range_double_quoted_record_unary_inline: or_double_quoted_record_unary_inline _range_double_quoted_record_operand_inline_1
-# after_int(double_quoted, NOTHING), inline
-after_int_double_quoted_nothing_inline: "." _hole_1 NAME | "." _hole_1 AFTER_INT_WORD _range_text_record_operand_1 arguments_double_quoted_inline _postfix_text_nothing_inline_1
-# atom(double_quoted, NOTHING), inline
-atom_double_quoted_nothing_inline: double_quoted | literal_double_quoted_nothing_inline | NAME | "history" | "presence" | call_double_quoted_inline | bracketed_double_quoted_inline
-# literal(double_quoted, NOTHING), inline
-literal_double_quoted_nothing_inline: "true" | "false" | "anyone" | "none" | "some" _hole_1 "(" _hole_1 expr_double_quoted_nothing_inline _hole_1 ")"
 # dq_value(code_event)
 dq_value_code_event: "\"" code_event_single_quoted "\""
 # code_event(single_quoted)
@@ -2058,12 +2074,15 @@ unary_view_text_nothing_inline: operand_view_text_nothing_inline | if_expression
 # operand(view_text, NOTHING), inline
 operand_view_text_nothing_inline: "not" INLINE_SPACE unary_view_text_nothing_inline | "-" _hole_1 unary_view_text_nothing_inline | "~" _hole_1 unary_view_text_nothing_inline | prefixed_view_text_nothing_inline | postfix_view_text_nothing_inline
 # prefixed(view_text, NOTHING), inline
-prefixed_view_text_nothing_inline: "forgotten" INLINE_SPACE unary_view_text_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_view_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_view_text_nothing_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_view_text_nothing_inline: "forgotten" INLINE_SPACE unary_view_text_nothing_inline | "preview" INLINE_SPACE qname_inline _prefixed_view_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_view_text_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_view_text_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_view_text_nothing_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 _prefixed_view_text_nothing_inline_1: (_hole_1 arguments_view_text_inline)?
+_prefixed_view_text_nothing_inline_2: (_range_text_record_operand_1 given_first_view_text_inline)?
 # arguments(view_text), inline
 arguments_view_text_inline: "(" _arguments_view_text_inline_2 _hole_1 ")"
 _arguments_view_text_inline_1: (_hole_1 "," _hole_1 full_view_text_inline)*
 _arguments_view_text_inline_2: (_hole_1 full_view_text_inline _arguments_view_text_inline_1 _item_name_inline_2)?
+# given_first(view_text), inline
+given_first_view_text_inline: "(" _hole_1 full_view_text_inline _arguments_view_text_inline_1 _item_name_inline_2 _hole_1 ")"
 # postfix(view_text, NOTHING), inline
 postfix_view_text_nothing_inline: number_view_text_nothing_inline | atom_view_text_nothing_inline _postfix_view_text_nothing_inline_1
 _postfix_view_text_nothing_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_view_text_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_view_text_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_view_text_nothing_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
@@ -2124,7 +2143,7 @@ _maybe_block_view_text_inline_1: (_hole_1 lines_view_text_inline)?
 # first_line(view_text, NOTHING), inline
 first_line_view_text_nothing_inline: function_view_text_record_inline | range_view_text_record_operand_inline | line_view_text_name_for_line_nothing_inline
 # line(view_text, name, for_line(view_text), NOTHING), inline
-line_view_text_name_for_line_nothing_inline: range_view_text_record_match_expression_inline | if_line_view_text_nothing_inline | NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_view_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_view_text_inline INLINE_SPACE "else" _hole_1 maybe_block_view_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
+line_view_text_name_for_line_nothing_inline: range_view_text_record_match_expression_inline | if_line_view_text_nothing_inline | "return" | NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_view_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_view_text_inline INLINE_SPACE "else" _hole_1 maybe_block_view_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
 _line_view_text_name_for_line_nothing_inline_1: NAME _hole_1 "." _record_name_inline_1 _hole_1 CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_view_text_name_inline _asking_view_text_inline_2 _item_name_inline_2 _hole_1 ")" | CAPITAL_NAME _range_text_record_operand_1 "(" _hole_1 shape_view_text_name_inline _asking_view_text_inline_2 _item_name_inline_2 _hole_1 ")"
 _line_view_text_name_for_line_nothing_inline_2: INLINE_SPACE "none" | INLINE_SPACE "some" | INLINE_SPACE _asking_text_inline_1 _range_text_record_operand_1 "(" _hole_1 shape_view_text_name_inline _hole_1 ")" | INLINE_SPACE _line_view_text_name_for_line_nothing_inline_1 | _hole_1 "(" _hole_1 shape_view_text_name_inline _hole_1 "," _hole_1 shape_view_text_name_inline _asking_view_text_inline_2 _item_name_inline_2 _hole_1 ")" | INLINE_SPACE record_name_inline _hole_1 "{" _one_shape_view_text_name_inline_2 _hole_1 "}"
 # range(view_text, record(view_text), match_expression(view_text)), inline
@@ -2198,7 +2217,7 @@ product_view_text_record_maybe_block_inline: maybe_block_view_text_inline _produ
 # for_line(view_text), inline
 for_line_view_text_inline: "for" _for_line_text_inline_1 "in" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline
 # prefixed(view_text, record(view_text)), inline
-prefixed_view_text_record_inline: "forgotten" INLINE_SPACE unary_view_text_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_view_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline | "pending" INLINE_SPACE qname_inline | "declassify" _hole_1 "(" _hole_1 expr_view_text_record_inline _prefixed_text_nothing_inline_2 _item_name_inline_2 _hole_1 ")"
+prefixed_view_text_record_inline: "forgotten" INLINE_SPACE unary_view_text_record_inline | "preview" INLINE_SPACE qname_inline _prefixed_view_text_nothing_inline_1 | "refusal" LINE_SPACE qname_inline _prefixed_view_text_nothing_inline_2 | "pending" INLINE_SPACE qname_inline _prefixed_view_text_nothing_inline_2 | "declassify" _hole_1 "(" _hole_1 expr_view_text_record_inline _prefixed_text_nothing_inline_3 _item_name_inline_2 _hole_1 ")"
 # postfix(view_text, record(view_text)), inline
 postfix_view_text_record_inline: number_view_text_record_inline | atom_view_text_record_inline _postfix_view_text_record_inline_1
 _postfix_view_text_record_inline_1: (_hole_1 "." _hole_1 FIELD_NAME | _hole_1 "." _hole_1 PLACE | _hole_1 "." _hole_1 NAME _range_text_record_operand_1 arguments_view_text_inline _postfix_text_nothing_inline_1 | _hole_1 "." _hole_1 _postfix_text_nothing_2 _hole_1 "[" _hole_1 _postfix_text_nothing_inline_2 _hole_1 "]" _range_text_record_operand_1 arguments_view_text_inline _postfix_text_nothing_inline_1 | _range_text_record_operand_1 "[" _hole_1 expr_view_text_record_inline _hole_1 "]" | LINE_SPACE CURRENCY | _range_text_record_operand_1 "?")*
@@ -2221,7 +2240,7 @@ _record_view_text_inline_4: (_hole_1 _record_view_text_inline_3)?
 # record_field(view_text), inline
 record_field_view_text_inline: FIELD_NAME _hole_1 ":" _hole_1 full_view_text_inline
 # line(view_text, name, for_line(view_text), on_line(view_text)), inline
-line_view_text_name_for_line_on_line_inline: range_view_text_record_match_expression_inline | if_line_view_text_on_line_inline | _line_view_text_name_for_line_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
+line_view_text_name_for_line_on_line_inline: range_view_text_record_match_expression_inline | if_line_view_text_on_line_inline | "return" | _line_view_text_name_for_line_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
 _line_view_text_name_for_line_on_line_inline_1: NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_view_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_view_text_inline INLINE_SPACE "else" _hole_1 maybe_block_view_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
 _line_view_text_name_for_line_on_line_inline_2: (LINE_SPACE on_line_view_text_inline)?
 # if_line(view_text, on_line(view_text)), inline
@@ -2257,7 +2276,7 @@ leading_view_text_record_line_name_on_line_nothing_inline: "not" INLINE_SPACE un
 # leading_atom(view_text, record(view_text), line_name_on_line, NOTHING), inline
 leading_atom_view_text_record_line_name_on_line_nothing_inline: literal_view_text_record_inline | record_view_text_inline | LINE_NAME_ON_LINE | "history" | "presence" | call_view_text_inline
 # line(view_text, line_name_on_line, NOTHING, on_line(view_text)), inline
-line_view_text_line_name_on_line_nothing_on_line_inline: range_view_text_record_match_expression_inline | if_line_view_text_on_line_inline | _line_view_text_line_name_on_line_nothing_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
+line_view_text_line_name_on_line_nothing_on_line_inline: range_view_text_record_match_expression_inline | if_line_view_text_on_line_inline | "return" | _line_view_text_line_name_on_line_nothing_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
 _line_view_text_line_name_on_line_nothing_on_line_inline_1: LINE_NAME_ON_LINE _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_view_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_view_text_inline INLINE_SPACE "else" _hole_1 maybe_block_view_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue"
 # next_line(view_text), inline
 next_line_view_text_inline: _next_line_text_inline_1 _hole_1 after_given_view_text_record_inline | starting_view_text_record_line_name_line_start_inline | line_view_text_line_name_for_line_on_line_inline
@@ -2290,7 +2309,7 @@ leading_atom_view_text_record_line_name_line_start_inline: line_start_view_text_
 # line_start(view_text), inline
 line_start_view_text_inline: view_text | bracketed_view_text_inline
 # line(view_text, line_name, for_line(view_text), on_line(view_text)), inline
-line_view_text_line_name_for_line_on_line_inline: range_view_text_record_match_expression_inline | if_line_view_text_on_line_inline | _line_view_text_line_name_for_line_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
+line_view_text_line_name_for_line_on_line_inline: range_view_text_record_match_expression_inline | if_line_view_text_on_line_inline | "return" | _line_view_text_line_name_for_line_on_line_inline_1 _line_view_text_name_for_line_on_line_inline_2
 _line_view_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_view_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_view_text_inline | "let" _line_view_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_view_text_inline INLINE_SPACE "else" _hole_1 maybe_block_view_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_view_text_inline | "return" LINE_SPACE full_view_text_inline | "while" _if_expression_view_text_inline_1 _hole_1 maybe_block_view_text_inline | "break" | "continue" | for_line_view_text_inline
 # range(view_text, record(view_text), unary(view_text, record(view_text))), inline
 range_view_text_record_unary_inline: or_view_text_record_unary_inline _range_view_text_record_operand_inline_1

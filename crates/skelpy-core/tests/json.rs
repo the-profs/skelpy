@@ -52,9 +52,9 @@ fn a_number_is_read_by_its_digits() {
         ("Decimal", "1.23456789012345678901E+5", "123456.789012345678901"),
         ("Decimal", "12345678901234567890e-22", "0.001234567890123456789"),
         ("Float", "12.50", "12.5"),
-        ("Float", "-0.0", "0"),
+        ("Float", "-0.0", "0.0"),
         // JSON writes a double, and a Float takes the nearest, as a text of its digits does.
-        ("Float", "9007199254740993", "9007199254740992"),
+        ("Float", "9007199254740993", "9007199254740992.0"),
         ("Float", "\"0.10000000000000001\"", "0.1"),
         ("Int", "1e3", "1000"),
         ("Int", "9007199254740993", "9007199254740993"),
@@ -155,8 +155,9 @@ fn a_record_is_read_field_by_field_and_a_tag_by_its_name() {
             "shape of the JSON is Dot with a value, which holds none, and is written \"Dot\"",
         ),
         (r#"{"shape":{"Disc":1}}"#, "shape of the JSON has \"Disc\", which is not a tag of Shape"),
-        (r#"{"label":"door""#, "the JSON is not JSON: line 1, column 16"),
-        ("", "the JSON is not JSON: line 1, column 1"),
+        (r#"{"label":"door""#, "the JSON is not JSON: it ends too soon, at line 1, column 16"),
+        (r#"{"label":'door'}"#, "the JSON is not JSON: \"'\" at line 1, column 10"),
+        ("", "the JSON is not JSON: it is empty"),
     ] {
         assert_eq!(read("Part", json), Err(said.to_string()), "{json}");
     }
@@ -212,6 +213,29 @@ fn a_time_is_made_of_the_seconds_since_1970_and_gives_them() {
     assert_eq!(gives("(Time.epoch - 1.ms).unix()"), Ok(Value::Int(-1)));
     let past = gives("Time.of_unix(9223372036854775807).unix()");
     assert!(matches!(&past, Err(Stop::Said(why)) if why.contains("past what a Time holds")), "{past:?}");
+}
+
+// `Json.read[Move](sent.data)`: a part that is held as JSON, until what stands beside it says its kind.
+#[test]
+fn a_part_of_json_is_read_as_a_kind() {
+    let text = "record Move { piece: Text  to: (Int, Int) }
+record Sent { kind: Text  data: Json }
+pure p(json: Text) -> Result[Move, Text] {
+  let sent = Json.read[Sent](json)?
+  if sent.kind != \"move\" { return err(\"no {sent.kind} is known\") }
+  Json.read[Move](sent.data)
+}";
+    for (given, gives) in [
+        (r#"{"kind": "move", "data": {"to": [3, 4], "piece": "rook"}}"#, "ok({ piece: \"rook\", to: (3, 4) })"),
+        (
+            r#"{"kind": "move", "data": {"to": [3]}}"#,
+            "err(\"to of the JSON is a list of 1, where (Int, Int) is asked for\")",
+        ),
+        (r#"{"kind": "move", "data": null}"#, "err(\"the JSON is null, where Move is asked for\")"),
+        (r#"{"kind": "word", "data": null}"#, "err(\"no word is known\")"),
+    ] {
+        assert_eq!(run(text, given).expect("it ends").written(400), gives);
+    }
 }
 
 #[test]

@@ -25,7 +25,7 @@ stderr = "error: unknown type Array\n --> others.sky:1:15\n  |\n1 | shared names
 [[step]]
 run = ["check", "called.sky"]
 exit = 1
-stderr = "error: bad returns Int, found Text\n --> called.sky:2:27\n  |\n2 | pure bad(x: Int) -> Int { \"a\" }\n  |                           ^\n  = see: skelpy explain wrong-kind\n"
+stderr = "error: bad returns Int, found Text\n --> called.sky:2:27\n  |\n2 | pure bad(x: Int) -> Int { \"a\" }\n  |                           ^\n  = help: Int.parse(text) is an Option of the number that a text writes\n  = see: skelpy explain wrong-kind\n"
 
 [[step]]
 run = ["check", "true.sky"]
@@ -45,7 +45,7 @@ stderr = "error: expected an expression, found =\n --> more.sky:4:6\n  |\n4 |   
 [[step]]
 run = ["check", "return.sky"]
 exit = 1
-stderr = "error: an effect has no return, and a pure does\n --> return.sky:3:3\n  |\n3 |   return 1\n  |   ^^^^^^\n  = help: the last line is what an effect gives back, and reject \"why\" ends it before, and changes nothing\n  = see: skelpy explain pure-lines\n"
+stderr = "error: a test has no return, and a pure or an effect does\n --> return.sky:2:3\n  |\n2 |   return\n  |   ^^^^^^\n  = help: a test ends at its last line, and what it holds true is an expect\n  = see: skelpy explain pure-lines\n"
 
 [[step]]
 run = ["check", "turned.sky"]

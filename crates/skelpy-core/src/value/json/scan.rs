@@ -214,10 +214,14 @@ impl<'t> Scan<'t> {
         if let Some(value) = value.filter(|_| done) {
             return Ok(value);
         }
+        if self.text.bytes().all(|byte| matches!(byte, b' ' | b'\t' | b'\n' | b'\r')) {
+            return Err(NotJson::Empty);
+        }
         // The last place read may be inside a letter of several bytes.
-        let bytes = self.text.as_bytes();
-        let read = String::from_utf8_lossy(&bytes[..self.at.min(bytes.len())]);
+        let at = (0..=self.at.min(self.text.len())).rev().find(|at| self.text.is_char_boundary(*at)).unwrap_or(0);
+        let (read, rest) = self.text.split_at(at);
         let last = read.rsplit('\n').next().unwrap_or_default();
-        Err(NotJson { line: read.matches('\n').count() + 1, col: last.chars().count() + 1 })
+        let (line, col) = (read.matches('\n').count() + 1, last.chars().count() + 1);
+        Err(NotJson::At { line, col, found: rest.chars().next() })
     }
 }

@@ -2,6 +2,7 @@
 //! time it is drawn, to the code of the core's machine, with the pures the window previews, and run with the window's
 //! names, the names it is drawn inside, and what only the window knows.
 
+use crate::calls::Calls;
 use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Stop};
@@ -23,11 +24,11 @@ pub struct Binding {
     pub own: Option<Arc<str>>,
 }
 
-/// What only the window knows: the calls of effects on their way, whether its caller was forgotten, whether it lost
-/// the server.
+/// What only the window knows: the calls of effects it made, whether its caller was forgotten, whether it lost the
+/// server.
 pub struct Known<'w> {
-    /// Whether a call of an effect is on its way.
-    pub pending: &'w dyn Fn(&str) -> bool,
+    /// The calls of effects.
+    pub calls: &'w Calls,
     /// Whether the window's caller was forgotten.
     pub caller_forgotten: bool,
     /// Who the caller is, as the window was sent.
@@ -47,8 +48,12 @@ impl Hooks for Known<'_> {
         *self.left = self.left.saturating_sub(taken);
     }
 
-    fn pending(&self, name: &str) -> bool {
-        (self.pending)(name)
+    fn pending(&self, name: &str, first: &[Value]) -> bool {
+        self.calls.pending(name, first)
+    }
+
+    fn refusal(&self, name: &str, first: &[Value]) -> Value {
+        self.calls.refusal(name, first)
     }
 
     fn offline(&self) -> bool {
@@ -190,7 +195,7 @@ fn stopped(stop: &Stop) -> String {
         Stop::Said(why) => why.clone(),
         Stop::Halt { failure, .. } => failure.clone(),
         Stop::Wait => "an expression of a screen waits for another system, which only the server reaches".into(),
-        Stop::Gave(_) => "an expression of a screen has nothing a ? ends".into(),
+        Stop::Gave(_) => "an expression of a screen has nothing a ? or a return ends".into(),
         Stop::Spent => Stop::spent(),
     }
 }

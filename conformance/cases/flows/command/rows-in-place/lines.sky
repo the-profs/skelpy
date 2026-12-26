@@ -12,14 +12,14 @@ record Line of Order {
 shared orders: List[Order] = []
 shared lines: List[Line] = []
 
-effect open(name: Text) {
+effect open(name: Text) -> Id {
   allow anyone
   let id = Id.new()
   orders[id] <- Order { id: id, name: name }
   id
 }
 
-effect add(order: Id, label: Text) locks orders[order] {
+effect add(order: Id, label: Text) -> Id locks orders[order] {
   allow anyone
   let id = Id.new()
   lines[id] <- Line { id: id, label: label, n: 0 }

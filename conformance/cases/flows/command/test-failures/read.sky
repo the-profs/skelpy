@@ -1,0 +1,66 @@
+record Shelf {
+  id: Id
+  labels: List[Text]
+  left: Int
+}
+
+shared shelves: List[Shelf] = []
+
+effect make() -> Id {
+  allow anyone
+  let id = Id.new()
+  shelves[id] <- Shelf { id: id, labels: ["top"], left: 3 }
+  id
+}
+
+effect store(id: Id, boxes: Int) -> Result[Int, Text] {
+  allow anyone
+  let some(shelf) = shelves[id] else { return err("no shelf") }
+  if boxes > shelf.left { return err("only {shelf.left}") }
+  shelves[id].left <- shelf.left - boxes
+  ok(shelf.left - boxes)
+}
+
+test "a ? reads what is there" {
+  let id = make()
+  let shelf = shelves[id]?
+  expect shelf.labels == ["top"] and shelf.left == 3
+  let left = store(id, 2)?
+  expect left == 1
+  store(id, 1) as anna?
+  expect shelves[id]?.left == 0
+  expect shelves[id]?.labels[0]? == "top"
+}
+
+test "a ? on an err" {
+  let id = make()
+  let left = store(id, 9)?
+  expect left == 0
+}
+
+test "a ? on a row that is not there" {
+  let shelf = shelves[Id.new()]?
+  expect shelf.left == 0
+}
+
+test "a ? on an item that is not there" {
+  let id = make()
+  expect shelves[id]?.labels[7]? == "top"
+}
+
+test "a ? in a branch" {
+  let id = make()
+  if shelves[id]?.left == 3 { let label = shelves[id]?.labels[4]? }
+  expect false
+}
+
+test "a ? on a line of its own" {
+  let id = make()
+  store(id, 1)?
+  shelves[id]?
+  store(id, 5)?
+}
+
+test "a none in an expect" {
+  expect Int.parse("x3")? == 3
+}

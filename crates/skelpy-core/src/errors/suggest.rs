@@ -98,12 +98,17 @@ impl Slip {
 
 // Whether a word is a name with one slip, or with two in one place of it. Letters that differ here and there are another
 // word: `plus_days` is not `plus_years`, though it is near enough to ask. So is a word whose first letter is another, and
-// a short one with any letter changed: `Tool` is not `Bool`, nor `rate` `date`.
+// a short one with any letter changed: `Tool` is not `Bool`, nor `rate` `date`. So is a word whose digits are others:
+// `log2` is no slip of `log`, nor `log10` of `log1p`.
 fn is_a_slip(word: &str, name: &str, apart: usize) -> bool {
     let (word, name): (Vec<char>, Vec<char>) = (word.chars().collect(), name.chars().collect());
     let (mut letters, mut others) = (word.clone(), name.clone());
     letters.sort_unstable();
     others.sort_unstable();
+    let digits = |letters: &[char]| letters.iter().filter(|c| c.is_ascii_digit()).copied().collect::<String>();
+    if digits(&word) != digits(&name) {
+        return false;
+    }
     let changed = apart == 1 && word.len() == name.len() && letters != others;
     if changed && (word.len() < 5 || word.first() != name.first()) {
         return false;
@@ -159,6 +164,9 @@ mod tests {
         let span = Span::default();
         assert_eq!(slip(&span, "lable", ["label"]).replace.len(), 1);
         assert!(slip(&span, "cat", ["bat", "rat"]).replace.is_empty());
+        for (word, name) in [("log", "log2"), ("log1p", "log10"), ("exp2", "exp"), ("rate_2", "rate_1")] {
+            assert!(slip(&span, word, [name]).replace.is_empty(), "{word} and {name}");
+        }
         assert_eq!(slip(&span, "quantitiy", ["quantity"]).replace.len(), 1);
         assert_eq!(slip(&span, "recepits", ["receipts"]).replace.len(), 1, "two slips in one place");
     }

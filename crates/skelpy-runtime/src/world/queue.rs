@@ -74,19 +74,25 @@ fn row_into(fnv: &mut Fnv, subject: &Value) {
     }
 }
 
-/// The needs of a call of an effect, each row's by the value of the parameter that names it: a domain's by its root,
+/// The needs of a call of an effect, each row's by the value that names it: a domain's by its root,
 /// a row's by its collection and the row. Each is held once.
 pub(crate) fn resolve_needs(needs: &[QueueNeed], params: &[&str], args: &[Value], caller: &Value) -> Vec<Need> {
     let mut out: Vec<Need> = Vec::with_capacity(needs.len());
     for need in needs {
         let mut fnv = Fnv::new(need.level);
-        match (&need.param, need.level) {
-            (Some(param), 1 | 3) => {
-                let subject = if param == "caller" {
+        match (&need.row, need.level) {
+            (Some(row), 1 | 3) => {
+                let given = if row.param == "caller" {
                     caller
                 } else {
-                    params.iter().position(|name| *name == param).and_then(|at| args.get(at)).unwrap_or(&Value::None)
+                    params
+                        .iter()
+                        .position(|name| *name == row.param)
+                        .and_then(|at| args.get(at))
+                        .unwrap_or(&Value::None)
                 };
+                // A call whose Option is none touches no row by it.
+                let Some(subject) = row.within(given) else { continue };
                 if need.level == 3 {
                     fnv.write(need.name.as_bytes());
                     fnv.write_u8(0);
@@ -267,9 +273,10 @@ pub(crate) fn take(buckets: &mut Buckets, key: &Quota, cost: f64, capacity: f64,
 #[cfg(test)]
 mod tests {
     use super::*;
+    use skelpy_core::check::program::RowOf;
 
     fn need(level: u8, key: &str, name: &str, mode: Mode, param: Option<&str>) -> QueueNeed {
-        QueueNeed { level, key: key.into(), name: name.into(), mode, param: param.map(Into::into) }
+        QueueNeed { level, key: key.into(), name: name.into(), mode, row: param.map(RowOf::whole) }
     }
 
     // A key no call holds is not kept: the queue holds the keys of the calls running, and not one for each row a call

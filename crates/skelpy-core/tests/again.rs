@@ -4,6 +4,7 @@
 //! person reads says each name as the program wrote it, and each text the program wrote as it is.
 
 use skelpy_core::check::compile::compile;
+use skelpy_core::check::place::{self, Route};
 use skelpy_core::errors::{CompileError, Replace};
 use skelpy_core::syntax::parser::parse;
 use skelpy_core::syntax::show::{AGAIN, as_written};
@@ -122,6 +123,72 @@ effect bump(t: Text) {
 }
 ";
     assert_eq!(compiles(source), Err("effect bump must lock orders".to_string()));
+}
+
+const PARTS: &str = "record Part { id: Id  left: Int }
+record Move { part: Id  many: Int }
+shared parts: List[Part] = []
+";
+
+// A row is known before the effect runs by what a call says of it: a parameter, what an `Option` holds, a field, a place
+// of a tuple, or a name for one of these. Its collection is not held whole, and the call goes to the node of the row.
+#[test]
+fn a_row_is_found_by_a_part_of_what_a_call_gives() {
+    for (params, lines, row) in [
+        ("part: Id", "let same = part\n parts[same].left <- 1", "part"),
+        ("part: Option[Id]", "let some(id) = part else { reject \"which\" }\n parts[id].left <- 1", "part?"),
+        ("part: Option[Id]", "if part is some(id) { parts[id].left <- 1 }", "part?"),
+        ("part: Option[Id]", "match part { some(id) -> { parts[id].left <- 1 }\n none -> {} }", "part?"),
+        ("move: Move", "parts[move.part].left <- move.many", "move.part"),
+        ("move: Move", "let Move { part, many } = move\n parts[part].left <- many", "move.part"),
+        ("pair: (Int, Id)", "let (n, id) = pair\n parts[id].left <- n", "pair.1"),
+        ("moves: Option[Move]", "if moves is some(Move { part }) { parts[part].left <- 1 }", "moves?.part"),
+        ("part: Id", "one(some(part))\n two((3, part))\n three(Move { part: part, many: 1 })\n one(none)", "part"),
+        ("move: Move", "one(some(move.part))\n three(move)", "move.part"),
+    ] {
+        let source = format!(
+            "{PARTS}effect one(part: Option[Id]) {{ allow anyone\n if part is some(id) {{ parts[id].left <- 1 }} }}
+effect two(pair: (Int, Id)) {{ allow anyone\n parts[pair.1].left <- pair.0 }}
+effect three(move: Move) {{ allow anyone\n parts[move.part].left <- move.many }}
+effect e({params}) {{\n allow anyone\n {lines}\n}}
+"
+        );
+        let prog = parse(&source, None).and_then(compile).unwrap_or_else(|why| panic!("{why}\n{source}"));
+        let Some(Route::Row(0, found)) = place::plan(&prog).routes.get("e").cloned() else { panic!("{source}") };
+        assert_eq!(found.to_string(), row, "{lines}");
+    }
+}
+
+// What an `is` names ends with what it is asked for, and a name of a list's item, or of a row read, is no part of a call.
+#[test]
+fn a_name_that_ended_finds_no_row() {
+    let locks = "effect e must lock parts";
+    for (params, lines, says) in [
+        (
+            "part: Option[Id], ids: List[Id]",
+            "if part is some(id) { parts[id].left <- 1 }\n let left = ids.sum(|id| if parts[id] is some(one) { one.left } else { 0 })\n if part is some(id) { parts[id].left <- left }",
+            locks,
+        ),
+        (
+            "part: Id",
+            "let some(one) = parts[part] else { return }\n let other = one.id\n parts[other].left <- 1",
+            locks,
+        ),
+        ("ids: List[Id]", "let id = ids[0].default(Id.new())\n parts[id].left <- 1", locks),
+        (
+            "pair: (Id, Id)",
+            "parts[pair.0].left <- 1\n parts[pair.1].left <- 1",
+            "effect e touches parts[pair.0] and parts[pair.1]",
+        ),
+        (
+            "part: Option[Id], other: Option[Id]",
+            "if part is some(id) { parts[id].left <- 1 }\n if other is some(id) { parts[id].left <- 2 }",
+            "effect e touches parts[other?] and parts[part?]",
+        ),
+    ] {
+        let source = format!("{PARTS}effect e({params}) {{\n allow anyone\n {lines}\n}}\n");
+        assert_eq!(compiles(&source), Err(says.to_string()), "{lines}");
+    }
 }
 
 // Two loops of one row's name, each with a `let` of one name, and a test of an option in each branch: each its own.

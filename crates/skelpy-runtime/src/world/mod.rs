@@ -41,7 +41,7 @@ pub use journal::{Root, SealedAway};
 pub use node::{Elsewhere, UpTo};
 pub use said::ServerLog;
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
-pub use test::{Failed, Stopped};
+pub use test::{Failed, Stopped, Tests};
 
 use compile::Compiled;
 use queue::Slots;
@@ -88,6 +88,16 @@ pub enum Ids {
     Seeded(u32),
 }
 
+impl Ids {
+    // The name a world of its own sends its messages from.
+    fn origin(self) -> String {
+        match self {
+            Ids::Seeded(seed) => format!("w{seed}"),
+            Ids::Random => random_word(),
+        }
+    }
+}
+
 /// Why the statements of a call or a test stopped, or what a window reads.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Thrown {
@@ -104,7 +114,7 @@ pub enum Thrown {
     Error(String),
     /// The call asked another system, and waits for its answer off the world: it is run again once it is there.
     Wait,
-    /// A `?` ended the effect with what it gives back, and what the effect did stands.
+    /// A `?` or a `return` ended the effect with what it gives back, and what the effect did stands.
     Gave(Value),
     /// A line of a test that does not hold.
     Stopped(Box<Stopped>),
@@ -122,7 +132,7 @@ impl Thrown {
             Thrown::Halt { failure, detail } => detail.as_ref().unwrap_or(failure),
             Thrown::Reject(text) | Thrown::Error(text) => text,
             Thrown::Wait => "waiting",
-            Thrown::Gave(_) => "ended by a ?",
+            Thrown::Gave(_) => "ended before its last line",
             Thrown::Stopped(stopped) => &stopped.why,
         }
     }
@@ -158,7 +168,8 @@ pub(crate) struct Turn {
     result: Value,
     gate_key: String,
     forced_gate_key: String,
-    forced_then: Option<Value>,
+    // The message its call takes, when an effect follows what comes of it.
+    forced_next: Option<Box<skelpy_core::log::event::Crossing>>,
     // What it tells the window that made it, which hears it once the call commits.
     tells: Vec<Tell>,
     // While its effect computes. What is read outside a call, and to tell the windows of one, has steps of its own.
@@ -580,17 +591,19 @@ impl World {
     /// A world of a program, its state as the program starts it.
     #[must_use]
     pub fn new(prog: Arc<Program>, ids: Ids) -> World {
-        let origin = match ids {
-            Ids::Seeded(seed) => format!("w{seed}"),
-            Ids::Random => random_word(),
-        };
-        World::made(prog, ids, origin, None)
+        let c = Arc::new(Compiled::new(&prog));
+        World::made(prog, c, ids, ids.origin(), None)
     }
 
-    // A world of a program with the name its messages are sent from, as a node of a cluster when it is one.
-    fn made(prog: Arc<Program>, ids: Ids, origin: String, node: Option<Box<node::Node>>) -> World {
+    // Another world of the program of this one, as it starts.
+    fn fresh(&self) -> World {
+        World::made(self.prog.clone(), self.c.clone(), Ids::Random, random_word(), None)
+    }
+
+    // A world of a program, whose code is made once for all of its worlds, with the name its messages are sent from,
+    // as a node of a cluster when it is one.
+    fn made(prog: Arc<Program>, c: Arc<Compiled>, ids: Ids, origin: String, node: Option<Box<node::Node>>) -> World {
         let gate_keys = gatekeys::GateKeys::new(&prog);
-        let c = Arc::new(Compiled::new(&prog));
         let count = c.shared.len();
         let effect_texts = c.effect_at.keys().map(|name| (name.clone(), Value::text(&**name))).collect();
         let screen = c.screens.first().map_or_else(|| Arc::from("Page"), |screen| screen.name.clone());

@@ -1204,22 +1204,22 @@ impl World {
         if !self.again && !self.charge(caller, arg_bytes) {
             return Ok((Outcome::Failed("quota".into()), Vec::new()));
         }
-        let (saved, gate_key, then) = self.push_turn(at);
-        let outcome = self.turn_body(at, as_, &mut frame, args, caller, ids_from, gate_key, then);
+        let (saved, gate_key, next) = self.push_turn(at);
+        let outcome = self.turn_body(at, as_, &mut frame, args, caller, ids_from, gate_key, next);
         let turn = std::mem::replace(&mut self.turn, saved);
         // A call that did not commit tells its window nothing, as it writes nothing.
         outcome.map(|outcome| if outcome.ok() { (outcome, turn.tells) } else { (outcome, Vec::new()) })
     }
 
     // What a call keeps of its own, begun, and what the call around it kept, given back to be put back after: with the
-    // key of the gate it came through, or of the message it takes, and the `then` that message sends.
-    fn push_turn(&mut self, at: usize) -> (Turn, String, Option<Value>) {
+    // key of the gate it came through, or of the message it takes, and that message, when an effect follows it.
+    fn push_turn(&mut self, at: usize) -> (Turn, String, Option<Box<Crossing>>) {
         let saved = std::mem::take(&mut self.turn);
         let gate_key = if saved.gate_key.is_empty() { saved.forced_gate_key.clone() } else { saved.gate_key.clone() };
-        let then = saved.forced_then.clone();
+        let next = saved.forced_next.clone();
         self.turn.reads_on = true;
         self.turn.steps = Some(Steps::new(&self.c.effects[at]));
-        (saved, gate_key, then)
+        (saved, gate_key, next)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1232,7 +1232,7 @@ impl World {
         caller: &Value,
         ids_from: u32,
         gate_key: String,
-        then: Option<Value>,
+        next: Option<Box<Crossing>>,
     ) -> Result<Outcome, Thrown> {
         let c = self.c.clone();
         let code = &c.effects[at];
@@ -1259,7 +1259,9 @@ impl World {
             // What it asked is done off the world, and the call is run again with the answer.
             Err(Thrown::Wait) => return Ok(Outcome::Waiting),
             Err(Thrown::Gave(_) | Thrown::Stopped(_)) => {
-                unreachable!("`run_effect` ends an effect with what a `?` gives, and a line of a test is of none")
+                unreachable!(
+                    "`run_effect` ends an effect with what a `?` or a `return` gives, and a line of a test is of none"
+                )
             }
         }
         // The windows its commit is told to are worked out with steps of their own.
@@ -1268,10 +1270,10 @@ impl World {
         let written = self.writes.clone().unwrap_or_default();
         let sent = std::mem::take(&mut self.turn.schedule);
         let mut schedule = self.stamped(sent, &written);
-        // The `then` of the message this call takes goes first in its intention.
-        if let Some(then) = then {
-            let then = self.stamped(vec![then], &written);
-            schedule.splice(0..0, then);
+        // What follows the message this call takes goes first in its intention.
+        if let Some(next) = next.and_then(|job| self.next_op(&job, &result)) {
+            let next = self.stamped(vec![next], &written);
+            schedule.splice(0..0, next);
         }
         if let Some(job) = self.running.every.clone()
             && self.is_clock(caller)
@@ -1457,7 +1459,7 @@ impl World {
         let too_deep = written.iter().zip(deep).any(|((_, value), deep)| value.depth() > deep);
         let written = Value::Rec(Rec::sorted(written));
         if too_deep {
-            self.server_log(format!("{}: a value written nests deeper than {}", code.name, codec::VALUE_DEPTH));
+            self.server_log(format!("{}: a value written {}", code.name, codec::too_deep()));
             return Outcome::Failed("unavailable".into());
         }
         // The cap is on what one commit writes: the changed rows of a collection, not the collection, as its effect says.

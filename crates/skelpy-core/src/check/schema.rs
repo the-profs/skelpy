@@ -341,8 +341,8 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
         ExprKind::Declassify { expr, rows: Some(rows) } => {
             node("declassify", vec![("expr", sub(expr)), ("rows", Json::Int(*rows))])
         }
-        ExprKind::Pending(name) => node("pending", vec![("name", name_of(name))]),
-        ExprKind::Refusal { name, .. } => node("refusal", vec![("name", name_of(name))]),
+        ExprKind::Pending { name, args } => node("pending", vec![("name", name_of(name)), ("args", all(args))]),
+        ExprKind::Refusal { name, args, .. } => node("refusal", vec![("name", name_of(name)), ("args", all(args))]),
         ExprKind::Phrase { set, key, args } => {
             node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", all(args))])
         }
@@ -420,7 +420,7 @@ fn lines_json(lines: &[Stmt], how: Fields, before: &Renames) -> Json {
         }
         StmtKind::While { cond, body } => node("while", vec![("cond", sub(cond)), ("lines", inner(body))]),
         StmtKind::Result(value) => node("value", vec![("value", sub(value))]),
-        StmtKind::Return(value) => node("return", vec![("value", sub(value))]),
+        StmtKind::Return(value) => node("return", value.iter().map(|value| ("value", sub(value))).collect()),
         StmtKind::Break => node("break", Vec::new()),
         StmtKind::Continue => node("continue", Vec::new()),
         StmtKind::Unmatched => node("unmatched", Vec::new()),

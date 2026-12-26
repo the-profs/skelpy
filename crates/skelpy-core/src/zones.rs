@@ -1,7 +1,7 @@
 //! The time zones a program may name, `every 1.day at "03:00" in "Europe/Rome"`: a name of the time-zone database,
 //! read without regard to case, or an offset from UTC, `+01:00`, `-0530`, or `+01`. The names are those the calendar
-//! of every system knows, written by `node scripts/zones.ts`, with the offsets of each from 1970 to 2100, which the
-//! calendar reads, so an hour of a day is the same instant on every system. They are in the binary of a server; a
+//! of every system knows, written by `scripts/zones.ts` with the offsets of each from 1970 to 2100, which the calendar
+//! reads, so an hour of a day is the same instant on every system. They are in the binary of a server; a
 //! window is given them when its program reads a zone in it (`give`), and has none before.
 
 use crate::map::Map;
@@ -56,12 +56,13 @@ pub fn given() -> &'static str {
     OFFSETS
 }
 
-// A line for each zone: its name and its offsets, or its name, `=`, and the zone whose offsets are its own.
+// A line for each zone, after one with the version of the database: its name and its offsets, or its name, `=`, and the
+// zone whose offsets are its own.
 fn read_table(text: &'static str) -> Table {
     let mut zones: Vec<Named> = Vec::new();
     let mut places: Map<String, u16> = Map::default();
     let mut links: Vec<(usize, &str)> = Vec::new();
-    for line in text.lines().filter(|line| !line.is_empty()) {
+    for line in text.lines().filter(|line| !line.is_empty() && !line.starts_with('#')) {
         let (name, text) = line.split_once(' ').unwrap_or((line, ""));
         let (name, same) = name.split_once('=').unwrap_or((name, ""));
         if !same.is_empty() {
@@ -196,8 +197,10 @@ fn wall(instant: i64, zone: Zone) -> i64 {
 pub fn instant_of(local: i64, zone: Zone) -> i64 {
     // The clocks show whole seconds, and what is less than one goes on alike.
     let (local, below) = (local.div_euclid(1000) * 1000, local.rem_euclid(1000));
-    let before = zone.offset_at(local - DAY / 2);
-    let after = zone.offset_at(local + DAY / 2);
+    // No clock is a day ahead of UTC or behind it, so a day before is before what the clocks of the zone show, whatever
+    // they are ahead by, and a day after is after it.
+    let before = zone.offset_at(local - DAY);
+    let after = zone.offset_at(local + DAY);
     if let Some(found) =
         [local - before, local - after].into_iter().filter(|instant| wall(*instant, zone) == local).min()
     {
@@ -369,11 +372,28 @@ mod tests {
         (era * 146_097 + doe - 719_468) * 86_400_000 + h * 3_600_000 + min * 60_000
     }
 
+    // The clocks of Cuba stayed on summer time in the winter of 2026, as the version 2026f of the database says.
+    #[test]
+    fn a_zone_has_the_offsets_of_the_last_version_of_the_database() {
+        let hours = |y, m| zone("America/Havana").offset_at(utc(y, m, 15, 12, 0)) / 3_600_000;
+        assert_eq!(
+            [hours(2025, 12), hours(2026, 7), hours(2026, 12), hours(2027, 7), hours(2027, 12)],
+            [-5, -4, -4, -4, -5]
+        );
+        assert!(Zone::of("# 2026f").is_none() && Zone::of("2026f").is_none());
+    }
+
     #[test]
     fn a_time_the_clocks_skip_runs_when_the_skip_ends() {
         assert_eq!(iso(instant_of(utc(2026, 3, 29, 2, 30), zone("Europe/Rome"))), "2026-03-29T01:00:00Z");
         assert_eq!(iso(instant_of(utc(2026, 10, 4, 2, 15), zone("Australia/Lord_Howe"))), "2026-10-03T15:30:00Z");
         assert_eq!(iso(instant_of(utc(2026, 10, 25, 2, 30), zone("Europe/Rome"))), "2026-10-25T00:30:00Z");
+        // Zones that are more than half a day ahead, and one that left a day out.
+        assert_eq!(iso(instant_of(utc(2026, 9, 27, 2, 30), zone("Pacific/Auckland"))), "2026-09-26T14:00:00Z");
+        assert_eq!(iso(instant_of(utc(2026, 4, 5, 2, 30), zone("Pacific/Auckland"))), "2026-04-04T13:30:00Z");
+        assert_eq!(iso(instant_of(utc(2026, 9, 27, 3, 0), zone("Pacific/Chatham"))), "2026-09-26T14:00:00Z");
+        assert_eq!(iso(instant_of(utc(2011, 12, 30, 12, 0), zone("Pacific/Apia"))), "2011-12-30T10:00:00Z");
+        assert_eq!(iso(instant_of(utc(2011, 12, 31, 0, 0), zone("Pacific/Apia"))), "2011-12-30T10:00:00Z");
         let year50 = utc(50, 6, 1, 0, 0);
         assert_eq!(next_at(year50, 180, 1, zone("UTC")), year50 + 3 * 3_600_000);
         assert_eq!(iso(next_at(utc(2026, 7, 1, 12, 0), 180, 1, zone("europe/rome"))), "2026-07-02T01:00:00Z");

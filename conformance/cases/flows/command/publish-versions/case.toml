@@ -42,7 +42,7 @@ stderr = "skelpy: sky.published.json is not what skelpy publish writes\n"
 [[step]]
 run = ["publish","wrong"]
 exit = 1
-stderr = "error: shop.tax.tax returns Int, found Text\n --> wrong/lib.sky:2:3\n  |\n2 |   \"no\"\n  |   ^\n  = see: skelpy explain wrong-kind\n"
+stderr = "error: shop.tax.tax returns Int, found Text\n --> wrong/lib.sky:2:3\n  |\n2 |   \"no\"\n  |   ^\n  = help: Int.parse(text) is an Option of the number that a text writes\n  = see: skelpy explain wrong-kind\n"
 
 [[step]]
 run = ["publish","wrong"]

@@ -8,7 +8,7 @@ use super::scan::Scan;
 use super::{JSON, NotJson, quote};
 use crate::syntax::show::show_many;
 use crate::text::own_name;
-use crate::value::codec::VALUE_DEPTH;
+use crate::value::codec::{VALUE_DEPTH, too_deep};
 use crate::value::key::{Key, map_of, set_of};
 use crate::value::number::{Number, written_out};
 use crate::value::{Currency, Held, Rec, Shape, Value, unbase64};
@@ -182,7 +182,7 @@ impl<'t, 'r> Reader<'t, 'r> {
     // The value that comes next, which nests at most so deep.
     fn value(&mut self, kind: &'r Kind, left: usize) -> Read<Value> {
         let Some(left) = left.checked_sub(1) else {
-            return wrong(format!("nests deeper than {VALUE_DEPTH}"));
+            return wrong(too_deep());
         };
         if let Kind::Option(of) = kind {
             let none = self.scan.next() == Some(b'n');
@@ -268,7 +268,7 @@ impl<'t, 'r> Reader<'t, 'r> {
     fn any(&mut self, left: usize) -> Read<Value> {
         // A list and an object nest in their tag.
         let Some(inner) = left.checked_sub(1) else {
-            return wrong(format!("nests deeper than {VALUE_DEPTH}"));
+            return wrong(too_deep());
         };
         Ok(match json(self.scan.next())? {
             b'"' => tagged(3, Value::text(&*json(self.scan.string())?)),
@@ -644,11 +644,11 @@ mod tests {
         let part = |text: &str| read(list(Kind::Named(0)), text);
         let pair = Kind::Tuple(vec![INT, Kind::Text]);
         for (read, says) in [
-            (read(INT, "[1,"), "the JSON is not JSON: line 1, column 4"),
-            (read(INT, ""), "the JSON is not JSON: line 1, column 1"),
-            (read(INT, "1 2"), "the JSON is not JSON: line 1, column 3"),
+            (read(INT, "[1,"), "the JSON is not JSON: it ends too soon, at line 1, column 4"),
+            (read(INT, ""), "the JSON is not JSON: it is empty"),
+            (read(INT, "1 2"), "the JSON is not JSON: \"2\" at line 1, column 3"),
             // A text that is not JSON is said to be none, whatever is wrong before.
-            (read(list(INT), "[\"a\", tru]"), "the JSON is not JSON: line 1, column 7"),
+            (read(list(INT), "[\"a\", tru]"), "the JSON is not JSON: \"t\" at line 1, column 7"),
             (read(INT, "\"x\""), "the JSON is \"x\", where Int is asked for"),
             (read(INT, "1.5"), "the JSON is 1.5, which Int does not hold"),
             (read(INT, "null"), "the JSON is null, where Int is asked for"),
@@ -742,9 +742,12 @@ mod tests {
         let nested = |many: usize| format!("{}1{}", "[".repeat(many), "]".repeat(many));
         assert!(read(Kind::Json, &nested(200)).is_ok());
         let deep = read(Kind::Json, &nested(100_000)).expect_err("too deep");
-        assert!(deep.ends_with("item 1 of item 1 of … of the JSON nests deeper than 448"), "{deep}");
+        assert!(
+            deep.ends_with("item 1 of item 1 of … of the JSON nests deeper than 448 values, each inside another"),
+            "{deep}"
+        );
         assert!(deep.len() < 200, "{deep}");
-        assert!(read(Kind::Json, &"[".repeat(100_000)).expect_err("no JSON").contains("is not JSON: line 1"));
+        assert!(read(Kind::Json, &"[".repeat(100_000)).expect_err("no JSON").contains("is not JSON: it ends too soon"));
         let within = |many: usize| {
             let part = r#"{"label":"a","size":"Dot","within":"#;
             format!("{}null{}", part.repeat(many), "}".repeat(many))

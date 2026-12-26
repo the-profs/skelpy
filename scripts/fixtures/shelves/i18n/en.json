@@ -1,6 +1,7 @@
 {
   "title": "Shelves",
-  "build": "Build a shelf",
+  "build_tea": "Build a shelf of tea",
+  "build_rice": "Build a shelf of rice",
   "boxes": "Boxes",
   "store": "Store",
   "clear": "Clear",

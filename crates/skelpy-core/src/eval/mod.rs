@@ -13,6 +13,7 @@ mod library;
 mod lists;
 mod live;
 pub mod machine;
+mod once;
 mod read;
 mod rest;
 mod texts;
@@ -190,9 +191,16 @@ pub trait Hooks {
         Err(Stop::said("declassify is only available inside an effect"))
     }
 
-    /// Whether a call of an effect of this name is on its way from the window, `pending name`.
-    fn pending(&self, _name: &str) -> bool {
+    /// Whether a call of an effect of this name is on its way from the window, `pending name`, one that was given these
+    /// first.
+    fn pending(&self, _name: &str, _first: &[Value]) -> bool {
         false
+    }
+
+    /// Why the window's last call of an effect of this name was refused, `refusal name`, of those that were given these
+    /// first: an `Option` of it.
+    fn refusal(&self, _name: &str, _first: &[Value]) -> Value {
+        Value::None
     }
 
     /// Whether the window lost the server, `offline`.

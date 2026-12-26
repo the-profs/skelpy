@@ -496,6 +496,7 @@ impl Builder<'_> {
     // in the scope, and their places are held, until the caller takes both back.
     fn when(&mut self, e: &Expr, unless: &mut Vec<usize>) {
         match &e.kind {
+            _ if e.once.is_some() => self.unless(e, unless),
             ExprKind::Bool(true) => {}
             // Whether what a `match` reads is there was found when it was worked out.
             ExprKind::Is { a, pattern: pattern @ (Pattern::None | Pattern::Some(_)) }
@@ -587,13 +588,16 @@ impl Builder<'_> {
                 self.next = before;
                 unless.push(self.op(Op::When { src, to: 0 }));
             }
-            _ => {
-                let before = self.next;
-                let src = self.src(e);
-                self.next = before;
-                unless.push(self.op(Op::Unless { src, to: 0 }));
-            }
+            _ => self.unless(e, unless),
         }
+    }
+
+    // On when a value is true.
+    fn unless(&mut self, e: &Expr, unless: &mut Vec<usize>) {
+        let before = self.next;
+        let src = self.src(e);
+        self.next = before;
+        unless.push(self.op(Op::Unless { src, to: 0 }));
     }
 
     // On when a value is of a tag, whose values the names of the pattern are given.
@@ -621,6 +625,7 @@ impl Builder<'_> {
     fn found(&mut self, e: &Expr, dst: u16, unless: &mut Vec<usize>) {
         let before = self.next;
         match &e.kind {
+            _ if e.once.is_some() => self.held_in(e, dst, unless),
             ExprKind::Index { a: held, i } => {
                 let (held, key) = (self.src(held), self.src(i));
                 unless.push(self.op(Op::BindAt { dst, held, key, to: 0 }));
@@ -658,12 +663,15 @@ impl Builder<'_> {
             ExprKind::Field { a, name, blank, base: Base::Maybe, .. } => {
                 self.found_field(a, name, blank.as_deref(), dst, unless);
             }
-            _ => {
-                let src = self.src(e);
-                unless.push(self.op(Op::BindSome { dst, src, to: 0 }));
-            }
+            _ => self.held_in(e, dst, unless),
         }
         self.next = before;
+    }
+
+    // What an `Option` holds to a place, when it holds something.
+    fn held_in(&mut self, e: &Expr, dst: u16, unless: &mut Vec<usize>) {
+        let src = self.src(e);
+        unless.push(self.op(Op::BindSome { dst, src, to: 0 }));
     }
 
     // A field of what may be missing to a place, when it is there; it goes on elsewhere, as `found` does, when not.
@@ -760,7 +768,10 @@ impl Builder<'_> {
                 let dst = gives.expect("lines that give a value end with it");
                 self.into(expr, dst);
             }
-            StmtKind::Return(expr) => self.gives(expr),
+            StmtKind::Return(expr) => match expr {
+                Some(expr) => self.gives(expr),
+                None => self.gives(&Expr::new(line.span.clone(), ExprKind::None)),
+            },
             StmtKind::Break | StmtKind::Continue => {
                 let ends = matches!(line.kind, StmtKind::Break);
                 let turn = self.turns.last().expect("a loop of these lines");
@@ -851,7 +862,7 @@ impl Builder<'_> {
         }
     }
 
-    // The value a `return` ends a pure or a function with.
+    // The value a `return` ends a pure, a function, or an effect with.
     fn gives(&mut self, e: &Expr) {
         let before = self.next;
         let Exit { inside, loops, gathers, .. } = self.exit;
@@ -877,7 +888,7 @@ impl Builder<'_> {
             let to = self.op(Op::Jump(0));
             self.outs.push((to, end));
         } else {
-            self.op(Op::Return(src));
+            self.op(if self.exit.pure { Op::Return(src) } else { Op::Gave(src) });
         }
         self.next = before;
     }
@@ -989,6 +1000,11 @@ impl Builder<'_> {
             self.op(Op::Move { dst, src });
             return;
         }
+        if let Some(number) = e.once {
+            let at = self.code.once(e, number);
+            self.op(Op::Once { dst, at });
+            return;
+        }
         match &e.kind {
             ExprKind::Int(n) => self.fail(format!("{n} gives a number outside 64 bits")),
             // A number the checker did not read is one of a program it refused.
@@ -1044,13 +1060,15 @@ impl Builder<'_> {
                     self.op(Op::Name { dst, global, tag });
                 }
             }
-            ExprKind::Pending(name) => {
+            ExprKind::Pending { name, args } => {
                 let name = self.code.str(name.clone());
-                self.op(Op::Pending { dst, name });
+                let (first, n) = self.all(args);
+                self.op(Op::Pending { dst, name, first, n });
             }
-            ExprKind::Refusal { name, .. } => {
-                let name = self.code.global(&format!("refusal:{name}"));
-                self.op(Op::Refusal { dst, name });
+            ExprKind::Refusal { name, args, .. } => {
+                let name = self.code.str(name.clone());
+                let (first, n) = self.all(args);
+                self.op(Op::Refusal { dst, name, first, n });
             }
             ExprKind::Offline => {
                 self.op(Op::Offline { dst });
@@ -1408,13 +1426,6 @@ impl Builder<'_> {
             ("min" | "max", [a, b]) => {
                 let (a, b) = (self.src(a), self.src(b));
                 self.op(Op::Least { dst, a, b, min: name == "min" });
-            }
-            ("append", [list, item]) => {
-                let list = self.src(list);
-                let text = self.code.str("append expects a list");
-                self.op(Op::ListOf { src: list, text });
-                let item = self.src(item);
-                self.op(Op::Append { dst, list, item });
             }
             _ => {
                 if !self.pure(name, args, dst) {

@@ -13,7 +13,8 @@ use skelpy_core::check::personal::show_owned;
 use skelpy_core::check::program::Program;
 use skelpy_core::check::pure::pure_publishes;
 use skelpy_core::check::relation::{allow_of, reads_guests};
-use skelpy_core::check::walk::{each_ui, inner_blocks, ui_actions, walk_expr, walk_stmts};
+use skelpy_core::check::types::TyKind;
+use skelpy_core::check::walk::{each_ui, early_ends, inner_blocks, stmt_exprs, ui_actions, walk_expr, walk_stmts};
 use skelpy_core::errors::Span;
 use skelpy_core::errors::suggest::nearest_in_modules;
 use skelpy_core::ordered::Ordered;
@@ -720,12 +721,44 @@ fn blocks_of<'s>(cases: Option<&'s StmtKind>, stmt: &'s Stmt, when: &When) -> Ve
         .collect()
 }
 
+// The `err` that a value may be, which an effect that gives it says as it refuses, and when; none of one that is no
+// `Result`. A name that one of the lines gives a value is what it is given.
+fn err_of(prog: &Program, lines: &[Stmt], value: &Expr, when: &When) -> Option<String> {
+    let given = |name: &str| {
+        lines.iter().find_map(|line| match &line.kind {
+            StmtKind::Let { name: one, expr, .. } if one == name => Some(expr),
+            _ => None,
+        })
+    };
+    let value = if let ExprKind::Name(name) = &value.kind { given(name).unwrap_or(value) } else { value };
+    let (said, when) = match &value.kind {
+        ExprKind::Err(_) => (show_written(value), when.clone()),
+        ExprKind::Method { recv, name, args, .. } if name == "or_err" => {
+            let missing = Held { text: format!("{} is none", show_written(recv)), either: false };
+            (format!("err({})", all_shown(args)), when.with([missing]))
+        }
+        ExprKind::Ok(_) => return None,
+        _ => {
+            prog.type_of(value).filter(|ty| matches!(ty.kind, TyKind::Result(..)))?;
+            (format!("the err of {}", show_written(value)), when.clone())
+        }
+    };
+    Some(format!("{said}{}", when.text()))
+}
+
 // A message sent in a `for` is said with the list it is sent for, and how many at most.
 fn statements(prog: &Program, stmts: &[Stmt], when: &When, done: &mut Statements) {
     let mut cases = None;
     for stmt in stmts {
+        for expr in stmt_exprs(stmt) {
+            let ended = early_ends(expr).into_iter().filter_map(|(value, _)| value);
+            done.refuses.extend(ended.filter_map(|value| err_of(prog, stmts, value, when)));
+        }
         match &stmt.kind {
             StmtKind::Reject(why) => done.refuses.push(format!("{}{}", show_written(why), when.text())),
+            StmtKind::Result(value) | StmtKind::Return(Some(value)) => {
+                done.refuses.extend(err_of(prog, stmts, value, when));
+            }
             StmtKind::Write { path, .. } | StmtKind::Drop(path) => {
                 let row = path.steps.iter().any(|step| matches!(step, ast::Step::Index(_)));
                 done.changes.insert(if row { format!("{} (a row)", path.root) } else { path.root.clone() });
@@ -842,7 +875,7 @@ fn declassify_names(prog: &Program, body: &[Stmt]) -> Vec<(String, i64)> {
                 StmtKind::Let { name, .. } | StmtKind::Assign { name, .. } => Some(format!("written to {name}")),
                 _ => None,
             };
-            for expr in skelpy_core::check::walk::stmt_exprs(stmt) {
+            for expr in stmt_exprs(stmt) {
                 of(expr, target.as_ref(), out);
             }
             for block in inner_blocks(stmt) {
@@ -1359,10 +1392,15 @@ fn guarantees_of(prog: &Program, ways: &Ways, screens: &[ScreenMap], state: &[St
             .filter(|screen| screen.shows.contains(&item.name))
             .map(|screen| screen.name.as_str())
             .collect();
-        again.push(if shown_on.is_empty() {
-            format!("{} reaches no window", item.name)
-        } else {
-            format!("{} reaches the windows of {}, and no other", item.name, shown_on.join(", "))
+        let told = ways.refused(&item.name);
+        again.push(match (shown_on.is_empty(), told.is_empty()) {
+            (true, true) => format!("{} reaches no window", item.name),
+            (false, true) => format!("{} reaches the windows of {}, and no other", item.name, shown_on.join(", ")),
+            (true, false) => format!("{} reaches {}, and no one else", item.name, told.join("; ")),
+            (false, false) => {
+                let (shown, told) = (shown_on.join(", "), told.join("; "));
+                format!("{} reaches the windows of {shown}; {told}, and no one else", item.name)
+            }
         });
     }
     // What goes to another system leaves the server: forget does not clear it there.
@@ -1454,7 +1492,9 @@ fn conditions(kind: &ItemKind) -> Vec<&Expr> {
         for stmt in stmts {
             match &stmt.kind {
                 StmtKind::Allow(expr) => out.push(expr),
-                StmtKind::Reject(_) => out.extend(under.iter()),
+                StmtKind::Reject(_)
+                | StmtKind::Result(Expr { kind: ExprKind::Err(_), .. })
+                | StmtKind::Return(Some(Expr { kind: ExprKind::Err(_), .. })) => out.extend(under.iter()),
                 StmtKind::If { cond, .. } => {
                     under.push(cond);
                     for block in inner_blocks(stmt) {

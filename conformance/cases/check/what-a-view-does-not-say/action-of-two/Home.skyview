@@ -1,0 +1,12 @@
+<skelpy setup screen home>
+  import app { light }
+  local open = false
+</skelpy>
+
+<template>
+  <main>
+    <button type="button" @click="light() open = true">Light one</button>
+    <button type="button" @click="open = false light()">Close</button>
+    <button type="button" @click="open = false open = true">Again</button>
+  </main>
+</template>

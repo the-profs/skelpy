@@ -171,14 +171,19 @@ pub fn values(line: &Json, name: &str) -> Vec<Value> {
     }
 }
 
-// What a step answered, as the record writes it: its bytes, or a long one by its length and the start of its hash.
+// What a step answered, as the record writes it.
 pub fn answered(value: &Value) -> String {
-    let bytes = codec::encode(value).expect("a value that is written");
-    if bytes.len() <= 64 {
-        return hex(&bytes);
+    in_record(&codec::encode(value).expect("a value that is written"), 64)
+}
+
+// The bytes of a value as a record writes them, or, of one longer than the most it writes, how many they are and the start
+// of their hash.
+pub fn in_record(bytes: &[u8], most: usize) -> String {
+    if bytes.len() <= most {
+        return hex(bytes);
     }
     let mut hash = Sha256::new();
-    hash.update(&bytes);
+    hash.update(bytes);
     format!("{}:{}", bytes.len(), &hex(&hash.finish())[..24])
 }
 

@@ -115,6 +115,17 @@ mod tests {
         assert_eq!(long, Vec::<String>::new());
     }
 
+    // What the skill sends an agent to read is there, by the id it is asked for by.
+    #[test]
+    fn each_section_that_the_skill_names_is_there() {
+        let all = sections();
+        let named: Vec<&str> = all[0].text.split('`').filter(|part| part.starts_with("reference/")).collect();
+        assert!(named.len() > 5, "{named:?}");
+        for id in named {
+            assert!(all.iter().any(|section| section.id == id), "{id}");
+        }
+    }
+
     #[test]
     fn each_section_has_an_id_of_its_own_and_a_line_that_says_it() {
         let all = sections();

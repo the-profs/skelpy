@@ -15,7 +15,7 @@ use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::text::counted;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::{Broken, Ids, Simulated, Stopped, World};
+use skelpy_runtime::world::{Broken, Ids, Simulated, Stopped, Tests};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -73,10 +73,8 @@ impl Simulate {
     // What the runs of each test of a program found.
     fn found(&self, prog: &Arc<Program>) -> Result<Vec<Simulated>, String> {
         let (runs, from) = self.seed.map_or((self.runs, 1), |seed| (1, seed));
-        if self.nodes > 1 {
-            return World::simulate_cluster(prog, runs, from, self.nodes);
-        }
-        Ok(World::simulate(prog, runs, from))
+        let tests = Tests::of(prog);
+        if self.nodes > 1 { tests.simulate_cluster(runs, from, self.nodes) } else { Ok(tests.simulate(runs, from)) }
     }
 }
 
@@ -164,7 +162,7 @@ impl Report {
         self.tests += prog.tests.len();
         let before = self.failed;
         let Some(simulated) = simulated else {
-            for failed in World::run_tests(&prog, Ids::Random) {
+            for failed in Tests::of(&prog).run(Ids::Random) {
                 self.failure(&named, &failed.test, &failed.stopped, &lines, None);
             }
             if self.failed == before {

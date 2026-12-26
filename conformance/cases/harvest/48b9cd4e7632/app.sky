@@ -6,7 +6,7 @@ record Product {
 }
 secret shop = postgres(env("SHOP_URL"))
 secret pin = env("PIN")
-effect w(shop: secret, n: Int) {
+effect w(shop: secret, n: Int) -> List[Product] {
   allow anyone
   shop.query[Product]("select id, name, price, note from p where id = $1", [n])
 }

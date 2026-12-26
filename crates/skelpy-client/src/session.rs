@@ -3,6 +3,7 @@
 //! It reads each message of the server and says what happened, and writes the messages of the window, which the client
 //! sends on its connection; what a client draws is its own.
 
+use crate::calls::{Calls, Pending};
 use skelpy_core::bounds::{MESSAGE_BYTES, WINDOW_VALUE_MOST};
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
@@ -11,24 +12,6 @@ use skelpy_core::value::delta::{apply_delta, is_delta};
 use skelpy_core::value::{Rec, Value, codec};
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
-
-/// A call of an effect on its way: its id, the effect, its arguments, the input it was typed into with how many calls of
-/// it came before, and what the client sent it from, which it is given back when the call is answered.
-#[derive(Clone, Debug)]
-pub struct Pending {
-    /// The id of the call, which the server answers by, and runs it once by.
-    pub id: String,
-    /// The effect.
-    pub name: String,
-    /// Its arguments.
-    pub args: Value,
-    /// The input it was typed into, whose newer call overtakes it, or nothing.
-    pub field: String,
-    /// How many calls of inputs as they are typed came before it, so of two the later is known.
-    pub generation: i64,
-    /// What the client sent it from, as a form.
-    pub from: Option<u32>,
-}
 
 /// What the server says of the window: that it is served slowly, that it checks its page, and that its caller was
 /// forgotten.
@@ -147,8 +130,8 @@ pub struct Session {
     seq: i64,
     has_view: bool,
     link: Link,
-    open_effects: HashSet<String>,
-    pending: Vec<Pending>,
+    /// The calls of effects it made.
+    pub calls: Calls,
     /// The names the window set, each with the turn it last did, until the server says that what it says is newer: what
     /// it says of one before then is older. How many times the window set any, how many of those it said, and the names it
     /// set since whose value the server is not told.
@@ -182,7 +165,7 @@ pub struct Session {
     /// Where the person went while the server was lost, which is asked for once it is back.
     went: Option<Vec<(&'static str, Value)>>,
     typed: i64,
-    calls: u64,
+    made: u64,
     seed: String,
     sent: Vec<Vec<u8>>,
 }
@@ -211,7 +194,7 @@ fn names(value: Option<&Value>) -> String {
         .join(", ")
 }
 
-// Whether a view says why the last call of an effect was refused, `refusal book`, somewhere in what it draws; and
+// Whether a view says why a call of an effect was refused, `refusal book`, somewhere in what it draws; and
 // whether what it reads there is the `err` the effect gives, and no text.
 fn reads_refusal(ui: &Value, effect: &str) -> Option<bool> {
     match ui {
@@ -266,8 +249,7 @@ impl Session {
             seq: 0,
             has_view: false,
             link: Link::default(),
-            open_effects: HashSet::new(),
-            pending: Vec::new(),
+            calls: Calls::default(),
             unanswered: HashMap::new(),
             sets: 0,
             said_sets: 0,
@@ -289,7 +271,7 @@ impl Session {
             ends: HashSet::new(),
             went: None,
             typed: 0,
-            calls: 0,
+            made: 0,
             seed: seed.to_string(),
             sent: Vec::new(),
         }
@@ -321,13 +303,7 @@ impl Session {
     /// Whether any call is on its way.
     #[must_use]
     pub fn calling(&self) -> bool {
-        !self.pending.is_empty()
-    }
-
-    /// Whether a call of an effect is on its way, or the server says one is.
-    #[must_use]
-    pub fn pending(&self, name: &str) -> bool {
-        self.pending.iter().any(|item| item.name == name) || self.open_effects.contains(name)
+        !self.calls.pending.is_empty()
     }
 
     // What the window itself holds of a name its screen keeps.
@@ -408,7 +384,7 @@ impl Session {
         for (turn, flow) in moving {
             self.say_move(&flow, turn);
         }
-        for call in self.pending.clone() {
+        for call in self.calls.pending.clone() {
             self.dispatch(&call);
         }
         if let Some(went) = self.went.take() {
@@ -473,15 +449,15 @@ impl Session {
             "ok" | "fail" => {
                 let ok = kind == "ok";
                 let id = text_of(msg.field("id"));
-                if let Some(at) = self.pending.iter().position(|item| item.id == id) {
-                    let done = self.pending.remove(at);
+                if let Some(at) = self.calls.pending.iter().position(|item| item.id == id) {
+                    let done = self.calls.pending.remove(at);
                     happened.push(Happened::Answered { ok, from: done.from });
                     if !ok {
                         // What the effect gives as its `err`, what the program says as it refuses, or what is read of
                         // the word a call fails with.
                         match msg.field("err").or_else(|| msg.field("reject")) {
-                            Some(why) => self.refused(&done.name, why.clone()),
-                            None => self.failed(&done.name, text_of(msg.field("failure"))),
+                            Some(why) => self.refused(&done, why.clone()),
+                            None => self.failed(&done, text_of(msg.field("failure"))),
                         }
                     }
                 }
@@ -496,22 +472,20 @@ impl Session {
         happened
     }
 
-    // Why a call was refused is kept for the window, under the effect's name, for `refusal name` to show, when the page
-    // on the screen reads it there: the `err` the effect gives, or a text. What the page does not say the window does,
-    // and an `err` that is no text only a page has words for.
-    fn refused(&mut self, effect: &str, why: Value) {
-        match (reads_refusal(&self.ui, effect), &why) {
-            (Some(err), _) if err != matches!(why, Value::Text(_)) => {
-                self.env.insert(format!("refusal:{effect}"), Value::Some(Arc::new(why)));
-            }
+    // Why a call was refused is kept for `refusal name` to show, when the page on the screen reads it there: the `err` the
+    // effect gives, or a text. What the page does not say the window does, and an `err` that is no text only a page has
+    // words for.
+    fn refused(&mut self, call: &Pending, why: Value) {
+        match (reads_refusal(&self.ui, &call.name), &why) {
+            (Some(err), _) if err != matches!(why, Value::Text(_)) => self.calls.refused(&call.name, &call.args, why),
             (_, Value::Text(why)) => self.says.say(why),
             _ => self.says.say(sentence("unavailable", &self.language)),
         }
     }
 
     // A call that failed, by the word it failed with, for which the window has a sentence in the language of the page.
-    fn failed(&mut self, effect: &str, failure: &str) {
-        self.refused(effect, Value::text(sentence(failure, &self.language)));
+    fn failed(&mut self, call: &Pending, failure: &str) {
+        self.refused(call, Value::text(sentence(failure, &self.language)));
     }
 
     fn view(&mut self, kind: &str, msg: &Value, happened: &mut Vec<Happened>) {
@@ -541,7 +515,7 @@ impl Session {
                 self.untold.clear();
                 self.moving.clear();
                 self.env = Map::default();
-                for call in &mut self.pending {
+                for call in &mut self.calls.pending {
                     call.from = None;
                 }
             }
@@ -595,7 +569,7 @@ impl Session {
             happened.push(Happened::Language(self.language.clone()));
         }
         if let Some(Value::List(open)) = msg.field("open") {
-            self.open_effects = open
+            self.calls.open = open
                 .iter()
                 .filter_map(|item| if let Value::Text(text) = item { Some(text.to_string()) } else { None })
                 .collect();
@@ -874,14 +848,13 @@ impl Session {
         if name.is_empty() {
             return false;
         }
-        // A new call of the effect clears why the last one was refused.
-        self.env.insert(format!("refusal:{name}"), Value::None);
+        self.calls.made(name, &args);
         self.says.say("");
         let field = live.unwrap_or("").to_string();
         if !field.is_empty()
-            && let Some(older) = self.pending.iter().position(|item| item.field == field)
+            && let Some(older) = self.calls.pending.iter().position(|item| item.field == field)
         {
-            self.pending.remove(older);
+            self.calls.pending.remove(older);
         }
         let generation = if field.is_empty() {
             0
@@ -890,14 +863,14 @@ impl Session {
             self.typed
         };
         // An id used once: the window's seed, which no other window's share, and how many calls it made.
-        self.calls += 1;
-        let id = format!("{}-{}", self.seed, self.calls);
+        self.made += 1;
+        let id = format!("{}-{}", self.seed, self.made);
         let item = Pending { id, name: name.to_string(), args, field, generation, from };
         let sent = self.dispatch(&item);
         if sent {
-            self.pending.push(item);
+            self.calls.pending.push(item);
         } else {
-            self.failed(name, "unavailable");
+            self.failed(&item, "unavailable");
         }
         sent
     }
@@ -1027,16 +1000,20 @@ mod tests {
         session.call("save", Value::List(Vec::new().into()), Some("input-1"), None);
         session.call("save", Value::List(Vec::new().into()), Some("input-1"), None);
         session.call("add", Value::List(Vec::new().into()), None, Some(7));
-        assert_eq!(session.pending.len(), 2);
-        assert_eq!(session.pending[0].generation, 2);
-        let ids: HashSet<&str> = session.pending.iter().map(|item| item.id.as_str()).collect();
+        assert_eq!(session.calls.pending.len(), 2);
+        assert_eq!(session.calls.pending[0].generation, 2);
+        let ids: HashSet<&str> = session.calls.pending.iter().map(|item| item.id.as_str()).collect();
         assert_eq!(ids.len(), 2);
         assert_eq!(session.take_sent().len(), 3);
-        assert!(session.pending("save") && session.pending("add") && !session.pending("other"));
+        assert!(
+            session.calls.pending("save", &[])
+                && session.calls.pending("add", &[])
+                && !session.calls.pending("other", &[])
+        );
         let ok = codec::encode(&record(vec![("k", Value::text("ok")), ("id", Value::text("s-3"))])).unwrap();
         assert_eq!(session.receive(&ok), vec![Happened::Answered { ok: true, from: Some(7) }, Happened::Changed]);
-        assert!(!session.pending("add"));
-        assert_eq!(session.env.get("refusal:add"), Some(&Value::None));
+        assert!(!session.calls.pending("add", &[]));
+        assert_eq!(session.calls.refusal("add", &[]), Value::None);
     }
 
     // A flow kept from a snapshot takes each patch's delta: a row put first and the last gone, by the row's place, as a
@@ -1092,9 +1069,9 @@ mod tests {
         receive(&mut session, vec![("k", Value::text("snap")), ("ui", ui)]);
         let mut told = |name: &str, why: (&str, Value)| {
             session.call(name, Value::List(Vec::new().into()), None, None);
-            let id = session.pending.last().expect("a call").id.clone();
+            let id = session.calls.pending.last().expect("a call").id.clone();
             receive(&mut session, vec![("k", Value::text("fail")), ("id", Value::text(id)), why]);
-            let kept = session.env.get(&format!("refusal:{name}")).cloned().expect("it is kept");
+            let kept = session.calls.refusal(name, &[]);
             (kept, session.says.take().unwrap_or_default())
         };
         let some = |why: Value| Value::Some(Arc::new(why));
@@ -1119,7 +1096,7 @@ mod tests {
         assert!(!session.call("save", args, None, None));
         assert!(session.take_sent().is_empty() && !session.calling());
         let why = sentence("unavailable", "en");
-        assert_eq!(session.env.get("refusal:save"), Some(&Value::None));
+        assert_eq!(session.calls.refusal("save", &[]), Value::None);
         assert_eq!(session.says.take().as_deref(), Some(why));
     }
 }

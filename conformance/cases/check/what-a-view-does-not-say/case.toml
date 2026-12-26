@@ -74,3 +74,18 @@ stderr = "error: t.tables is counted by n, which is Text and not a number\n --> 
 run = ["check", "component"]
 exit = 1
 stderr = "error: cannot + Int and Text\n --> component/Tag.skyview:6:49\n  |\n6 |   <b><button type=\"button\" @click=\"on_close\">{n + of}</button></b>\n  |                                                 ^\n  = help: a text shows a value in a hole: \"{n}{of}\"\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["check", "typed-time"]
+exit = 1
+stderr = "error: on is Date, and an input of type=\"time\" gives an hour of the day, 09:30\n --> typed-time/Home.skyview:8:51\n  |\n8 |     <label>Bloomed on <input type=\"time\" s-model=\"on\" /></label>\n  |                                                   ^^\n  = help: <input type=\"date\" s-model=\"on\" />\n  = see: skelpy explain wrong-kind\n"
+
+[[step]]
+run = ["check", "action-of-two"]
+exit = 1
+stderr = "error: an action does one thing, and nothing follows it but a when\n --> action-of-two/Home.skyview:8:43\n  |\n8 |     <button type=\"button\" @click=\"light() open = true\">Light one</button>\n  |                                           ^^^^\n  = help: an effect that is called changes all that follows from it, and a page tells what became of the call by pending light and refusal light; <form> and <button> each have an action of their own\n  = see: skelpy explain syntax\n\nerror: an action does one thing, and nothing follows it but a when\n --> action-of-two/Home.skyview:9:48\n  |\n9 |     <button type=\"button\" @click=\"open = false light()\">Close</button>\n  |                                                ^^^^^\n  = help: an effect that is called changes all that follows from it, and a page tells what became of the call by pending light and refusal light; <form> and <button> each have an action of their own\n  = see: skelpy explain syntax\n\nerror: an action does one thing, and nothing follows it but a when\n  --> action-of-two/Home.skyview:10:48\n   |\n10 |     <button type=\"button\" @click=\"open = false open = true\">Again</button>\n   |                                                ^^^^\n   = help: an effect that is called changes all that follows from it; <form> and <button> each have an action of their own\n   = see: skelpy explain syntax\n\n3 errors\n"
+
+[[step]]
+run = ["check", "asked-of-a-refusal"]
+exit = 1
+stderr = "error: effect light has no method default\n --> asked-of-a-refusal/Home.skyview:8:9\n  |\n8 |     <p>{refusal light.default(\"\")}</p>\n  |         ^^^^^^^\n  = help: (refusal light).default(...) asks it of what refusal light gives\n  = see: skelpy explain unknown-name\n\nerror: unknown name now\n --> asked-of-a-refusal/Home.skyview:9:9\n  |\n9 |     <p>{now}</p>\n  |         ^^^\n  = help: now is the time of the call of an effect; a pure takes the time as a parameter, at: Time, and a page reads one that the program keeps, as an effect that an every calls writes it\n  = see: skelpy explain unknown-name\n\n2 errors\n"

@@ -2,20 +2,22 @@
 //! and scalars it holds whole; and what it must lock and does not. From them, what it holds while it runs.
 
 use super::expr::makes_id;
-use super::program::{Mode, Program, QueueNeed};
+use super::program::{Mode, Program, QueueNeed, RowOf, Within};
 use super::pure::{Rows, pure_reads, pure_rows};
 use super::walk::{children, inner_blocks, stmt_exprs, walk_expr, walk_ui};
 use crate::errors::Span;
-use crate::syntax::ast::{self, Expr, ExprKind, Step, Stmt, StmtKind};
+use crate::syntax::ast::{self, Expr, ExprKind, Pattern, Step, Stmt, StmtKind};
 use crate::syntax::show::show_written;
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::rc::Rc;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+// What a name of an effect stands for, when a row it names is known before the effect runs, or is new.
+#[derive(Clone, PartialEq, Eq)]
 enum Origin {
-    Param,
+    // What a call gives, or a part of it.
+    Given(RowOf),
+    // An identity it makes.
     Fresh,
-    Other,
 }
 
 /// The pures a window may run for a screen: each it reads, and each those call.
@@ -64,9 +66,12 @@ pub struct Analysis {
     pub needs: Vec<QueueNeed>,
     /// Each collection it reads whole without locking it, where it first does.
     pub missing: Vec<(String, Span)>,
-    /// Each row it touches, `collection\0who`: who is `caller`, `param:name`, `fresh:name` of an identity it makes, or
-    /// `arg:` and where it is written of what it gives an effect it calls and is no name of these.
+    /// Each row it touches, `collection\0who`: who is `caller`, `param:name` or a part of it, `param:name?`, `fresh:name`
+    /// of an identity it makes, or `arg:` and where it is written of what it gives an effect it calls and is none of
+    /// these.
     pub identities: BTreeSet<String>,
+    /// What names each row that a call says, `caller` and `param:` of the identities.
+    pub given: BTreeMap<String, RowOf>,
     /// What it and the effects it calls touch whole, the scalars and the collections they lock, in order.
     pub whole: Vec<String>,
 }
@@ -77,34 +82,105 @@ fn add(list: &mut Vec<String>, name: &str) {
     }
 }
 
-fn origin_of(e: &Expr, origin: &HashMap<String, Origin>) -> Origin {
-    match &e.kind {
-        _ if makes_id(e) => Origin::Fresh,
-        ExprKind::Name(n) => match origin.get(n) {
-            Some(Origin::Param) => Origin::Param,
-            Some(Origin::Fresh) => Origin::Fresh,
-            _ => Origin::Other,
-        },
-        _ => Origin::Other,
+// The part of what a call gives that the steps lead to, `id` of `some(id)`, and the steps that are left where the call
+// does not write it apart; none where it gives nothing there.
+fn part_of<'e, 's>(arg: &'e Expr, within: &'s [Within]) -> Option<(&'e Expr, &'s [Within])> {
+    let Some((step, rest)) = within.split_first() else { return Some((arg, within)) };
+    match (&arg.kind, step) {
+        (ExprKind::Some(held) | ExprKind::Ok(held), Within::Held) => part_of(held, rest),
+        (ExprKind::None, Within::Held) => None,
+        (ExprKind::Tuple(held), Within::Field(place)) => part_of(held.get(place.parse::<usize>().ok()?)?, rest),
+        (ExprKind::Record { fields, .. }, Within::Field(name)) => {
+            fields.iter().find(|one| one.name == *name).map_or(Some((arg, within)), |one| part_of(&one.value, rest))
+        }
+        _ => Some((arg, within)),
     }
 }
 
-fn index_param(e: &Expr, origin: &HashMap<String, Origin>) -> Option<String> {
-    match &e.kind {
-        ExprKind::Name(n) if origin.get(n) == Some(&Origin::Param) || n == "caller" => Some(n.clone()),
-        _ => None,
-    }
+// What names a row, `RowOf`, as its identity says it.
+fn who_is(row: &RowOf) -> String {
+    if row.param == "caller" { row.param.clone() } else { format!("param:{row}") }
 }
 
-fn row_identity(expr: &Expr, origin: &HashMap<String, Origin>) -> Option<String> {
-    let ExprKind::Name(n) = &expr.kind else { return None };
-    if n == "caller" {
-        return Some("caller".into());
+// The names of the lines being read: what each local is, and how often each effect was called on the way to them.
+#[derive(Clone, Default)]
+struct Names {
+    origin: HashMap<String, Origin>,
+    // What each name that was given an origin had before, so that a name ends with the lines that see it.
+    before: Vec<(String, Option<Origin>)>,
+    calls: HashMap<String, usize>,
+}
+
+impl Names {
+    fn set(&mut self, name: &str, origin: Option<Origin>) {
+        let was = match origin {
+            Some(origin) => self.origin.insert(name.to_string(), origin),
+            None => self.origin.remove(name),
+        };
+        self.before.push((name.to_string(), was));
     }
-    match origin.get(n) {
-        Some(Origin::Param) => Some(format!("param:{n}")),
-        Some(Origin::Fresh) => Some(format!("fresh:{n}")),
-        _ => None,
+
+    // Ends the names made since a place of `before`.
+    fn end(&mut self, from: usize) {
+        while self.before.len() > from {
+            let (name, was) = self.before.pop().expect("a name");
+            match was {
+                Some(was) => _ = self.origin.insert(name, was),
+                None => _ = self.origin.remove(&name),
+            }
+        }
+    }
+
+    // What a call says, or the part of it that an expression reads.
+    fn given(&self, e: &Expr) -> Option<RowOf> {
+        match &e.kind {
+            ExprKind::Name(name) if name == "caller" => Some(RowOf::whole(name)),
+            ExprKind::Name(name) => match self.origin.get(name)? {
+                Origin::Given(row) => Some(row.clone()),
+                Origin::Fresh => None,
+            },
+            ExprKind::Field { a, name, .. } => Some(self.given(a)?.part([Within::Field(name.clone())])),
+            ExprKind::Try(a) => Some(self.given(a)?.part([Within::Held])),
+            _ => None,
+        }
+    }
+
+    fn origin_of(&self, e: &Expr) -> Option<Origin> {
+        match &e.kind {
+            _ if makes_id(e) => Some(Origin::Fresh),
+            ExprKind::Name(name) if self.origin.get(name) == Some(&Origin::Fresh) => Some(Origin::Fresh),
+            _ => self.given(e).map(Origin::Given),
+        }
+    }
+
+    // The name that a row's identity is of: what a call says, or an identity made here.
+    fn row_identity(&self, e: &Expr) -> Option<String> {
+        if let Some(row) = self.given(e) {
+            return Some(who_is(&row));
+        }
+        match &e.kind {
+            ExprKind::Name(name) if self.origin.get(name) == Some(&Origin::Fresh) => Some(format!("fresh:{name}")),
+            _ => None,
+        }
+    }
+
+    // The names that an `is` gives what it finds: a part of what it asks of.
+    fn found(&mut self, a: &Expr, pattern: &Pattern) {
+        match pattern {
+            Pattern::Some(name) | Pattern::Ok(name) => {
+                let held = self.given(a).map(|row| Origin::Given(row.part([Within::Held])));
+                self.set(name, held);
+            }
+            Pattern::Held(name) => self.set(name, self.origin_of(a)),
+            Pattern::Err(name) => self.set(name, None),
+            Pattern::Tag(_, names) => names.iter().for_each(|name| self.set(name, None)),
+            Pattern::Shape(asks) => {
+                if let Some(name) = &asks.held {
+                    self.set(name, self.origin_of(a));
+                }
+            }
+            Pattern::None => {}
+        }
     }
 }
 
@@ -117,21 +193,16 @@ pub struct Touched<'p> {
     reading: HashSet<&'p str>,
 }
 
-// The names of the lines being read: what each local is, and how often each effect was called on the way to them.
-#[derive(Clone, Default)]
-struct Names {
-    origin: HashMap<String, Origin>,
-    calls: HashMap<String, usize>,
-}
-
 struct Walk<'a, 'p> {
     touched: &'a mut Touched<'p>,
     prog: &'p Program,
     effect: &'p ast::Effect,
     locked: HashSet<String>,
     scalars: Vec<String>,
-    rows: Vec<(String, String)>,
+    // The rows it touches by what a call says, each once: the collection, and what names the row.
+    rows: Vec<(String, RowOf)>,
     identities: BTreeSet<String>,
+    given: BTreeMap<String, RowOf>,
     whole: Vec<String>,
     missing: Vec<(String, Span)>,
     seen_missing: HashSet<String>,
@@ -147,10 +218,11 @@ impl Walk<'_, '_> {
             .is_some_and(|domain| self.prog.domains.of(collection).is_some_and(|(roots, _)| roots == domain.collection))
     }
 
-    fn note_row(&mut self, collection: &str, index: &Expr, origin: &HashMap<String, Origin>) {
-        if let Some(who) = row_identity(index, origin) {
-            self.identities.insert(format!("{collection}\0{who}"));
-        }
+    // A row, by what a call says.
+    fn note_given(&mut self, collection: &str, row: RowOf) {
+        let key = format!("{collection}\0{}", who_is(&row));
+        self.identities.insert(key.clone());
+        self.given.insert(key, row);
     }
 
     // The rows an effect it calls touches, as this one names them: by what it gives, and the rows made there, or found by
@@ -160,23 +232,25 @@ impl Walk<'_, '_> {
         let found = self.touched.of(callee);
         let call = names.calls.entry(name.to_string()).or_default();
         *call += 1;
+        let call = *call;
         for key in &found.identities {
             let (collection, who) = key.split_once('\0').unwrap_or((key, ""));
-            let who = if let Some(param) = who.strip_prefix("param:") {
-                let arg = callee
-                    .params
-                    .iter()
-                    .filter(|one| !one.secret)
-                    .position(|one| one.name == param)
-                    .and_then(|at| args.get(at));
-                arg.map_or_else(
-                    || who.to_string(),
-                    |arg| {
-                        let at = (arg.span.line, arg.span.col);
-                        let written = || format!("arg:{}:{}\0{}", at.0, at.1, show_written(arg));
-                        row_identity(arg, &names.origin).unwrap_or_else(written)
-                    },
-                )
+            let who = if who.starts_with("param:") {
+                let row = &found.given[key];
+                let at = callee.params.iter().filter(|one| !one.secret).position(|one| one.name == row.param);
+                let Some((arg, within)) = at.and_then(|at| part_of(args.get(at)?, &row.within)) else { continue };
+                if let Some(given) = names.given(arg) {
+                    self.note_given(collection, given.part(within.iter().cloned()));
+                    continue;
+                }
+                let part = &RowOf { param: String::new(), within: within.to_vec() }.to_string();
+                match names.row_identity(arg) {
+                    Some(who) if part.is_empty() => who,
+                    _ => format!("arg:{}:{}\0{}{part}", arg.span.line, arg.span.col, show_written(arg)),
+                }
+            } else if who == "caller" {
+                self.note_given(collection, RowOf::whole(who));
+                continue;
             } else if let Some(made) = who.strip_prefix("fresh:") {
                 format!("fresh:{name}.{call}:{made}")
             } else if let Some(given) = who.strip_prefix("arg:") {
@@ -205,26 +279,39 @@ impl Walk<'_, '_> {
     }
 
     // A row of a collection that the effect holds whole is held with it, however many of them it touches.
-    fn row(&mut self, collection: &str, index: &Expr, origin: &HashMap<String, Origin>, span: &Span) {
+    fn row(&mut self, collection: &str, index: &Expr, names: &Names, span: &Span) {
         if self.in_domain(collection) || self.locked.contains(collection) {
             return;
         }
-        let indexed = index_param(index, origin);
-        self.note_row(collection, index, origin);
-        match indexed {
-            Some(param) => {
-                let key = format!("{collection}:{param}");
-                match self.rows.iter_mut().find(|(one, _)| *one == key) {
-                    Some(slot) => slot.1 = param,
-                    None => self.rows.push((key, param)),
-                }
+        if let Some(row) = names.given(index) {
+            self.note_given(collection, row.clone());
+            if !self.rows.iter().any(|(list, one)| list == collection && *one == row) {
+                self.rows.push((collection.to_string(), row));
             }
-            _ if origin_of(index, origin) != Origin::Fresh => self.demand(collection, span),
-            _ => {}
+            return;
+        }
+        match names.row_identity(index) {
+            Some(who) => _ = self.identities.insert(format!("{collection}\0{who}")),
+            None if makes_id(index) => {}
+            None => self.demand(collection, span),
         }
     }
 
     fn expr(&mut self, e: &Expr, names: &mut Names, as_index_base: bool) {
+        let from = names.before.len();
+        self.read(e, names, as_index_base);
+        // What an `is` names is seen by what follows it in its condition, and in the lines the condition is of.
+        let goes_on = match &e.kind {
+            ExprKind::Is { .. } => true,
+            ExprKind::Binop { op, .. } => op == "and",
+            _ => false,
+        };
+        if !goes_on {
+            names.end(from);
+        }
+    }
+
+    fn read(&mut self, e: &Expr, names: &mut Names, as_index_base: bool) {
         let prog = self.prog;
         if let ExprKind::Call { name, args, .. } = &e.kind {
             self.absorb(name, args, names);
@@ -259,7 +346,7 @@ impl Walk<'_, '_> {
                 };
                 for at in rows {
                     match args.get(*at) {
-                        Some(key) => self.row(list, key, &names.origin, &e.span),
+                        Some(key) => self.row(list, key, names, &e.span),
                         None => self.demand(list, &e.span),
                     }
                 }
@@ -278,13 +365,22 @@ impl Walk<'_, '_> {
             && let ExprKind::Name(n) = &a.kind
             && prog.is_collection(n)
         {
-            self.row(n, i, &names.origin, &e.span);
+            self.row(n, i, names, &e.span);
             self.expr(a, names, true);
             self.expr(i, names, false);
             return;
         }
+        if let ExprKind::Block(lines) = &e.kind {
+            for line in lines {
+                self.stmt(line, names);
+            }
+            return;
+        }
         for child in children(e) {
             self.expr(child, names, false);
+        }
+        if let ExprKind::Is { a, pattern } = &e.kind {
+            names.found(a, pattern);
         }
     }
 
@@ -302,38 +398,52 @@ impl Walk<'_, '_> {
             match index {
                 None if write && prog.is_collection(root) => self.demand(root, &stmt.span),
                 None if write && prog.shared.contains(root) => add(&mut self.scalars, root),
-                Some(i) if prog.shared.contains(root) => self.row(root, i, &names.origin, &stmt.span),
+                Some(i) if prog.shared.contains(root) => self.row(root, i, names, &stmt.span),
                 _ => {}
             }
         }
+        let from = names.before.len();
         for e in stmt_exprs(stmt) {
             self.expr(e, names, false);
         }
-        // A `let` is fresh when its value is `Id.new()` or a fresh local, and is not otherwise, whatever a local of its
-        // name was before.
-        if let StmtKind::Let { name, expr, .. } = &stmt.kind {
-            if origin_of(expr, &names.origin) == Origin::Fresh {
-                names.origin.insert(name.clone(), Origin::Fresh);
-            } else {
-                names.origin.remove(name);
+        // What a condition names is seen by the lines it is of, and what any other line asks by that line alone.
+        if !matches!(stmt.kind, StmtKind::If { .. } | StmtKind::While { .. }) {
+            names.end(from);
+        }
+        // A `let` is what its value is, whatever a local of its name was before; what a line may change, and each item of
+        // a list, are no name of a row.
+        match &stmt.kind {
+            StmtKind::Let { name, expr, .. } => names.set(name, names.origin_of(expr)),
+            StmtKind::Var { name, .. } | StmtKind::For { item: name, .. } | StmtKind::Each { item: name, .. } => {
+                names.set(name, None);
             }
+            _ => {}
         }
         if let StmtKind::Call { name, args, .. } = &stmt.kind {
             self.absorb(name, args, names);
         }
-        // What a block makes ends with it: each block, a branch of an `if` or the body of a `for`, works on its own copy.
-        // Of two branches one runs, so an effect both call is called as often as in the one that calls it most.
-        let before = names.clone();
-        for block in inner_blocks(stmt) {
-            let mut own = before.clone();
+        let blocks = inner_blocks(stmt);
+        if blocks.is_empty() {
+            return;
+        }
+        // What a block makes ends with it, a branch of an `if` or the body of a `for`. Of two branches one runs, so an effect
+        // both call is called as often as in the one that calls it most.
+        let calls = std::mem::take(&mut names.calls);
+        let mut most = calls.clone();
+        for block in blocks {
+            names.calls.clone_from(&calls);
+            let from = names.before.len();
             for s in block {
-                self.stmt(s, &mut own);
+                self.stmt(s, names);
             }
-            for (effect, calls) in own.calls {
-                let most = names.calls.entry(effect).or_default();
-                *most = calls.max(*most);
+            names.end(from);
+            for (effect, calls) in names.calls.drain() {
+                let one = most.entry(effect).or_default();
+                *one = calls.max(*one);
             }
         }
+        names.calls = most;
+        names.end(from);
     }
 }
 
@@ -370,16 +480,18 @@ impl<'p> Touched<'p> {
             scalars: Vec::new(),
             rows: Vec::new(),
             identities: BTreeSet::new(),
+            given: BTreeMap::new(),
             whole,
             missing: Vec::new(),
             seen_missing: HashSet::new(),
         };
-        let origin = effect.params.iter().map(|param| (param.name.clone(), Origin::Param)).collect();
-        let mut names = Names { origin, calls: HashMap::new() };
+        let origin =
+            effect.params.iter().map(|param| (param.name.clone(), Origin::Given(RowOf::whole(&param.name)))).collect();
+        let mut names = Names { origin, ..Names::default() };
         // An effect of a domain touches its root, whether its body reads it or not.
         if let Some(domain) = &effect.domain {
             let key = Expr::new(domain.span.clone(), ExprKind::Name(domain.param.clone()));
-            walk.row(&domain.collection, &key, &names.origin, &domain.span);
+            walk.row(&domain.collection, &key, &names, &domain.span);
         }
         for stmt in &effect.body {
             walk.stmt(stmt, &mut names);
@@ -391,7 +503,7 @@ impl<'p> Touched<'p> {
                 key: format!("0:{name}"),
                 name: name.clone(),
                 mode: Mode::Exclusive,
-                param: None,
+                row: None,
             });
         }
         for ast::Named { name, .. } in &effect.locks {
@@ -400,29 +512,28 @@ impl<'p> Touched<'p> {
                 key: format!("2:{name}"),
                 name: name.clone(),
                 mode: Mode::Exclusive,
-                param: None,
+                row: None,
             });
         }
         // A row is held alone, and its collection with an intent: two calls on one row take turns, calls on other rows of it
         // run together, and `locks` of the collection, which is exclusive there, waits for all of them.
         let mut intents: HashSet<String> = HashSet::new();
-        for (key, param) in &walk.rows {
-            let collection = &key[..key.rfind(':').expect("a colon")];
-            if !effect.locks.iter().any(|one| one.name == collection) && intents.insert(collection.to_string()) {
+        for (collection, row) in &walk.rows {
+            if !effect.locks.iter().any(|one| one.name == *collection) && intents.insert(collection.clone()) {
                 needs.push(QueueNeed {
                     level: 2,
                     key: format!("2:{collection}"),
-                    name: collection.to_string(),
+                    name: collection.clone(),
                     mode: Mode::Intent,
-                    param: None,
+                    row: None,
                 });
             }
             needs.push(QueueNeed {
                 level: 3,
-                key: format!("3:{collection}:{param}"),
-                name: collection.to_string(),
+                key: format!("3:{collection}:{row}"),
+                name: collection.clone(),
                 mode: Mode::Exclusive,
-                param: Some(param.clone()),
+                row: Some(row.clone()),
             });
         }
         // The collections of the domain's rows are held with an intent, so a call in another domain runs beside it.
@@ -434,7 +545,7 @@ impl<'p> Touched<'p> {
                         key: format!("2:{collection}"),
                         name: collection.to_string(),
                         mode: Mode::Intent,
-                        param: None,
+                        row: None,
                     });
                 }
             }
@@ -444,8 +555,8 @@ impl<'p> Touched<'p> {
             add(&mut walk.whole, name);
         }
         // What an effect it calls holds whole is held so by this one too, and no row of it is one apart.
-        let Walk { missing, mut identities, whole, .. } = walk;
+        let Walk { missing, mut identities, given, whole, .. } = walk;
         identities.retain(|key| !whole.iter().any(|held| key.split('\0').next() == Some(held.as_str())));
-        Analysis { needs, missing, identities, whole }
+        Analysis { needs, missing, identities, given, whole }
     }
 }

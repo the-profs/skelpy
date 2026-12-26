@@ -1,0 +1,33 @@
+record Move {
+  piece: Text
+  to: (Int, Int)
+}
+
+pure moves(count: Int) -> List[Move] {
+  (0..count).map(|at| Move { piece: if at == 7 { "rook" } else { "pawn" }, to: (at, at) })
+}
+
+pure words(count: Int, changed: Int) -> Text {
+  (0..count).map(|at| if at == changed { "x" } else { "{at}" }).join(" ")
+}
+
+test "an item of two lists" {
+  expect moves(12) == (0..12).map(|at| Move { piece: "pawn", to: (at, at) })
+}
+
+test "a list with one more" {
+  expect moves(12) == moves(11)
+}
+
+test "two texts" {
+  expect words(60, 60) == words(60, 41)
+}
+
+test "two maps" {
+  let one = Map.of((0..20).map(|at| ("key {at}", at)))
+  expect one == Map.of((0..20).map(|at| ("key {at}", if at == 9 { 90 } else { at })))
+}
+
+test "short ones are read as they are" {
+  expect moves(1) == moves(0)
+}

@@ -11,14 +11,14 @@ use super::ast::{
 use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, lex_view, prec, read_source};
 use super::show::{
-    held_name, is_held, quoted, quoted_pattern, show_asked_shape, show_expr, show_kind, show_shape, show_type,
+    asked_of, held_name, is_held, quoted, quoted_pattern, show_asked_shape, show_expr, show_kind, show_shape,
+    show_type, unseen,
 };
 use crate::check::each::Each;
-use crate::check::lines::never_ends;
+use crate::check::lines::all_leave;
 use crate::check::walk::{
     children, children_mut, inner_blocks, inner_blocks_mut, inner_uis_mut, stmt_exprs, stmt_exprs_mut, ui_exprs_mut,
 };
-use crate::check::whose::ends;
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::text::{own_name, starts_upper};
 use crate::value::Value;
@@ -53,6 +53,12 @@ pub const MODULE_EXPORTABLE: &[&str] = &[
     "old-screen",
     "old-component",
 ];
+
+// How tightly what compares two values binds, as `prec` says of `==`: an `is`, an `in`, and the end of what a `not` turns.
+const COMPARED: u8 = 3;
+
+// What a name is instead of a word of the language.
+const OTHER_NAME: &str = "choose another name: the words of the language are listed in the reference, under Keywords";
 
 // The words that start a line of a block that gives a value, and never a value.
 const LINES: &[&str] = &["let", "var", "for", "while", "return", "break", "continue"];
@@ -207,7 +213,11 @@ pub fn parse_condition_at(source: &str, at: &Span) -> Result<Expr> {
 ///
 /// The mistakes of its syntax, and anything after it.
 pub fn parse_action_at(source: &str, at: &Span) -> Result<Action> {
-    whole(lex_view(source, at), Parser::action)
+    whole(lex_view(source, at), |p| {
+        let action = p.action()?;
+        p.after_action()?;
+        Ok(action)
+    })
 }
 
 /// An action of an event of a view, with the condition after `when` that it waits on.
@@ -219,6 +229,7 @@ pub fn parse_on_at(source: &str, at: &Span) -> Result<(Action, Option<Expr>)> {
     whole(lex_view(source, at), |p| {
         let action = p.action()?;
         if !p.is_word("when") {
+            p.after_action()?;
             return Ok((action, None));
         }
         p.eat_word("when")?;
@@ -344,11 +355,25 @@ impl Binder {
             } else {
                 format!("ask for it with a match, or with is: if found is {} {{ ... }}", show_asked_shape(&shape))
             };
-            let said = format!("{} may not be what is there, and a name is given to what always is", show_shape(part));
-            return fail_help(&part.span, said, help);
+            return fail_help(&part.span, may_not_be(part), help);
         }
         let parts = shape.names();
         Ok(Binder { name: show_shape(&shape), shape: Some(Box::new(shape)), parts })
+    }
+}
+
+// What is said of a part of a shape that a value may not have, where no case is left for it.
+fn may_not_be(part: &ast::Shape) -> String {
+    format!("{} may not be what is there, and a name is given to what always is", show_shape(part))
+}
+
+// How a line of a test names what a value holds, which stops the test when it holds nothing.
+fn let_in_test(shape: &ast::Shape, of: &Expr) -> String {
+    match &shape.kind {
+        ast::ShapeKind::Some(held) | ast::ShapeKind::Ok(held) if held.asks().is_none() => {
+            format!("let {} = {}?, which stops the test when there is none", show_shape(held), asked_of(of))
+        }
+        _ => format!("expect {} is {}", show_expr(of), show_asked_shape(shape)),
     }
 }
 
@@ -854,6 +879,11 @@ struct Parser {
     declassify_rows: Vec<(Span, ast::Bound)>,
 }
 
+// What a word of the language is said to be where a name goes.
+fn not_a_name(word: &str) -> String {
+    format!("{word} is a word of the language, and not a name")
+}
+
 impl Parser {
     fn new(toks: Vec<Tok>) -> Parser {
         Parser {
@@ -1068,6 +1098,10 @@ impl Parser {
     fn desc(t: &Tok) -> String {
         match &t.kind {
             TokKind::Eof => t.written.as_deref().unwrap_or("the end").to_string(),
+            // A character that is not seen is said by its number, `U+00A0`.
+            TokKind::Sym(s) if s.chars().any(unseen) => {
+                s.chars().map(|ch| format!("U+{:04X}", u32::from(ch))).collect::<Vec<_>>().concat()
+            }
             TokKind::Id(s) | TokKind::Kw(s) | TokKind::Sym(s) => s.clone(),
             TokKind::Num(n) => n.to_string(),
             TokKind::Literal(n) => n.text.clone(),
@@ -1102,11 +1136,7 @@ impl Parser {
         let t = self.peek();
         match &t.kind {
             _ if self.starts_item() => fail(&t.span, format!("expected a name, found {}", Parser::desc(t))),
-            TokKind::Kw(s) => fail_help(
-                &t.span,
-                format!("{s} is a word of the language, and not a name"),
-                "choose another name: the words of the language are listed in the reference, under Keywords",
-            ),
+            TokKind::Kw(s) => fail_help(&t.span, not_a_name(s), OTHER_NAME),
             TokKind::Id(s) => {
                 let s = s.clone();
                 self.i += 1;
@@ -1193,6 +1223,21 @@ impl Parser {
             name.push_str(&self.eat_id()?);
         }
         Ok(name)
+    }
+
+    // The effect whose calls `pending` or `refusal` asks about, and what they were given first, when it says so.
+    fn call_named(&mut self) -> Result<(String, Vec<Expr>)> {
+        let name = self.qname()?;
+        let span = self.peek().span.clone();
+        let args = if self.is_sym("(") && self.on_line() { self.args()? } else { return Ok((name, Vec::new())) };
+        if args.is_empty() {
+            return fail_help(
+                &span,
+                format!("{name}() says nothing that its calls were given"),
+                format!("{name} is any call of it, and {name}(row.id) those that were given this first"),
+            );
+        }
+        Ok((name, args))
     }
 
     // `Name {` opens a record only when a field follows, `Name { field:`, or what it is written from, `Name { ..order`,
@@ -2764,7 +2809,7 @@ impl Parser {
     // of a module, `orders.all`, and either with arguments may be a flow, which the linker tells from a value; anything
     // else is a value read in place.
     fn for_source(&mut self, item: String) -> Result<ForHead> {
-        let walked = self.postfix()?;
+        let walked = self.expr()?;
         let mut key = None;
         if self.is_id("key") {
             self.i += 1;
@@ -2839,10 +2884,14 @@ impl Parser {
         }
         if !(self.is_kw("let") && self.shape_at(1)) {
             let mut one = self.stmt()?;
-            if let StmtKind::Let { expr, .. } | StmtKind::Result(expr) = &mut one.kind {
+            if let StmtKind::Let { expr, .. } | StmtKind::Result(expr) | StmtKind::Return(Some(expr)) = &mut one.kind {
                 Parser::call_apart(expr, body);
             }
-            if let StmtKind::Let { expr, .. } | StmtKind::Result(expr) | StmtKind::Write { expr, .. } = &mut one.kind {
+            if let StmtKind::Let { expr, .. }
+            | StmtKind::Result(expr)
+            | StmtKind::Return(Some(expr))
+            | StmtKind::Write { expr, .. } = &mut one.kind
+            {
                 Parser::from_apart(expr, body);
             }
             body.push(one);
@@ -2868,6 +2917,12 @@ impl Parser {
         if self.is_kw("else") {
             return self.guard(span, shape, expr, is_value).map(Some);
         }
+        if !is_value
+            && self.lines_of == "a test"
+            && let Some(part) = shape.asks()
+        {
+            return fail_help(&part.span, may_not_be(part), let_in_test(&shape, &expr));
+        }
         let Binder { name, shape, parts } = Binder::of(shape, Some(&expr))?;
         let names = lets(&name, parts);
         body.push(stmt(span, StmtKind::Let { name, shape, ty: None, expr }));
@@ -2885,23 +2940,18 @@ impl Parser {
             return fail_help(&otherwise, said, help);
         }
         if !is_value && self.lines_of == "a test" {
-            let help = format!("expect {} is {}", show_expr(&of), show_asked_shape(&shape));
             return fail_help(
                 &otherwise,
                 "a test goes through all of its lines, and an else of a let leaves them",
-                help,
+                let_in_test(&shape, &of),
             );
         }
-        let (els, leaves, help) = if is_value {
-            let els = self.lines_between(false)?;
-            let leaves = els.last().is_some_and(never_ends);
-            (els, leaves, "end its lines with a return, or in a loop with a continue or a break")
+        let (els, help) = if is_value {
+            (self.lines_between(false)?, "end its lines with a return, or in a loop with a continue or a break")
         } else {
-            let els = self.stmts()?;
-            let leaves = ends(&els);
-            (els, leaves, "end its lines with reject \"why\"")
+            (self.stmts()?, "end its lines with reject \"why\", or with a return")
         };
-        if !leaves {
+        if !all_leave(&els) {
             return fail_help(
                 &otherwise,
                 "the lines after this let read what it names, and its else goes on to them",
@@ -3052,6 +3102,10 @@ impl Parser {
             }
             "var" => {
                 self.eat_kw("var")?;
+                if self.is_sym("(") {
+                    let help = "let (a, b) = pair names what a tuple holds, and var left = a starts one with it";
+                    return fail_help(&self.peek().span, "a var is one name", help);
+                }
                 let name = self.eat_id()?;
                 let ty = self.said_kind()?;
                 self.eat_sym("=")?;
@@ -3080,13 +3134,7 @@ impl Parser {
                 let cond = self.condition()?;
                 lines.push(stmt(t.span, StmtKind::While { cond, body: self.lines_between(false)? }));
             }
-            "return" => {
-                self.eat_kw("return")?;
-                if self.is_sym("}") || !self.on_line() {
-                    return fail_help(&t.span, "a return says what it gives, on its line", "return 0");
-                }
-                lines.push(stmt(t.span, StmtKind::Return(self.expr()?)));
-            }
+            "return" => lines.push(self.return_line()?),
             "break" | "continue" => {
                 self.i += 1;
                 lines.push(stmt(t.span, if word == "break" { StmtKind::Break } else { StmtKind::Continue }));
@@ -3097,7 +3145,7 @@ impl Parser {
                     format!("{word} is a line of an effect, and these lines give a value"),
                     match word.as_str() {
                         "reject" => {
-                            "a pure says why it has no value with a Result, err(\"sold out\"), and the effect that calls it rejects"
+                            "a pure says why it has no value with a Result, err(\"sold out\"), and an effect rejects on a line of its own, before it asks for the value"
                         }
                         "allow" => "a pure gives true or false, and the effect that calls it says allow",
                         _ => "a pure works a value out, and an effect does what follows from it",
@@ -3107,6 +3155,13 @@ impl Parser {
             _ => lines.push(stmt(t.span, StmtKind::Result(self.expr()?))),
         }
         Ok(None)
+    }
+
+    // `return value`, or, for an effect that gives nothing back, `return` alone.
+    fn return_line(&mut self) -> Result<Stmt> {
+        let span = self.eat_kw("return")?;
+        let gives = self.on_line() && !self.is_sym("}") && !self.is_sym(",");
+        Ok(stmt(span, StmtKind::Return(if gives { Some(self.expr()?) } else { None })))
     }
 
     // An `if` on a line of its own: a value when its branches are values or an operator follows it, and it goes on as one
@@ -3155,21 +3210,22 @@ impl Parser {
             Some("reject") => {
                 let span = self.eat_kw("reject")?;
                 // What a refusal says is a text, and may show values: `reject "only {left} left"`.
+                if !matches!(self.peek().kind, TokKind::Str { .. }) && self.starts_value(0) {
+                    let at = self.peek().span.clone();
+                    let help = format!("reject \"{{{}}}\"", show_expr(&self.expr()?));
+                    return fail_help(&at, "a reject says why with a text", help);
+                }
                 return Ok(stmt(span, StmtKind::Reject(self.text_expr()?)));
             }
             Some("forget") => {
                 let span = self.eat_kw("forget")?;
                 return Ok(stmt(span, StmtKind::Forget(self.expr()?)));
             }
-            // What the lines of a pure do, and those of an effect do not.
+            Some("return") if self.lines_of != "a test" => return self.return_line(),
+            // What the lines of a pure do, and those of an effect or of a test do not.
             Some(word @ ("var" | "while" | "return" | "break" | "continue")) => {
                 let help = match word {
-                    "return" if self.lines_of == "a test" => {
-                        "a test ends at its last line, and what it holds true is an expect"
-                    }
-                    "return" => {
-                        "the last line is what an effect gives back, and reject \"why\" ends it before, and changes nothing"
-                    }
+                    "return" => "a test ends at its last line, and what it holds true is an expect",
                     "var" => {
                         "let names a value; one that changes as it is worked out is a var of a pure, which is called here"
                     }
@@ -3177,7 +3233,8 @@ impl Parser {
                         "for row in rows limit 20 { ... } goes over a list; a loop that works something out is of a pure, which is called here"
                     }
                 };
-                return fail_help(&t.span, format!("{} has no {word}, and a pure does", self.lines_of), help);
+                let has = if word == "return" { "a pure or an effect does" } else { "a pure does" };
+                return fail_help(&t.span, format!("{} has no {word}, and {has}", self.lines_of), help);
             }
             Some("after") => {
                 let span = self.eat_kw("after")?;
@@ -3343,7 +3400,7 @@ impl Parser {
                 let name = path_name(&path);
                 // `helper.ask(prompt) for support` sends to another system, and is an expression.
                 let purpose = self.is_kw("for") && self.on_line();
-                if !purpose && (as_.is_some() || !self.continues_expr()) {
+                if !purpose && !self.continues_expr() {
                     return Ok(stmt(path.span, StmtKind::Call { name, args, as_, in_ }));
                 }
             }
@@ -3773,6 +3830,26 @@ impl Parser {
         fail(&path.span, "expected an action")
     }
 
+    // Nothing goes on after an action.
+    fn after_action(&self) -> Result<()> {
+        if self.eof() {
+            return Ok(());
+        }
+        // The effect that the line calls, before or after where it is read.
+        let called = self.toks.windows(2).find_map(|two| match &two[0].kind {
+            TokKind::Id(name) if matches!(&two[1].kind, TokKind::Sym(open) if open == "(") => Some(name),
+            _ => None,
+        });
+        let told = called.map_or(String::new(), |name| {
+            format!(", and a page tells what became of the call by pending {name} and refusal {name}")
+        });
+        let help = format!(
+            "an effect that is called changes all that follows from it{told}; <form> and <button> each have an action \
+             of their own"
+        );
+        fail_help(&self.peek().span, "an action does one thing, and nothing follows it but a when", help)
+    }
+
     // A text in an expression: plain, or with holes that are shown when it is made.
     fn text_expr(&mut self) -> Result<Expr> {
         let t = self.peek().clone();
@@ -3807,7 +3884,14 @@ impl Parser {
         let e = parser.expr()?;
         self.slips.append(&mut parser.slips);
         if !parser.eof() {
-            return Err(CompileError::new(parser.peek().span.clone(), "extra tokens in interpolation"));
+            let (at, reason) = (&parser.peek().span, "a hole of a text holds one value, and nothing after it");
+            // `{price:.2}`, how other languages say the form of a number.
+            if parser.is_sym(":") {
+                let help = "a method gives a number its form: {price.fixed(2)} has 2 digits after the point, and \
+                            {\"{n}\".pad_start(2, \"0\")} is 07";
+                return fail_help(at, reason, help);
+            }
+            return fail(at, reason);
         }
         Ok(e)
     }
@@ -4286,11 +4370,7 @@ impl Parser {
                 self.eat_sym(":")?;
                 self.shape()?
             } else if !named {
-                return fail_help(
-                    &at,
-                    format!("{field} is a word of the language, and not a name"),
-                    format!("name what the field holds, {field}: found"),
-                );
+                return fail_help(&at, not_a_name(&field), format!("name what the field holds, {field}: found"));
             } else {
                 ast::Shape { span: at, kind: ast::ShapeKind::Name(field.clone()) }
             };
@@ -4357,6 +4437,11 @@ impl Parser {
                             || self.is_kw("true")
                             || self.is_kw("false"));
                 if !value {
+                    if let TokKind::Kw(word) = &self.peek().kind
+                        && !minus
+                    {
+                        return fail_help(&self.peek().span, not_a_name(word), OTHER_NAME);
+                    }
                     let found = Parser::desc(self.peek());
                     return fail_help(
                         &self.peek().span,
@@ -4435,17 +4520,22 @@ impl Parser {
     fn bin_on(&mut self, mut left: Expr, min: u8) -> Result<Expr> {
         loop {
             let op = self.peek().clone();
-            if matches!(&op.kind, TokKind::Kw(k) if k == "is") && 3 >= min {
+            if matches!(&op.kind, TokKind::Kw(k) if k == "is") && COMPARED >= min {
                 self.i += 1;
                 left = self.is_shape(left, op.span)?;
                 continue;
             }
             // `caller in project.members as owner`: whether a row of a relation ties the person to the row.
-            if matches!(&op.kind, TokKind::Kw(k) if k == "in") && 3 >= min {
+            if matches!(&op.kind, TokKind::Kw(k) if k == "in") && COMPARED >= min {
                 self.i += 1;
-                let right = self.bin(4)?;
+                let right = self.bin(COMPARED + 1)?;
                 let ExprKind::Field { a: row, name: relation, .. } = right.kind else {
-                    return fail_help(&right.span, "in is read of a relation of a row", "caller in project.members");
+                    let help = format!(
+                        "{}.has({}) asks a list, a set, or a map; caller in project.members asks a relation",
+                        asked_of(&right),
+                        show_expr(&left)
+                    );
+                    return fail_help(&op.span, "in asks for a relation of a row", help);
                 };
                 let mut roles = None;
                 if self.is_kw("as") {
@@ -4506,12 +4596,14 @@ impl Parser {
     }
 
     fn unary(&mut self) -> Result<Expr> {
-        if self.is_kw("not") || self.is_sym("-") || self.is_sym("~") {
-            let op = match self.is_kw("not") {
-                true => Unop::Not,
-                false if self.is_sym("-") => Unop::Neg,
-                false => Unop::Bits,
-            };
+        // What a `not` turns is all that is compared after it: `not place is Start`.
+        if self.is_kw("not") {
+            let span = self.eat_kw("not")?;
+            let a = self.enter(|parser| parser.bin(COMPARED))?;
+            return holding(span, ExprKind::Unop { op: Unop::Not, a: Box::new(a) });
+        }
+        if self.is_sym("-") || self.is_sym("~") {
+            let op = if self.is_sym("-") { Unop::Neg } else { Unop::Bits };
             let span = self.peek().span.clone();
             self.i += 1;
             let a = self.enter(Parser::unary)?;
@@ -4523,16 +4615,20 @@ impl Parser {
             let args = if self.is_sym("(") { self.args()? } else { Vec::new() };
             return holding(span, ExprKind::Preview { name, args });
         }
-        // `refusal name` is why the window's last call of an effect was refused.
+        // `refusal name` is why the window's last call of an effect was refused, and `refusal name(id)` its last call that
+        // was given this first.
         if self.is_id("refusal") && self.is_id_tok(1) && self.on_line_at(1) {
             let span = self.peek().span.clone();
             self.i += 1;
-            return Ok(plain(span, ExprKind::Refusal { name: self.qname()?, err: false }));
+            let (name, args) = self.call_named()?;
+            return holding(span, ExprKind::Refusal { name, args, err: false });
         }
-        // `pending name` asks whether a call of an effect is on its way.
+        // `pending name` asks whether a call of an effect is on its way, and `pending name(id)` one that was given this
+        // first.
         if self.is_kw("pending") {
             let span = self.eat_kw("pending")?;
-            return Ok(plain(span, ExprKind::Pending(self.qname()?)));
+            let (name, args) = self.call_named()?;
+            return holding(span, ExprKind::Pending { name, args });
         }
         if self.is_kw("forgotten") {
             let span = self.eat_kw("forgotten")?;
@@ -4695,6 +4791,10 @@ impl Parser {
                     // `helper.ask(prompt) for support`: what the call sends a person's data for, on the line of the call.
                     let mut purpose = None;
                     if self.is_kw("for") && self.on_line() && self.is_id_tok(1) {
+                        if self.kw_at(2, "in") {
+                            let help = "a for starts a line of its own";
+                            return fail_help(&self.peek().span, "expected the end of the line, found for", help);
+                        }
                         self.eat_kw("for")?;
                         let span = self.peek().span.clone();
                         purpose = Some(Box::new(CallPurpose { name: self.eat_id()?, span }));
@@ -4739,12 +4839,23 @@ impl Parser {
             // `place(order)?`: what it holds, or the end of the pure or the effect. `a ?? b` and `a ? b : c`, of other
             // languages, are not one, and `Int.parse(text)? eur` is an amount.
             if self.is_sym("?") && self.on_line() {
-                if self.currency_at(1).is_none() && self.starts_value(1) {
+                // `rows[0]?[1]` reads what is held at a place, as `rows[0]?.name` reads a field of it.
+                if self.currency_at(1).is_none() && !self.reads_held() && self.starts_value(1) {
                     let reason = "a value follows a ? on its line";
                     if self.is_other_if() || self.sym_at(-1, "?") {
                         return fail(&self.peek().span, reason);
                     }
                     return fail_help(&self.peek().span, reason, "what comes after it starts a line of its own");
+                }
+                // Who makes a call is said with the call, and the `?` asks of what it gave.
+                if self.kw_at(1, "as")
+                    && self.on_line_at(1)
+                    && let TokKind::Id(who) = &self.peek_at(2).kind
+                    && let ExprKind::Call { as_: as_ @ None, .. } = &mut e.kind
+                {
+                    *as_ = Some(who.clone());
+                    let help = format!("{}?", show_expr(&e));
+                    return fail_help(&self.peek_at(1).span, "an as stands with the call, before the ?", help);
                 }
                 let span = self.eat_sym("?")?;
                 e = holding(span, ExprKind::Try(Box::new(e)))?;
@@ -5041,6 +5152,12 @@ impl Parser {
         unreachable!("the text ends")
     }
 
+    // Whether the `?` here is of `rows[0]?[1]`, which reads what is held at a place: the bracket touches it.
+    fn reads_held(&self) -> bool {
+        let (at, next) = (&self.peek().span, &self.peek_at(1).span);
+        self.sym_at(1, "[") && next.line == at.line && next.col == at.col + 1 && !self.is_other_if()
+    }
+
     // The currency the token at `n` is after a value on its line, `eur`, and no name that starts what follows.
     fn currency_at(&self, n: isize) -> Option<&str> {
         self.word_at(n).filter(|word| {
@@ -5075,7 +5192,7 @@ impl Parser {
         match &self.peek().kind {
             TokKind::Sym(s) if s == "[" => self.on_line(),
             TokKind::Sym(s) => {
-                ["+", "-", "*", "/", "%", "&", "|", "^", "<<", "==", "!=", "<", ">", "<=", ">=", ".", "?"]
+                ["+", "-", "*", "/", "%", "&", "|", "^", "<<", ">>", "==", "!=", "<", ">", "<=", ">=", ".", "?"]
                     .contains(&s.as_str())
             }
             TokKind::Kw(k) => k == "and" || k == "or" || k == "is",
@@ -5099,6 +5216,12 @@ impl Parser {
                 "what is asks of a record is between parentheses, as a brace after is opens a block",
                 format!("{} is {}", show_expr(&a), show_asked_shape(&shape)),
             );
+        }
+        if self.is_kw("not") {
+            let not = self.eat_kw("not")?;
+            let shape = self.shape_open()?;
+            let help = format!("not {} is {}", show_expr(&a), show_asked_shape(&shape));
+            return fail_help(&not, "expected a shape, found not", help);
         }
         let mut shape = self.shape_open()?;
         if self.is_sym("|") && self.on_line() {

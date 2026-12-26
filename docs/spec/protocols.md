@@ -189,7 +189,8 @@ drops or places a row or an entry that is not there, takes none of it: it asks f
 | `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, reads, action}`: the names of its parameters, and the kind that the list of what `emit` gives is [read as](#the-kinds-json-is-read-as)), `attrs` |
 
 An action is `{k: "back"}`; `{k: "assign", name, expr}`; or `{k, name, args, in}`, `k` `call` or `go`. An expression is
-a record whose `k` is its kind, as the parser reads it:
+a record whose `k` is its kind, as the parser reads it. One with a number in `once`, a `derived` or what a component is
+given for a prop, gives the same value as every other of that number while the names they read are as they were:
 
 | `k` | Fields |
 | --- | --- |
@@ -198,8 +199,8 @@ a record whose `k` is its kind, as the parser reads it:
 | `money` | `cents`, `cur` |
 | `interp` | `parts`, as a text's |
 | `name` | `n` |
-| `pending` | `name` |
-| `refusal` | `name`, `err`: whether it is what the effect gives as its `err`, and no text |
+| `pending` | `name`; `args`, what the calls it is of were given first |
+| `refusal` | `name`; `args`, what the calls it is of were given first; `err`: whether it is what the effect gives as its `err`, and no text |
 | `offline`, `none` | |
 | `phrase` | `set`, `key`, `args`: a text of the view's languages |
 | `forgotten` | `subject` |

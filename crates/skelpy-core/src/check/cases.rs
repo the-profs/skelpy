@@ -366,6 +366,43 @@ fn no_tag<'a>(prog: &Program, shape: &'a Shape) -> Option<(&'a Span, &'a str)> {
     }
 }
 
+// The shapes that no row takes, a few of them, and whether there are more; none when they are too many to tell.
+fn missing(table: &mut Table, mut rows: Vec<Vec<Takes>>) -> Option<(Vec<String>, bool)> {
+    let mut missing: Vec<String> = Vec::new();
+    while let Some(left) = table.left(&rows, &[Takes::Any]) {
+        if table.steps == 0 {
+            return None;
+        }
+        if missing.len() == SAID {
+            return Some((missing, true));
+        }
+        // One more case, which takes what was left, and what is left after it is another.
+        missing.push(shown(&left[0]));
+        rows.push(left);
+    }
+    Some((missing, false))
+}
+
+fn listed(missing: &[String], more: bool) -> String {
+    match missing {
+        all if more => format!("{}, and others", all.join(", ")),
+        [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
+        all => all.concat(),
+    }
+}
+
+/// The values that none of some shapes takes, as a mistake lists them; none when they take every one, or when they are
+/// too many to tell.
+pub(super) fn left_by(prog: &Program, shapes: &[&Shape]) -> Option<String> {
+    let mut said = Vec::new();
+    for shape in shapes {
+        fields_said(prog, shape, &mut said);
+    }
+    let rows = shapes.iter().map(|shape| vec![takes(prog, shape, &said)]).collect();
+    let (missing, more) = missing(&mut Table { prog, steps: STEPS }, rows)?;
+    (!missing.is_empty()).then(|| listed(&missing, more))
+}
+
 /// What is wrong with the cases of a `match` over a value of a kind: a case nothing reaches, and the values that have
 /// none. Those of a `let` with an `else`, which `goes_on` to the lines after it, are its shape and what is left.
 pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool) -> Vec<Wrong> {
@@ -417,25 +454,14 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool
     if unknown {
         return out;
     }
-    let mut missing: Vec<String> = Vec::new();
-    let mut more = false;
-    while let Some(left) = table.left(&rows, &[Takes::Any]) {
-        if table.steps == 0 {
-            out.push((
-                None,
-                "the cases of this match are too many together to tell whether one is missing".into(),
-                Some("match a part of the value in a case of the other, or end with _ -> ...".into()),
-            ));
-            return out;
-        }
-        if missing.len() == SAID {
-            more = true;
-            break;
-        }
-        // One more case, which takes what was left, and what is left after it is another.
-        missing.push(shown(&left[0]));
-        rows.push(left);
-    }
+    let Some((missing, more)) = missing(&mut table, rows) else {
+        out.push((
+            None,
+            "the cases of this match are too many together to tell whether one is missing".into(),
+            Some("match a part of the value in a case of the other, or end with _ -> ...".into()),
+        ));
+        return out;
+    };
     if missing.is_empty() {
         return out;
     }
@@ -447,14 +473,9 @@ pub(super) fn wrong_cases(prog: &Program, of: &Ty, cases: &[Case], goes_on: bool
         ));
         return out;
     }
-    let listed = match missing.as_slice() {
-        all if more => format!("{}, and others", all.join(", ")),
-        [all @ .., last] if !all.is_empty() => format!("{} and {last}", all.join(", ")),
-        all => all.concat(),
-    };
     out.push((
         None,
-        format!("this match has no case for {listed}"),
+        format!("this match has no case for {}", listed(&missing, more)),
         Some(format!("{} -> ..., or _ -> ... for all that is left", missing[0])),
     ));
     out

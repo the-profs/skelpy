@@ -16,7 +16,7 @@ use skelpy_core::check::told::told;
 use skelpy_core::check::types::show_marked;
 use skelpy_core::check::walk::{each_ui, ui_actions, walk_expr, walk_ui};
 use skelpy_core::syntax::ast::{self, Action, Expr, ExprKind, StmtKind, UiKind};
-use skelpy_core::syntax::show::{show_type, show_written, written_name};
+use skelpy_core::syntax::show::{show_expr, show_type, show_written, written_name};
 use skelpy_core::value::json::Json;
 use std::collections::BTreeSet;
 
@@ -193,8 +193,8 @@ fn window_reads(prog: &Program, screen: &ast::Screen, reads: &mut Reads) -> BTre
     each_ui(&screen.ui, &mut |node| {
         let UiKind::Given { component, owns, .. } = &node.kind else { return };
         let each = if component == name { "window of the screen".to_string() } else { format!("{component} it shows") };
-        for (own, _) in owns {
-            let bare = written_name(own);
+        for own in owns {
+            let bare = written_name(&own.name);
             let says = format!("on the device only, for each {each}; the server never receives it");
             reads.add(Reached { name: bare.to_string(), lives: "device", says });
         }
@@ -205,13 +205,13 @@ fn window_reads(prog: &Program, screen: &ast::Screen, reads: &mut Reads) -> BTre
             let says = format!("a text of the language of the window{}", languages.unwrap_or_default());
             reads.add(Reached { name: format!("t.{key}"), lives: "text", says });
         }
-        ExprKind::Pending(effect) => reads.add(Reached {
-            name: format!("pending {effect}"),
+        ExprKind::Pending { name: effect, .. } => reads.add(Reached {
+            name: show_expr(e),
             lives: "window state",
             says: format!("whether a call of {effect} waits for the server"),
         }),
-        ExprKind::Refusal { name: effect, err } => reads.add(Reached {
-            name: format!("refusal {effect}"),
+        ExprKind::Refusal { name: effect, err, .. } => reads.add(Reached {
+            name: show_expr(e),
             lives: "window state",
             says: if *err {
                 format!("the err that the last call of {effect} gave")

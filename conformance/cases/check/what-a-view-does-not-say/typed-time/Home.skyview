@@ -1,0 +1,11 @@
+<skelpy setup screen home>
+  import app { note }
+  local on: Date = Date.of(2026, 3, 1)
+</skelpy>
+
+<template>
+  <main>
+    <label>Bloomed on <input type="time" s-model="on" /></label>
+    <button type="button" @click="note(on)">Note it</button>
+  </main>
+</template>

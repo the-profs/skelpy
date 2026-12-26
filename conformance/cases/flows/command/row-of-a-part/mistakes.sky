@@ -1,0 +1,31 @@
+record Square {
+  id: Id
+  piece: Option[Text]
+}
+
+record Move {
+  from: Id
+  to: Option[Id]
+}
+
+shared squares: List[Square] = []
+
+effect carry(move: Move) {
+  allow anyone
+  if squares[move.from] is some(left) and move.to is some(to) {
+    squares[to].piece <- left.piece
+    squares[move.from].piece <- none
+  }
+}
+
+effect swap(both: (Id, Id)) {
+  allow anyone
+  squares[both.0].piece <- none
+  squares[both.1].piece <- some("pawn")
+}
+
+effect first(at: List[Id]) {
+  allow anyone
+  let some(id) = at.first() else { return }
+  squares[id].piece <- none
+}

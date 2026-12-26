@@ -1,0 +1,29 @@
+shared left: Int = 3
+
+effect nothing() -> Int {
+  allow anyone
+  return
+}
+
+effect unsaid(boxes: Int) {
+  allow anyone
+  if boxes == 0 { return left }
+  left <- left - boxes
+}
+
+effect text() -> Int {
+  allow anyone
+  if left == 0 { return "none" }
+  left
+}
+
+effect named() {
+  allow anyone
+  let gone = empty()
+  left <- 0
+}
+
+effect empty() {
+  allow anyone
+  left <- 0
+}

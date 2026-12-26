@@ -46,7 +46,7 @@ fn part(n: i64, what: &str) -> Result<usize, Stop> {
 
 fn some_of(items: &List, from: usize, to: usize, left: &mut u64) -> Result<Value, Stop> {
     let to = to.min(items.len());
-    step(left, to.saturating_sub(from) as u64)?;
+    step(left, List::sliced(to.saturating_sub(from)) as u64)?;
     Ok(Value::List(items.slice(from, to)))
 }
 
@@ -157,11 +157,20 @@ fn in_one_order(keys: &[&Value]) -> Result<(), Stop> {
     known.iter().try_for_each(|one| order(first, one).map(drop))
 }
 
+// What a value compared with another of its kind takes, in quarters of a step: a tuple is most often told apart by its
+// first part, which may be as another's.
+fn compared_with(value: &Value) -> u64 {
+    match value {
+        Value::Tuple(parts) => 1 + parts.iter().map(compared_with).sum::<u64>(),
+        one => 1 + 4 * whole(one),
+    }
+}
+
 // The values by their keys. One whose key was forgotten comes after every other.
 fn sorted(keys: Vec<Value>, mut values: Vec<Value>, left: &mut u64) -> Result<Value, Stop> {
     let by = if keys.is_empty() { &values } else { &keys };
     // Each level of a sort by halves puts every value in its place among a half, by what is read of the two compared.
-    let read = by.len() as u64 / 4 + by.iter().map(|one| whole(one.reveal())).sum::<u64>();
+    let read = by.iter().map(|one| compared_with(one.reveal())).sum::<u64>() / 4;
     step(left, u64::from(usize::BITS - by.len().leading_zeros()).saturating_mul(read))?;
     in_one_order(&by.iter().collect::<Vec<_>>())?;
     let compared = |a: &Value, b: &Value| order_of_keys(a, b, Ordering::Greater).unwrap_or(Ordering::Equal);

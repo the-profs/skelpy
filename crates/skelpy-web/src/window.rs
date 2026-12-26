@@ -164,9 +164,8 @@ impl Window {
     /// An expression's value, with the names bound where it is drawn and what only the window knows.
     pub(crate) fn value(&mut self, expr: &Value) -> Value {
         let session = &self.session;
-        let test = |name: &str| session.pending(name);
         let mut known = Known {
-            pending: &test,
+            calls: &session.calls,
             caller_forgotten: session.told.forgotten,
             caller: session.env.get("caller"),
             offline: session.offline,
@@ -179,9 +178,8 @@ impl Window {
     /// A condition's value, and what it binds when it holds.
     pub(crate) fn bound_value(&mut self, expr: &Value) -> (Value, Vec<(String, Value)>) {
         let session = &self.session;
-        let test = |name: &str| session.pending(name);
         let mut known = Known {
-            pending: &test,
+            calls: &session.calls,
             caller_forgotten: session.told.forgotten,
             caller: session.env.get("caller"),
             offline: session.offline,

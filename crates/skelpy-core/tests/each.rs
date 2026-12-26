@@ -27,6 +27,9 @@ fn gives(kind: &str, e: &str) -> String {
 }
 
 // Each mistake of a program, what it says and what it says to write.
+// What a value that is given where a `Result` goes is written as.
+const OK: &str = "what went well is given in an ok, ok(total), and what did not in an err, err(\"why\")";
+
 fn mistakes(text: &str) -> Vec<(String, String)> {
     let Err(first): Result<_, CompileError> = parse(text, None).and_then(compile) else { return Vec::new() };
     first.into_each().into_iter().map(|one| (one.reason, one.help.unwrap_or_default())).collect()
@@ -453,7 +456,7 @@ fn a_mistake_of_a_method_of_a_list_says_which_to_write() {
         ),
         ("Int", "min([1, 2])", "min takes two values, found 1", "[1, 2].min()"),
         ("Bool", "[1].contains(1)", "contains is asked of a Text, found List[Int]", "[1].has(1)"),
-        ("List[Int]", "[1].take(\"a\")", "take takes Int, found Text", ""),
+        ("List[Int]", "[1].take([2])", "take takes Int, found List[Int]", ""),
         (
             "List[Int]",
             "[1].sort_by(|a, b| a - b)",
@@ -461,7 +464,7 @@ fn a_mistake_of_a_method_of_a_list_says_which_to_write() {
             "[1].sort_by(|a| a), or what of a it goes by",
         ),
         ("List[Int]", "[1].flat_map(|n| n)", "the function returns List, found Int", ""),
-        ("Result[List[Int], Text]", "[1].try_map(|n| n)", "the function returns a Result, found Int", ""),
+        ("Result[List[Int], Text]", "[1].try_map(|n| n)", "the function returns a Result, found Int", OK),
         (
             "List[Option[Int]]",
             "[none, some(1)].sort()",

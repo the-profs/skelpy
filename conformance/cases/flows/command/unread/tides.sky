@@ -1,0 +1,64 @@
+enum Why { NoTide, Low(Float) }
+
+record Tide {
+  id: Id
+  height: Float
+  boats: Int
+}
+
+shared tides: List[Tide] = []
+shared told: List[Text] = []
+
+effect foresee(height: Float) -> Id {
+  allow anyone
+  let id = Id.new()
+  tides[id] <- Tide { id: id, height: height, boats: 0 }
+  id
+}
+
+effect launch(id: Id, draught: Float) -> Result[Int, Why] {
+  allow caller == clock or caller == operator
+  let some(tide) = tides[id] else { return err(NoTide) }
+  if tide.height < draught { return err(Low(tide.height)) }
+  tides[id].boats <- tide.boats + 1
+  ok(tide.boats + 1)
+}
+
+effect book(id: Id, draught: Float) {
+  allow anyone
+  let request = Id.new()
+  after 0.ms launch(id, draught) key request then launched(draught) else kept(draught)
+}
+
+effect try(id: Id, draught: Float) {
+  allow anyone
+  let request = Id.new()
+  after 0.ms launch(id, draught) key request else nothing
+}
+
+effect launched(draught: Float) locks told {
+  allow caller == clock
+  told <- told + ["{draught} m is out"]
+}
+
+effect kept(draught: Float) locks told {
+  allow caller == clock
+  told <- told + ["{draught} m stays in"]
+}
+
+test "a message whose effect gives an err goes to its else" {
+  let tide = foresee(2.5)
+  book(tide, 1.8)
+  book(tide, 3.1)
+  try(tide, 4.0)
+  expect told.sort() == ["1.8 m is out", "3.1 m stays in"]
+  expect tides[tide]?.boats == 1
+}
+
+test "an err is read by its name, by a match, and by a ?" {
+  let tide = foresee(2.0)
+  let gave = launch(tide, 2.4) as operator
+  expect gave == err(Low(2.0))
+  let count = launch(tide, 1.2) as operator?
+  expect count == 1
+}

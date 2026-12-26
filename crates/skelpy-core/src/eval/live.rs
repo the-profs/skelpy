@@ -93,9 +93,8 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Of { dst, names: a, name: b }
         | Op::Range { dst, from: a, to: b } => Does::of([Some(a), Some(b)]).to(*dst),
         Op::Name { dst, .. }
-        | Op::Pending { dst, .. }
-        | Op::Refusal { dst, .. }
         | Op::Offline { dst }
+        | Op::Once { dst, .. }
         | Op::Phrase { dst, .. }
         | Op::IdNew { dst }
         | Op::Gathered { dst }
@@ -108,6 +107,8 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Held { dst, first, n, .. }
         | Op::Entries { dst, first, n }
         | Op::Rows { dst, first, n, .. }
+        | Op::Pending { dst, first, n, .. }
+        | Op::Refusal { dst, first, n, .. }
         | Op::Message { dst, first, n, .. }
         | Op::Call { dst, first, n, .. }
         | Op::Closure { dst, first, n, .. } => none().all(*first, *n).to(*dst),

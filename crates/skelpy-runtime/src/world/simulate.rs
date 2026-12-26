@@ -5,14 +5,16 @@
 //! are, so a test checks what the program ends in and not the order it got there. A seed that breaks a rule is said
 //! with the steps that led there, and the same seed replays them.
 
-use super::compile::{Compiled, Sk, St};
+use super::compile::{Sk, St};
+use super::network::SimNetwork;
 use super::scope::Mode;
-use super::test::Stopped;
+use super::test::{Stopped, Tests, first_of};
 use super::{Ids, Thrown, World};
-use skelpy_core::check::program::Program;
+use crate::cluster::Placed;
 use skelpy_core::errors::Span;
 use skelpy_core::log::event::Crossing;
 use skelpy_core::value::{Value, codec};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 /// So many deliveries at most before an expect, for a program whose messages never end.
@@ -190,15 +192,15 @@ impl World {
         self.delivery.running = outer;
         done
     }
+}
 
-    /// A test of a program run with a seed: what broke it, or nothing.
-    #[must_use]
-    pub fn simulate_test(prog: &Arc<Program>, test: usize, seed: u32) -> Option<Broken> {
+impl Tests {
+    // A test run with a seed: what broke it, or nothing.
+    fn with_seed(&self, test: usize, seed: u32) -> Option<Broken> {
         // The identities of the seed, so a replay hands out the same ones.
-        let mut world = World::of_a_test(prog, Ids::Seeded(seed));
+        let mut world = self.world(Ids::Seeded(seed));
         world.delivery.auto = false;
-        let c = world.c.clone();
-        let code = &c.tests[test];
+        let code = &self.c.tests[test];
         let mut frame = vec![Value::None; code.slots];
         let mut run = Run { world, roll: Random::new(seed), trace: Vec::new(), at: Span::default() };
         let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
@@ -206,35 +208,21 @@ impl World {
         Some(Broken { seed, stopped: run.world.why_stopped(&run.at, thrown), trace: run.trace })
     }
 
-    /// Each test of a program `runs` times, from the seed `from`; a test stops at the first seed that breaks it.
+    /// Each test `runs` times, from the seed `from`; a test stops at the first seed that breaks it.
     #[must_use]
-    pub fn simulate(prog: &Arc<Program>, runs: u32, from: u32) -> Vec<Simulated> {
-        let tests: Vec<String> = Compiled::names_of_tests(prog);
-        tests
-            .into_iter()
-            .enumerate()
-            .map(|(at, test)| {
-                for i in 0..runs {
-                    if let Some(broken) = World::simulate_test(prog, at, from + i) {
-                        return Simulated { test, runs: i + 1, broken: Some(broken) };
-                    }
-                }
-                Simulated { test, runs, broken: None }
-            })
-            .collect()
+    pub fn simulate(&self, runs: u32, from: u32) -> Vec<Simulated> {
+        self.each(runs, from, |test, seed| self.with_seed(test, seed))
     }
-}
 
-impl Compiled {
-    /// The names of a program's tests, in their order.
-    pub(crate) fn names_of_tests(prog: &Program) -> Vec<String> {
-        prog.tests
-            .iter()
-            .filter_map(|at| match &prog.item(*at).kind {
-                skelpy_core::syntax::ast::ItemKind::Test(test) => Some(test.name.clone()),
-                _ => None,
-            })
-            .collect()
+    // What the runs of each test found, one after another.
+    fn each(&self, runs: u32, from: u32, run: impl Fn(usize, u32) -> Option<Broken> + Sync) -> Vec<Simulated> {
+        let tests = self.c.tests.iter().enumerate().map(|(at, test)| {
+            let seed = |i: usize| from + u32::try_from(i).unwrap_or(u32::MAX);
+            let broken = first_of(runs as usize, |i| run(at, seed(i))).map(|(_, broken)| broken);
+            let ran = broken.as_ref().map_or(runs, |broken| broken.seed - from + 1);
+            Simulated { test: test.name.clone(), runs: ran, broken }
+        });
+        tests.collect()
     }
 }
 
@@ -249,11 +237,11 @@ pub struct ClusterRun {
 
 // A test run on the nodes of a cluster.
 struct OnNodes {
-    net: super::network::SimNetwork,
+    net: SimNetwork,
     // Where the last line that called ran, and where what it called ran; and the node of each person's window.
     at: String,
     ran: String,
-    windows: std::collections::HashMap<String, String>,
+    windows: HashMap<String, String>,
     // The line that runs, or the last that ran.
     line: Span,
 }
@@ -294,7 +282,7 @@ impl OnNodes {
                 self.advance(ms)?;
                 self.net.say(format!("the clocks move on {ms} ms"));
             } else {
-                self.net.step(super::network::SimNetwork::all())?;
+                self.net.step(SimNetwork::all())?;
             }
         }
         Ok(())
@@ -373,60 +361,48 @@ fn person_of(stmt: &St) -> Option<String> {
     }
 }
 
-impl World {
-    /// A test of a program run on `count` nodes of a cluster with a seed (docs/design/domains.md): each line runs at a
-    /// node the seed chooses, as a window of that node makes the call, which reaches the node of its domain; between
-    /// two lines, the network carries messages and copies, loses them, delivers them twice, stops a node and starts it
-    /// again, and leaves a node without answer for a while. Before each `expect` every message and copy arrives, and
-    /// every invariant holds of what each node's windows see.
+impl Tests {
+    /// The program as each of `count` nodes of a cluster holds it.
     ///
     /// # Errors
     /// A program that cannot be placed on many nodes, with why.
-    pub fn simulate_cluster_test(
-        prog: &Arc<Program>,
-        test: usize,
-        seed: u32,
-        count: usize,
-    ) -> Result<ClusterRun, String> {
+    pub fn nodes(&self, count: usize) -> Result<Vec<Arc<Placed>>, String> {
         let names: Vec<String> =
             (0..count).map(|i| char::from(b'a' + u8::try_from(i).unwrap_or(0)).to_string()).collect();
+        names.iter().map(|name| Placed::new(&self.prog, name, &names).map(Arc::new)).collect()
+    }
+
+    /// A test run on the nodes of a cluster with a seed (docs/design/domains.md): each line runs at a node the seed
+    /// chooses, as a window of that node makes the call, which reaches the node of its domain; between two lines, the
+    /// network carries messages and copies, loses them, delivers them twice, stops a node and starts it again, and
+    /// leaves a node without answer for a while. Before each `expect` every message and copy arrives, and every
+    /// invariant holds of what each node's windows see.
+    #[must_use]
+    pub fn on_nodes(&self, test: usize, seed: u32, nodes: &[Arc<Placed>]) -> ClusterRun {
         // The identities of each node are the seed's, by the node.
         let ids = |node: &str| Ids::Seeded(seed.wrapping_mul(31).wrapping_add(u32::from(node.as_bytes()[0])));
-        let net = super::network::SimNetwork::new(prog, &names, Random::new(seed), ids)?;
-        let c = net.node(&names[0]).c.clone();
-        let code = &c.tests[test];
+        let net = SimNetwork::new(&self.prog, &self.c, nodes, Random::new(seed), ids);
+        let code = &self.c.tests[test];
         let mut frame = vec![Value::None; code.slots];
-        let (at, ran) = (names[0].clone(), names[0].clone());
-        let mut run = OnNodes { net, at, ran, windows: std::collections::HashMap::new(), line: Span::default() };
+        let first = nodes[0].own.clone();
+        let mut run = OnNodes { net, at: first.clone(), ran: first, windows: HashMap::new(), line: Span::default() };
         let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
         let ran = ran.and_then(|()| run.net.node(&run.at).all_said()).and_then(|()| run.settle("the last line"));
         let stopped = ran.err().map(|thrown| run.why_stopped(thrown));
-        Ok(ClusterRun { stopped, trace: run.net.trace() })
+        ClusterRun { stopped, trace: run.net.trace() }
     }
-}
 
-impl World {
-    /// Each test of a program `runs` times, from the seed `from`, on `nodes` nodes of a cluster; a test stops at the
-    /// first seed that breaks it.
+    /// Each test `runs` times, from the seed `from`, on `nodes` nodes of a cluster; a test stops at the first seed that
+    /// breaks it.
     ///
     /// # Errors
     /// A program that cannot be placed on many nodes, with why.
-    pub fn simulate_cluster(prog: &Arc<Program>, runs: u32, from: u32, nodes: usize) -> Result<Vec<Simulated>, String> {
-        let mut out = Vec::new();
-        for (at, test) in Compiled::names_of_tests(prog).into_iter().enumerate() {
-            let mut found = Simulated { test, runs, broken: None };
-            for i in 0..runs {
-                let seed = from + i;
-                let run = World::simulate_cluster_test(prog, at, seed, nodes)?;
-                if let Some(stopped) = run.stopped {
-                    found.runs = i + 1;
-                    found.broken = Some(Broken { seed, stopped, trace: run.trace });
-                    break;
-                }
-            }
-            out.push(found);
-        }
-        Ok(out)
+    pub fn simulate_cluster(&self, runs: u32, from: u32, nodes: usize) -> Result<Vec<Simulated>, String> {
+        let nodes = self.nodes(nodes)?;
+        Ok(self.each(runs, from, |test, seed| {
+            let ClusterRun { stopped, trace } = self.on_nodes(test, seed, &nodes);
+            stopped.map(|stopped| Broken { seed, stopped, trace })
+        }))
     }
 }
 

@@ -637,6 +637,77 @@ fn what_an_if_finds_is_drawn_beside_a_derived_value_and_after_a_function_of_the_
     draws(&browser, &["<b>4 of 8</b>", "<p>9 after 8</p>"]);
 }
 
+// Each of 1,000 cells reads two values that go over 30,000 numbers, which a paint could not work out for each of them. A
+// value is worked out again when something it reads is another, one of a component's for each use of it.
+#[test]
+fn a_value_that_many_places_read_is_worked_out_once() {
+    let app = "export shared least = 0
+export pure picked(from: List[Int], floor: Int) -> List[Int] { from.filter(|n| n % 3 == 0 and n >= floor) }
+export effect raise(to: Int) {
+  allow anyone
+  if to > 9 { reject \"too high\" }
+  least <- to
+}
+";
+    let page = "<skelpy setup screen home>
+  import app { least, picked, raise }
+  import ui.Cell
+  own by = 1
+  derived thirds: List[Int] = picked(0..30000, least)
+  derived largest = thirds.map(|n| n * by).sort_by(|n| -n)
+  derived why = (if refusal raise is some(why) { why } else { \"fine\" }).upper()
+  derived busy = [1, 2].map(|n| if pending raise { n } else { 0 }).sum()
+</skelpy>
+
+<template>
+  <main>
+    <b>{largest.length()} to {largest[0].default(0)}, {busy}, {why}</b>
+    <s><Cell s-for=\"n in 0..1000\" :at=\"n\" :of=\"largest.take(2000)\" /></s>
+    <i><Cell :at=\"0\" :of=\"thirds.map(|n| n + 5)\" /></i>
+    <u><Cell :at=\"0\" :of=\"thirds.map(|n| n + 7)\" /></u>
+    <button type=\"button\" @click=\"by = by + 1\">by</button>
+    <nav><button type=\"button\" @click=\"raise(if least == 6 { 10 } else { 6 })\">least</button></nav>
+  </main>
+</template>
+";
+    let cell = "<skelpy setup>
+  props(at: Int, of: List[Int])
+  derived mine = of.skip(at).first().default(-1)
+</skelpy>
+
+<template>
+  <em>{mine}</em>
+</template>
+";
+    let prog = written("once", &[("app.sky", app), ("Page.skyview", page), ("ui/Cell.skyview", cell)]);
+    let mut browser = Browser::open(prog);
+    let draws = |browser: &Browser, parts: &[&str]| {
+        assert_eq!(browser.page.logs, Vec::<String>::new());
+        let html = browser.html();
+        for part in parts {
+            assert!(html.contains(part), "{part}: {}", html.chars().take(300).collect::<String>());
+        }
+    };
+    draws(&browser, &["<b>10000 to 29997, 0, FINE</b>", "<s><em>29997</em><em>29994</em>", "<em>27000</em></s>"]);
+    draws(&browser, &["<i><em>5</em></i>", "<u><em>7</em></u>"]);
+    let by = browser.page.find("button");
+    let least = browser.page.find_in(browser.page.find("nav"), "button").expect("a button");
+    browser.fire(by, "click");
+    draws(&browser, &["<b>10000 to 59994, 0, FINE</b>", "<s><em>59994</em><em>59988</em>", "<i><em>5</em></i>"]);
+    // On its way, which no name says.
+    browser.window.fire(least, "click");
+    let ops = browser.window.take_ops();
+    browser.page.apply(&ops);
+    browser.window.paint();
+    let ops = browser.window.take_ops();
+    browser.page.apply(&ops);
+    draws(&browser, &["<b>10000 to 59994, 3, FINE</b>"]);
+    browser.settle();
+    draws(&browser, &["<b>9998 to 59994, 0, FINE</b>", "<i><em>11</em></i>", "<u><em>13</em></u>"]);
+    browser.fire(least, "click");
+    draws(&browser, &["<b>9998 to 59994, 0, TOO HIGH</b>"]);
+}
+
 // Every name of a page is its own, also one that the program's file declares: a page or a component of a package is
 // written without knowing them, and `app.limit` beside `limit` is the program's.
 #[test]

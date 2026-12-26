@@ -51,7 +51,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "text",
-        r#"^a text is not closed on its line$| is not an escape: |^an empty hole$|^a (\{\{?|\}) in a text |^a text between """ |^the """ that closes |^a line starts before the """ |^a hole of a text holds no comment$|^a text is in the hole of another |^\\u\{.*\} is not a character$"#,
+        r#"^a text is not closed on its line$| is not an escape: |^an empty hole$|^a (\{\{?|\}) in a text |^a text between """ |^the """ that closes |^a line starts before the """ |^a hole of a text holds (no comment$|one value, )|^a text is in the hole of another |^\\u\{.*\} is not a character$"#,
         None,
     ),
     (
@@ -184,6 +184,8 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("view-rows", r" is a view, whose rows a window reads, |^\S+ keeps a row of view ", None),
     ("window-start", r", and a local or a presence starts before, on the server$", None),
     ("unsaid-refusal", r"^\S+ may give err, which holds .+, and nothing in \S+ says why$", None),
+    ("unsaid-refusal", r"^refusal \S+ may be .+, and nothing in \S+ says it$", None),
+    ("unread-err", r"^\S+ may give an err, and nothing reads it here$", None),
     ("option-not-tested", r" may be missing|^an Option is tested|, found Option\[", None),
     (
         "secret",
@@ -218,7 +220,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("no-field", r" has no field |^\(.+\) has no \d+$|^\S+ is not a field of |^the query selects no column ", None),
     (
         "syntax",
-        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$| after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
+        r"^expected .+, found |^unexpected |^a kind takes what it holds in brackets|^a let is a line of an effect or a test|^\S+ names a value of the lines it is in, and no item starts with it$|, and takes no block$|^in asks for a relation of a row$|^a var is one name$|^a reject says why with a text$|^an action does one thing, |^an as stands with the call, |^a tuple is of two (kinds|values) or more$|^one name is bound without parentheses$|^if expression needs else$|^a case is written with ->$|^a value follows a \? on its line$|^a range (ends before its last number|is between two numbers)$|^\S+ is no word of the language$|nested deeper than \d+ levels$|^U\+[0-9A-F]+ here changes the order| is said by its name, and what a call is given goes by its place$|^a record is written with its name$|^what a record is written from |, with no field changed$|^\.\.\S.* gives nothing, as each field of |^-- goes on with nothing on its line$|^the kind of a function starts with pure$|^a function is written with what it is given between bars$|^a condition names what it finds with is some$| after a value on its line is a currency, and |^a model or a service keeps nothing of what |^a model forgets nothing on request|^the path where a service deletes a person |^what a secret says after its address |^the address of a (model|service) is written in the program, |^asking a model again |^a service does once what is posted |is not a header of HTTP a key is sent in$",
         Some(r"^expected (a List|[A-Z].*|\(.+\)|pure\(.+), found "),
     ),
     (
@@ -238,7 +240,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "pure-lines",
-        r"^this line is never reached$|^nothing reads this (let|var), as these lines end with it$|^these lines give no value$|^a value on a line of its own does nothing here$|^a return (ends the pure|says what it gives)|^(break|continue) is of a loop, |^the last line gives the value, and |^this while never ends$| is changed inside a value, and a value changes nothing$|, and only a var is changed$|^only an effect writes, and these lines give a value$|^a line changes a var, whole$|^a for says how many it walks at most in an effect, | is a line of an effect, and these lines give a value$|^(an effect|a test) has no \S+, and a pure does$| starts a line, and a value goes here$",
+        r"^this line is never reached$|^nothing reads this (let|var), as these lines end with it$|^these lines give no value$|^a value on a line of its own does nothing here$|^a return (ends the pure, |says what it gives)|^(break|continue) is of a loop, |^the last line gives the value, and |^this while never ends$| is changed inside a value, and a value changes nothing$|, and only a var is changed$|^only an effect writes, and these lines give a value$|^a line changes a var, whole$|^a for says how many it walks at most in an effect, | is a line of an effect, and these lines give a value$|^(an effect|a test) has no \S+, and a pure( or an effect)? does$| starts a line, and a value goes here$",
         None,
     ),
     (
@@ -260,7 +262,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^\S+ is written from another |^(\S+ starts as|a fold starts from) .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$",
+        r", found |^\S+ is written from another |^(\S+ starts as|a fold starts from) .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|, and an input of type=\S+ gives |^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$|, and its header says no result$",
         None,
     ),
 ];
@@ -396,14 +398,9 @@ mod tests {
             ("Date is a kind, and is not a value", "unknown-name"),
             ("unknown duration minutes", "unknown-name"),
             ("Date is a kind of the language, and no record takes its name", "keyword"),
-            ("a tuple is of two kinds or more", "syntax"),
-            ("a tuple is of two values or more", "syntax"),
-            ("the address of a service is written in the program, and its key is read from the environment", "syntax"),
-            ("expected a name, found 0", "syntax"),
             ("expected a List, found Set[Int]", "wrong-kind"),
             ("expected Int, found Text", "wrong-kind"),
             ("expected (Int, Text), found Int", "wrong-kind"),
-            ("expected (, found )", "syntax"),
             ("Set[Int] is not indexed", "wrong-kind"),
             ("(x, y) is not a shape of Int", "shape"),
             ("(x, y) takes a tuple of 2, and this is (Int, Int, Int)", "shape"),
@@ -445,6 +442,28 @@ mod tests {
             ("nothing reads this let, as these lines end with it", "pure-lines"),
             ("place is an effect, and a value calls none", "effect-in-place"),
             ("_ stands where a name is not wanted, and names nothing", "unknown-name"),
+            ("due is Date, and an input of type=\"time\" gives an hour of the day, 09:30", "wrong-kind"),
+            ("effect light has no method default", "unknown-name"),
+            ("fill waits for shop, and the then of a write does not run it", "effect-in-place"),
+            ("an answer of another system cannot be in an effect", "test-line"),
+            ("bank is not asked get(\"/rate\", 1)", "test-line"),
+            ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
+            ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
+            ("Order is already a name of this file", "name-taken"),
+            ("caller is made by the language, and a let cannot take its name", "name-taken"),
+        ] {
+            assert_eq!(kind_of(reason), Some(kind), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_mistake_of_how_a_line_is_written_has_its_page() {
+        for (reason, kind) in [
+            ("a tuple is of two kinds or more", "syntax"),
+            ("a tuple is of two values or more", "syntax"),
+            ("the address of a service is written in the program, and its key is read from the environment", "syntax"),
+            ("expected a name, found 0", "syntax"),
+            ("expected (, found )", "syntax"),
             ("if expression needs else", "syntax"),
             ("expected else if, found elif", "syntax"),
             ("-- goes on with nothing on its line", "syntax"),
@@ -453,14 +472,9 @@ mod tests {
             ("a condition names what it finds with is some", "syntax"),
             ("cut after a value on its line is a currency, and 2 cut an amount of it", "syntax"),
             ("a range ends before its last number", "syntax"),
+            ("an action does one thing, and nothing follows it but a when", "syntax"),
+            ("an as stands with the call, before the ?", "syntax"),
             ("\"Host\" is not a header of HTTP a key is sent in", "syntax"),
-            ("fill waits for shop, and the then of a write does not run it", "effect-in-place"),
-            ("an answer of another system cannot be in an effect", "test-line"),
-            ("bank is not asked get(\"/rate\", 1)", "test-line"),
-            ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
-            ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),
-            ("Order is already a name of this file", "name-taken"),
-            ("caller is made by the language, and a let cannot take its name", "name-taken"),
         ] {
             assert_eq!(kind_of(reason), Some(kind), "{reason}");
         }
@@ -514,6 +528,8 @@ mod tests {
             ),
             ("offline is on the device, and a local or a presence starts before, on the server", "window-start"),
             ("store may give err, which holds Reason, and nothing in Home says why", "unsaid-refusal"),
+            ("refusal store may be some(Closed), and nothing in Home says it", "unsaid-refusal"),
+            ("store may give an err, and nothing reads it here", "unread-err"),
             ("a personal value cannot be given to a window by err", "personal-leak"),
             ("total is not a local or a presence of screen Home", "unknown-name"),
             ("total is not a local or an own value of screen Home", "unknown-name"),

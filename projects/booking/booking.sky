@@ -44,7 +44,7 @@ invariant slots.count(|s| s.seats_left < 0) == 0
 export flow mine(bookings) as Mine limit 1 where id == caller
 
 // The host opens a slot with a number of seats.
-effect open_slot(label: Text, seats: Int) {
+effect open_slot(label: Text, seats: Int) -> Id {
   allow caller == operator
   if seats < 1 {
     reject "a slot needs seats"

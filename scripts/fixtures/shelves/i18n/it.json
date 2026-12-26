@@ -1,6 +1,7 @@
 {
   "title": "Scaffali",
-  "build": "Monta uno scaffale",
+  "build_tea": "Monta uno scaffale di tè",
+  "build_rice": "Monta uno scaffale di riso",
   "boxes": "Scatole",
   "store": "Metti",
   "clear": "Svuota",

@@ -3,7 +3,7 @@
       view Shelf(Order) { allow anyone, id }
       export shared orders = []
       export shared stock = 5
-      effect stamp() {
+      effect stamp() -> Id {
         allow anyone
         let id = Id.new()
         orders[id] <- Order { id: id, owner: caller, note: "secret" }

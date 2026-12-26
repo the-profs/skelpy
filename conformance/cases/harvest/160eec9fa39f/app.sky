@@ -49,7 +49,7 @@ pure identity(t: Text) -> Option[Id] { Id.parse(t) }
 pure read(id: Id) -> Text { id.short() }
 
 pure ends(xs: List[Int]) -> List[Option[Int]] { [xs.first(), xs.last()] }
-pure longer(xs: List[Int], x: Int) -> List[Int] { append(xs, x) + [xs.length()] }
+pure longer(xs: List[Int], x: Int) -> List[Int] { xs + [x, xs.length()] }
 pure at(xs: List[Int], i: Int) -> Option[Int] { xs[i] }
 pure total(xs: List[Int]) -> Int { xs.sum() }
 pure over(xs: List[Int], x: Int) -> Int { xs.count(|y| y > x) }

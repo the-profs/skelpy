@@ -259,3 +259,34 @@ fn a_pattern_stops_where_its_steps_end() {
     // It is whole again for the next text.
     assert_eq!(pattern.is_in("ab abx", &mut LEFT.clone()), Ok(true));
 }
+
+// One found only where a text starts, or that is all of it, is told from its first characters when it takes so many at
+// most, however long the text is.
+#[test]
+fn a_pattern_of_so_many_characters_at_the_start_reads_no_more_of_a_text() {
+    let text = "ab3 ".repeat(250_000);
+    let asked = |source: &str, whole: bool| {
+        let mut left = LEFT;
+        let found = Pattern::read(source, whole).expect("a pattern").is_in(&text, &mut left).expect("steps enough");
+        (found, LEFT - left < 100)
+    };
+    for (source, whole, found) in [
+        ("^b", false, false),
+        ("^ab", false, true),
+        (r"^(\w{1,3}|\d)\b", false, true),
+        (r"^\w{2}\b", false, false),
+        ("^ab3 $", false, false),
+        ("(?:^a|^b)b", false, true),
+        (r"\w{3}", true, false),
+        ("ab3 ", true, false),
+        ("", true, false),
+    ] {
+        assert_eq!(asked(source, whole), (found, true), "{source} of {}", if whole { "all" } else { "a part" });
+    }
+    let mut ends = Vec::new();
+    let each = Pattern::read("^ab", false).expect("a pattern").each(&text, &mut 100, |it| {
+        ends.push((it.start, it.end));
+        true
+    });
+    assert_eq!((each, ends), (Ok(()), vec![(0, 2)]));
+}

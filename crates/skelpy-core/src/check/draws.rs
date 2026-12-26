@@ -169,8 +169,8 @@ impl<'u> Draws<'u> {
                 }
                 // What a component is given stands where its nodes read it.
                 UiKind::Given { owns, children, .. } => {
-                    self.read_all(owns.iter().map(|(_, start)| start), inside);
-                    inside.extend(owns.iter().map(|(name, _)| Binder::Own(name)));
+                    self.read_all(owns.iter().map(|own| &own.expr), inside);
+                    inside.extend(owns.iter().map(|own| Binder::Own(&own.name)));
                     self.walk(children, inside);
                 }
                 UiKind::Widget(widget) => {
@@ -333,7 +333,7 @@ impl Around<'_> {
 
 /// Whether what an expression reads is known to the window alone, whatever it holds.
 pub(super) fn is_on_device(e: &Expr) -> bool {
-    matches!(e.kind, ExprKind::Pending(_) | ExprKind::Refusal { .. } | ExprKind::Offline | ExprKind::Phrase { .. })
+    matches!(e.kind, ExprKind::Pending { .. } | ExprKind::Refusal { .. } | ExprKind::Offline | ExprKind::Phrase { .. })
 }
 
 // What an expression reads that only the window knows.

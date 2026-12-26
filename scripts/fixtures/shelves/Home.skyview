@@ -1,24 +1,17 @@
 <skelpy setup screen home>
-  import shelves { all, build, store, clear }
+  import shelves { all, build }
+  import ShelfCard
   texts "i18n/en.json", "i18n/it.json"
   allow anyone
-  local boxes = 1
+  local language = ""
 </skelpy>
 
 <template>
   <main>
     <h1>{t.title}</h1>
-    <button @click="build('Tea', 3)">{t.build}</button>
-    <section s-for="shelf in all key shelf.id">
-      <h2>{shelf.name}: {shelf.used}/{shelf.room}</h2>
-      <form s-form @submit="store(shelf.id, boxes)">
-        <label>{t.boxes} <input s-model="boxes" inputmode="numeric" /></label>
-        <button type="submit">{t.store}</button>
-        <p s-if="refusal store is some(why)" role="alert">
-          {match why { NoShelf -> t.gone, Full(0) -> t.full, Full(free) -> t.only(free) }}
-        </p>
-      </form>
-      <button @click="clear(shelf.id)">{t.clear}</button>
-    </section>
+    <select s-model="language" aria-label="Language"><option value="en">English</option><option value="it">Italiano</option></select>
+    <button @click="build('Tea', 3)">{t.build_tea}</button>
+    <button @click="build('Rice', 5)">{t.build_rice}</button>
+    <ShelfCard s-for="shelf in all key shelf.id" :shelf="shelf" />
   </main>
 </template>

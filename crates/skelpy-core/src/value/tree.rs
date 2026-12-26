@@ -153,6 +153,34 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
+    // The entries of a node from a place to the one before another, of which there is one at least: the node itself when
+    // they are all of it, and what is whole under it shared.
+    fn part(node: &Arc<Node<K, V>>, from: usize, to: usize) -> Arc<Node<K, V>> {
+        if from == 0 && to == node.count() {
+            return Arc::clone(node);
+        }
+        match &**node {
+            Node::Leaf { keys, values } => {
+                Arc::new(Node::Leaf { keys: keys[from..to].to_vec(), values: values[from..to].to_vec() })
+            }
+            Node::Branch { children, mins, ends } => {
+                let (first, before) = Self::child_at(ends, from);
+                let (last, before_last) = Self::child_at(ends, to - 1);
+                // A branch of one child is that child, as where an entry is taken out.
+                if first == last {
+                    return Self::part(&children[first], from - before, to - before);
+                }
+                let mut children = children[first..=last].to_vec();
+                children[0] = Self::part(&children[0], from - before, ends[first] - before);
+                children[last - first] = Self::part(&children[last - first], 0, to - before_last);
+                let mut mins = mins[first..=last].to_vec();
+                mins[0] = children[0].min().clone();
+                let ends = ends[first..=last].iter().map(|end| (*end).min(to) - from).collect();
+                Arc::new(Node::Branch { children, mins, ends })
+            }
+        }
+    }
+
     // The node with the entry put in, or its value replaced: whether it was new.
     fn insert(&self, key: K, value: V) -> (Grown<K, V>, bool) {
         match self {
@@ -493,6 +521,17 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
         }
     }
 
+    /// The entries from a place to the one before another, of those that are there: a tree that shares with this one all
+    /// but the nodes the two places are in.
+    #[must_use]
+    pub fn slice(&self, from: usize, to: usize) -> Tree<K, V> {
+        let to = to.min(self.len);
+        match &self.root {
+            Some(root) if from < to => Tree { root: Some(Node::part(root, from, to)), len: to - from },
+            _ => Tree::default(),
+        }
+    }
+
     /// The entries in the order of their keys.
     #[must_use]
     pub fn iter(&self) -> Iter<'_, K, V> {
@@ -648,18 +687,18 @@ impl<K: Ord + Clone, V: Clone> Cursor<K, V> {
 }
 
 impl<V: Clone> Tree<u64, V> {
-    /// The values of a vector at their places from 0: a short one is the vector itself, kept as a leaf, with no copy of
+    /// The values of a vector, numbered from `first`: a short one is the vector itself, kept as a leaf, with no copy of
     /// what it holds.
     #[must_use]
-    pub fn from_vec(values: Vec<V>) -> Tree<u64, V> {
+    pub fn from_vec(values: Vec<V>, first: u64) -> Tree<u64, V> {
         if values.len() > B {
-            return Tree::from_sorted((0..).zip(values));
+            return Tree::from_sorted((first..).zip(values));
         }
         if values.is_empty() {
             return Tree::default();
         }
         let len = values.len();
-        Tree { root: Some(Arc::new(Node::Leaf { keys: (0..len as u64).collect(), values })), len }
+        Tree { root: Some(Arc::new(Node::Leaf { keys: (first..).take(len).collect(), values })), len }
     }
 }
 

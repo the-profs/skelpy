@@ -9,7 +9,7 @@
       settled(id: Id)
     }
     every 1.day { reconcile() }
-    effect hold() {
+    effect hold() -> Id {
       allow anyone
       let id = Id.new()
       orders[id] <- Order { id: id, owner: caller, total: 0 eur, state: Held }

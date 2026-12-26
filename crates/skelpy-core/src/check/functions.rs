@@ -58,11 +58,20 @@ pub(super) fn check_functions(prog: &Program) -> Result<()> {
             ItemKind::Pure(pure) => places.value(&pure.body, true),
             ItemKind::Effect(effect) => places.lines(&effect.body, false, false),
             ItemKind::Test(test) => places.lines(&test.body, false, false),
-            _ => {
+            kind => {
+                let own: &[Stmt] = match kind {
+                    ItemKind::Screen(screen) => &screen.own,
+                    ItemKind::Component(component) => &component.own,
+                    _ => &[],
+                };
+                // A derived value names a function, as a `let` does.
+                let names = |e: &Expr| {
+                    own.iter().any(|line| matches!(&line.kind, StmtKind::Derived { expr, .. } if expr.id == e.id))
+                };
                 let mut first = Ok(());
                 item_exprs(item, &mut |e| {
                     if first.is_ok() {
-                        first = places.value(e, false);
+                        first = places.value(e, names(e));
                     }
                 });
                 first
@@ -155,8 +164,8 @@ impl Places<'_> {
         for (n, line) in lines.iter().enumerate() {
             let last = n + 1 == lines.len();
             let names = match &line.kind {
-                StmtKind::Let { .. } | StmtKind::Var { .. } | StmtKind::Return(_) => true,
-                StmtKind::Assign { .. } => value,
+                StmtKind::Let { .. } | StmtKind::Var { .. } => true,
+                StmtKind::Assign { .. } | StmtKind::Return(_) => value,
                 StmtKind::Result(_) => may && last,
                 _ => false,
             };

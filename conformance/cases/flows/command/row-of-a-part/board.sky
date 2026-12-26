@@ -1,0 +1,82 @@
+record Square {
+  id: Id
+  piece: Option[Text]
+  moves: Int
+}
+
+record Move {
+  square: Id
+  piece: Text
+}
+
+record Turn {
+  move: Option[Move]
+  number: Int
+}
+
+shared squares: List[Square] = []
+
+effect draw() -> Id {
+  allow anyone
+  let id = Id.new()
+  squares[id] <- Square { id: id, piece: none, moves: 0 }
+  id
+}
+
+effect put(move: Move) {
+  allow anyone
+  squares[move.square].piece <- some(move.piece)
+}
+
+effect lift(square: Option[Id]) {
+  allow anyone
+  let some(id) = square else { reject "choose a square" }
+  squares[id].piece <- none
+}
+
+effect play(turn: Turn) {
+  allow anyone
+  if turn.move is some(Move { square, piece }) {
+    squares[square].piece <- some(piece)
+    squares[square].moves <- turn.number
+  }
+}
+
+effect count(at: (Id, Int)) {
+  allow anyone
+  let (square, moves) = at
+  squares[square].moves <- moves
+}
+
+effect start(move: Move) {
+  allow anyone
+  put(move)
+  count((move.square, 1))
+  lift(none)
+}
+
+test "a row is found by a part of what a call is given" {
+  let square = draw()
+  put(Move { square: square, piece: "rook" })
+  expect squares[square]?.piece == some("rook")
+  lift(some(square))
+  expect squares[square]?.piece is none
+  play(Turn { move: some(Move { square: square, piece: "pawn" }), number: 4 })
+  expect squares[square]? == Square { id: square, piece: some("pawn"), moves: 4 }
+  count((square, 9))
+  expect squares[square]?.moves == 9
+}
+
+test "a part that is not there finds no row" {
+  lift(none)
+  expect reject "choose a square"
+  play(Turn { move: none, number: 1 })
+  expect squares.length() == 0
+}
+
+test "a call within another touches its row, and undoes it when a later one refuses" {
+  let square = draw()
+  start(Move { square: square, piece: "king" })
+  expect reject "choose a square"
+  expect squares[square]? == Square { id: square, piece: none, moves: 0 }
+}

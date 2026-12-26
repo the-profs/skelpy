@@ -12,7 +12,7 @@
         allow anyone
         published <- total
       }
-      effect hold() {
+      effect hold() -> Id {
         allow anyone
         let id = Id.new()
         orders[id] <- Order { id: id }

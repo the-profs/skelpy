@@ -2026,6 +2026,21 @@ impl World {
         Value::List(out.into())
     }
 
+    // A screen's local `language` that starts as an empty text says the language that the window's texts are in, so that
+    // what chooses another shows the one in use.
+    pub(crate) fn says_language(&mut self, session: &str) {
+        let Some((_, used)) = self.languages_of(session).into_iter().next() else { return };
+        let Some(state) = self.st.sessions.get_mut(session) else { return };
+        let Some(name) = self.c.window.screens.get(&state.screen).and_then(|screen| screen.language.as_ref()) else {
+            return;
+        };
+        if let Some((_, value)) = state.locals.iter_mut().find(|(held, _)| held == name)
+            && matches!(value, Value::Text(text) if text.is_empty())
+        {
+            *value = Value::text(used.as_str());
+        }
+    }
+
     // The language of each set of texts a window reads: the local `language` of its screen when it has one, then each
     // language its browser prefers, then the first file's.
     fn languages_of(&self, session: &str) -> Vec<(String, String)> {

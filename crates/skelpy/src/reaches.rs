@@ -3,11 +3,13 @@
 //! what is a person's in it to that person alone. The map, its guarantees, and the record of processing say these ways.
 
 use crate::map::{flows, messages, screens, system_text, views};
+use crate::refusing::told;
 use skelpy_core::check::each::total_of;
 use skelpy_core::check::given::Said;
 use skelpy_core::check::program::{Program, Send, Total};
+use skelpy_core::check::relation::allow_of;
 use skelpy_core::check::replica::replica_record;
-use skelpy_core::check::walk::{children, each_stmt, walk_stmts};
+use skelpy_core::check::walk::{children, each_stmt, early_ends, stmt_exprs, walk_stmts};
 use skelpy_core::syntax::ast::{self, Expr, ExprKind, StmtKind};
 use skelpy_core::syntax::show::show_written;
 use skelpy_core::text::own_name;
@@ -35,6 +37,8 @@ enum By<'p> {
     Gate(&'p ast::Gate, &'p ast::Effect),
     /// A call of another system.
     System(&'p Send),
+    /// What an effect says when it refuses, to whoever calls it.
+    Refusal(&'p ast::Effect),
 }
 
 struct Way<'p> {
@@ -49,13 +53,15 @@ pub struct Ways<'p> {
     prog: &'p Program,
     // By the record, and by the field.
     all: HashMap<&'p str, HashMap<&'p str, Vec<Way<'p>>>>,
+    // The effects whose refusals say a shared value that is no rows, by its name.
+    said: BTreeMap<&'p str, Vec<&'p ast::Effect>>,
 }
 
 impl<'p> Ways<'p> {
     /// Every way out of the server, of each field of each record.
     #[must_use]
     pub fn of(prog: &'p Program) -> Ways<'p> {
-        let mut ways = Ways { prog, all: HashMap::new() };
+        let mut ways = Ways { prog, all: HashMap::new(), said: BTreeMap::new() };
         for view in views(prog) {
             ways.of_view(view);
         }
@@ -78,6 +84,18 @@ impl<'p> Ways<'p> {
                 let Some((record, field)) = field.rsplit_once('.') else { continue };
                 ways.add(record, field, None, To::Allowed, By::System(send));
             }
+        }
+        let told = told(prog);
+        for effect in prog.effects().filter(|effect| !of_the_clock(effect)) {
+            let told = &told[effect.name.as_str()];
+            for (record, field) in &told.fields {
+                let field = prog.record(record).and_then(|one| one.fields.iter().find(|one| one.name == *field));
+                let Some(field) = field else { continue };
+                let whose = field.personal.as_ref();
+                let to = whose.map_or(To::Allowed, |of| To::Only(vec![format!("the person {of} names")]));
+                ways.add(record, &field.name, None, to, By::Refusal(effect));
+            }
+            told.state.iter().for_each(|name| ways.said.entry(name).or_default().push(effect));
         }
         ways
     }
@@ -196,9 +214,12 @@ impl<'p> Ways<'p> {
         let prog = self.prog;
         let mut given: BTreeSet<&str> = BTreeSet::new();
         each_stmt(&effect.body, &mut |stmt| {
-            if let StmtKind::Result(value) = &stmt.kind
-                && let Some(kind) = prog.type_of(value)
-            {
+            let whole = match &stmt.kind {
+                StmtKind::Result(value) | StmtKind::Return(Some(value)) => Some(value),
+                _ => None,
+            };
+            let ended = stmt_exprs(stmt).into_iter().flat_map(early_ends).filter_map(|(value, _)| value);
+            for kind in whole.into_iter().chain(ended).filter_map(|value| prog.type_of(value)) {
                 given.extend(prog.reached_by(kind));
             }
         });
@@ -207,6 +228,16 @@ impl<'p> Ways<'p> {
                 self.add(&record.name, &field.name, None, To::Allowed, By::Gate(gate, effect));
             }
         }
+    }
+
+    /// Who is told a shared value by a refusal, each with the effects that say it.
+    #[must_use]
+    pub fn refused(&self, shared: &str) -> Vec<String> {
+        let mut readers: BTreeMap<String, Vec<String>> = BTreeMap::new();
+        for effect in self.said.get(shared).into_iter().flatten() {
+            readers.entry(reader_of(allow_of(effect))).or_default().push(why(effect));
+        }
+        readers.into_iter().map(|(reader, whys)| format!("{reader}, through {}", whys.join(", "))).collect()
     }
 
     fn ways(&self, record: &str, field: &str) -> &[Way<'p>] {
@@ -263,6 +294,7 @@ impl<'p> Ways<'p> {
             By::System(send) => {
                 vec![format!("{}, sent by {} for {}", system_text(prog, &send.system), send.effect, send.purpose)]
             }
+            By::Refusal(effect) => vec![format!("{}, in {}", to(allow_of(effect)), why(effect))],
         }
     }
 
@@ -338,6 +370,7 @@ impl<'p> Ways<'p> {
                 let through = format!("effect {}, for {}", send.effect, send.purpose);
                 vec![(system_text(prog, &send.system), Some(through))]
             }
+            By::Refusal(effect) => to(allow_of(effect)).into_iter().map(|reader| (reader, Some(why(effect)))).collect(),
         }
     }
 }
@@ -378,6 +411,19 @@ fn total_reads(
         ExprKind::Method { recv, name, .. } if name == "length" => total_reads(prog, view, row, (recv, true), read),
         _ => children(e).into_iter().for_each(|child| total_reads(prog, view, row, (child, false), read)),
     }
+}
+
+// What a refusal is said by.
+fn why(effect: &ast::Effect) -> String {
+    format!("why {} refuses", effect.name)
+}
+
+// Whether only the clock runs an effect, whose refusals no one is told and the log of the server says.
+fn of_the_clock(effect: &ast::Effect) -> bool {
+    let is_clock = |e: &Expr| matches!(&e.kind, ExprKind::Name(name) if name == "clock");
+    allow_of(effect).is_some_and(
+        |allow| matches!(&allow.kind, ExprKind::Binop { op, a, b } if op == "==" && (is_clock(a) || is_clock(b))),
+    )
 }
 
 // Whom a condition lets in: anyone, or whoever it lets in.

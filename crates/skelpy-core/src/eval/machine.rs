@@ -6,6 +6,7 @@
 use super::code::{Code, Func, Op, Src};
 use super::data::{in_zone, moments};
 use super::library::{Bin, amounts, bin, decimals, joined, step};
+use super::once::{Kept, Reads};
 use super::read::{Known, ask_for, field_ref, is, read};
 use super::{Hooks, Names, Stop};
 use crate::bounds::{CALLS_DEEP, VALUES_HELD};
@@ -29,6 +30,9 @@ pub struct Machine {
     pub(super) places: Vec<Known>,
     pub(super) shapes: Vec<Option<(i64, Arc<Shape>)>>,
     pub(super) copies: Vec<Option<Copied>>,
+    // The values worked out once, each as it is kept, and what was read since one of them began to be worked out.
+    pub(super) kept: Vec<Option<Kept>>,
+    pub(super) reads: Option<Reads>,
     serial: u64,
     // The steps the hooks gave last, and those left of them.
     pub(super) given: u64,
@@ -105,12 +109,15 @@ impl Machine {
             self.places.clear();
             self.shapes.clear();
             self.copies.clear();
+            self.kept.clear();
             self.serial = code.serial;
         }
         // The code grows as expressions are asked of it.
         self.places.resize(code.fields.len(), None);
         self.shapes.resize(code.records.len(), None);
         self.copies.resize(code.copies.len(), None);
+        self.kept.resize_with(code.once.len(), || None);
+        self.reads = None;
         let f = &code.funcs[func];
         // A parameter not given is none.
         self.frames.extend(args.into_iter().take(f.params));
@@ -271,9 +278,7 @@ impl Machine {
                 f = callee;
                 pc = 0;
                 let whole = at.base + f.slots;
-                if self.frames.len() < whole {
-                    self.deeper(whole)?;
-                }
+                self.hold(whole)?;
                 frame = &mut self.frames[at.base..whole];
                 // A parameter not given is none.
                 for missing in usize::from($n)..f.params {
@@ -507,7 +512,13 @@ impl Machine {
         }
     }
 
-    // The frames made as many places long, for a pure that begins.
+    // The frames are as many places long, for a pure that begins.
+    #[inline(always)]
+    #[allow(clippy::inline_always, reason = "it is asked at each call of a pure")]
+    pub(super) fn hold(&mut self, whole: usize) -> Result<(), Stop> {
+        if self.frames.len() < whole { self.deeper(whole) } else { Ok(()) }
+    }
+
     #[cold]
     #[inline(never)]
     fn deeper(&mut self, whole: usize) -> Result<(), Stop> {
@@ -531,8 +542,8 @@ impl Machine {
             };
         }
         let value = match (get!(a), get!(b)) {
-            (Value::List(_), Value::List(y)) if op == Bin::Add => {
-                step(&mut self.left, y.len() as u64)?;
+            (Value::List(x), Value::List(y)) if op == Bin::Add => {
+                step(&mut self.left, x.joined(y) as u64)?;
                 let Value::List(x) = self.own(code, at, a)? else { unreachable!("a list") };
                 Some(Value::List(x.concat(get!(b).items())))
             }
@@ -811,7 +822,7 @@ pure all(xs: List[Int]) -> Text {{
     }
 
     fn expr(kind: ExprKind) -> Expr {
-        Expr { span: Span::default(), kind, level: 0, id: 0, said: None }
+        Expr { span: Span::default(), kind, level: 0, id: 0, said: None, once: None }
     }
 
     fn name(name: &str) -> Expr {
@@ -826,8 +837,13 @@ pure all(xs: List[Int]) -> Text {{
     struct Window;
 
     impl Hooks for Window {
-        fn pending(&self, name: &str) -> bool {
-            name == "place"
+        fn pending(&self, name: &str, first: &[Value]) -> bool {
+            name == "place" && first == [Value::Int(3)]
+        }
+
+        fn refusal(&self, name: &str, first: &[Value]) -> Value {
+            assert!(name == "place" && first.is_empty());
+            Value::Some(Arc::new(Value::text("sold out")))
         }
     }
 
@@ -861,16 +877,15 @@ pure all(xs: List[Int]) -> Text {{
         );
         names.insert("n".into(), Value::Int(3));
         names.insert("zero".into(), Value::Int(0));
-        names.insert("refusal:place".into(), Value::Some(Arc::new(Value::text("sold out"))));
         let mut code = nothing();
         let mut machine = Machine::new();
         // The second argument, which would divide by zero, is not worked out: the text does not show it.
         let func = code.add(&phrase, &[]);
         assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::text("3 left of 3")));
-        let func = code.add(&expr(ExprKind::Refusal { name: "place".into(), err: false }), &[]);
+        let func = code.add(&expr(ExprKind::Refusal { name: "place".into(), args: Vec::new(), err: false }), &[]);
         let refusal = machine.run(&code, func, Vec::new(), &mut Window, &names).map(|value| value.show());
         assert_eq!(refusal, Ok("some(sold out)".into()));
-        let func = code.add(&expr(ExprKind::Pending("place".into())), &[]);
+        let func = code.add(&expr(ExprKind::Pending { name: "place".into(), args: vec![name("n")] }), &[]);
         assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::Bool(true)));
         let func = code.add(&expr(ExprKind::Offline), &[]);
         assert_eq!(machine.run(&code, func, Vec::new(), &mut Window, &names), Ok(Value::Bool(false)));

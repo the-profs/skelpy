@@ -9,8 +9,7 @@ use super::super::given::Given;
 use super::super::library::{Asked, Method, Takes, asked, kinds_with, library, of_patterns};
 use super::uses::Placed;
 use super::{
-    Checker, Scope, any_kind, asked_name, asked_of, boolean, compared, id, int, is_literal, number, rec, refine, text,
-    unnumbered,
+    Checker, Scope, any_kind, asked_name, boolean, compared, id, int, is_literal, number, rec, refine, text, unnumbered,
 };
 use crate::check::types::{Ask, Ty, TyKind, fits, join, show};
 use crate::errors::suggest::{Slip, nearest, slip};
@@ -18,7 +17,7 @@ use crate::errors::{Replace, Span, foreign};
 use crate::pattern::Pattern;
 use crate::signature::{Algorithm, in_a_token};
 use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Source};
-use crate::syntax::show::{quoted_pattern, show_expr};
+use crate::syntax::show::{asked_of, quoted_pattern, show_written};
 use crate::value::json::JSON;
 use crate::value::number::{Number, Width};
 use crate::value::time::Date;
@@ -26,7 +25,7 @@ use crate::value::{Currency, Value};
 
 // A call that says no rounding, with one, as its help writes it.
 fn with_word(recv: &Expr, name: &str, args: &[Expr], word: &str) -> String {
-    let given: Vec<String> = args.iter().take(args.len().saturating_sub(1)).map(show_expr).collect();
+    let given: Vec<String> = args.iter().take(args.len().saturating_sub(1)).map(show_written).collect();
     format!("{}.{name}({}, \"{word}\")", asked_of(recv), given.join(", "))
 }
 
@@ -45,6 +44,33 @@ pub(super) fn made_of(want: &Ty) -> Option<Ty> {
     let mut known = Given::open(kinds);
     known.learn(gives, want, refine);
     Some(known.put(&takes[0].kind()?, &Ty::any()))
+}
+
+/// What a program writes for a method that another language gives a value of this kind.
+pub(super) fn said_of(kind: &TyKind, name: &str) -> Option<&'static str> {
+    match kind {
+        TyKind::Map(..) => foreign::of_map(name),
+        TyKind::Set(_) => foreign::of_set(name),
+        TyKind::Number(_) => foreign::of_number(name),
+        TyKind::Text => foreign::of_text(name),
+        _ => None,
+    }
+}
+
+// What makes a number of a value that is none, `Int.of(typed)`.
+fn made_number(kind: Number, arg: &Expr, of: &TyKind) -> Option<String> {
+    let (name, shown) = (kind.name(), show_written(arg));
+    Some(match of {
+        TyKind::Text => format!("{name}.parse({shown}) is an Option of the number that a text writes"),
+        TyKind::Duration => format!("{} / 1.min is how many minutes it has, an Int", asked_of(arg)),
+        TyKind::Money(cur) => {
+            let cur = cur.as_deref().unwrap_or("EUR").to_lowercase();
+            format!("{}.divide(1 {cur}, 0, \"down\") is the amount in the smallest part of its currency", asked_of(arg))
+        }
+        TyKind::Bool => format!("if {shown} {{ 1 }} else {{ 0 }}"),
+        TyKind::Opt(_) => format!("name what it holds first: if {shown} is some(found)"),
+        _ => return None,
+    })
 }
 
 impl<'a> Checker<'a> {
@@ -93,14 +119,19 @@ impl<'a> Checker<'a> {
             }
         };
         if !fine {
+            let help = match (args, &one) {
+                ([arg], Some(one)) if name == "of" => made_number(kind, arg, one),
+                _ => None,
+            };
             let example = if name == "parse" { "typed" } else { "n" };
-            self.err(&e.span, format!("{shown}.{name} takes {takes}"), Some(format!("{shown}.{name}({example})")));
+            let help = help.unwrap_or_else(|| format!("{shown}.{name}({example})"));
+            self.err(&e.span, format!("{shown}.{name} takes {takes}"), Some(help));
         }
         result
     }
 
-    // `Json.read[Order](text)`, what a text of JSON says as a kind, or what is wrong of it, and `Json.write(value)`, the
-    // JSON of a value.
+    // `Json.read[Order](text)`, what a text of JSON, or a part of it that is held as a `Json`, says as a kind, or what is
+    // wrong of it, and `Json.write(value)`, the JSON of a value.
     fn of_json(&mut self, e: &'a Expr, scope: &mut Scope) -> Ty {
         let ExprKind::Method { name, args, kind, .. } = &e.kind else { unreachable!("what Json is asked") };
         let mut given = Vec::with_capacity(args.len());
@@ -108,16 +139,16 @@ impl<'a> Checker<'a> {
             self.ask(arg, &Ty::any());
             given.push(self.expr(arg, scope));
         }
-        let shown = args.iter().map(show_expr).collect::<Vec<_>>().join(", ");
+        let shown = args.iter().map(show_written).collect::<Vec<_>>().join(", ");
         match (name.as_str(), given.as_slice(), kind) {
-            ("read", [of], Some(kind)) if fits(of, &text()) => Ty::result(self.read_as(e, kind), text()),
+            ("read", [of], Some(kind)) if fits(of, &text()) || is_json(of) => Ty::result(self.read_as(e, kind), text()),
             ("read", [_], None) => {
                 let help = format!("Json.read[Order]({shown}), and Json.read[Json]({shown}) of JSON of any form");
                 self.err(&e.span, "Json.read says the kind that it reads a text as", Some(help));
                 Ty::any()
             }
             ("read", ..) => {
-                self.err(&e.span, "Json.read takes the Text to read", Some("Json.read[Order](text)".into()));
+                self.err(&e.span, "Json.read takes the Text to read, or a Json", Some("Json.read[Order](text)".into()));
                 Ty::any()
             }
             ("write", [of], _) => {
@@ -181,7 +212,7 @@ impl<'a> Checker<'a> {
     fn day_written(&mut self, e: &Expr, parts: [&Expr; 3]) {
         let [ExprKind::Int(y), ExprKind::Int(m), ExprKind::Int(d)] = parts.map(|part| &part.kind) else {
             if parts.iter().all(|part| fits(self.types.get(&part.id).unwrap_or(&Ty::any()), &int())) {
-                let [y, m, d] = parts.map(show_expr);
+                let [y, m, d] = parts.map(show_written);
                 let help = format!("Date.of_parts({y}, {m}, {d}) is an Option of the day that they make");
                 self.err(&e.span, "Date.of writes a day in numbers, and one of these is worked out", Some(help));
             }
@@ -342,9 +373,9 @@ impl<'a> Checker<'a> {
         let message = "replace puts one Text in place of all it finds, and replace_by what a function gives of each";
         let part = match &part.kind {
             ExprKind::Text(text) => quoted_pattern(text),
-            _ => show_expr(part),
+            _ => show_written(part),
         };
-        self.err(&by.span, message, Some(format!("{}.replace_by({part}, {})", asked_of(recv), show_expr(by))));
+        self.err(&by.span, message, Some(format!("{}.replace_by({part}, {})", asked_of(recv), show_written(by))));
     }
 
     // A pattern given to a method that takes none.
@@ -401,7 +432,7 @@ impl<'a> Checker<'a> {
             _ => None,
         };
         if let (Some((meant, message)), Some(recv)) = (meant, recv) {
-            let given: Vec<String> = args.iter().map(show_expr).collect();
+            let given: Vec<String> = args.iter().map(show_written).collect();
             let shown = format!("{}.{meant}({})", asked_of(recv), given.join(", "));
             let mended =
                 Replace::Text { span: e.span.clone(), old: name.clone(), text: meant.to_string(), short: None };
@@ -414,7 +445,7 @@ impl<'a> Checker<'a> {
         let word = if args.len() == 1 { "argument" } else { "arguments" };
         let help = match (name.as_str(), args, recv) {
             ("last", [by], Some(recv)) if written(by).is_some() => {
-                Some(format!("{}.filter({}).last()", asked_of(recv), show_expr(by)))
+                Some(format!("{}.filter({}).last()", asked_of(recv), show_written(by)))
             }
             _ => None,
         };
@@ -774,7 +805,7 @@ impl<'a> Checker<'a> {
             if !t.is_any() {
                 let has = matches!(t.kind, TyKind::List(_) | TyKind::Set(_) | TyKind::Map(..));
                 let help = has.then(|| {
-                    let given: Vec<String> = args.iter().map(show_expr).collect();
+                    let given: Vec<String> = args.iter().map(show_written).collect();
                     format!("{}.has({})", asked_of(recv), given.join(", "))
                 });
                 self.err(&recv.span, format!("contains is asked of a Text, found {}", show(&t)), help);
@@ -817,7 +848,10 @@ impl<'a> Checker<'a> {
         // `indexOf`.
         let word = |name: &str| name.replace('_', "").to_lowercase();
         let same = names.iter().any(|ours| word(ours) == word(name));
-        let ours = foreign::method(name).filter(|_| !same);
+        let own = said_of(&t.kind, name).filter(|_| !same);
+        let ours = own.or_else(|| foreign::method(name).filter(|_| !same));
+        // What is written of this kind is what is asked, and not that another kind has a method of the name.
+        let others = if own.is_some() { Vec::new() } else { others };
         let near = if names.is_empty() || !others.is_empty() || ours.is_some() {
             Slip::default()
         } else {
@@ -831,7 +865,7 @@ impl<'a> Checker<'a> {
             if t.kind == TyKind::Time && others.contains(&"Zoned") {
                 help.push(format!("a Time is read in a zone, time.in_zone(\"Europe/Rome\"), which has {name}"));
             } else if t.kind == TyKind::Text && others == ["Bytes"] {
-                let given: Vec<String> = args.iter().map(show_expr).collect();
+                let given: Vec<String> = args.iter().map(show_written).collect();
                 help.push(format!(
                     "the bytes of a Text have it: {}.bytes().{name}({})",
                     asked_of(recv),
@@ -863,6 +897,11 @@ fn listed(all: &[impl AsRef<str>]) -> String {
         [first @ .., last] if first.len() > 1 => format!("{}, and {last}", first.join(", ")),
         few => few.join(" and "),
     }
+}
+
+// Whether a kind is `Json`, JSON of any form.
+fn is_json(ty: &Ty) -> bool {
+    matches!(&ty.kind, TyKind::Tag(Some(of)) if of.name == JSON)
 }
 
 /// Where a pattern is given.

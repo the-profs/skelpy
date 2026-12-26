@@ -52,6 +52,12 @@ pub const MAX_DEPTH: usize = 512;
 /// event, a frame to a window, a checkpoint, nests it less than `MAX_DEPTH - VALUE_DEPTH` deeper.
 pub const VALUE_DEPTH: usize = MAX_DEPTH - 64;
 
+/// What is wrong of a value nested deeper than `VALUE_DEPTH`.
+#[must_use]
+pub fn too_deep() -> String {
+    format!("nests deeper than {VALUE_DEPTH} values, each inside another")
+}
+
 /// Why bytes are not a value.
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotAValue(pub String);

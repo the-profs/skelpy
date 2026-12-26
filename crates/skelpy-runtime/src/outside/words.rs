@@ -185,7 +185,7 @@ mod tests {
         assert_eq!(with(2, "some(7)").expect("it reads")[2].show(), "some(7)");
         assert_eq!(with(0, "yes").err().as_deref(), Some("on is Bool: \"yes\" is not true or false"));
         assert_eq!(with(1, "Gone").err().as_deref(), Some("state is State: \"Gone\" is not one of Open, Closed"));
-        assert_eq!(with(3, "a").err().as_deref(), Some("names is not JSON: line 1, column 1"));
+        assert_eq!(with(3, "a").err().as_deref(), Some("names is not JSON: \"a\" at line 1, column 1"));
         assert_eq!(with(4, "[1]").err().as_deref(), Some("pair is a list of 1, where (Int, Text) is asked for"));
     }
 

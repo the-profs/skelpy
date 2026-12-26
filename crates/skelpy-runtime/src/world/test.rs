@@ -2,14 +2,18 @@
 //! each line every invariant of the program holds. A test that stops says where, what the line read, and what the calls
 //! before it came to.
 
-use super::compile::{Looked, Sk, St};
+use super::compile::{Compiled, Ex, Looked, Sk, St};
 use super::scope::Mode;
 use super::{Ids, Outcome, Thrown, World};
+use crate::THREAD_STACK;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::Span;
 use skelpy_core::syntax::show::quoted;
 use skelpy_core::value::Value;
+use skelpy_core::value::apart::apart;
+use std::num::NonZeroUsize;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// Why a test stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,6 +42,8 @@ pub(crate) struct Called {
     pub(crate) effect: String,
     pub(crate) outcome: Outcome,
     pub(crate) detail: Vec<String>,
+    // Whether it gave an `err` that its line lets go.
+    pub(crate) unread: bool,
     // Whether a line of the test said how it ended, as one must of a call that was not done.
     pub(crate) said: bool,
 }
@@ -46,6 +52,7 @@ impl Called {
     fn ended(&self) -> String {
         let name = &self.effect;
         match &self.outcome {
+            Outcome::Done(gave @ Value::Err(_)) => format!("{name} gave {}", gave.written(SHOWN)),
             Outcome::Done(_) => format!("{name} was done"),
             Outcome::Rejected(text) => format!("{name} was refused: reject {}", quoted(text)),
             Outcome::Failed(failure) => format!("{name} failed: {failure}"),
@@ -59,34 +66,102 @@ impl Called {
 }
 
 /// The longest a value is shown.
-const SHOWN: usize = 200;
+pub(super) const SHOWN: usize = 200;
+
+/// The longest that two values are told apart by eye.
+const BY_EYE: usize = 80;
 
 /// The most lines of the server's log said of a test that stopped.
 const LOGGED: usize = 5;
 
-impl World {
-    /// The tests of a program, each run on a world of its own: those that did not hold.
+/// The tests of a program, whose code is made once for all of their runs. Each run is of a world of its own, so the runs
+/// take every processor, and what they find is the same as of one after another.
+pub struct Tests {
+    pub(super) prog: Arc<Program>,
+    pub(super) c: Arc<Compiled>,
+}
+
+impl Tests {
+    /// The tests of a program.
     #[must_use]
-    pub fn run_tests(prog: &Arc<Program>, ids: Ids) -> Vec<Failed> {
-        let mut failures = Vec::new();
-        let tests = World::new(prog.clone(), ids).c.tests.len();
-        for at in 0..tests {
-            let mut world = World::of_a_test(prog, ids);
-            if let Err(stopped) = world.run_test(at) {
-                failures.push(Failed { test: world.c.tests[at].name.clone(), stopped });
-            }
-        }
-        failures
+    pub fn of(prog: &Arc<Program>) -> Tests {
+        Tests { prog: prog.clone(), c: Arc::new(Compiled::new(prog)) }
     }
 
-    /// A world for a test: it reaches no system of the program, and says nothing on standard error.
-    pub(crate) fn of_a_test(prog: &Arc<Program>, ids: Ids) -> World {
-        let mut world = World::new(prog.clone(), ids);
+    /// Each test run: those that did not hold, in their order.
+    #[must_use]
+    pub fn run(&self, ids: Ids) -> Vec<Failed> {
+        let ran = side_by_side(self.c.tests.len(), |at| self.world(ids).run_test(at).err());
+        let failed = ran.into_iter().zip(&self.c.tests);
+        failed.filter_map(|(stopped, test)| Some(Failed { test: test.name.clone(), stopped: stopped? })).collect()
+    }
+
+    // A world for a test: it reaches no system of the program, and says nothing on standard error.
+    pub(super) fn world(&self, ids: Ids) -> World {
+        let mut world = World::made(self.prog.clone(), self.c.clone(), ids, ids.origin(), None);
         world.outside.of_a_test();
         world.logs.echo = false;
         world
     }
+}
 
+// What `run` gives for each number below `count`, in their order, worked out by as many threads as run at once.
+fn side_by_side<T: Send>(count: usize, run: impl Fn(usize) -> T + Sync) -> Vec<T> {
+    let next = AtomicUsize::new(0);
+    let taken = || {
+        let mut out = Vec::new();
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            if at >= count {
+                return out;
+            }
+            out.push((at, run(at)));
+        }
+    };
+    let mut all = on_each_processor(count, &taken).into_iter().flatten().collect::<Vec<_>>();
+    all.sort_unstable_by_key(|(at, _)| *at);
+    all.into_iter().map(|(_, out)| out).collect()
+}
+
+/// The first number below `count` for which `run` gives something, and that: what those before it gave is known, and
+/// those after it are left, as if they ran one after another.
+pub(super) fn first_of<T: Send>(count: usize, run: impl Fn(usize) -> Option<T> + Sync) -> Option<(usize, T)> {
+    let (next, end) = (AtomicUsize::new(0), AtomicUsize::new(count));
+    let look = || {
+        loop {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            if at >= end.load(Ordering::Relaxed) {
+                return None;
+            }
+            if let Some(found) = run(at) {
+                end.fetch_min(at, Ordering::Relaxed);
+                return Some((at, found));
+            }
+        }
+    };
+    on_each_processor(count, &look).into_iter().flatten().min_by_key(|(at, _)| *at)
+}
+
+// What a piece of work gives on each thread that may run at once, on this one alone when there is one thing to do.
+fn on_each_processor<T: Send>(count: usize, work: &(impl Fn() -> T + Sync)) -> Vec<T> {
+    let threads = std::thread::available_parallelism().map_or(1, NonZeroUsize::get).min(count);
+    if threads <= 1 {
+        return vec![work()];
+    }
+    std::thread::scope(|scope| {
+        let made: Vec<_> = (0..threads)
+            .filter_map(|_| std::thread::Builder::new().stack_size(THREAD_STACK).spawn_scoped(scope, work).ok())
+            .collect();
+        // A machine that gives no thread more runs them here.
+        if made.is_empty() {
+            return vec![work()];
+        }
+        let ended = made.into_iter().map(std::thread::ScopedJoinHandle::join);
+        ended.map(|out| out.unwrap_or_else(|panic| std::panic::resume_unwind(panic))).collect()
+    })
+}
+
+impl World {
     // A test, line by line, with every invariant held after each.
     fn run_test(&mut self, at: usize) -> Result<(), Stopped> {
         let c = self.c.clone();
@@ -151,6 +226,14 @@ impl World {
         found
     }
 
+    /// Where the two sides of an `==` that does not hold come apart, when they are longer than an eye compares.
+    pub(crate) fn come_apart(&mut self, a: &Ex, b: &Ex, frame: &[Value], caller: &Value) -> Option<String> {
+        let a = self.eval(a, frame, Mode::Expect, caller).ok()?;
+        let b = self.eval(b, frame, Mode::Expect, caller).ok()?;
+        let long = |value: &Value| value.reveal().written(BY_EYE).len() > BY_EYE;
+        if long(&a) || long(&b) { Some(format!("they differ: {}", apart(&a, &b, SHOWN)?)) } else { None }
+    }
+
     /// What the log of the node that ran the last call said of it, when that was another node.
     pub(crate) fn ran_elsewhere(&mut self, logged: Vec<String>) {
         if let Some(called) = &mut self.called {
@@ -158,22 +241,27 @@ impl World {
         }
     }
 
-    /// Before a line of a test that does not say how the call before it ended: that call was done.
+    /// Before a line of a test that does not say how the call before it ended: that call was done, and gave no `err`.
     ///
     /// # Errors
-    /// A call that was refused or failed, which the test did not say, at its own line.
+    /// A call that was refused or failed, or gave an `err`, which the test did not say, at its own line.
     pub(crate) fn all_said(&mut self) -> Result<(), Thrown> {
-        let Some(called) = self.called.as_mut().filter(|called| !called.said && !called.outcome.ok()) else {
-            return Ok(());
-        };
-        called.said = true;
-        let expect = match &called.outcome {
-            Outcome::Rejected(text) => format!("reject {}", quoted(text)),
-            Outcome::Failed(failure) => format!("failure {failure}"),
+        let Some(called) = self.called.as_mut().filter(|called| !called.said) else { return Ok(()) };
+        let help = match &called.outcome {
+            Outcome::Rejected(text) => format!("say so on the next line: expect reject {}", quoted(text)),
+            Outcome::Failed(failure) => format!("say so on the next line: expect failure {failure}"),
+            Outcome::Done(gave) if called.unread => {
+                format!(
+                    "name what it gives, let gave = {}(...), and say so: expect gave == {}",
+                    called.effect,
+                    gave.written(SHOWN)
+                )
+            }
             _ => return Ok(()),
         };
+        called.said = true;
         let mut found = called.detail.clone();
-        found.push(format!("help: if it should, say so on the next line: expect {expect}"));
+        found.push(format!("help: if it should, {help}"));
         Err(Thrown::stopped(&called.span, called.ended(), found))
     }
 

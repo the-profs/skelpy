@@ -3,5 +3,6 @@
 //! (skelpy-web) is one client of it; a terminal, a device, and another service are others, so the rules of a client are
 //! written once.
 
+pub mod calls;
 pub mod holes;
 pub mod session;

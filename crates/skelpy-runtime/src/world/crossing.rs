@@ -217,8 +217,7 @@ impl World {
         if let Some((db, sql)) = listed.exec.clone() {
             return self.receive_write(listed, &db, &sql);
         }
-        let then = if listed.then_name.is_empty() { None } else { Some(&listed) };
-        let over = match self.take_message(&listed, None, None, then)? {
+        let over = match self.take_message(&listed, None, None)? {
             Ran::Done => return Ok("done"),
             Ran::Later => {
                 self.st.outbox.add(listed);
@@ -486,30 +485,15 @@ impl World {
                 }
             }
         }
-        let mut fields = vec![
-            ("op", Value::text("after")),
-            ("name", Value::text(name)),
-            ("args", Value::List(args.to_vec().into())),
-            ("at", Value::Int(self.st.time)),
-            // Of a message sent again under its key with other arguments, the key says which, as its mark does.
-            (
-                "key",
-                Value::text(match gate.as_deref().map(skelpy_core::log::event::carried_key) {
-                    Some(mark) if mark.starts_with('~') => format!("{tag}|{mark}"),
-                    _ => format!("{tag}|{}", job.key),
-                }),
-            ),
-            ("hash", Value::text(self.hash_args(args))),
-            ("from", Value::text(self.origin.as_str())),
-            ("undo", Value::text("")),
-            ("undoArgs", Value::List(Vec::new().into())),
-        ];
-        if let Some(tenant) = &job.tenant {
-            fields.push(("tenant", tenant.clone()));
-        }
+        // Of a message sent again under its key with other arguments, the key says which, as its mark does.
+        let key = match gate.as_deref().map(skelpy_core::log::event::carried_key) {
+            Some(mark) if mark.starts_with('~') => format!("{tag}|{mark}"),
+            _ => format!("{tag}|{}", job.key),
+        };
+        let op = self.follow_op("after", job, name, args, key);
         let gate = gate.unwrap_or_else(|| format!("{CROSS}{}", job.key));
         let before = self.st.seq;
-        self.mark_event(tag, people, gate, vec![record(fields)]);
+        self.mark_event(tag, people, gate, vec![op]);
         Ok(if self.st.seq > before { Ran::Done } else { Ran::Later })
     }
 
@@ -531,7 +515,6 @@ impl World {
         job: &Crossing,
         group: Option<&str>,
         gate: Option<String>,
-        then: Option<&Crossing>,
     ) -> Result<Ran, Thrown> {
         let asks = self.c.effect_at.get(job.name.as_str()).is_some_and(|at| self.c.effects[*at].asks.is_some());
         let heard = self.heard.remove(&job.key);
@@ -543,7 +526,8 @@ impl World {
         if self.calling.contains(&job.key) || heard.is_none() && !self.has_room(&job.name) {
             return Ok(Ran::Later);
         }
-        self.turn.forced_then = then.map(|then| self.then_op(then));
+        let followed = !job.then_name.is_empty() || !job.else_name.is_empty();
+        self.turn.forced_next = followed.then(|| Box::new(job.clone()));
         let ran = self.run_crossing(job.tenant.as_ref(), &job.name, gate, |world, clock| {
             if !(asks && world.outside.off_world) {
                 return world.call_in(&job.name, "clock", job.args.clone(), Some(clock)).map(Some);
@@ -580,7 +564,7 @@ impl World {
         let outcome = call(self, clock);
         self.given_tenant = outer;
         self.turn.forced_gate_key = String::new();
-        self.turn.forced_then = None;
+        self.turn.forced_next = None;
         // An effect whose `allow` stops with a mistake refused the message, as one that stops in its body did: it goes to
         // its `else`, or is tried again later, and is never lost. A test stops at the mistake.
         let outcome = match outcome {
@@ -608,19 +592,34 @@ impl World {
         })
     }
 
-    // The `then` of a message, as the event that takes the message schedules it. Its key is the effect it calls and
-    // the message's own key, so it is one for each message, and is sent again with that key, not twice.
-    fn then_op(&mut self, job: &Crossing) -> Value {
-        let hash = self.hash_args(&job.then_args);
+    /// What follows a message, as the event that takes it schedules it: its `else` when what its effect gave is an `err`,
+    /// and its `then` otherwise. Its key is made of the message's own, so it is one for each message, and is sent again
+    /// with that key, not twice.
+    pub(crate) fn next_op(&mut self, job: &Crossing, gave: &Value) -> Option<Value> {
+        let (op, name, args, tag) = if matches!(gave, Value::Err(_)) {
+            ("after", &job.else_name, &job.else_args, "else")
+        } else {
+            ("then", &job.then_name, &job.then_args, job.then_name.as_str())
+        };
+        (!name.is_empty()).then(|| self.follow_op(op, job, name, args, format!("{tag}|{}", job.key)))
+    }
+
+    // An effect that follows a message, sent as a message of its own.
+    fn follow_op(&mut self, op: &str, job: &Crossing, name: &str, args: &[Value], key: String) -> Value {
         let mut fields = vec![
-            ("op", Value::text("then")),
-            ("name", Value::text(job.then_name.as_str())),
-            ("args", Value::List(job.then_args.clone().into())),
+            ("op", Value::text(op)),
+            ("name", Value::text(name)),
+            ("args", Value::List(args.to_vec().into())),
             ("at", Value::Int(self.st.time)),
-            ("key", Value::text(format!("{}|{}", job.then_name, job.key))),
-            ("hash", Value::text(hash)),
+            ("key", Value::text(key)),
+            ("hash", Value::text(self.hash_args(args))),
             ("from", Value::text(self.origin.as_str())),
         ];
+        // What follows a message that was not taken is sent again until it is, and nothing follows it.
+        if op == "after" {
+            fields.push(("undo", Value::text("")));
+            fields.push(("undoArgs", Value::List(Vec::new().into())));
+        }
         if let Some(tenant) = &job.tenant {
             fields.push(("tenant", tenant.clone()));
         }

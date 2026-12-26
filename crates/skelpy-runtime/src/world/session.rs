@@ -336,6 +336,7 @@ impl World {
         state.locals = locals;
         state.presence = presence;
         self.st.sessions.moved(session, screen);
+        self.says_language(session);
         self.starts_again(session);
         self.screen = screen.into();
         // The windows it leaves and the ones it joins see it go and come.

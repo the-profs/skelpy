@@ -50,6 +50,33 @@ impl Part {
         }
     }
 
+    /// Whether it is found nowhere but where a text starts. What comes before a `^` takes nothing where it holds.
+    pub fn is_at_start(&self) -> bool {
+        match self {
+            Part::At(place) => *place == Place::Start,
+            Part::One(_) => false,
+            Part::All(parts) => parts.iter().any(Part::is_at_start),
+            Part::Either(parts) => !parts.is_empty() && parts.iter().all(Part::is_at_start),
+            Part::Many { part, least, .. } => *least > 0 && part.is_at_start(),
+            Part::Group(_, part) => part.is_at_start(),
+        }
+    }
+
+    /// How many characters it takes at most; none of one that says no most.
+    pub fn takes_most(&self) -> Option<usize> {
+        match self {
+            Part::One(_) => Some(1),
+            Part::At(_) => Some(0),
+            Part::All(parts) => parts.iter().map(Part::takes_most).sum(),
+            Part::Either(parts) => parts.iter().map(Part::takes_most).try_fold(0, |most, part| Some(most.max(part?))),
+            Part::Many { part, most, .. } => match (part.takes_most()?, most) {
+                (0, _) => Some(0),
+                (one, most) => Some(one * (*most)? as usize),
+            },
+            Part::Group(_, part) => part.takes_most(),
+        }
+    }
+
     // How many parts it is of, each counted for every time it is repeated.
     fn size(&self) -> u64 {
         match self {

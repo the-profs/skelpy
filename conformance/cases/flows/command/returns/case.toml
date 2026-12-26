@@ -1,0 +1,32 @@
+about = "a return ends an effect before its last line, with what it gives or with nothing, in a branch, in the else of a let, in a for, in a case, and in the lines of a value; what an effect gives is said where it is declared, and is given on each way through it"
+
+[[step]]
+run = ["test", "returns.sky"]
+stdout = "returns.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["test", "returns.sky", "--simulate", "--runs", "20"]
+stdout = "returns.sky: \"an effect ends where a return says\" holds in 20 runs\n1 test in 1 program\n"
+
+[[step]]
+run = ["map", "returns.sky"]
+stdout = "Effects\n- make(left: Int) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: shelves (a row)\n- store(id: Id, boxes: Int) -> Result[Int, Why]\n  allowed when: anyone\n  refuses: err(NoShelf), when shelves[id] is not some(shelf); err(Full(shelf.left)), when boxes > shelf.left\n  run by: effect both\n  changes: shelves (a row)\n- mark(id: Id, tags: List[Text]) -> Result[Int, Why]\n  allowed when: anyone\n  refuses: err(NoShelf); err(Empty), when tag == \"\", for each tag in tags, at most 10\n  run by: a window or skelpy call\n  changes: shelves (a row)\n- count(times: Int)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: tries\n- both(id: Id) -> Result[Int, Why]\n  allowed when: anyone\n  refuses: the err of store(id, 1), when tries > 0; the err of store(id, 2)\n  run by: a window or skelpy call\n  calls: store\n- settle(most: Option[Int])\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: tries\n\nState\n- shelves: List[Shelf]\n  changed by: make, store, mark\n  shown on: no screen\n- tries: Int\n  changed by: count, settle\n  shown on: no screen\n\nEnums\n- Why: NoShelf, Full(Int), Empty\n\nWho sees each field\n- Shelf.id: no window sees it\n- Shelf.left: seen by anyone, in why both refuses; anyone, in why store refuses\n- Shelf.tags: no window sees it\n\nScreens\n\nGuarantees\n- Shelf.id reaches no window and no other effect\n- Shelf.left reaches anyone, through why both refuses, why store refuses, and no one else\n- Shelf.tags reaches no window and no other effect\n- tries reaches no window\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: nothing returns Int, and this return gives no result\n --> mistakes.sky:5:3\n  |\n5 |   return\n  |   ^^^^^^\n  = help: say it on the line of the return\n  = see: skelpy explain wrong-kind\n\nerror: unsaid gives Int, and its header says no result\n  --> mistakes.sky:10:26\n   |\n10 |   if boxes == 0 { return left }\n   |                          ^^^^\n   = help: effect unsaid(...) -> Int\n   = see: skelpy explain wrong-kind\n\nerror: text returns Int, found Text\n  --> mistakes.sky:16:25\n   |\n16 |   if left == 0 { return \"none\" }\n   |                         ^\n   = help: Int.parse(text) is an Option of the number that a text writes\n   = see: skelpy explain wrong-kind\n\nerror: empty gives no result\n  --> mistakes.sky:22:14\n   |\n22 |   let gone = empty()\n   |              ^^^^^\n   = help: call it on a line of its own: empty(...)\n   = see: skelpy explain wrong-kind\n\n4 errors\n"
+
+[[step]]
+run = ["check", "after.sky"]
+exit = 1
+stderr = "error: this line is never reached\n --> after.sky:6:8\n  |\n6 |   left <- 0\n  |        ^\n  = help: each way through line 5 leaves these lines: take this one out, or put it before\n  = see: skelpy explain pure-lines\n\nerror: a return says what it gives, on its line\n  --> after.sky:10:15\n   |\n10 |   if n == 0 { return }\n   |               ^^^^^^\n   = help: return 0\n   = see: skelpy explain pure-lines\n\n2 errors\n"
+
+[[step]]
+run = ["call", "returns.sky", "count", "0"]
+stdout = "ok\n"
+stderr = "skelpy: returns.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["call", "returns.sky", "both", "00000000000040008000000000000000"]
+stdout = "ok\nerr(NoShelf)\n"

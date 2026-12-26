@@ -16,13 +16,14 @@ use super::texts::{Matching, matched, woven};
 use super::{Global, Stop};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::text;
-use crate::value::codec::VALUE_DEPTH;
+use crate::value::codec::{VALUE_DEPTH, too_deep};
 use crate::value::func::Func as Function;
 use crate::value::json::{Extra, How, Private, write_json};
 use crate::value::key::map_of;
 use crate::value::tree::Tree;
 use crate::value::{Held, Rec, Shape, Value};
 use crate::wire::rows_name;
+use std::borrow::Cow;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -260,7 +261,7 @@ impl Machine {
         // Of a kind that holds its own, how deep it nests is found from what it holds, each of which says
         // its own depth.
         if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
-            return Err(Stop::said(format!("{} nests deeper than {VALUE_DEPTH}", made.name)).into());
+            return Err(Stop::said(format!("{} {}", made.name, too_deep())).into());
         }
         put!(self, at, dst, row);
         Ok(())
@@ -284,7 +285,7 @@ impl Machine {
         let of = self.own(code, at, of)?;
         let row = Value::Rec(self.copied(code, copy, version, of, at.base + usize::from(first))?);
         if made.nests && depth(&row, &mut self.left)? > VALUE_DEPTH {
-            return Err(Stop::said(format!("{} nests deeper than {VALUE_DEPTH}", made.name)).into());
+            return Err(Stop::said(format!("{} {}", made.name, too_deep())).into());
         }
         put!(self, at, dst, row);
         Ok(())
@@ -387,7 +388,7 @@ impl Machine {
                 let given = &mut self.frames[first..first + usize::from(n)];
                 let held = Value::Held(Held::new(tag.clone(), given.iter_mut().map(std::mem::take)));
                 if nests && depth(&held, &mut self.left)? > VALUE_DEPTH {
-                    return Err(Stop::said(format!("{tag} nests deeper than {VALUE_DEPTH}")).into());
+                    return Err(Stop::said(format!("{tag} {}", too_deep())).into());
                 }
                 put!(self, at, dst, held);
             }
@@ -408,40 +409,58 @@ impl Machine {
                 put!(self, at, dst, Value::Map(map_of(entries)));
             }
             Op::Name { dst, global, tag } => {
-                let name = &*code.globals()[global as usize];
+                let held = &code.globals()[global as usize];
+                let name = &**held;
                 run.hooks.read(Global { at: global, name });
+                let value = run.names.value(Global { at: global, name });
+                self.has_read(global, held, value);
                 // Inside an organisation, anyone is anyone who belongs to it, so a guest's call or window reads it
                 // false.
                 put!(
                     self,
                     at,
                     dst,
-                    match run.names.value(Global { at: global, name }) {
+                    match value {
                         Some(value) => value.clone(),
                         None if name == "anyone" => Value::Bool(true),
-                        None if tag => Value::Tag(code.globals()[global as usize].clone()),
+                        None if tag => Value::Tag(held.clone()),
                         None => return Err(Stop::said(format!("unknown name {name}")).into()),
                     }
                 );
             }
-            Op::Pending { dst, name } => put!(self, at, dst, Value::Bool(run.hooks.pending(&code.strs[name as usize]))),
-            Op::Refusal { dst, name } => {
-                let refusal = Global { at: name, name: &code.globals()[name as usize] };
-                put!(self, at, dst, run.names.value(refusal).cloned().unwrap_or(Value::None));
+            Op::Pending { dst, name, first, n } => {
+                let given = self.take_all(at, first, n);
+                self.has_asked();
+                put!(self, at, dst, Value::Bool(run.hooks.pending(&code.strs[name as usize], &given)));
             }
-            Op::Offline { dst } => put!(self, at, dst, Value::Bool(run.hooks.offline())),
+            Op::Refusal { dst, name, first, n } => {
+                let given = self.take_all(at, first, n);
+                self.has_asked();
+                put!(self, at, dst, run.hooks.refusal(&code.strs[name as usize], &given));
+            }
+            Op::Offline { dst } => {
+                self.has_asked();
+                put!(self, at, dst, Value::Bool(run.hooks.offline()));
+            }
+            Op::Once { dst, at: once } => {
+                let value = self.once(run, at, once as usize)?;
+                put!(self, at, dst, value);
+            }
             Op::Rows { dst, name, first, n } => {
-                let name = rows_name(&code.strs[name as usize], &self.take_all(at, first, n));
+                let name: Arc<str> = rows_name(&code.strs[name as usize], &self.take_all(at, first, n)).into();
                 step!(self, steps_of(name.len()));
                 // A name no place of the code's says, which a window finds what it holds by.
                 let rows = run.names.value(Global { at: u32::MAX, name: &name });
+                self.has_read(u32::MAX, &name, rows);
                 put!(self, at, dst, rows.cloned().unwrap_or_else(|| Value::List(Vec::new().into())));
             }
             Op::Phrase { dst, at: phrase } => {
                 let phrase = &code.phrases[phrase as usize];
                 let (mut out, mut shown) = (String::new(), 0);
-                let key = Global { at: phrase.key, name: &code.globals()[phrase.key as usize] };
-                let text = match run.names.value(key).cloned() {
+                let name = &code.globals()[phrase.key as usize];
+                let text = run.names.value(Global { at: phrase.key, name });
+                self.has_read(phrase.key, name, text);
+                let text = match text.cloned() {
                     // Of a text counted by an argument, the one of the form its number is counted in.
                     Some(Value::Rec(counted)) => {
                         let by = match counted.get("by") {
@@ -479,6 +498,7 @@ impl Machine {
                 return Ok(phrase.after as usize);
             }
             Op::Forgotten { dst, who } => {
+                self.has_asked();
                 let held = run.hooks.forgotten(get!(self, code, at, who));
                 put!(self, at, dst, Value::Bool(held));
             }
@@ -587,15 +607,21 @@ impl Machine {
             }
             Op::ReadJson { dst, src, at: reads } => {
                 let text = match get!(self, code, at, src).reveal() {
-                    Value::Text(text) => &**text,
+                    Value::Text(text) => Cow::Borrowed(&**text),
                     // What was forgotten is read as the empty text, which is no JSON.
-                    Value::Forgotten => "",
-                    _ => return Err(Stop::said("Json.read takes a Text").into()),
+                    Value::Forgotten => Cow::Borrowed(""),
+                    // A part of a text of JSON, held as a `Json`, is read as the text that says it.
+                    part @ (Value::Tag(_) | Value::Held(_)) => {
+                        let line = line_of(part, self.left)?;
+                        step!(self, written(line.len()));
+                        Cow::Owned(line)
+                    }
+                    _ => return Err(Stop::said("Json.read takes a Text, or a Json").into()),
                 };
                 step!(self, taken_apart(text.len()));
                 let version = |record: &str| run.hooks.version(record);
                 let how = How { at: "the JSON", extra: Extra::Passed, shows: true, version: &version };
-                let read = match code.reads[reads as usize].read(text, how) {
+                let read = match code.reads[reads as usize].read(&text, how) {
                     Ok(value) => Value::Ok(Arc::new(value)),
                     Err(why) => Value::Err(Arc::new(Value::text(why))),
                 };
@@ -608,11 +634,7 @@ impl Machine {
                     put!(self, at, dst, value);
                     return Ok(next);
                 }
-                // No more is written than the steps left are for.
-                let most = usize::try_from(self.left.saturating_mul(16)).unwrap_or(usize::MAX);
-                let Some(line) = write_json(value, most.min(TEXT_BYTES_MOST), &mut |_| Private::Open) else {
-                    return Err(if most < TEXT_BYTES_MOST { Stop::Spent } else { Stop::said(Stop::too_long()) }.into());
-                };
+                let line = line_of(value, self.left)?;
                 step!(self, written(line.len()));
                 put!(self, at, dst, Value::text(line));
             }
@@ -786,6 +808,13 @@ fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, give
         let Some(roles) = &relation.roles else { return true };
         matches!(tie.field("role").map(Value::reveal), Some(Value::Tag(role)) if roles.iter().any(|one| **one == **role))
     })
+}
+
+// The JSON of a value, which is no longer than the steps left are for.
+fn line_of(value: &Value, left: u64) -> Result<String, Stop> {
+    let most = usize::try_from(left.saturating_mul(16)).unwrap_or(usize::MAX);
+    write_json(value, most.min(TEXT_BYTES_MOST), &mut |_| Private::Open)
+        .ok_or_else(|| if most < TEXT_BYTES_MOST { Stop::Spent } else { Stop::said(Stop::too_long()) })
 }
 
 // A message or a signature that `verify` is given: what was forgotten is read as no bytes.

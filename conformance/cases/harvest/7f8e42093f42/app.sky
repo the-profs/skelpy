@@ -21,7 +21,7 @@
     shared held = []
     export flow open_pools(pools) as PoolCard limit 5
     export flow holds(held) as HeldCard limit 5
-    effect open() {
+    effect open() -> Id {
       allow caller == operator
       let id = Id.new()
       pools[id] <- Pool { id: id, size: 4 }

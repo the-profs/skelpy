@@ -316,11 +316,11 @@ fn a_text_that_grows_takes_the_steps_of_what_is_added_and_one_kept_those_of_all_
         format!("pure p(n: Int) -> Int {{ var t = \"\"  for i in 0..n {{ {grow} }}  t.length() }}")
             .replace("PIECE", &piece)
     };
-    // A turn, one more when the text is written with holes, the 64 bytes it adds, and as many read at the end to count
-    // them.
+    // A turn, one more when the text is written with holes, and the 64 bytes it adds: how long it is was counted as it
+    // was made.
     for (grow, turn) in [("t = t + \"PIECE\"", 1), ("t = \"{t}PIECE\"", 2)] {
         assert_eq!(takes(&built(grow), 2_000).0, "128000");
-        assert_eq!(more(&built(grow), 1_000, 2_000), (turn + 1 + 1) * 1_000, "{grow}");
+        assert_eq!(more(&built(grow), 1_000, 2_000), (turn + 1) * 1_000, "{grow}");
     }
     // One that another name keeps is copied at each turn: a thousand turns of 1001 to 2000 pieces.
     let kept = built("let before = t  t = t + \"PIECE\"  if before.length() < 0 { return 0 }");
@@ -365,7 +365,7 @@ pure p(n: Int) -> Int {{
     ] {
         assert!((99..=300).contains(&costs(reads)), "{reads}: {}", costs(reads));
     }
-    assert!(costs("if t.length() == 0 { c = c + 1 }") >= 99);
+    assert_eq!(costs("if t.length() == 0 { c = c + 1 }"), 0);
 
     // A value for each byte of what is listed, and one for each item written.
     let listed = "pure p(n: Int) -> Int { let b = \"0123456789abcdef\".bytes()  var c = 0  for i in 0..n { c = c + b.list().length() }  c }";
@@ -393,10 +393,11 @@ fn a_method_of_a_list_takes_the_steps_of_the_values_it_reads_and_makes() {
         more(&text(asked), 1_000, 2_000) - more(&text("1"), 1_000, 2_000)
     };
     for (asked, least, most) in [
+        // A part of a list is the values of the list, and copies few of them.
+        ("xs.take(n)", 0, 2),
+        ("xs.skip(1)", 0, 2),
+        ("xs.slice(1, n)", 0, 2),
         // One for each.
-        ("xs.take(n)", 1_000, 1_000),
-        ("xs.skip(1)", 1_000, 1_000),
-        ("xs.slice(1, n)", 1_000, 1_000),
         ("xs.reverse()", 1_000, 1_000),
         ("xs.chunks(3)", 1_000, 1_000),
         ("xs.min()", 1_000, 1_000),
@@ -455,7 +456,7 @@ pure p(n: Int) -> Int {{
 }}"
         )
     };
-    for put in ["append(held, one)", "held + [one]", "held + [one, one, one]"] {
+    for put in ["held + [one]", "held + [one, one, one]"] {
         assert_eq!(takes(&rows(put), 200).0, (200 * 999).to_string(), "{put}");
         assert!(more(&rows(put), 100, 200) < 100 * 40, "{put}: {}", more(&rows(put), 100, 200));
     }

@@ -10,7 +10,7 @@ use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::Value;
 use skelpy_runtime::cluster::Placed;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::{Ids, Outcome, World};
+use skelpy_runtime::world::{Ids, Outcome, Tests, World};
 use std::sync::Arc;
 
 fn compiled(text: &str) -> Arc<Program> {
@@ -21,11 +21,12 @@ fn compiled(text: &str) -> Arc<Program> {
 // Each test of a program holds on two and on three nodes, whatever the seed.
 fn holds_on_nodes(text: &str) {
     let prog = compiled(text);
-    for run in World::simulate(&prog, 40, 1) {
+    let tests = Tests::of(&prog);
+    for run in tests.simulate(40, 1) {
         assert_eq!(run.broken, None, "{} on one server", run.test);
     }
     for nodes in [2, 3] {
-        for run in World::simulate_cluster(&prog, 40, 1, nodes).expect("it is placed") {
+        for run in tests.simulate_cluster(40, 1, nodes).expect("it is placed") {
             if let Some(broken) = run.broken {
                 panic!(
                     "{} on {nodes} nodes, seed {}: {}\n{}",
@@ -475,7 +476,7 @@ fn what_a_test_starts_from_is_there_after_a_stop_of_the_server() {
         shared stock = 5
         shared boxes: List[Box] = []
         effect take() locks stock { allow anyone  stock <- stock - 1 }
-        effect add(weight: Int) locks boxes { allow anyone  boxes <- append(boxes, Box { id: Id.new(), weight: weight }) }
+        effect add(weight: Int) locks boxes { allow anyone  boxes <- boxes + [Box { id: Id.new(), weight: weight }] }
         test "a number" {
           stock = 9
           take() as anna

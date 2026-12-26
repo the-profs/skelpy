@@ -64,10 +64,10 @@ pub(crate) enum Op {
     /// A name the code does not make, by its place among the code's names; `tag` when it may be a tag, `Paid` or
     /// `orders.Paid`.
     Name { dst: u16, global: u32, tag: bool },
-    /// `pending name`.
-    Pending { dst: u16, name: u32 },
-    /// `refusal name`, by the name the window keeps it under, among the code's names.
-    Refusal { dst: u16, name: u32 },
+    /// `pending name`, of the calls given the `n` values from `first` before others.
+    Pending { dst: u16, name: u32, first: u16, n: u16 },
+    /// `refusal name`, of the calls given the `n` values from `first` before others.
+    Refusal { dst: u16, name: u32, first: u16, n: u16 },
     /// `offline`.
     Offline { dst: u16 },
     /// The rows a window holds by a name that starts with this one, a text of the code's, and says the values in places
@@ -160,6 +160,8 @@ pub(crate) enum Op {
     Call { dst: u16, func: u32, first: u16, n: u16 },
     /// A function: one of the code, with the values in places one after another, which it holds.
     Closure { dst: u16, func: u32, first: u16, n: u16 },
+    /// The value of an expression that is worked out once, by its place in `Code::once`.
+    Once { dst: u16, at: u32 },
     /// What a function gives of the values in places one after another, as `Call`; those it holds go after them.
     Apply { dst: u16, func: Src, first: u16, n: u16 },
     /// The end of a part of a function that is run by itself, an argument of a text.
@@ -386,6 +388,9 @@ pub struct Code {
     pub(crate) queries: Vec<QueryCode>,
     pub(crate) outside: Vec<OutsideCode>,
     pub(crate) reads: Vec<Arc<Reads>>,
+    // The functions of the expressions that are worked out once, and where that of each number is.
+    pub(crate) once: Vec<u32>,
+    once_at: HashMap<u32, u32>,
     /// What tells this code from every other made in the process, by which a machine knows the code it ran last.
     pub(crate) serial: u64,
 }
@@ -451,6 +456,8 @@ impl Code {
             queries: Vec::new(),
             outside: Vec::new(),
             reads: Vec::new(),
+            once: Vec::new(),
+            once_at: HashMap::new(),
         };
         // Each pure has its place before any is compiled, so a pure calls itself, and one declared after it.
         let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();
@@ -503,6 +510,18 @@ impl Code {
     pub fn add_bound(&mut self, expr: &Expr, params: &[&str]) -> usize {
         let func = Builder::compile(self, params, Vec::new(), expr, Whole::Bound, 0);
         self.func(func)
+    }
+
+    // An expression that is worked out once: the place of its function among those that are, the same for one number.
+    pub(super) fn once(&mut self, expr: &Expr, number: u32) -> u32 {
+        if let Some(at) = self.once_at.get(&number) {
+            return *at;
+        }
+        let func = self.add(&Expr { once: None, ..expr.clone() }, &[]);
+        let at = place(self.once.len());
+        self.once.push(place(func));
+        self.once_at.insert(number, at);
+        at
     }
 
     // A function put among those of the code: its place.

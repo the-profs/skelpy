@@ -375,6 +375,7 @@ fn read_tail(tail: u64) -> (Beside, bool) {
 
 /// Whether a pattern is found in a text, or is all of it when it is of a whole text.
 pub(super) fn is_in(program: &Program, rows: &mut Rows, text: &str, left: &mut u64) -> Result<bool, Spent> {
+    let text = program.looked_at(text);
     rows.renew(program);
     let mut row = rows.end(program);
     let mut end = text.len();
@@ -415,6 +416,7 @@ impl<'a> Walk<'a> {
         marks: usize,
         left: &mut u64,
     ) -> Result<Walk<'a>, Spent> {
+        let text = program.looked_at(text);
         rows.renew(program);
         let row = rows.end(program);
         let mut walk = Walk {

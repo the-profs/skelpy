@@ -147,7 +147,9 @@ static OF_VALUES: [Asked; 15] = [
     ),
     asked_of(
         "Money",
-        "percent(share: Share, how: Rounding) -> Self
+        "abs() -> Self
+        clamp(least: Self, most: Self) -> Self
+        percent(share: Share, how: Rounding) -> Self
         times(by: Decimal, how: Rounding) -> Self
         divide(by: Self, places: Int, how: Rounding) -> Decimal
         divide(by: Share, how: Rounding) -> Self
@@ -215,9 +217,17 @@ static OF_VALUES: [Asked; 15] = [
     asked_of(
         "Time",
         "in_zone(zone: Zone) -> Zoned
+        floor(step: Duration) -> Time
+        ceil(step: Duration) -> Time
         unix() -> Int",
     ),
-    asked_of("Duration", "abs() -> Duration"),
+    asked_of(
+        "Duration",
+        "abs() -> Duration
+        floor(step: Duration) -> Duration
+        ceil(step: Duration) -> Duration
+        clamp(least: Duration, most: Duration) -> Duration",
+    ),
     asked_of(
         "Date",
         "year() -> Int
@@ -233,7 +243,8 @@ static OF_VALUES: [Asked; 15] = [
         "TimeOfDay",
         "hour() -> Int
         minute() -> Int
-        second() -> Int",
+        second() -> Int
+        floor(step: Duration) -> TimeOfDay",
     ),
     asked_of(
         "Zoned",
@@ -268,6 +279,8 @@ static OF_VALUES: [Asked; 15] = [
     asked_of(
         "Map[K, V]",
         "length() -> Int
+        first() -> Option[(K, V)]
+        last() -> Option[(K, V)]
         has(key: K) -> Bool
         with(key: K, value: V) -> Map[K, V]
         without(key: K) -> Map[K, V]
@@ -279,6 +292,8 @@ static OF_VALUES: [Asked; 15] = [
     asked_of(
         "Set[T]",
         "length() -> Int
+        first() -> Option[T]
+        last() -> Option[T]
         has(item: T) -> Bool
         with(item: T) -> Set[T]
         without(item: T) -> Set[T]
@@ -504,6 +519,28 @@ pub(super) fn kinds_with(method: &str) -> Vec<&'static str> {
 /// `Json.write(order)`.
 pub(super) fn is_asked(name: &str) -> bool {
     matches!(name, "Id" | JSON) || Number::of(name).is_some() || asked(name).is_some()
+}
+
+/// How a program makes a value of a kind of the language, where it writes the name of the kind for one, `Int(typed)`;
+/// none of a name that is no kind.
+pub(super) fn made(name: &str) -> Option<String> {
+    Some(match name {
+        "Text" => "a text shows a value in a hole: \"{x}\"".into(),
+        "List" => "a list is written [1, 2], and 0..3 is one of the numbers from 0 up to 3".into(),
+        JSON => "Json.read[Json](text) reads one, and Json.Null, Json.Text(text), and its other tags are some".into(),
+        _ if Number::of(name).is_some() => {
+            format!(
+                "{name}.of(n) makes one of another number, and {name}.parse(text) is an Option of what a text writes"
+            )
+        }
+        _ => {
+            let names: Vec<String> = asked(name)?.names().iter().map(|of| format!("{name}.{of}(...)")).collect();
+            match names.as_slice() {
+                [first @ .., last] if first.len() > 1 => format!("{}, or {last}", first.join(", ")),
+                few => few.join(" or "),
+            }
+        }
+    })
 }
 
 /// What a kind is asked of itself, by its name.

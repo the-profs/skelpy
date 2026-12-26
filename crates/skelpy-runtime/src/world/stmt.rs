@@ -2,9 +2,9 @@
 //! "What a line may do"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
 //! does not hold stops the test with what it expected.
 
-use super::compile::{After, Invoke, Replied, Shape, Sk, St, Wait, Write};
+use super::compile::{After, Invoke, Looked, Replied, Shape, Sk, St, Wait, Write};
 use super::scope::{Mode, sent};
-use super::test::Called;
+use super::test::{Called, SHOWN};
 use super::{Outcome, Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
@@ -45,7 +45,8 @@ impl World {
         Ok(())
     }
 
-    /// The statements of an effect, to their end or to a `?` that ends them with what the effect gives back.
+    /// The statements of an effect, to their end or to a `?` or a `return` that ends them with what the effect gives
+    /// back.
     pub(crate) fn run_effect(
         &mut self,
         body: &[St],
@@ -76,6 +77,7 @@ impl World {
             self.may_run(stmt)?;
         }
         self.do_stmt(stmt, frame, session, caller, mode).map_err(|thrown| match thrown {
+            Thrown::Gave(_) if mode == Mode::Test => self.held_nothing(stmt, frame, caller),
             Thrown::Halt { .. } | Thrown::Error(_) if mode == Mode::Test => {
                 Thrown::stopped(&stmt.span, thrown.said().to_string(), Vec::new())
             }
@@ -86,6 +88,17 @@ impl World {
             }
             thrown => thrown,
         })
+    }
+
+    // Why a test stops at a `?`: what it asks that holds nothing to go on with.
+    fn held_nothing(&mut self, stmt: &St, frame: &[Value], caller: &Value) -> Thrown {
+        let found = stmt.asked.iter().find_map(|Looked { ex, shown }| {
+            let value = self.eval(ex, frame, Mode::Test, caller).ok()?;
+            matches!(value, Value::None | Value::Err(_))
+                .then(|| format!("{shown} is {}", value.reveal().written(SHOWN)))
+        });
+        let found = found.unwrap_or_else(|| "a value is missing".into());
+        Thrown::stopped(&stmt.span, format!("{found}, and a ? goes on with what it holds"), Vec::new())
     }
 
     #[allow(clippy::too_many_lines)]
@@ -147,7 +160,10 @@ impl World {
                 frame[usize::from(*slot)] = value;
             }
             Sk::Call(call) => {
-                self.invoke(call, &stmt.span, frame, session, caller, mode)?;
+                let gave = self.invoke(call, &stmt.span, frame, session, caller, mode)?;
+                if let Some(called) = self.called.as_mut().filter(|_| mode == Mode::Test) {
+                    called.unread = matches!(gave, Value::Err(_));
+                }
             }
             Sk::QueueFull { name, body } => {
                 self.forced_full.insert(name.clone());
@@ -188,6 +204,10 @@ impl World {
                     _ => String::new(),
                 };
                 return Err(Thrown::Reject(text));
+            }
+            Sk::Return(value) => {
+                let value = value.as_ref().map(|value| self.eval(value, frame, mode, caller)).transpose()?;
+                return Err(Thrown::Gave(value.unwrap_or(Value::None)));
             }
             Sk::Result(value) => {
                 let value = self.eval(value, frame, mode, caller)?;
@@ -240,7 +260,7 @@ impl World {
                     self.turn.gate_key = prev_key;
                 }
             }
-            Sk::Expect { value, shown, looked } => {
+            Sk::Expect { value, shown, looked, sides } => {
                 let why = match self.eval(value, frame, Mode::Expect, caller) {
                     Ok(held) if held.is_truthy() => return Ok(()),
                     Ok(_) => format!("expected {shown}"),
@@ -248,7 +268,10 @@ impl World {
                     Err(Thrown::Error(met)) => format!("expected {shown}: {met}"),
                     Err(err) => return Err(err),
                 };
-                let found = self.look(looked, frame, Mode::Expect, caller);
+                let mut found = self.look(looked, frame, Mode::Expect, caller);
+                if let Some((a, b)) = sides.as_deref() {
+                    found.extend(self.come_apart(a, b, frame, caller));
+                }
                 return Err(Thrown::stopped(&stmt.span, why, found));
             }
             Sk::ExpectFailure(name) => {
@@ -356,7 +379,7 @@ impl World {
         if mode == Mode::Test {
             let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
             let (span, effect) = (span.clone(), call.name.to_string());
-            self.called = Some(Called { span, effect, outcome: outcome.clone(), detail, said: false });
+            self.called = Some(Called { span, effect, outcome: outcome.clone(), detail, unread: false, said: false });
         }
         Ok(match outcome {
             Outcome::Done(result) => result,

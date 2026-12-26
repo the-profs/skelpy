@@ -5,6 +5,7 @@
 use super::program::Program;
 use super::types::{Ty, TyKind};
 use crate::syntax::ast::{Attr, El, Model, ModelKind, Part, Ui, UiKind};
+use crate::value::number::Number;
 use crate::value::{Currency, Value};
 
 /// What is wrong with a control, and what to write.
@@ -113,9 +114,42 @@ pub fn control_kind(prog: &Program, el: &El, model: &Model, kept: &Ty, shown: &s
             };
             return Err((format!("{name} is {shown}, which is not typed in an <{}>", el.tag), Some(help)));
         }
+        ("input", _) => gives(one, &input, name, shown)?,
         _ => {}
     }
     Ok(kind)
+}
+
+// An input whose type is of one kind of value gives that kind, or the text of it: a `type="time"` never gives a day.
+fn gives(kind: &ModelKind, input: &str, name: &str, shown: &str) -> Result<(), Wrong> {
+    let number = |kind: &ModelKind| match kind {
+        ModelKind::Money(_) => true,
+        ModelKind::Of(name) => Number::of(name).is_some(),
+        _ => false,
+    };
+    let what = match input {
+        "date" if *kind != ModelKind::Of("Date") => "a day, 2026-12-25",
+        "time" if *kind != ModelKind::Of("TimeOfDay") => "an hour of the day, 09:30",
+        "number" | "range" if !number(kind) => "a number",
+        "datetime-local" => "a day and an hour, 2026-12-25T09:30",
+        "month" => "a month, 2026-12",
+        "week" => "a week, 2026-W52",
+        "color" => "a color, #33aa77",
+        _ => return Ok(()),
+    };
+    if *kind == ModelKind::Of("Text") {
+        return Ok(());
+    }
+    let its = match kind {
+        ModelKind::Of("Date") => " type=\"date\"",
+        ModelKind::Of("TimeOfDay") => " type=\"time\"",
+        _ if number(kind) => " type=\"number\"",
+        _ => "",
+    };
+    Err((
+        format!("{name} is {shown}, and an input of type=\"{input}\" gives {what}"),
+        Some(format!("<input{its} s-model=\"{name}\" />")),
+    ))
 }
 
 // A choice a template writes is a value of the kind the control is bound to; an empty one stands for no choice yet.

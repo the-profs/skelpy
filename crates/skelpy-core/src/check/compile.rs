@@ -37,7 +37,7 @@ use crate::eval::code::Code;
 use crate::eval::machine::Machine;
 use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
 use crate::ordered::Ordered;
-use crate::syntax::ast::{self, ExprKind, Item, ItemKind, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{self, ExprKind, Item, ItemKind, OwnValue, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
 use crate::syntax::show::{held_name, show_expr};
 use crate::text::own_name;
@@ -125,6 +125,13 @@ fn check_starts(prog: &Program) -> Result<()> {
 // is: a line that reads as a call is one of an effect, and only the program says which of the two the name is. A call of
 // an effect that gives a result is one too, in an effect that says it gives one: what it gave is named, and given.
 fn settle_results(prog: &mut Program) {
+    // The call of an effect as a line of its own, and what it gave.
+    fn called(span: &Span, name: String, args: Vec<ast::Expr>) -> (ast::Stmt, ast::Expr) {
+        let expr = ast::Expr::new(span.clone(), ast::ExprKind::Call { name, args, as_: None, in_: None });
+        let name = held_name(&show_expr(&expr), 0);
+        let given = ast::Expr::new(span.clone(), ast::ExprKind::Name(name.clone()));
+        (ast::Stmt { span: span.clone(), kind: StmtKind::Let { name, shape: None, ty: None, expr } }, given)
+    }
     fn last(body: &mut Vec<ast::Stmt>, pures: &HashSet<String>, giving: Option<&HashSet<String>>) {
         let Some(stmt) = body.last_mut() else { return };
         match &mut stmt.kind {
@@ -135,14 +142,9 @@ fn settle_results(prog: &mut Program) {
             StmtKind::Call { name, args, as_: None, in_: None }
                 if giving.is_some_and(|giving| giving.contains(name)) =>
             {
-                let (called, args) = (std::mem::take(name), std::mem::take(args));
-                let expr =
-                    ast::Expr::new(stmt.span.clone(), ast::ExprKind::Call { name: called, args, as_: None, in_: None });
-                let name = held_name(&show_expr(&expr), 0);
-                let given = ast::Expr::new(stmt.span.clone(), ast::ExprKind::Name(name.clone()));
-                stmt.kind = StmtKind::Let { name, shape: None, ty: None, expr };
-                let span = stmt.span.clone();
-                body.push(ast::Stmt { span, kind: StmtKind::Result(given) });
+                let (line, given) = called(&stmt.span, std::mem::take(name), std::mem::take(args));
+                stmt.kind = StmtKind::Result(given);
+                body.insert(body.len() - 1, line);
             }
             StmtKind::Call { name, args, as_: None, in_: None }
                 if pures.contains(name) || matches!(name.as_str(), "min" | "max") =>
@@ -156,6 +158,18 @@ fn settle_results(prog: &mut Program) {
                 stmt.kind = StmtKind::Result(ast::Expr::new(stmt.span.clone(), kind));
             }
             _ => {}
+        }
+    }
+    // `return place(order)`, which ends its lines.
+    fn returned(body: &mut Vec<ast::Stmt>, effects: &HashSet<String>) {
+        body.iter_mut().flat_map(super::walk::inner_blocks_mut).for_each(|block| returned(block, effects));
+        if let Some(ast::Stmt { span, kind: StmtKind::Return(Some(value)) }) = body.last_mut()
+            && let ast::ExprKind::Call { name, args, as_: None, in_: None } = &mut value.kind
+            && effects.contains(name)
+        {
+            let (line, given) = called(span, std::mem::take(name), std::mem::take(args));
+            *value = given;
+            body.insert(body.len() - 1, line);
         }
     }
     // `check(order)?` on a line that is not the last goes on when there is something, and what it holds is let go.
@@ -178,12 +192,17 @@ fn settle_results(prog: &mut Program) {
         }
     }
     let pures = prog.pures.keys().map(str::to_string).collect();
+    let effects = prog.effects.keys().map(str::to_string).collect();
     let gives = |name: &&str| prog.effect(name).is_some_and(|effect| effect.ret.is_some());
     let giving: HashSet<String> = prog.effects.keys().filter(gives).map(str::to_string).collect();
     for item in &mut prog.items {
         if let ItemKind::Effect(effect) = &mut item.kind {
             last(&mut effect.body, &pures, effect.ret.is_some().then_some(&giving));
+            returned(&mut effect.body, &effects);
             asked(&mut effect.body, true);
+        }
+        if let ItemKind::Test(test) = &mut item.kind {
+            asked(&mut test.body, false);
         }
     }
 }
@@ -381,11 +400,13 @@ fn settled(
         let span = prog.items[at].span.clone();
         let ItemKind::Screen(screen) = &mut prog.items[at].kind else { unreachable!() };
         // A screen's own values are kept as a component's are, around its nodes.
-        let owns: Vec<(String, ast::Expr)> = screen
+        let owns: Vec<OwnValue> = screen
             .own
             .iter()
             .filter_map(|own| match &own.kind {
-                StmtKind::Own { name, expr, .. } => Some((name.clone(), expr.clone())),
+                StmtKind::Own { name, ty, expr } => {
+                    Some(OwnValue { name: name.clone(), ty: ty.clone(), expr: expr.clone() })
+                }
                 _ => None,
             })
             .collect();

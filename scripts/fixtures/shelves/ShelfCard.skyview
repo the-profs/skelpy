@@ -1,0 +1,20 @@
+<skelpy setup>
+  import shelves { Row, store, clear }
+  texts "i18n/en.json", "i18n/it.json"
+  props(shelf: Row)
+  own boxes = 1
+</skelpy>
+
+<template>
+  <section :aria-label="shelf.name">
+    <h2>{shelf.name}: {shelf.used}/{shelf.room}</h2>
+    <form s-form @submit="store(shelf.id, boxes)">
+      <label>{t.boxes} <input s-model="boxes" inputmode="numeric" /></label>
+      <button type="submit" :aria-busy="pending store(shelf.id)">{t.store}</button>
+      <p s-if="refusal store(shelf.id) is some(why)" role="alert">
+        {match why { NoShelf -> t.gone, Full(0) -> t.full, Full(free) -> t.only(free) }}
+      </p>
+    </form>
+    <button @click="clear(shelf.id)">{t.clear}</button>
+  </section>
+</template>

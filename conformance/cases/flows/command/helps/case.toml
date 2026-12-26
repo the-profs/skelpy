@@ -23,3 +23,19 @@ stdout = "positions.sky: ok\n1 test in 1 program\n"
 run = ["check", "names", "--fix"]
 files = { "names/app.sky" = "import parts { one }\n\npure first() -> Int { one() }\n" }
 stdout = "app.sky:1:16: take away `two as pair`, take away `three, four`\napp.sky:1:32: take away `two as pair`, take away `three, four`\nnames/app.sky: ok (0 screens, 0 effects)\n"
+
+[[step]]
+run = ["check", "calendar.sky"]
+exit = 1
+stderr = "error: unknown name now\n --> calendar.sky:7:35\n  |\n7 | pure late(comet: Comet) -> Bool { now > comet.back }\n  |                                   ^^^\n  = help: now is the time of the call of an effect; a pure takes the time as a parameter, at: Time, and a page reads one that the program keeps, as an effect that an every calls writes it\n  = see: skelpy explain unknown-name\n\nerror: a range is of whole numbers, found Date\n --> calendar.sky:9:52\n  |\n9 | pure nights(from: Date, to: Date) -> List[Date] { (from..to).map(|night| night) }\n  |                                                    ^^^^\n  = help: the days from one to the other are (0..to - from).map(|n| from + n)\n  = see: skelpy explain wrong-kind\n\nerror: Date has no method week\n  --> calendar.sky:11:35\n   |\n11 | pure turns(comet: Comet) -> Int { comet.seen.week() }\n   |                                   ^^^^^\n   = help: the methods of Date are year, month, day, weekday, plus_months, plus_years, at, start\n   = see: skelpy explain unknown-name\n\n3 errors\n"
+
+[[step]]
+run = ["test", "whole.sky"]
+exit = 1
+stdout = "3 tests in 1 program, 3 failed\n"
+stderr = "error: \"half a turn is not whole\": expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is\n --> whole.sky:2:3\n  |\n2 |   expect Int.of(2.5) == 2\n  |   ^^^^^^\n\nerror: \"a Float past the largest Int\": expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807\n --> whole.sky:6:3\n  |\n6 |   expect Int.of(1e30) == 2\n  |   ^^^^^^\n\nerror: \"a Float that is worked out\": expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is\n  --> whole.sky:11:3\n   |\n11 |   expect Int.of(turns) == 3\n   |   ^^^^^^\n"
+
+[[step]]
+run = ["check", "who.sky"]
+exit = 1
+stderr = "error: an as stands with the call, before the ?\n --> who.sky:7:24\n  |\n7 |   let turned = turn()? as anna\n  |                        ^^\n  = help: turn() as anna?\n  = see: skelpy explain syntax\n"

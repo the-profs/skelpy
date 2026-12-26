@@ -1048,7 +1048,7 @@ record Line of Order {
 }
 shared orders: List[Order] = []
 shared lines: List[Line] = []
-effect open(price: Int) {
+effect open(price: Int) -> Id {
   allow anyone
   let o = Id.new()
   orders[o] <- Order { id: o, total: price }

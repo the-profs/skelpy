@@ -13,7 +13,7 @@ use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::value::hex;
 use skelpy_core::value::json::Json;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::World;
+use skelpy_runtime::world::Tests;
 use std::sync::Arc;
 
 /// The record: each test of each program of the cases that compiles and is placed, on two and on three nodes with the
@@ -37,11 +37,13 @@ fn cluster_record() -> String {
                 _ => None,
             })
             .collect();
+        let tests = Tests::of(&prog);
         for (test, name) in names.iter().enumerate() {
             for nodes in [2usize, 3] {
+                // A program that is not placed on a cluster has no run.
+                let Ok(placed) = tests.nodes(nodes) else { continue };
                 for seed in [1u32, 2, 3] {
-                    // A program that is not placed on a cluster has no run.
-                    let Ok(run) = World::simulate_cluster_test(&prog, test, seed, nodes) else { continue };
+                    let run = tests.on_nodes(test, seed, &placed);
                     if std::env::var("SKELPY_CLUSTER").is_ok_and(|only| file.contains(only.as_str())) {
                         eprintln!(
                             "{file}, {name}, {nodes} nodes, seed {seed}: {}",

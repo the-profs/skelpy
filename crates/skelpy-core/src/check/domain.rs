@@ -5,7 +5,7 @@
 //! `order: o`. Rows of a domain are reached through it, and nothing reads a domain's collections whole but a replica.
 
 use super::expr::makes_id;
-use super::program::{Domains, Mode, Program, QueueNeed};
+use super::program::{Domains, Mode, Program, QueueNeed, RowOf};
 use super::pure::{Rows, pure_rows};
 use super::walk::{each_stmt, each_stmt_mut, stmt_exprs, stmt_exprs_mut, walk_expr, walk_expr_mut};
 use crate::errors::{Found, Result, Span};
@@ -554,14 +554,14 @@ fn callee_needs(
                 key: format!("2:{}", domain.collection),
                 name: domain.collection.clone(),
                 mode: Mode::Intent,
-                param: None,
+                row: None,
             });
             needs.push(QueueNeed {
                 level: 3,
                 key: format!("3:{}:{param}", domain.collection),
                 name: domain.collection.clone(),
                 mode: Mode::Exclusive,
-                param: Some(param.clone()),
+                row: Some(RowOf::whole(param)),
             });
             for (collection, (roots, _)) in prog.domains.kept.iter() {
                 if *roots == domain.collection {
@@ -570,7 +570,7 @@ fn callee_needs(
                         key: format!("2:{collection}"),
                         name: collection.to_string(),
                         mode: Mode::Intent,
-                        param: None,
+                        row: None,
                     });
                 }
             }

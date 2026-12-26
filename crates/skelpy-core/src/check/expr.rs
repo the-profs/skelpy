@@ -2,7 +2,7 @@
 //! tag that is declared, and a query of a database that is a literal of one statement.
 
 use super::given::Said;
-use super::library::is_asked;
+use super::library::{is_asked, made};
 use super::program::Program;
 use super::pure::pure_publishes;
 use super::walk::children;
@@ -81,6 +81,9 @@ pub(super) fn unknown_tag(prog: &Program, at: &Span, name: &str, of: Option<&str
     if prog.tags.contains(&of_json) {
         return CompileError::new(at.clone(), format!("unknown tag {name}"))
             .help(format!("{of_json}, as the tags of {JSON} are written with its name"));
+    }
+    if let Some(help) = made(name) {
+        return CompileError::new(at.clone(), format!("{name} is a kind, and is not a value")).help(help);
     }
     let near = foreign::value(name)
         .map_or_else(|| prog.near(at, name, prog.tags.keys()), |ours| foreign::written(at, name, ours));

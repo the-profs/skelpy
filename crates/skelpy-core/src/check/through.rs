@@ -6,7 +6,7 @@
 //! decides which of them is reached is in what it gives.
 
 use super::each::asked;
-use super::lines::never_ends;
+use super::lines::all_leave;
 use super::walk::{children, inner_blocks, stmt_exprs};
 use crate::syntax::ast::{Expr, ExprKind, Stmt, StmtKind};
 use std::collections::{HashMap, HashSet};
@@ -195,8 +195,7 @@ pub(super) fn read<'e, R: Reads<'e>>(by: &mut R, lines: &'e [Stmt], known: &mut 
                 read(by, els, &mut no);
                 by.through(Through::past);
                 // Past a branch that leaves the lines, what kept them out of it holds.
-                let leaves = |branch: &[Stmt]| branch.last().is_some_and(never_ends);
-                match (leaves(then), leaves(els)) {
+                match (all_leave(then), all_leave(els)) {
                     (true, false) => by.learn(known, no),
                     (false, true) => by.learn(known, yes),
                     _ => {}
@@ -283,7 +282,7 @@ fn lines_leave<'e>(lines: &'e [Stmt], out: &mut Vec<&'e Expr>) -> bool {
         }
         match &line.kind {
             StmtKind::Return(value) => {
-                out.push(value);
+                out.extend(value);
                 here = true;
             }
             StmtKind::If { cond, .. } if here => out.push(cond),

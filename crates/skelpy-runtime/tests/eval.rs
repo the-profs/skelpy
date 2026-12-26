@@ -1,7 +1,7 @@
 //! The virtual machine held to the record of what an evaluator gives (conformance/spec/eval.jsonl), which the first
 //! build wrote and this one writes now: of each program of the conformance suite that compiles, the value each shared
 //! starts with, and each pure called, as a server calls it, on arguments made at random from the kinds of its
-//! parameters with a seed, each value as its bytes, and what a call that stops says.
+//! parameters with a seed, each value as its bytes, a long one as the hash of them, and what a call that stops says.
 
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::code::Code;
@@ -25,12 +25,16 @@ impl Hooks for Server<'_> {
     }
 }
 
+/// The most bytes of a value that the record writes whole.
+const WHOLE: usize = 4096;
+
 // What a run gives, as the record writes it.
 fn written(result: Result<Value, Stop>) -> String {
     match result {
         // A function, which a pure may give, is the one value here with no bytes.
         Ok(value) => {
-            codec::encode(&value).map_or("error a function".to_string(), |bytes| format!("value {}", hex(&bytes)))
+            let said = |bytes: Vec<u8>| format!("value {}", common::in_record(&bytes, WHOLE));
+            codec::encode(&value).map_or("error a function".to_string(), said)
         }
         Err(Stop::Said(text)) => format!("error {text}"),
         Err(Stop::Halt { failure, .. }) => format!("error {failure}"),

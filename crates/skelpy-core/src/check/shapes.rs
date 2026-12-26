@@ -298,6 +298,7 @@ fn effect_cycles(prog: &Program) -> Result<()> {
                 StmtKind::Let { expr, .. }
                 | StmtKind::Assign { expr, .. }
                 | StmtKind::Result(expr)
+                | StmtKind::Return(Some(expr))
                 | StmtKind::Write { expr, .. } => in_expr(expr),
                 StmtKind::If { cond, .. } => in_expr(cond),
                 _ => {}
@@ -335,6 +336,7 @@ fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
                     | StmtKind::Cases { .. }
                     | StmtKind::Unmatched
                     | StmtKind::Reject(_)
+                    | StmtKind::Return(_)
                     | StmtKind::Write { .. }
             ) {
                 let what = match &stmt.kind {

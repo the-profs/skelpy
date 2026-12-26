@@ -1,0 +1,29 @@
+shared left: Int = 3
+
+effect cut(boards: Int) -> Result[Int, Text] {
+  allow anyone
+  if boards > left { return err("{left} left") }
+  left <- left - boards
+  ok(left)
+}
+
+effect shelf() {
+  allow anyone
+  cut(2)
+}
+
+effect table() {
+  allow anyone
+  let _ = cut(9)
+  let legs = 4
+  left <- left - legs
+}
+
+effect chair() {
+  allow anyone
+  if left == 0 { cut(1) }
+  match cut(3) {
+    ok(_) -> {}
+    err(_) -> {}
+  }
+}

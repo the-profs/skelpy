@@ -6,7 +6,7 @@ use skelpy_core::errors::kinds::kind_of;
 use skelpy_core::package::read::resolve_program;
 use skelpy_core::package::{Failure, MapTree};
 
-// `store` says what it fails with, `clear` a text, `guess` what its lines give, and `build` nothing.
+// `store` says what it fails with, `clear` a text, and `build` nothing.
 const SHELVES: &str = "export enum Reason { NoShelf, Full(Int) }
 export record Shelf { id: Id, owner: Id, room: Int, personal note of owner: Text }
 shared shelves: List[Shelf] = []
@@ -19,10 +19,6 @@ export effect clear(id: Id) -> Result[Int, Text] {
   allow anyone
   let shelf = shelves[id].or_err(\"no such shelf\")?
   ok(shelf.room)
-}
-export effect guess(id: Id) {
-  allow anyone
-  if shelves[id] is some { ok(1) } else { err(NoShelf) }
 }
 export effect build() {
   allow anyone
@@ -83,8 +79,10 @@ fn a_page_says_the_err_of_an_effect_it_calls() {
     let said = format!("<p s-if=\"refusal app.store is some(why)\">{WORDS}</p>");
     passes("", &format!("{CALLS}{said}"));
     passes("", &format!("<Box></Box>{said}"));
-    passes("", &format!("{CALLS}<p s-if=\"refusal app.store is some(Full(free))\">{{free}}</p>"));
-    passes("derived full = refusal app.store is some(Full(_))", &format!("{CALLS}<p s-if=\"full\">full</p>"));
+    // One line for each of the values it may be, or for one and then for any other.
+    let full = "<p s-if=\"refusal app.store is some(Full(free))\">{free}</p>";
+    passes("", &format!("{CALLS}{full}<p s-if=\"refusal app.store is some(NoShelf)\">gone</p>"));
+    passes("", &format!("{CALLS}{full}<p s-else-if=\"refusal app.store is some\">no</p>"));
     // A text is one that the window says itself, as what a `reject` says.
     passes("", "<button @click=\"app.clear(caller)\">Clear</button><button @click=\"app.build()\">Build</button>");
     passes(
@@ -99,12 +97,35 @@ fn a_page_that_says_it_nowhere_does_not_compile() {
     // By a component of the page, and beside the refusal of another effect.
     refused("<Box></Box>", UNSAID, SAY);
     refused(&format!("{CALLS}<p s-if=\"refusal app.clear is some(why)\">{{why}}</p>"), UNSAID, SAY);
-    // An effect that says no kind gives what its lines do.
-    refused(
-        "<button @click=\"app.guess(caller)\">Guess</button>",
-        &UNSAID.replace("store", "guess"),
-        &SAY.replace("store", "guess"),
-    );
+}
+
+#[test]
+fn a_page_that_says_some_of_it_does_not_compile() {
+    let full = "<p s-if=\"refusal app.store is some(Full(free))\">{free}</p>";
+    let left = "refusal store may be some(NoShelf), and nothing in Home says it";
+    refused(&format!("{CALLS}{full}"), left, SAY);
+    refused(&format!("{CALLS}<p s-if=\"refusal app.store(caller) is some(Full(_))\">full</p>"), left, SAY);
+    let other = "refusal store may be some(Full(_)), and nothing in Home says it";
+    refused(&format!("{CALLS}<p s-if=\"refusal app.store is some(NoShelf)\">gone</p>"), other, SAY);
+}
+
+// `pending store(id)` and `refusal store(id)` ask of the calls that were given this first.
+#[test]
+fn a_call_is_asked_about_by_what_it_was_given_first() {
+    let said = |of: &str| format!("{CALLS}<p s-if=\"refusal {of} is some(why)\">{WORDS}</p>");
+    for of in ["app.store(caller)", "app.store(caller, 1)"] {
+        passes("", &said(of));
+        passes("", &format!("{}<button :aria-busy=\"pending {of}\">Store</button>", said(of)));
+    }
+    let wrong = |of: &str| {
+        let wrong = page("", &said(of)).expect_err(of);
+        (wrong.reason, wrong.help.unwrap_or_default())
+    };
+    assert_eq!(wrong("app.store(1)").0, "id of store is Id, found Int");
+    assert_eq!(wrong("app.store(caller, 1, 2)").0, "store takes 2 arguments, found 3");
+    let empty = "app.store is any call of it, and app.store(row.id) those that were given this first";
+    assert_eq!(wrong("app.store()"), ("app.store() says nothing that its calls were given".into(), empty.into()));
+    assert_eq!(wrong("app.stor(caller)").0, "app has no stor");
 }
 
 #[test]

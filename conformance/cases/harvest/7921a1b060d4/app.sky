@@ -16,5 +16,5 @@
 
  effect f() {
  allow anyone
- let x = append([1], "a")
+ let x = [1] + ["a"]
  }

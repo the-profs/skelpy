@@ -1,0 +1,12 @@
+record Bloom {
+  id: Id
+  on: Date
+}
+
+shared blooms: List[Bloom] = []
+
+export effect note(on: Date) {
+  allow anyone
+  let id = Id.new()
+  blooms[id] <- Bloom { id: id, on: on }
+}

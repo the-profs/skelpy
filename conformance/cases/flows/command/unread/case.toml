@@ -1,0 +1,24 @@
+about = "an err that an effect gives is read where the effect is called, in an effect as in a test, or the program does not compile; a message whose effect gives one goes to its else"
+
+[[step]]
+run = ["test", "tides.sky"]
+stdout = "tides.sky: ok\n2 tests in 1 program\n"
+
+[[step]]
+run = ["test", "tides.sky", "--simulate", "--runs", "20"]
+stdout = "tides.sky: \"a message whose effect gives an err goes to its else\" holds in 20 runs\ntides.sky: \"an err is read by its name, by a match, and by a ?\" holds in 20 runs\n2 tests in 1 program\n"
+
+[[step]]
+run = ["map", "tides.sky"]
+stdout = "Effects\n- foresee(height: Float) -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: tides (a row)\n- launch(id: Id, draught: Float) -> Result[Int, Why]\n  allowed when: caller == clock or caller == operator\n  refuses: err(NoTide), when tides[id] is not some(tide); err(Low(tide.height)), when tide.height < draught\n  run by: after, from book; after, from try\n  changes: tides (a row)\n- book(id: Id, draught: Float)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: launch(id, draught) after 0.ms once by request then launched else kept\n- try(id: Id, draught: Float)\n  allowed when: anyone\n  run by: a window or skelpy call\n  schedules: launch(id, draught) after 0.ms once by request else nothing\n- launched(draught: Float)\n  allowed when: caller == clock\n  holds whole: told\n  run by: then, from book\n  changes: told\n- kept(draught: Float)\n  allowed when: caller == clock\n  holds whole: told\n  run by: else, from book\n  changes: told\n\nState\n- tides: List[Tide]\n  changed by: foresee, launch\n  shown on: no screen\n- told: List[Text]\n  changed by: launched, kept\n  shown on: no screen\n\nEnums\n- Why: NoTide, Low(Float)\n\nWho sees each field\n- Tide.id: no window sees it\n- Tide.height: seen by whoever caller == clock or caller == operator lets in, in why launch refuses\n- Tide.boats: no window sees it\n\nScreens\n\nGuarantees\n- Tide.id reaches no window and no other effect\n- Tide.height reaches whoever caller == clock or caller == operator lets in, through why launch refuses, and no one else\n- Tide.boats reaches no window and no other effect\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: cut may give an err, and nothing reads it here\n  --> mistakes.sky:12:3\n   |\n12 |   cut(2)\n   |   ^^^\n   = help: match cut(...) { ok(_) -> ..., err(why) -> ... } says what follows; let _ = cut(...) lets it go\n   = see: skelpy explain unread-err\n\nerror: cut may give an err, and nothing reads it here\n  --> mistakes.sky:24:18\n   |\n24 |   if left == 0 { cut(1) }\n   |                  ^^^\n   = help: match cut(...) { ok(_) -> ..., err(why) -> ... } says what follows; let _ = cut(...) lets it go\n   = see: skelpy explain unread-err\n\n2 errors\n"
+
+[[step]]
+run = ["test", "stops.sky"]
+exit = 1
+stdout = "2 tests in 1 program, 1 failed\n"
+stderr = "error: \"an err that no line reads stops the test\": cut gave err(\"1 left\")\n  --> stops.sky:12:3\n   |\n12 |   cut(9)\n   |   ^^^\n   = help: if it should, name what it gives, let gave = cut(...), and say so: expect gave == err(\"1 left\")\n"

@@ -1,8 +1,8 @@
 //! The lines of a block that gives a value, the body of a pure or of a function, a branch, a case: every way through
-//! them ends with a value, or leaves them with `return`, `break`, or `continue`; no line is out of reach, and none works
-//! out a value that goes nowhere. A `var` is changed by the lines it is one of and by those of an `if`, a `match`, or a
-//! loop among them, and never inside a value, so that the parts of an expression are worked out in any order and give the
-//! same.
+//! them ends with a value, or leaves them with `return`, `break`, or `continue`, and none works out a value that goes
+//! nowhere. No line is out of reach, in them or in an effect. A `var` is changed by the lines it is one of and by those
+//! of an `if`, a `match`, or a loop among them, and never inside a value, so that the parts of an expression are worked
+//! out in any order and give the same.
 
 use super::program::Program;
 use super::walk::{
@@ -14,19 +14,19 @@ use crate::syntax::ast::{Expr, ExprKind, ItemKind, Param, Stmt, StmtKind};
 use crate::syntax::parser::stmt_kind;
 use crate::syntax::show::{is_shape, names_a_place, show_written, written_name};
 
-// What the lines around an expression let it do: whether it is in a pure or a function, which `return` ends, and in a
-// loop, which `break` ends; the `var`s that can be seen, with where those begin that a line here may change; and the
-// expression of the declaration they are all in, with the names it is given.
+// What the lines around an expression let it do: whether a `return` of theirs ends an effect, which may give nothing, and
+// whether they are in a loop, which `break` ends; the `var`s that can be seen, with where those begin that a line here
+// may change; and the expression of the declaration they are all in, with the names it is given.
 #[derive(Clone)]
 struct Around<'p> {
-    returns: bool,
+    of_effect: bool,
     loops: bool,
     vars: Vec<String>,
     own: usize,
     whole: (&'p Expr, &'p [Param]),
 }
 
-/// Checks the lines of each block of the program that gives a value.
+/// Checks the lines of each block of the program that gives a value, and that each line of an effect is reached.
 ///
 /// # Errors
 ///
@@ -34,15 +34,18 @@ struct Around<'p> {
 pub fn check_lines(prog: &Program) -> Result<()> {
     let mut found = Found::default();
     for item in &prog.items {
-        let (returns, given): (bool, &[Param]) = match &item.kind {
-            ItemKind::Pure(pure) => (true, &pure.params),
-            ItemKind::Effect(effect) => (false, &effect.params),
+        let mut first = Ok(());
+        let (of_effect, given): (bool, &[Param]) = match &item.kind {
+            ItemKind::Pure(pure) => (false, &pure.params),
+            ItemKind::Effect(effect) => {
+                first = all_reached(&effect.body);
+                (true, &effect.params)
+            }
             _ => (false, &[]),
         };
-        let mut first = Ok(());
         item_exprs(item, &mut |e| {
             if first.is_ok() {
-                first = value(e, &Around { returns, loops: false, vars: Vec::new(), own: 0, whole: (e, given) });
+                first = value(e, &Around { of_effect, loops: false, vars: Vec::new(), own: 0, whole: (e, given) });
             }
         });
         found.attempt(first);
@@ -52,15 +55,14 @@ pub fn check_lines(prog: &Program) -> Result<()> {
 
 // An expression: the lines inside it are its own, and change no `var` of the lines around it.
 fn value(e: &Expr, around: &Around) -> Result<()> {
-    let inside = |e: &Expr, returns: bool, loops: bool| {
-        value(e, &Around { returns, loops, own: around.vars.len(), ..around.clone() })
-    };
     match &e.kind {
         ExprKind::Block(lines) => {
             let mut around = Around { own: around.vars.len(), ..around.clone() };
             block(lines, true, &e.span, &mut around)
         }
-        ExprKind::Lambda(it) => inside(&it.body, true, false),
+        ExprKind::Lambda(it) => {
+            value(&it.body, &Around { of_effect: false, loops: false, own: around.vars.len(), ..around.clone() })
+        }
         _ => children(e).into_iter().try_for_each(|child| value(child, around)),
     }
 }
@@ -71,15 +73,7 @@ fn block(lines: &[Stmt], gives: bool, at: &Span, around: &mut Around) -> Result<
     // The names of a tuple, `let (a, b) = pair`, are lines after the one the program wrote.
     let last = lines.iter().rposition(|line| !names_a_place(line));
     for (n, line) in lines.iter().enumerate() {
-        if let Some(before) = n.checked_sub(1).map(|n| &lines[n])
-            && never_ends(before)
-        {
-            let help = format!(
-                "each way through line {} leaves these lines: take this one out, or put it before",
-                before.span.line
-            );
-            return fail_help(&line.span, "this line is never reached", help);
-        }
+        reached(lines, n)?;
         one(line, gives && Some(n) == last, around)?;
     }
     if let Some(last) = last.filter(|_| !gives) {
@@ -90,6 +84,29 @@ fn block(lines: &[Stmt], gives: bool, at: &Span, around: &mut Around) -> Result<
         return fail_help(at, "these lines give no value", "the last line of each branch is its value");
     }
     Ok(())
+}
+
+// The lines of an effect, and of each block of theirs.
+fn all_reached(lines: &[Stmt]) -> Result<()> {
+    lines.iter().enumerate().try_for_each(|(n, line)| {
+        reached(lines, n)?;
+        inner_blocks(line).into_iter().try_for_each(|lines| all_reached(lines))
+    })
+}
+
+// Whether the line before one goes on to it.
+fn reached(lines: &[Stmt], n: usize) -> Result<()> {
+    match n.checked_sub(1).map(|n| &lines[n]) {
+        Some(before) if never_ends(before) => fail_help(
+            &lines[n].span,
+            "this line is never reached",
+            format!(
+                "each way through line {} leaves these lines: take this one out, or put it before",
+                before.span.line
+            ),
+        ),
+        _ => Ok(()),
+    }
 }
 
 // The last line of a loop, or of a branch that gives no value, is no `let` and no `var`: nothing would read it,
@@ -123,12 +140,8 @@ fn one(line: &Stmt, last: bool, around: &mut Around) -> Result<()> {
             });
             return fail_help(&line.span, "a value on a line of its own does nothing here", help);
         }
-        StmtKind::Return(_) if !around.returns => {
-            return fail_help(
-                &line.span,
-                "a return ends the pure or the function it is in, and there is none here",
-                "the last line of each branch is its value",
-            );
+        StmtKind::Return(None) if !around.of_effect => {
+            return fail_help(&line.span, "a return says what it gives, on its line", "return 0");
         }
         StmtKind::Break | StmtKind::Continue if !around.loops => {
             let word = stmt_kind(&line.kind);
@@ -168,7 +181,7 @@ fn one(line: &Stmt, last: bool, around: &mut Around) -> Result<()> {
         }
         _ => {}
     }
-    let gives = matches!(line.kind, StmtKind::Result(_) | StmtKind::Unmatched) || never_ends(line);
+    let gives = matches!(line.kind, StmtKind::Result(_)) || never_ends(line);
     if last && !gives {
         read_as_amount(line, around)?;
         let kind = match stmt_kind(&line.kind) {
@@ -270,14 +283,19 @@ fn changed(name: &str, span: &Span, around: &Around) -> Result<()> {
     Err(err)
 }
 
+/// Whether each way through some lines leaves them, so that nothing after them runs.
+#[must_use]
+pub fn all_leave(lines: &[Stmt]) -> bool {
+    lines.last().is_some_and(never_ends)
+}
+
 /// Whether nothing after a line runs: it leaves its lines, on each way through it.
 #[must_use]
 pub fn never_ends(line: &Stmt) -> bool {
-    let last = |lines: &[Stmt]| lines.last().is_some_and(never_ends);
     match &line.kind {
         // No case of a `match` is left to take a value that is there.
-        StmtKind::Return(_) | StmtKind::Break | StmtKind::Continue | StmtKind::Unmatched => true,
-        StmtKind::If { then, els, .. } => last(then) && last(els),
+        StmtKind::Return(_) | StmtKind::Reject(_) | StmtKind::Break | StmtKind::Continue | StmtKind::Unmatched => true,
+        StmtKind::If { then, els, .. } => all_leave(then) && all_leave(els),
         StmtKind::While { cond, body } => matches!(cond.kind, ExprKind::Bool(true)) && !breaks(body),
         StmtKind::Let { expr, .. } | StmtKind::Var { expr, .. } | StmtKind::Assign { expr, .. } => never_gives(expr),
         _ => false,
@@ -287,7 +305,7 @@ pub fn never_ends(line: &Stmt) -> bool {
 // Whether each way through a value leaves the lines it is in, so that it gives nothing: `if a { return 1 } else { break }`.
 fn never_gives(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Block(lines) => lines.last().is_some_and(never_ends),
+        ExprKind::Block(lines) => all_leave(lines),
         ExprKind::If { cond, then, els } => never_gives(cond) || never_gives(then) && never_gives(els),
         // The cases take each value there is.
         ExprKind::Match(one) => never_gives(&one.of) || never_gives(&one.body),

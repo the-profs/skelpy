@@ -8,10 +8,10 @@
 //! name is, and how the domain of a call follows from its arguments; the cluster hashes a domain to a node.
 
 use super::effects;
-use super::program::Program;
+use super::program::{Program, RowOf};
 use crate::ordered::Ordered;
 use crate::syntax::ast::Place;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// Where a name is: in a group, one domain; spread by row, each row placed by its `Id`; or with its organisation. A
 /// replica is placed as any name, and read on every node from the copy each node keeps of the others.
@@ -34,8 +34,8 @@ pub enum Placement {
 pub enum Route {
     /// A group's.
     Group(String),
-    /// The row the argument at this place names.
-    Row(usize),
+    /// The row that the argument at this place names, itself or by a part of it.
+    Row(usize, RowOf),
     /// The caller's row.
     Caller,
     /// The organisation of the call.
@@ -64,6 +64,7 @@ struct Touched {
     names: Vec<String>,
     rows: Vec<String>,
     identities: BTreeSet<String>,
+    given: BTreeMap<String, RowOf>,
 }
 
 // The groups joined so far: each name's root, the least name of its group.
@@ -130,7 +131,10 @@ pub fn plan(prog: &Program) -> Plan {
         let orgs: Vec<&String> = names.iter().filter(|one| by_org(one)).collect();
         // The rows of a domain go where their root is, and join nothing themselves.
         let others: Vec<&String> = names.iter().filter(|one| !by_org(one) && prog.domains.of(one).is_none()).collect();
-        touched.insert(name.to_string(), Touched { names: names.clone(), rows, identities: found.identities.clone() });
+        touched.insert(
+            name.to_string(),
+            Touched { names: names.clone(), rows, identities: found.identities.clone(), given: found.given.clone() },
+        );
         if !orgs.is_empty() && !others.is_empty() {
             let list = |all: &[&String]| all.iter().map(|one| one.as_str()).collect::<Vec<_>>().join(", ");
             problems.push(format!(
@@ -227,7 +231,7 @@ pub fn plan(prog: &Program) -> Plan {
     let mut routes: Ordered<Route> = Ordered::default();
     for name in prog.effects.keys() {
         let effect = prog.effect(name).expect("an effect");
-        let Touched { names: held, rows, identities } = &touched[name];
+        let Touched { names: held, rows, identities, given } = &touched[name];
         if let Some(Placement::Group(group)) =
             held.iter().filter_map(|one| names.get(one)).find(|place| matches!(place, Placement::Group(_)))
         {
@@ -241,15 +245,14 @@ pub fn plan(prog: &Program) -> Plan {
             routes.insert(name, Route::Org);
             continue;
         }
-        let row = identities.iter().find(|key| rows.iter().any(|one| key.split('\0').next() == Some(one.as_str())));
-        let token = row.and_then(|key| key.split_once('\0')).map_or("", |(_, who)| who);
-        // The place of the parameter among the arguments a call gives, which a secret is not one of.
-        let param = token
-            .strip_prefix("param:")
-            .and_then(|param| effect.params.iter().filter(|one| !one.secret).position(|one| one.name == param));
-        let route = match param {
-            Some(at) => Route::Row(at),
-            None if token == "caller" => Route::Caller,
+        let key = identities.iter().find(|key| rows.iter().any(|one| key.split('\0').next() == Some(one.as_str())));
+        let route = match key.and_then(|key| given.get(key)) {
+            Some(row) if row.param == "caller" => Route::Caller,
+            // The place of the parameter among the arguments a call gives, which a secret is not one of.
+            Some(row) => match effect.params.iter().filter(|one| !one.secret).position(|one| one.name == row.param) {
+                Some(at) => Route::Row(at, row.clone()),
+                None => Route::Here,
+            },
             None => Route::Here,
         };
         routes.insert(name, route);

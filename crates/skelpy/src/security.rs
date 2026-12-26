@@ -21,7 +21,7 @@ use skelpy_core::syntax::show::show_written;
 use skelpy_core::text::counted;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::world::serve::{ADDRESS_QUOTA, SOCKETS_PER_ADDRESS, SOCKETS_PER_PERSON};
-use skelpy_runtime::world::{Failed, Ids, Simulated, World};
+use skelpy_runtime::world::{Failed, Ids, Simulated, Tests};
 use skelpy_server::page::{ACCOUNT, ACCOUNT_BYTES, CLUSTER_BYTES, GATES, LIVE, OPERATOR, OPERATOR_BYTES};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -759,7 +759,8 @@ pub fn program_report(
         runtime: RUST.to_string(),
         security,
     };
-    let simulated = World::simulate(prog, runs, 1);
+    let run = Tests::of(prog);
+    let simulated = run.simulate(runs, 1);
     let tests: Vec<String> = prog
         .tests
         .iter()
@@ -772,13 +773,7 @@ pub fn program_report(
             if let ItemKind::Invariant(rule) = &prog.items[*at].kind { Some(show_written(&rule.expr)) } else { None }
         })
         .collect();
-    let evidence = Evidence {
-        failures: World::run_tests(prog, Ids::Random),
-        tests,
-        runs,
-        simulated: simulated.clone(),
-        invariants,
-    };
+    let evidence = Evidence { failures: run.run(Ids::Random), tests, runs, simulated: simulated.clone(), invariants };
     let report = security_report(prog, product, Some(&evidence));
     let lock = lock.filter(|lock| lock.format == 2);
     let sbom = sbom_of(prog, &report.product, lock.as_ref(), &|path| std::fs::read(dir.join(path)).ok());

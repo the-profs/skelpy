@@ -4,7 +4,7 @@
       effect bump() locks lines {
         allow anyone
         lines <- lines.map(|line| line + 1)
-        lines <- append(lines, 4)
+        lines <- lines + [4]
         total <- lines.fold(0, |sum, line| sum + line)
       }
       test "sum" {

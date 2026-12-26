@@ -14,7 +14,7 @@
   shared total = 0 eur
   flow cards(items) as Card limit 5
 
- effect make()  {
+ effect make() -> Id  {
  allow anyone
  let id = Id.new()
  id

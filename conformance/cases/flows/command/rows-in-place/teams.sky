@@ -28,7 +28,7 @@ pure turned(rows: List[Item]) -> List[Item] {
   out
 }
 
-effect start(name: Text) outside tenant {
+effect start(name: Text) -> Id outside tenant {
   allow anyone
   let id = Id.new()
   companies[id] <- Company { id: id, name: name }
@@ -37,7 +37,7 @@ effect start(name: Text) outside tenant {
   id
 }
 
-effect add(label: Text) {
+effect add(label: Text) -> Id {
   allow anyone
   let id = Id.new()
   items[id] <- Item { id: id, label: label, n: 0 }

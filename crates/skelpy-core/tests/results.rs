@@ -357,6 +357,57 @@ fn a_question_mark_is_written_after_another_and_before_a_currency() {
 }
 
 #[test]
+fn what_a_place_holds_is_read_after_a_question_mark_and_a_not_turns_a_whole_comparison() {
+    let prog = program(
+        "enum Place { Start, Mid(Int) }
+        pure held(rows: List[List[Int]], at: Int) -> Option[Int] { some(rows[at]?[1]? + rows[0]?[0]?) }
+        pure away(place: Place, n: Int) -> Bool { not place is Start and not n == 3 }
+        pure high(n: Int) -> Int { n >> 4 }
+        pure all(n: Int) -> (Option[Int], Bool, Bool, Bool, Int) {
+          (held([[1, 2], [3, 4]], n), away(Start, n), away(Mid(1), n), away(Mid(1), n + 3), high(n * 16))
+        }",
+    )
+    .expect("it compiles");
+    let shown: Vec<String> = given(&prog, "all", &[0, 1, 2].map(Value::Int)).iter().map(Value::show).collect();
+    assert_eq!(
+        shown,
+        ["(some(3), false, true, false, 0)", "(some(5), false, true, true, 1)", "(none, false, true, true, 2)"]
+    );
+}
+
+// What an effect gives is read where it is called: by a name, a `match`, or a `?`, in an effect and in a test.
+#[test]
+fn an_err_that_an_effect_gives_is_read_where_it_is_called() {
+    const STORE: &str = "shared left = 3
+        effect store(boxes: Int) -> Result[Int, Text] {
+          allow anyone
+          if boxes > left { return err(\"{left} left\") }
+          left <- left - boxes
+          ok(left)
+        }
+        effect plain() -> Int { allow anyone\n left }
+        ";
+    for (lines, reads) in [
+        ("let gave = store(1)", true),
+        ("let _ = store(1)", true),
+        ("match store(1) { ok(_) -> {}, err(_) -> {} }", true),
+        ("store(1)?\n ok(2)", true),
+        ("plain()", true),
+        ("store(1)", false),
+        ("if left == 0 { store(1) }", false),
+        ("match left { 0 -> store(1), _ -> {} }", false),
+    ] {
+        let gives = if lines.contains('?') { " -> Result[Int, Text]" } else { "" };
+        let said = program(&format!("{STORE}effect all(){gives} {{ allow anyone\n {lines}\n }}")).err();
+        let expected = (!reads).then(|| "store may give an err, and nothing reads it here".to_string());
+        assert_eq!(said, expected, "{lines}");
+    }
+    for lines in ["store(1)", "let gave = store(1)?", "store(1) as anna?", "store(9)\n expect left == 3"] {
+        assert_eq!(program(&format!("{STORE}test \"t\" {{ {lines}\n expect true }}")).err(), None, "{lines}");
+    }
+}
+
+#[test]
 fn an_ok_and_an_err_are_kept_and_written_as_what_they_are() {
     let (ok, err) = (Value::Ok(Arc::new(Value::Int(3))), Value::Err(Arc::new(Value::Tag("Gone".into()))));
     assert_eq!(encode(&ok).expect("bytes")[0], 28);
@@ -400,7 +451,10 @@ fn a_mistake_says_what_is_left_out_and_what_to_write() {
             "effect f(n: Int) -> Result[Int, Why] {\n  allow anyone\n  stock <- n\n  let m = find(n)?\n  ok(m)\n}",
             "this ? may end the effect after it has changed something",
         ),
-        ("test \"t\" { expect find(1)? == 1 }", "there is none here to end"),
+        (
+            "effect f(n: Int) -> Result[Int, Why] {\n  allow anyone\n  stock <- n\n  ok(n)\n}\neffect g() {\n  allow anyone\n  f(2)\n}",
+            "f may give an err, and nothing reads it here",
+        ),
         ("pure f(n: Int) -> Text { \"{find(n)}\" }", "is one of two, and a text shows a value"),
         ("shared all: Map[Result[Int, Text], Int] = [:]", "is not a key"),
         ("shared all: List[Result[Int]] = []", "a Result says the kind it holds when it was done, and when it was not"),

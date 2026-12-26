@@ -23,6 +23,8 @@ pub struct Expr {
     pub id: u32,
     /// The kind of the place that it was given to, a prop of a component, where it is put for what was given.
     pub said: Option<Arc<SType>>,
+    /// Which of the values that a page works out once it is, one read in many places (`check::once`).
+    pub once: Option<u32>,
 }
 
 impl PartialEq for Expr {
@@ -52,7 +54,7 @@ impl Expr {
     /// An expression at a place, with a name of its own.
     #[must_use]
     pub fn new(span: Span, kind: ExprKind) -> Expr {
-        Expr { span, kind, level: 0, id: next_id(), said: None }
+        Expr { span, kind, level: 0, id: next_id(), said: None, once: None }
     }
 }
 
@@ -282,12 +284,19 @@ pub enum ExprKind {
         /// How many rows it counts at least, when the program says: `declassify(total, 10)`.
         rows: Option<i64>,
     },
-    /// `pending name`.
-    Pending(String),
-    /// `refusal name`.
+    /// `pending name`, or `pending name(id)`.
+    Pending {
+        /// The effect.
+        name: String,
+        /// What a call was given first, for one of those alone.
+        args: Vec<Expr>,
+    },
+    /// `refusal name`, or `refusal name(id)`.
     Refusal {
         /// The effect.
         name: String,
+        /// What a call was given first, for one of those alone.
+        args: Vec<Expr>,
         /// Whether it is the `err` that the effect gives, and no text, as the checker finds.
         err: bool,
     },
@@ -820,8 +829,9 @@ pub enum StmtKind {
         /// What is done while it holds.
         body: Vec<Stmt>,
     },
-    /// `return expr`, which ends the pure or the function it is in.
-    Return(Expr),
+    /// `return expr`, which ends the pure, the function, or the effect it is in; an effect that gives nothing back may
+    /// end with a `return` alone.
+    Return(Option<Expr>),
     /// `break`, which ends the loop it is in.
     Break,
     /// `continue`, which goes on to the next turn of the loop it is in.
@@ -2088,7 +2098,7 @@ pub enum UiKind {
         /// What each prop was given.
         props: Vec<Given>,
         /// The own values of this instance.
-        owns: Vec<(String, Expr)>,
+        owns: Vec<OwnValue>,
         /// Its nodes.
         children: Vec<Ui>,
     },
@@ -2106,6 +2116,17 @@ pub struct Given {
     pub expr: Expr,
     /// Its kind.
     pub ty: SType,
+}
+
+/// An own value of one instance of a component, or of a screen.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OwnValue {
+    /// Its name, of this instance alone.
+    pub name: String,
+    /// The kind it is said to be of.
+    pub ty: Option<SType>,
+    /// What it starts from.
+    pub expr: Expr,
 }
 
 /// A widget put in its place.

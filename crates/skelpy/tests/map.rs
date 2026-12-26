@@ -157,3 +157,50 @@ effect totals() -> Int locks notes for support {
     assert_eq!(said.matches("pure paid").count(), 1, "{said}");
     assert!(!said.contains("paid["), "{said}");
 }
+
+// What an effect says when it refuses goes to whoever calls it, so what its texts and its `err` are made of is said to
+// reach them, through a name, a pure, and the effects it calls, and what only decides whether it refuses is not.
+#[test]
+fn what_a_refusal_is_made_of_is_said_to_reach_whoever_calls() {
+    let app = "enum Why { Gone, Full(Int), Locked(Text) }
+record Box { id: Id, name: Text, code: Text, weight: Int, seal: Text }
+shared boxes: List[Box] = []
+shared limit = 5
+shared hidden = 3
+pure fits(box: Box, more: Int) -> Result[Int, Why] {
+  if box.weight + more > 100 { return err(Full(100 - box.weight)) }
+  ok(more)
+}
+effect fill(id: Id, more: Int) -> Result[Int, Why] {
+  allow anyone
+  let box = boxes[id].or_err(Gone)?
+  let left = fits(box, more)?
+  if left > limit { reject \"at most {limit}\" }
+  if box.seal != \"\" { err(Locked(box.name)) } else { ok(left) }
+}
+effect top(id: Id) -> Result[Int, Why] {
+  allow id == caller
+  fill(id, 1)
+}
+effect tidy() {
+  allow caller == clock
+  if hidden > 2 { reject \"{hidden}\" }
+  hidden <- 1
+}
+";
+    let (ok, said) = skelpy(&folder("refusals", app), &["map", "app.sky"]);
+    assert!(ok, "{said}");
+    let said: Vec<&str> = said.lines().collect();
+    for line in [
+        "  refuses: err(Gone), when boxes[id] is none; the err of fits(box, more); \"at most {limit}\", when left > limit; err(Locked(box.name)), when box.seal != \"\"",
+        "  refuses: the err of fill(id, 1)",
+        "- Box.name reaches anyone, through why fill refuses; whoever id == caller lets in, through why top refuses, and no one else",
+        "- Box.weight reaches anyone, through why fill refuses; whoever id == caller lets in, through why top refuses, and no one else",
+        "- Box.code reaches no window and no other effect",
+        "- Box.seal reaches no window and no other effect",
+        "- limit reaches anyone, through why fill refuses; whoever id == caller lets in, through why top refuses, and no one else",
+        "- hidden reaches no window",
+    ] {
+        assert!(said.contains(&line), "{line}\n{}", said.join("\n"));
+    }
+}

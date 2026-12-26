@@ -4,7 +4,7 @@
 use super::declassify::{check_declassify, check_declassify_in};
 use super::each::{Totalled, total_of};
 use super::personal_effect::{check_effect, check_pure, check_steps};
-use super::program::{Mode, Program, QueueNeed, Total};
+use super::program::{Mode, Program, QueueNeed, RowOf, Total};
 use super::sent::Sent;
 use super::typecheck::carries_personal;
 use super::types::Whose;
@@ -81,7 +81,7 @@ pub fn personal_locks(prog: &Program, effect: &ast::Effect) -> Vec<QueueNeed> {
             key: format!("1:{param}"),
             name: param.to_string(),
             mode: Mode::Exclusive,
-            param: Some(param.to_string()),
+            row: Some(RowOf::whole(param)),
         }
     }
     let mut needs: Vec<QueueNeed> =

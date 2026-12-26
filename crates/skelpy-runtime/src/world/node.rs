@@ -4,6 +4,7 @@
 //! at one is sent to every other.
 
 use super::call::Heard;
+use super::compile::Compiled;
 use super::crossing::Ran;
 use super::session::Session;
 use super::{Ids, Outcome, Tell, World};
@@ -69,7 +70,7 @@ pub(crate) struct Node {
 }
 
 impl Node {
-    fn new(
+    pub(super) fn new(
         placed: Arc<Placed>,
         people: Option<Arc<Mutex<HashMap<String, Value>>>>,
         reach: Option<Arc<dyn Reach>>,
@@ -188,8 +189,19 @@ impl World {
         people: Option<Arc<Mutex<HashMap<String, Value>>>>,
         reach: Option<Arc<dyn Reach>>,
     ) -> World {
-        let origin = format!("node {}", placed.own);
-        World::made(prog, ids, origin, Some(Box::new(Node::new(placed, people, reach))))
+        let c = Arc::new(Compiled::new(&prog));
+        World::of_a_node(prog, c, ids, Node::new(placed, people, reach))
+    }
+
+    // The same, of a program whose code is made.
+    pub(super) fn of_a_node(
+        prog: Arc<skelpy_core::check::program::Program>,
+        c: Arc<Compiled>,
+        ids: Ids,
+        node: Node,
+    ) -> World {
+        let origin = format!("node {}", node.placed.own);
+        World::made(prog, c, ids, origin, Some(Box::new(node)))
     }
 
     // This node's name.
@@ -518,8 +530,7 @@ impl World {
         }
         self.last_crossing = Some(job.clone());
         let gate = format!("{CROSS}{}\0{group}\0{}\0{hash}", job.key, job.ord);
-        let then = if job.then_name.is_empty() { None } else { Some(job) };
-        let over = match self.take_message(job, Some(group), Some(gate.clone()), then)? {
+        let over = match self.take_message(job, Some(group), Some(gate.clone()))? {
             Ran::Done => return Ok("done"),
             Ran::Later => return Ok("held"),
             Ran::Unanswered => return Ok("retry"),
@@ -1130,7 +1141,7 @@ impl World {
     pub fn misplaced(&self) -> Option<String> {
         let node = self.node.as_ref()?;
         let placed = &node.placed;
-        let fresh = World::new(self.prog.clone(), Ids::Random);
+        let fresh = self.fresh();
         for (at, name) in self.c.shared.iter().enumerate() {
             let Some(placement) = placed.placement(name) else { continue };
             let value = &self.st.shared[at];

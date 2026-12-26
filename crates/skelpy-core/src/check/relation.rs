@@ -9,7 +9,7 @@ use super::program::{Program, Relation};
 use super::walk::{each_stmt, walk_expr, walk_item_mut};
 use crate::errors::{Found, Result, Span};
 use crate::syntax::ast::{self, Expr, ExprKind, ItemKind, StmtKind};
-use crate::syntax::show::show_type;
+use crate::syntax::show::{asked_of, show_expr, show_type};
 use crate::text::own_name;
 use std::collections::BTreeSet;
 
@@ -125,7 +125,7 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
 
     // `p.members` names a relation of its file, or of another by its last part when one relation has it.
     let relations = prog.relations.clone();
-    let find = |found: &mut Found, name: &str, span: &Span| -> Option<Relation> {
+    let find = |found: &mut Found, name: &str, span: &Span, has: Option<&str>| -> Option<Relation> {
         if let Some(own) = relations.get(name) {
             return Some(own.clone());
         }
@@ -133,11 +133,15 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
             relations.values().filter(|relation| own_name(&relation.name) == own_name(name)).collect();
         match named.len() {
             1 => return Some(named[0].clone()),
-            0 => found.err(
-                span,
-                format!("{} is not a relation", own_name(name)),
-                Some(format!("relation {} of Project in memberships by project", own_name(name))),
-            ),
+            0 => {
+                let name = own_name(name);
+                let declared = format!("relation {name} of Project in memberships by project");
+                let help = has.map_or_else(
+                    || declared.clone(),
+                    |has| format!("{has} asks a list, a set, or a map, and {declared} declares one"),
+                );
+                found.err(span, format!("{name} is not a relation"), Some(help));
+            }
             _ => found.err(
                 span,
                 format!(
@@ -156,7 +160,7 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
         let ItemKind::View(item) = &prog.items[*at].kind else { continue };
         for (index, one) in item.owned.iter().enumerate() {
             if let Some(relation) = &one.relation
-                && let Some(found_one) = find(&mut found, relation, &one.span)
+                && let Some(found_one) = find(&mut found, relation, &one.span, None)
             {
                 owned.push((view.to_string(), index, found_one.name));
             }
@@ -168,8 +172,10 @@ pub fn settle_relations(prog: &mut Program) -> Result<()> {
     let mut reads = Vec::new();
     for item in &prog.items {
         super::walk::walk_item(item, &mut |e| {
-            if let ExprKind::Related { relation, .. } = &e.kind {
-                reads.push((e.id, find(&mut found, relation, &e.span)));
+            if let ExprKind::Related { who, row, relation, .. } = &e.kind {
+                // `tag in post.tags`, of a field that is a list, is asked of the list.
+                let has = format!("{}.{relation}.has({})", asked_of(row), show_expr(who));
+                reads.push((e.id, find(&mut found, relation, &e.span, Some(&has))));
             }
         });
     }

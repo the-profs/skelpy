@@ -1,0 +1,18 @@
+about = "an effect finds its row by a part of what it is given: a field of a record, a place of a tuple, what an Option holds, and those of a call within it; two parts are two rows, and what comes from elsewhere is said with locks"
+
+[[step]]
+run = ["test", "board.sky"]
+stdout = "board.sky: ok\n3 tests in 1 program\n"
+
+[[step]]
+run = ["test", "board.sky", "--simulate", "--runs", "20"]
+stdout = "board.sky: \"a row is found by a part of what a call is given\" holds in 20 runs\nboard.sky: \"a part that is not there finds no row\" holds in 20 runs\nboard.sky: \"a call within another touches its row, and undoes it when a later one refuses\" holds in 20 runs\n3 tests in 1 program\n"
+
+[[step]]
+run = ["map", "board.sky"]
+stdout = "Effects\n- draw() -> Id\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: squares (a row)\n- put(move: Move)\n  allowed when: anyone\n  run by: effect start\n  changes: squares (a row)\n- lift(square: Option[Id])\n  allowed when: anyone\n  refuses: \"choose a square\", when square is not some(id)\n  run by: effect start\n  changes: squares (a row)\n- play(turn: Turn)\n  allowed when: anyone\n  run by: a window or skelpy call\n  changes: squares (a row)\n- count(at: (Id, Int))\n  allowed when: anyone\n  run by: effect start\n  changes: squares (a row)\n- start(move: Move)\n  allowed when: anyone\n  run by: a window or skelpy call\n  calls: count; lift; put\n\nState\n- squares: List[Square]\n  changed by: draw, put, lift, play, count\n  shown on: no screen\n\nWho sees each field\n- Square.id: no window sees it\n- Square.piece: no window sees it\n- Square.moves: no window sees it\n- Move.square: no window sees it\n- Move.piece: no window sees it\n- Turn.move: no window sees it\n- Turn.number: no window sees it\n\nScreens\n\nGuarantees\n- Square.id reaches no window and no other effect\n- Square.piece reaches no window and no other effect\n- Square.moves reaches no window and no other effect\n- Move.square reaches no window and no other effect\n- Move.piece reaches no window and no other effect\n- Turn.move reaches no window and no other effect\n- Turn.number reaches no window and no other effect\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: effect carry touches squares[move.from] and squares[move.to?]\n  --> mistakes.sky:13:8\n   |\n13 | effect carry(move: Move) {\n   |        ^^^^^\n   = help: write the second row in a message, with after, or hold its collection whole, effect carry(...) locks squares, so that calls take turns\n   = see: skelpy explain two-rows\n\nerror: effect swap touches squares[both.0] and squares[both.1]\n  --> mistakes.sky:21:8\n   |\n21 | effect swap(both: (Id, Id)) {\n   |        ^^^^\n   = help: write the second row in a message, with after, or hold its collection whole, effect swap(...) locks squares, so that calls take turns\n   = see: skelpy explain two-rows\n\nerror: effect first must lock squares\n  --> mistakes.sky:30:21\n   |\n30 |   squares[id].piece <- none\n   |                     ^\n   = help: effect first(...) locks squares\n   = see: skelpy explain must-lock\n\n3 errors\n"

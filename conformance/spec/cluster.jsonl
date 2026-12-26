@@ -274,6 +274,24 @@
 {"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"2724a745f2dc5b6fd16a9fba"}
 {"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"5bf6f1cd338a2d13938c2a58"}
 {"file":"flows/command/helps/positions.sky","test":"what a list holds, by its position","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"c574ecd836b7bf3e1a4e00cd"}
+{"file":"flows/command/helps/whole.sky","test":"half a turn is not whole","nodes":2,"seed":1,"broken":"expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is","steps":3,"trace":"47846babf2968fddb3ea6a16"}
+{"file":"flows/command/helps/whole.sky","test":"half a turn is not whole","nodes":2,"seed":2,"broken":"expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is","steps":3,"trace":"3e12dd7f95b29d5da068000f"}
+{"file":"flows/command/helps/whole.sky","test":"half a turn is not whole","nodes":2,"seed":3,"broken":"expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is","steps":3,"trace":"3e12dd7f95b29d5da068000f"}
+{"file":"flows/command/helps/whole.sky","test":"half a turn is not whole","nodes":3,"seed":1,"broken":"expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is","steps":7,"trace":"79f6cb211f2ab397bd987f05"}
+{"file":"flows/command/helps/whole.sky","test":"half a turn is not whole","nodes":3,"seed":2,"broken":"expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is","steps":7,"trace":"82a68415c648c3955e325e64"}
+{"file":"flows/command/helps/whole.sky","test":"half a turn is not whole","nodes":3,"seed":3,"broken":"expected Int.of(2.5) == 2: 2.5 is not whole, as Int is: x.round(0, \"half_even\") is the nearest that is","steps":7,"trace":"448accbd24f14611fc658c9d"}
+{"file":"flows/command/helps/whole.sky","test":"a Float past the largest Int","nodes":2,"seed":1,"broken":"expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807","steps":3,"trace":"e45a1a05636e2c59237c554a"}
+{"file":"flows/command/helps/whole.sky","test":"a Float past the largest Int","nodes":2,"seed":2,"broken":"expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807","steps":3,"trace":"81b1e97676d98e5ad6c0979b"}
+{"file":"flows/command/helps/whole.sky","test":"a Float past the largest Int","nodes":2,"seed":3,"broken":"expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807","steps":3,"trace":"81b1e97676d98e5ad6c0979b"}
+{"file":"flows/command/helps/whole.sky","test":"a Float past the largest Int","nodes":3,"seed":1,"broken":"expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807","steps":7,"trace":"dc475c422d8bd2cf68ed2003"}
+{"file":"flows/command/helps/whole.sky","test":"a Float past the largest Int","nodes":3,"seed":2,"broken":"expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807","steps":7,"trace":"911c77dc6e35bf4f81855dcf"}
+{"file":"flows/command/helps/whole.sky","test":"a Float past the largest Int","nodes":3,"seed":3,"broken":"expected Int.of(1e+30) == 2: 1e+30 is not held by Int, which holds -9223372036854775808 to 9223372036854775807","steps":7,"trace":"ed7307a0a344b5cee83b56a0"}
+{"file":"flows/command/helps/whole.sky","test":"a Float that is worked out","nodes":2,"seed":1,"broken":"expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is","steps":4,"trace":"e08626d9501e568004d594aa"}
+{"file":"flows/command/helps/whole.sky","test":"a Float that is worked out","nodes":2,"seed":2,"broken":"expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is","steps":4,"trace":"2224faea8d3ab0c60aa7552c"}
+{"file":"flows/command/helps/whole.sky","test":"a Float that is worked out","nodes":2,"seed":3,"broken":"expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is","steps":4,"trace":"2224faea8d3ab0c60aa7552c"}
+{"file":"flows/command/helps/whole.sky","test":"a Float that is worked out","nodes":3,"seed":1,"broken":"expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is","steps":8,"trace":"74cbc2d8bb298f5ba3aa1bf2"}
+{"file":"flows/command/helps/whole.sky","test":"a Float that is worked out","nodes":3,"seed":2,"broken":"expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is","steps":8,"trace":"1c4d6dba3080f0344f436f08"}
+{"file":"flows/command/helps/whole.sky","test":"a Float that is worked out","nodes":3,"seed":3,"broken":"expected Int.of(turns) == 3: 3.5 is not whole, as Int is: x.round() is the nearest that is","steps":8,"trace":"db75d705a09c45ea7d647e32"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":1,"broken":null,"steps":32,"trace":"c61a48c34c8c4363e4a22af7"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":2,"broken":null,"steps":27,"trace":"ca09813bd951bcbbd0c83369"}
 {"file":"flows/command/interfaces/plots/plots.sky","test":"a pure of an interface is that of the kind it is given","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"eb191531d9dbf77cf06b62ed"}
@@ -322,6 +340,18 @@
 {"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"a5d919431695856c6ffc875c"}
 {"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":3,"seed":2,"broken":null,"steps":19,"trace":"26b40745316bac3e673db75b"}
 {"file":"flows/command/json/levels.sky","test":"JSON of any form","nodes":3,"seed":3,"broken":null,"steps":16,"trace":"365871991db5e36258006388"}
+{"file":"flows/command/json/parts.sky","test":"a part of JSON is read as the kind that another part says","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"1f3495361afb78790a902164"}
+{"file":"flows/command/json/parts.sky","test":"a part of JSON is read as the kind that another part says","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"88c6d66de50ae3003e3f158d"}
+{"file":"flows/command/json/parts.sky","test":"a part of JSON is read as the kind that another part says","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"88c6d66de50ae3003e3f158d"}
+{"file":"flows/command/json/parts.sky","test":"a part of JSON is read as the kind that another part says","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"67c2e2199059d1e9cbfb0c8b"}
+{"file":"flows/command/json/parts.sky","test":"a part of JSON is read as the kind that another part says","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"ace9cbcc1ccd932cdfcf3643"}
+{"file":"flows/command/json/parts.sky","test":"a part of JSON is read as the kind that another part says","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"48f1a91450881d6f1da3dbf8"}
+{"file":"flows/command/json/parts.sky","test":"a part that is not of the kind says what is wrong","nodes":2,"seed":1,"broken":null,"steps":7,"trace":"8a160faf017d1e00df13ae38"}
+{"file":"flows/command/json/parts.sky","test":"a part that is not of the kind says what is wrong","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"79cedd6245422b8a24917b20"}
+{"file":"flows/command/json/parts.sky","test":"a part that is not of the kind says what is wrong","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"79cedd6245422b8a24917b20"}
+{"file":"flows/command/json/parts.sky","test":"a part that is not of the kind says what is wrong","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"b59aa2408d216626897a409c"}
+{"file":"flows/command/json/parts.sky","test":"a part that is not of the kind says what is wrong","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"68cb9cbcb3cf4e30265893fb"}
+{"file":"flows/command/json/parts.sky","test":"a part that is not of the kind says what is wrong","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"b03a0f8ea1a6b2c678c675b2"}
 {"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":1,"broken":null,"steps":45,"trace":"981f6598cd0a5c343e28c85a"}
 {"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":2,"broken":null,"steps":32,"trace":"f18b13ea6cdb9eb4f0434b7d"}
 {"file":"flows/command/let-else/app.sky","test":"an order is paid","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"047b4bf5cf95e602272ab6a4"}
@@ -670,6 +700,30 @@
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":1,"broken":null,"steps":28,"trace":"fcfa10082ce88fe8e38e9df8"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":2,"broken":null,"steps":22,"trace":"9e42722b7d5e5c74594dfd4e"}
 {"file":"flows/command/results/results.sky","test":"a message is sent by the case that runs","nodes":3,"seed":3,"broken":null,"steps":23,"trace":"0f11f837fc50d0d9c34a5fc4"}
+{"file":"flows/command/returns/returns.sky","test":"an effect ends where a return says","nodes":2,"seed":1,"broken":null,"steps":59,"trace":"497feee4787a10dec9edd017"}
+{"file":"flows/command/returns/returns.sky","test":"an effect ends where a return says","nodes":2,"seed":2,"broken":null,"steps":55,"trace":"f350a81a94f02fbd7913b47b"}
+{"file":"flows/command/returns/returns.sky","test":"an effect ends where a return says","nodes":2,"seed":3,"broken":null,"steps":52,"trace":"ae9f7f7689c1d67139f7afe0"}
+{"file":"flows/command/returns/returns.sky","test":"an effect ends where a return says","nodes":3,"seed":1,"broken":null,"steps":70,"trace":"535d29659a16a8f7b0484db9"}
+{"file":"flows/command/returns/returns.sky","test":"an effect ends where a return says","nodes":3,"seed":2,"broken":null,"steps":69,"trace":"5f24dec145a48851d867eaf0"}
+{"file":"flows/command/returns/returns.sky","test":"an effect ends where a return says","nodes":3,"seed":3,"broken":null,"steps":61,"trace":"badee428e709f2edb1b907b9"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a row is found by a part of what a call is given","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"6b9e781dbae0dee95b341308"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a row is found by a part of what a call is given","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"fb3ed56f4c318f271f1903d6"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a row is found by a part of what a call is given","nodes":2,"seed":3,"broken":null,"steps":22,"trace":"7d78e9959eaa392a26e963ba"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a row is found by a part of what a call is given","nodes":3,"seed":1,"broken":null,"steps":38,"trace":"2ed4fa7d8983abc0f6570f08"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a row is found by a part of what a call is given","nodes":3,"seed":2,"broken":null,"steps":35,"trace":"8cc00071c4c152e6c7b6123e"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a row is found by a part of what a call is given","nodes":3,"seed":3,"broken":null,"steps":32,"trace":"6b0c0448451463e26603ab85"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a part that is not there finds no row","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"54335cd1883ada10c49bfd02"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a part that is not there finds no row","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"6088e1a8b49218b473956d84"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a part that is not there finds no row","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"33848bba76affed64d157e4f"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a part that is not there finds no row","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"f15da9d7aa9b6bf1aff211fe"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a part that is not there finds no row","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"8acbf566f6632f0c406a8cae"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a part that is not there finds no row","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"259d7bd55772a083faaa9a43"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a call within another touches its row, and undoes it when a later one refuses","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"8497284ccd14f5177dbc7b28"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a call within another touches its row, and undoes it when a later one refuses","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"cbb992f4d6f3781db107fad3"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a call within another touches its row, and undoes it when a later one refuses","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"0ecd1cedd0d0945079cb9cee"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a call within another touches its row, and undoes it when a later one refuses","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"0457fa0802e069a0b4af3076"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a call within another touches its row, and undoes it when a later one refuses","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"4d28d26e9fbd873b122f6236"}
+{"file":"flows/command/row-of-a-part/board.sky","test":"a call within another touches its row, and undoes it when a later one refuses","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"2ebf6b424120fdf1af7e829c"}
 {"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":2,"seed":1,"broken":null,"steps":42,"trace":"922f0750e5d3221411a62503"}
 {"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":2,"seed":2,"broken":null,"steps":37,"trace":"ee8973ed7c16c4d89a6aba6e"}
 {"file":"flows/command/rows-in-place/lines.sky","test":"the lines of an order keep the order it wrote them in","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"c39da92a6da5e054b6508670"}
@@ -892,6 +946,78 @@
 {"file":"flows/command/test-failures/app.sky","test":"it holds","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"e45e038fb206a1ae73592031"}
 {"file":"flows/command/test-failures/app.sky","test":"it holds","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"c6014ea664cfed44d1a50c54"}
 {"file":"flows/command/test-failures/app.sky","test":"it holds","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"86707211ce67b250d25f901b"}
+{"file":"flows/command/test-failures/long.sky","test":"an item of two lists","nodes":2,"seed":1,"broken":"expected moves(12) == (0..12).map(|at| Move { piece: \"pawn\", to: (at, at) })","steps":3,"trace":"4501a437c7ba30980dceff4b"}
+{"file":"flows/command/test-failures/long.sky","test":"an item of two lists","nodes":2,"seed":2,"broken":"expected moves(12) == (0..12).map(|at| Move { piece: \"pawn\", to: (at, at) })","steps":3,"trace":"8eaeeca809833caa0cd80f28"}
+{"file":"flows/command/test-failures/long.sky","test":"an item of two lists","nodes":2,"seed":3,"broken":"expected moves(12) == (0..12).map(|at| Move { piece: \"pawn\", to: (at, at) })","steps":3,"trace":"8eaeeca809833caa0cd80f28"}
+{"file":"flows/command/test-failures/long.sky","test":"an item of two lists","nodes":3,"seed":1,"broken":"expected moves(12) == (0..12).map(|at| Move { piece: \"pawn\", to: (at, at) })","steps":7,"trace":"608d9f4e90d8704b85ae09bb"}
+{"file":"flows/command/test-failures/long.sky","test":"an item of two lists","nodes":3,"seed":2,"broken":"expected moves(12) == (0..12).map(|at| Move { piece: \"pawn\", to: (at, at) })","steps":7,"trace":"ca96f21a3d9699c69679a2da"}
+{"file":"flows/command/test-failures/long.sky","test":"an item of two lists","nodes":3,"seed":3,"broken":"expected moves(12) == (0..12).map(|at| Move { piece: \"pawn\", to: (at, at) })","steps":7,"trace":"c30abf086ce4ab67e855d5bb"}
+{"file":"flows/command/test-failures/long.sky","test":"a list with one more","nodes":2,"seed":1,"broken":"expected moves(12) == moves(11)","steps":3,"trace":"8a71da5ba13b45082e483098"}
+{"file":"flows/command/test-failures/long.sky","test":"a list with one more","nodes":2,"seed":2,"broken":"expected moves(12) == moves(11)","steps":3,"trace":"0abc4e57aacfe5dcc9410b0d"}
+{"file":"flows/command/test-failures/long.sky","test":"a list with one more","nodes":2,"seed":3,"broken":"expected moves(12) == moves(11)","steps":3,"trace":"0abc4e57aacfe5dcc9410b0d"}
+{"file":"flows/command/test-failures/long.sky","test":"a list with one more","nodes":3,"seed":1,"broken":"expected moves(12) == moves(11)","steps":7,"trace":"f795e0673bc034fed64edc3f"}
+{"file":"flows/command/test-failures/long.sky","test":"a list with one more","nodes":3,"seed":2,"broken":"expected moves(12) == moves(11)","steps":7,"trace":"1c47c5d57c325bb6f8564fb6"}
+{"file":"flows/command/test-failures/long.sky","test":"a list with one more","nodes":3,"seed":3,"broken":"expected moves(12) == moves(11)","steps":7,"trace":"8e694b9bca0084c0ea432c2d"}
+{"file":"flows/command/test-failures/long.sky","test":"two texts","nodes":2,"seed":1,"broken":"expected words(60, 60) == words(60, 41)","steps":3,"trace":"568a14cce2a0deefc7c35e4c"}
+{"file":"flows/command/test-failures/long.sky","test":"two texts","nodes":2,"seed":2,"broken":"expected words(60, 60) == words(60, 41)","steps":3,"trace":"85b492d989020f09ebe95691"}
+{"file":"flows/command/test-failures/long.sky","test":"two texts","nodes":2,"seed":3,"broken":"expected words(60, 60) == words(60, 41)","steps":3,"trace":"85b492d989020f09ebe95691"}
+{"file":"flows/command/test-failures/long.sky","test":"two texts","nodes":3,"seed":1,"broken":"expected words(60, 60) == words(60, 41)","steps":7,"trace":"540f37aa14de6b62e8f0971d"}
+{"file":"flows/command/test-failures/long.sky","test":"two texts","nodes":3,"seed":2,"broken":"expected words(60, 60) == words(60, 41)","steps":7,"trace":"27505c6ba9a7925ca872817b"}
+{"file":"flows/command/test-failures/long.sky","test":"two texts","nodes":3,"seed":3,"broken":"expected words(60, 60) == words(60, 41)","steps":7,"trace":"841e1c9bb236207ec815ed35"}
+{"file":"flows/command/test-failures/long.sky","test":"two maps","nodes":2,"seed":1,"broken":"expected one == Map.of((0..20).map(|at| (\"key {at}\", if at == 9 { 90 } else { at })))","steps":4,"trace":"04457bf9dc6d5ccb33ea92c0"}
+{"file":"flows/command/test-failures/long.sky","test":"two maps","nodes":2,"seed":2,"broken":"expected one == Map.of((0..20).map(|at| (\"key {at}\", if at == 9 { 90 } else { at })))","steps":4,"trace":"48da963eb1bd641922579244"}
+{"file":"flows/command/test-failures/long.sky","test":"two maps","nodes":2,"seed":3,"broken":"expected one == Map.of((0..20).map(|at| (\"key {at}\", if at == 9 { 90 } else { at })))","steps":4,"trace":"48da963eb1bd641922579244"}
+{"file":"flows/command/test-failures/long.sky","test":"two maps","nodes":3,"seed":1,"broken":"expected one == Map.of((0..20).map(|at| (\"key {at}\", if at == 9 { 90 } else { at })))","steps":8,"trace":"04882bf9879db152d650c40a"}
+{"file":"flows/command/test-failures/long.sky","test":"two maps","nodes":3,"seed":2,"broken":"expected one == Map.of((0..20).map(|at| (\"key {at}\", if at == 9 { 90 } else { at })))","steps":8,"trace":"d343c177a64c09edc0956258"}
+{"file":"flows/command/test-failures/long.sky","test":"two maps","nodes":3,"seed":3,"broken":"expected one == Map.of((0..20).map(|at| (\"key {at}\", if at == 9 { 90 } else { at })))","steps":8,"trace":"79540d1c47f8722b3ec8fb6d"}
+{"file":"flows/command/test-failures/long.sky","test":"short ones are read as they are","nodes":2,"seed":1,"broken":"expected moves(1) == moves(0)","steps":3,"trace":"7ce666dafa8fa784e7c3d24f"}
+{"file":"flows/command/test-failures/long.sky","test":"short ones are read as they are","nodes":2,"seed":2,"broken":"expected moves(1) == moves(0)","steps":3,"trace":"fc98d8d909eba6ab769e1441"}
+{"file":"flows/command/test-failures/long.sky","test":"short ones are read as they are","nodes":2,"seed":3,"broken":"expected moves(1) == moves(0)","steps":3,"trace":"fc98d8d909eba6ab769e1441"}
+{"file":"flows/command/test-failures/long.sky","test":"short ones are read as they are","nodes":3,"seed":1,"broken":"expected moves(1) == moves(0)","steps":7,"trace":"44055c8eb9c5293f2af84852"}
+{"file":"flows/command/test-failures/long.sky","test":"short ones are read as they are","nodes":3,"seed":2,"broken":"expected moves(1) == moves(0)","steps":7,"trace":"0e446b51bf7991e05dd826f7"}
+{"file":"flows/command/test-failures/long.sky","test":"short ones are read as they are","nodes":3,"seed":3,"broken":"expected moves(1) == moves(0)","steps":7,"trace":"573fff013df63b0e8385d97a"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? reads what is there","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"f225f8833c66ae1b2bf02fd2"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? reads what is there","nodes":2,"seed":2,"broken":null,"steps":19,"trace":"952692e2e2466d78f7aabfb3"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? reads what is there","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"c7c3a0404cc439da6f1a33e8"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? reads what is there","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"ce40706827808845165fb89b"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? reads what is there","nodes":3,"seed":2,"broken":null,"steps":32,"trace":"5ebac23b21d26136a65a7542"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? reads what is there","nodes":3,"seed":3,"broken":null,"steps":22,"trace":"1be04fcd2460fb251e225d99"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an err","nodes":2,"seed":1,"broken":"store(id, 9) is err(\"only 3\"), and a ? goes on with what it holds","steps":14,"trace":"7662ff28762a4934b94bf0fd"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an err","nodes":2,"seed":2,"broken":"store(id, 9) is err(\"only 3\"), and a ? goes on with what it holds","steps":7,"trace":"407b2ef833850582347fc4e2"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an err","nodes":2,"seed":3,"broken":"store(id, 9) is err(\"only 3\"), and a ? goes on with what it holds","steps":9,"trace":"3f3c100614dd45257b2a2034"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an err","nodes":3,"seed":1,"broken":"store(id, 9) is err(\"only 3\"), and a ? goes on with what it holds","steps":18,"trace":"10639c4ef40ea36d37e087f3"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an err","nodes":3,"seed":2,"broken":"store(id, 9) is err(\"only 3\"), and a ? goes on with what it holds","steps":14,"trace":"b3c3cbd76c82c4720a0e15e2"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an err","nodes":3,"seed":3,"broken":"store(id, 9) is err(\"only 3\"), and a ? goes on with what it holds","steps":13,"trace":"8cd6ccdc8b72f34dd7cd22e6"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a row that is not there","nodes":2,"seed":1,"broken":"shelves[Id.new()] is none, and a ? goes on with what it holds","steps":3,"trace":"56650bae37c55c66fdf2d463"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a row that is not there","nodes":2,"seed":2,"broken":"shelves[Id.new()] is none, and a ? goes on with what it holds","steps":3,"trace":"7af01557cc6c4d6c8915df9c"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a row that is not there","nodes":2,"seed":3,"broken":"shelves[Id.new()] is none, and a ? goes on with what it holds","steps":3,"trace":"7af01557cc6c4d6c8915df9c"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a row that is not there","nodes":3,"seed":1,"broken":"shelves[Id.new()] is none, and a ? goes on with what it holds","steps":7,"trace":"73f963247595f1074891127c"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a row that is not there","nodes":3,"seed":2,"broken":"shelves[Id.new()] is none, and a ? goes on with what it holds","steps":7,"trace":"fd3920add8ec7b827e30e112"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a row that is not there","nodes":3,"seed":3,"broken":"shelves[Id.new()] is none, and a ? goes on with what it holds","steps":7,"trace":"a5fbd99c008030732bacb53b"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":2,"seed":1,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":8,"trace":"1d17e4b95b06bfabd37da7dc"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":2,"seed":2,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":6,"trace":"da1bd92bab84bd12d4b7c3e7"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":2,"seed":3,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":6,"trace":"d2657042a7c439155d218d53"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":3,"seed":1,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":12,"trace":"bd358cbabe3621ceb7855d9d"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":3,"seed":2,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":11,"trace":"426515b58a74ff42be7d1cd8"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on an item that is not there","nodes":3,"seed":3,"broken":"shelves[id]?.labels[7] is none, and a ? goes on with what it holds","steps":9,"trace":"f1f1b5168a4d78285eda3f48"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":1,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":8,"trace":"1b6db69bab8b3d542137bd47"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":2,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":6,"trace":"aec42eb8bc3d4bbc175865f5"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":2,"seed":3,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":6,"trace":"53b2e344291b7dab61943b77"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":1,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":12,"trace":"ef913c478d1f7f7f2e2e7b2c"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":2,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":11,"trace":"91cff0e108fb7b994b7981b5"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? in a branch","nodes":3,"seed":3,"broken":"shelves[id]?.labels[4] is none, and a ? goes on with what it holds","steps":9,"trace":"ee9fef880bedf9c2db99ad66"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":2,"seed":1,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":17,"trace":"e3ece73ea8e6e56127e5dfb5"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":2,"seed":2,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":16,"trace":"2468a4195bd59a73a638750d"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":2,"seed":3,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":14,"trace":"da29778659cc410e641d98e8"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":3,"seed":1,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":24,"trace":"0a65518355939cda400d6dff"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":3,"seed":2,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":18,"trace":"4e1a454d8ff4ee525ada3734"}
+{"file":"flows/command/test-failures/read.sky","test":"a ? on a line of its own","nodes":3,"seed":3,"broken":"store(id, 5) is err(\"only 2\"), and a ? goes on with what it holds","steps":18,"trace":"9185f3c8e88f82cacd3e48c0"}
+{"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":2,"seed":1,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":3,"trace":"408a2c024e3b07d7053bff30"}
+{"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":2,"seed":2,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":3,"trace":"11dbe6b2beb33ddce25d25be"}
+{"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":2,"seed":3,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":3,"trace":"11dbe6b2beb33ddce25d25be"}
+{"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":3,"seed":1,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":7,"trace":"620ce99928a6280f1c7ca696"}
+{"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":3,"seed":2,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":7,"trace":"df1d2fbe436c40db18ec6f1b"}
+{"file":"flows/command/test-failures/read.sky","test":"a none in an expect","nodes":3,"seed":3,"broken":"Int.parse(\"x3\") is none, and a ? goes on with what it holds","steps":7,"trace":"3b583d57b07c1bd9fa598a2e"}
 {"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":1,"broken":null,"steps":47,"trace":"d19087e7fdbce062496546dc"}
 {"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":2,"broken":null,"steps":41,"trace":"64cf9c342a61364a37fcc239"}
 {"file":"flows/command/test-outside/app.sky","test":"what each answers","nodes":2,"seed":3,"broken":null,"steps":38,"trace":"417c59882f25e95924c2ff38"}
@@ -976,6 +1102,30 @@
 {"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":3,"seed":1,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":7,"trace":"6f22ff4acd1c3e4fed208d92"}
 {"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":3,"seed":2,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":7,"trace":"8d16769d4352efc7c0ad7d58"}
 {"file":"flows/command/texts/stops.sky","test":"a base to read","nodes":3,"seed":3,"broken":"expected Int.parse(\"5\", 40) == none: a base is from 2 to 36, and not 40","steps":7,"trace":"ab309f6326066fb9334dd7c5"}
+{"file":"flows/command/unread/stops.sky","test":"an err that no line reads stops the test","nodes":2,"seed":1,"broken":"cut gave err(\"1 left\")","steps":13,"trace":"156e7bedefe60419c2cf6f7e"}
+{"file":"flows/command/unread/stops.sky","test":"an err that no line reads stops the test","nodes":2,"seed":2,"broken":"cut gave err(\"1 left\")","steps":6,"trace":"aaf2a1da453d0e1621a8d3da"}
+{"file":"flows/command/unread/stops.sky","test":"an err that no line reads stops the test","nodes":2,"seed":3,"broken":"cut gave err(\"1 left\")","steps":7,"trace":"de764d769d0bfdd3aef49aea"}
+{"file":"flows/command/unread/stops.sky","test":"an err that no line reads stops the test","nodes":3,"seed":1,"broken":"cut gave err(\"1 left\")","steps":13,"trace":"cd2ce358caf7053eb6a52ebe"}
+{"file":"flows/command/unread/stops.sky","test":"an err that no line reads stops the test","nodes":3,"seed":2,"broken":"cut gave err(\"1 left\")","steps":10,"trace":"f835529c22a6eebb16d3f5a6"}
+{"file":"flows/command/unread/stops.sky","test":"an err that no line reads stops the test","nodes":3,"seed":3,"broken":"cut gave err(\"1 left\")","steps":8,"trace":"a3add244cbd91ae548461600"}
+{"file":"flows/command/unread/stops.sky","test":"and one a line reads does not","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"bf136f2f5a26efb403ef93a8"}
+{"file":"flows/command/unread/stops.sky","test":"and one a line reads does not","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"a543fb50627b0f09c12c0b8b"}
+{"file":"flows/command/unread/stops.sky","test":"and one a line reads does not","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"d018c9c781e27695ea55380a"}
+{"file":"flows/command/unread/stops.sky","test":"and one a line reads does not","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"234893465ecc3ded91f207af"}
+{"file":"flows/command/unread/stops.sky","test":"and one a line reads does not","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"189198b96d9ea69d1ae45b90"}
+{"file":"flows/command/unread/stops.sky","test":"and one a line reads does not","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"2b94c474dda664d0190c14d9"}
+{"file":"flows/command/unread/tides.sky","test":"a message whose effect gives an err goes to its else","nodes":2,"seed":1,"broken":null,"steps":26,"trace":"8e1fd15794f6f0047ffc34b7"}
+{"file":"flows/command/unread/tides.sky","test":"a message whose effect gives an err goes to its else","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"ff34b2f86f51d78ff757c3be"}
+{"file":"flows/command/unread/tides.sky","test":"a message whose effect gives an err goes to its else","nodes":2,"seed":3,"broken":null,"steps":21,"trace":"37c916ea3745b0eb5edafb3d"}
+{"file":"flows/command/unread/tides.sky","test":"a message whose effect gives an err goes to its else","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"962a54f0dd12ac9d1c6fd937"}
+{"file":"flows/command/unread/tides.sky","test":"a message whose effect gives an err goes to its else","nodes":3,"seed":2,"broken":null,"steps":28,"trace":"d3c1deb1d571ddc25ebe2aac"}
+{"file":"flows/command/unread/tides.sky","test":"a message whose effect gives an err goes to its else","nodes":3,"seed":3,"broken":null,"steps":25,"trace":"70450a79028d39cb4bca91ed"}
+{"file":"flows/command/unread/tides.sky","test":"an err is read by its name, by a match, and by a ?","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"2c40fecfb23ba02e0f96a6d5"}
+{"file":"flows/command/unread/tides.sky","test":"an err is read by its name, by a match, and by a ?","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"c788f2c76fd2a9b8b98d79e5"}
+{"file":"flows/command/unread/tides.sky","test":"an err is read by its name, by a match, and by a ?","nodes":2,"seed":3,"broken":null,"steps":13,"trace":"74754f79d648d81c25986536"}
+{"file":"flows/command/unread/tides.sky","test":"an err is read by its name, by a match, and by a ?","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"136b4e5ce65dde261e7766b6"}
+{"file":"flows/command/unread/tides.sky","test":"an err is read by its name, by a match, and by a ?","nodes":3,"seed":2,"broken":null,"steps":20,"trace":"d0005d8aade7bbb113fc9161"}
+{"file":"flows/command/unread/tides.sky","test":"an err is read by its name, by a match, and by a ?","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"34dd9b4b6af9e22c3b1bd4ff"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"da8585cab8c3c7afa2af3035"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":2,"broken":null,"steps":22,"trace":"5242a8a865d08004c8da14c6"}
 {"file":"flows/command/waits/app.sky","test":"an effect asks and then writes","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"8362d6a384e1850f260874db"}

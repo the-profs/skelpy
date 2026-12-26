@@ -204,6 +204,86 @@ fn an_effect_and_a_test_have_no_lines_of_a_pure() {
 }
 
 #[test]
+fn a_return_ends_an_effect_and_says_what_it_gives() {
+    let shelves = "shared left = 3\nenum Why { NoShelf, Full(Int) }\n";
+    let effect = |header: &str, body: &str| format!("{shelves}effect store{header} {{\n  allow anyone\n  {body}\n}}");
+    let fails = "(boxes: Int, of: Option[Int]) -> Result[Int, Why]";
+    // In a branch, in the else of a let, in the lines of a value, and in a for.
+    let right = [
+        effect(fails, "if boxes > left { return err(Full(left)) }\n  left <- left - boxes\n  ok(left)"),
+        effect(fails, "let some(n) = of else { return err(NoShelf) }\n  ok(n)"),
+        effect(fails, "let n = if of is some(n) { n } else { return err(NoShelf) }\n  ok(n)"),
+        effect(fails, "for n in [boxes] limit 1 { if n > left { return err(Full(left)) } }\n  ok(1)"),
+        effect(fails, "match boxes {\n    0 -> { return ok(0) }\n    _ -> { left <- left - boxes } }\n  ok(left)"),
+        effect(fails, "left <- left - boxes\n  return ok(left)"),
+        effect("(boxes: Int)", "if boxes == 0 { return }\n  left <- left - boxes"),
+    ];
+    for text in right {
+        assert_eq!(mistakes(&text), [], "{text}");
+    }
+    let wrong = |header: &str, body: &str, says: &str, help: &str| {
+        let text = effect(header, body);
+        assert_eq!(mistakes(&text), [(says.to_string(), help.to_string())], "{text}");
+    };
+    wrong(
+        fails,
+        "return err(NoShelf)\n  left <- 3\n  ok(1)",
+        "6:8: this line is never reached",
+        "each way through line 5 leaves these lines: take this one out, or put it before",
+    );
+    wrong(
+        "()",
+        "reject \"no\"\n  left <- 3",
+        "6:8: this line is never reached",
+        "each way through line 5 leaves these lines: take this one out, or put it before",
+    );
+    wrong(fails, "return ok(\"a\")", "5:10: store returns Result[Int, Why], found Result[Text, a value]", "");
+    wrong(
+        fails,
+        "if boxes == 0 { return }\n  ok(1)",
+        "5:19: store returns Result[Int, Why], and this return gives no result",
+        "say it on the line of the return: return err(...)",
+    );
+    wrong(
+        "()",
+        "let twice = |n: Int| { if n == 0 { return }\n    n * 2 }\n  left <- twice(left)",
+        "5:38: a return says what it gives, on its line",
+        "return 0",
+    );
+    // An allow says who may call, and ends nothing.
+    let allow = format!("{shelves}effect a() -> Int {{\n  allow if left == 0 {{ return 1 }} else {{ true }}\n  2\n}}");
+    let none = "a return ends the pure, the function, or the effect it is in, and there is none here";
+    let found = [(format!("4:24: {none}"), "the last line of each branch is its value".to_string())];
+    assert_eq!(mistakes(&allow), found, "{allow}");
+    wrong_and_right(
+        "test \"t\" {\n  return\n}",
+        "2:3: a test has no return, and a pure or an effect does",
+        "a test ends at its last line, and what it holds true is an expect",
+        "test \"t\" { expect 1 == 1 }",
+    );
+}
+
+// What an effect ends with is told to whoever calls it, and so is that it ended.
+#[test]
+fn a_return_tells_nothing_of_a_person() {
+    let program = |body: &str| {
+        format!(
+            "record Note {{ id: Id, of: Id, personal text of of: Text }}\nshared notes: List[Note] = []\nshared seen = 0\n\
+             effect read(id: Id) -> Int {{\n  allow anyone\n  let some(note) = notes[id] else {{ return 0 }}\n  \
+             {body}\n  seen <- seen + 1\n  1\n}}"
+        )
+    };
+    assert_eq!(mistakes(&program("let known = note.id")), []);
+    for body in ["if note.text == \"a\" { return 2 }", "let n = if note.text == \"a\" { 1 } else { return 2 }"] {
+        let said = mistakes(&program(body));
+        assert!(said[0].0.contains("a personal condition cannot give a result"), "{body}: {said:?}");
+    }
+    let bare = program("if note.text == \"a\" { return }").replace(" -> Int", "").replace("return 0", "return");
+    let said = mistakes(&bare.replace("\n  1\n}", "\n}"));
+    assert!(said[0].0.contains("a personal condition cannot end an effect before its last line"), "{said:?}");
+}
+
+#[test]
 fn a_function_makes_no_id() {
     wrong_and_right(
         "effect e() {\n  allow anyone\n  let f = |n: Int| Id.new()\n}",

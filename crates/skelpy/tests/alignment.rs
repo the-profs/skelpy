@@ -208,6 +208,15 @@ fn each_flag_of_each_command_is_in_its_line() {
     assert!(missing.is_empty(), "{}", missing.join("\n"));
 }
 
+// A zone keeps the rules of the version the binary holds, which the reference says and the table was written from.
+#[test]
+fn the_reference_says_the_version_of_the_time_zones() {
+    let table = read("crates/skelpy-core/data/offsets.txt");
+    let version = table.lines().next().and_then(|line| line.strip_prefix("# ")).expect("a version");
+    let said = format!("the version {version} of the database");
+    assert!(read("docs/reference.md").contains(&said), "docs/reference.md does not say {said:?}");
+}
+
 #[test]
 fn each_project_has_a_readme_and_is_in_the_list_of_projects() {
     let list = read("projects/README.md");

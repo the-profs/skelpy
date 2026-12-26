@@ -145,6 +145,7 @@ impl World {
         if let Some(state) = self.st.sessions.get_mut(name) {
             state.languages = languages.iter().filter(|one| tag(one)).take(8).cloned().collect();
         }
+        self.says_language(name);
     }
 
     /// A window opens an address, as a link, a reload, or the browser's back and forward do: the screen it names, if

@@ -1,0 +1,6 @@
+shared lamps: Int = 0
+
+export effect light() {
+  allow anyone
+  lamps <- lamps + 1
+}

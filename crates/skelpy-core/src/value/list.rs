@@ -11,6 +11,10 @@ use super::tree::{Cursor, Tree};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
+/// The number of the first row of a list made whole. The one after a row has the next, and one put before the first the
+/// number before, so there is room for them on either side.
+const FIRST: u64 = 1 << 40;
+
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
 
@@ -664,7 +668,7 @@ impl List {
     /// The list with a value after its last.
     #[must_use]
     pub fn push(&self, value: Value) -> List {
-        let number = self.0.rows.last().map_or(0, |(number, _)| number + 1);
+        let number = self.0.rows.last().map_or(FIRST, |(number, _)| number + 1);
         self.with_row(number, None, Some(value))
     }
 
@@ -676,7 +680,7 @@ impl List {
         let plain =
             Arc::get_mut(&mut self.0).filter(|inner| inner.fields.get().is_none() && inner.orders.get().is_none());
         let Some(inner) = plain else { return self.push(value) };
-        let number = inner.rows.last().map_or(0, |(number, _)| number + 1);
+        let number = inner.rows.last().map_or(FIRST, |(number, _)| number + 1);
         if let Some(index) = inner.index.get_mut()
             && let Some(key) = RowKey::of_row(&value)
         {
@@ -723,16 +727,27 @@ impl List {
         Some(self)
     }
 
-    /// The values from a place to the one before another, of those that are there, as a list of their own.
+    /// The values from a place to the one before another, of those that are there, as a list of their own, which shares
+    /// with this one all but the few next to the two places.
     #[must_use]
     pub fn slice(&self, from: usize, to: usize) -> List {
         if from == 0 && to >= self.len() {
             return self.clone();
         }
-        self.0.rows.iter_from(from).take(to.saturating_sub(from)).map(|(_, value)| value.clone()).collect()
+        if from >= to.min(self.len()) {
+            return List::empty().clone();
+        }
+        List::of(self.0.rows.slice(from, to), None)
     }
 
-    /// This list and then another: the values of a short one put after a long one, and two alike copied into one.
+    /// How many values `slice` copies at most to make a list of so many.
+    #[must_use]
+    pub fn sliced(count: usize) -> usize {
+        count.min(2 * SMALL)
+    }
+
+    /// This list and then another: the values of a short one put after a long one, or before it, and two alike copied into
+    /// one.
     #[must_use]
     pub fn concat(self, other: &List) -> List {
         if other.is_empty() {
@@ -741,13 +756,34 @@ impl List {
         if self.is_empty() {
             return other.clone();
         }
-        // A list with an index of a field or of an order makes it again for each value put, which costs more than a copy
-        // of many rows.
-        let indexed = self.0.fields.get().is_some() || self.0.orders.get().is_some();
-        if other.len() > self.len() / if indexed { 64 } else { 4 } {
-            return self.iter().chain(other.iter()).cloned().collect();
+        if self.takes_in(other.len()) {
+            return other.iter().fold(self, |list, value| list.pushed(value.clone()));
         }
-        other.iter().fold(self, |list, value| list.pushed(value.clone()))
+        if let Some(first) = self.before(other) {
+            let rows = (first..).zip(self.iter());
+            return rows.fold(other.clone(), |list, (number, value)| list.with_row(number, None, Some(value.clone())));
+        }
+        self.iter().chain(other.iter()).cloned().collect()
+    }
+
+    /// How many values `concat` goes through to put this list before another.
+    #[must_use]
+    pub fn joined(&self, other: &List) -> usize {
+        if self.before(other).is_some() { self.len() } else { other.len() }
+    }
+
+    // Whether so many values are few enough to be put in this list one by one, and not copied with its own into another.
+    // One with an index of a field or of an order makes it again for each value put, which costs more than a copy of many
+    // rows.
+    fn takes_in(&self, many: usize) -> bool {
+        let indexed = self.0.fields.get().is_some() || self.0.orders.get().is_some();
+        many <= self.len() / if indexed { 64 } else { 4 }
+    }
+
+    // The number of the first row of this list put before another, when it is, one row after another.
+    fn before(&self, other: &List) -> Option<u64> {
+        let (first, _) = other.0.rows.nth(0).filter(|_| other.takes_in(self.len()))?;
+        first.checked_sub(self.len() as u64)
     }
 }
 
@@ -838,13 +874,13 @@ impl From<Vec<Value>> for List {
         if values.is_empty() {
             return EMPTY.clone();
         }
-        List::of(Tree::from_vec(values), None)
+        List::of(Tree::from_vec(values, FIRST), None)
     }
 }
 
 impl FromIterator<Value> for List {
     fn from_iter<I: IntoIterator<Item = Value>>(values: I) -> List {
-        let tree = Tree::from_sorted((0..).zip(values));
+        let tree = Tree::from_sorted((FIRST..).zip(values));
         if tree.is_empty() {
             return EMPTY.clone();
         }
@@ -949,8 +985,14 @@ mod tests {
                 (3, _) => {
                     let more: Vec<Value> =
                         (0..3).map(|n| row(i64::try_from(draw(300)).expect("a number"), n)).collect();
-                    list = list.concat(&more.clone().into());
-                    model.extend(more);
+                    let few = List::from(more.clone());
+                    if step % 2 == 0 {
+                        list = list.concat(&few);
+                        model.extend(more);
+                    } else {
+                        list = few.concat(&list);
+                        model.splice(0..0, more);
+                    }
                 }
                 _ => {}
             }
@@ -958,6 +1000,61 @@ mod tests {
         }
         assert!(list.iter().eq(model.iter()));
         assert_eq!(list.get(5), model.get(5));
+    }
+
+    // A list taken apart and put together at its ends holds what a vector does, and goes on being changed as one made
+    // whole does.
+    #[test]
+    fn a_part_of_a_list_is_that_of_a_vector_and_grows_at_either_end() {
+        let mut draw = numbers(11);
+        let mut next = 5_000;
+        let mut list: List = (0..next).map(Value::Int).collect();
+        let mut model = list.to_vec();
+        for step in 0..4_000 {
+            let len = model.len();
+            let (from, to) = match draw(5) {
+                0 => (1, len),
+                1 => (0, len.saturating_sub(1)),
+                2 if step % 50 == 0 => {
+                    let from = usize::try_from(draw(len as u64 + 1)).expect("a place");
+                    (from, from + usize::try_from(draw(len as u64 + 1)).expect("a place"))
+                }
+                _ => (0, len + 1),
+            };
+            list = list.slice(from, to);
+            model = model.into_iter().skip(from).take(to.saturating_sub(from)).collect();
+            let many = if draw(40) == 0 { 700 } else { 1 };
+            let more: Vec<Value> = (next..next + many).map(Value::Int).collect();
+            next += many;
+            if draw(2) == 0 {
+                list = List::from(more.clone()).concat(&list);
+                model.splice(0..0, more);
+            } else {
+                list = list.concat(&more.clone().into());
+                model.extend(more);
+            }
+            if let Some(slot) = list.slot_at(model.len() / 2) {
+                assert_eq!(list.place(slot), model.len() / 2);
+                list = list.set(slot, Value::Int(-1));
+                let at = model.len() / 2;
+                model[at] = Value::Int(-1);
+            }
+            assert_eq!((list.len(), list.first(), list.last()), (model.len(), model.first(), model.last()));
+            if step % 100 == 0 {
+                assert!(list.iter().eq(model.iter()), "step {step}");
+            }
+        }
+    }
+
+    // What a program that takes a list apart from its head copies does not grow with the list.
+    #[test]
+    fn a_list_without_its_first_shares_the_rest() {
+        let list: List = (0..100_000).map(Value::Int).collect();
+        let rest = list.slice(1, usize::MAX);
+        assert_eq!(rest.changes_from(&list, 1).map(|changed| changed.len()), Some(1));
+        let again = List::from(vec![Value::Int(-1)]).concat(&rest);
+        assert_eq!((again.len(), again.first()), (100_000, Some(&Value::Int(-1))));
+        assert_eq!(again.changes_from(&rest, 1).map(|changed| changed.len()), Some(1));
     }
 
     #[test]

@@ -61,6 +61,8 @@ pub(super) struct Program {
     pub beside: Vec<Beside>,
     /// Whether it says anything of a place.
     pub places: bool,
+    // How many characters of a text say whether it is found, when the rest of them never do.
+    looks: Option<usize>,
     // The steps right before each that take no character, those of a step after those of the one before it, and where
     // each has its own.
     before: Vec<u32>,
@@ -100,6 +102,8 @@ impl Program {
         }
         Program {
             places: steps.iter().any(|step| matches!(step, Step::At { .. })),
+            // One more than it takes, which says what is after it, and that it is not all of the text.
+            looks: part.takes_most().filter(|_| whole || part.is_at_start()).map(|most| most + 1),
             steps,
             start,
             done: 0,
@@ -111,6 +115,15 @@ impl Program {
             before_at,
             ascii: classes.ascii,
             others: classes.others,
+        }
+    }
+
+    /// What of a text says whether the pattern is found: its first characters, when it is found only there and takes so
+    /// many at most, and all of it otherwise.
+    pub fn looked_at<'t>(&self, text: &'t str) -> &'t str {
+        match self.looks {
+            Some(many) if many < text.len() => text.char_indices().nth(many).map_or(text, |(end, _)| &text[..end]),
+            _ => text,
         }
     }
 

@@ -492,7 +492,7 @@ impl<'a> Sent<'a> {
                 }
                 does.files.extend(made.filed);
             }
-            StmtKind::Result(expr) => {
+            StmtKind::Result(expr) | StmtKind::Return(Some(expr)) => {
                 let made = self.made(expr, names);
                 let before = std::mem::take(&mut does.gives);
                 does.gives = if before == Made::default() { made } else { Made::of([before, made]) };

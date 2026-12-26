@@ -337,10 +337,14 @@ impl Zoned {
         TimeOfDay::of_ms(self.wall().rem_euclid(DAY)).unwrap_or(TimeOfDay::MIDNIGHT)
     }
 
-    /// The same hour of the day a `Date` moves to, in its zone.
+    /// The same hour of the day a `Date` moves to, in its zone. An hour that the clocks show twice stays the one of the
+    /// two that it was, where both days have the offset it was read at.
     #[must_use]
     pub fn moved(self, to: impl FnOnce(Date) -> Option<Date>) -> Option<Zoned> {
-        Some(to(self.date()?)?.at(self.clock(), self.zone))
+        let to = to(self.date()?)?;
+        let shown = to.days() * DAY + self.clock().ms();
+        let alike = Zoned { at: shown - self.zone.offset_at(self.at), zone: self.zone };
+        Some(if alike.wall() == shown { alike } else { to.at(self.clock(), self.zone) })
     }
 
     /// The instant and the zone a text writes, as `show` does, `2026-12-25T09:30:00+01:00 Europe/Rome`, or with an
@@ -407,6 +411,21 @@ impl Ord for Zoned {
 mod tests {
     use super::{Date, TimeOfDay, Zoned, iso_duration, parse_duration, show_duration, write_duration};
     use crate::zones::Zone;
+
+    // On 25 October 2026 the clocks of Rome show each minute from 02:00 to 03:00 twice.
+    #[test]
+    fn an_hour_shown_twice_stays_the_one_of_the_two_that_it_was() {
+        let read = |text: &str| Zoned::parse(text).expect(text);
+        for text in ["2026-10-25T02:30:00+02:00 Europe/Rome", "2026-10-25T02:30:00+01:00 Europe/Rome"] {
+            assert_eq!(read(text).moved(Some), Some(read(text)), "{text}");
+        }
+        let day_after = |text: &str| read(text).moved(|date| date.plus_days(1)).map(Zoned::show);
+        let noon = "2026-10-26T02:30:00+01:00 Europe/Rome";
+        assert_eq!(day_after("2026-10-25T02:30:00+02:00 Europe/Rome").as_deref(), Some(noon));
+        // A day that does not have the offset it was read at shows the first of the two.
+        let first = "2026-10-25T02:30:00+02:00 Europe/Rome";
+        assert_eq!(day_after("2026-10-24T02:30:00+02:00 Europe/Rome").as_deref(), Some(first));
+    }
 
     #[test]
     fn a_duration_is_written_as_iso_8601_does_and_read_back() {

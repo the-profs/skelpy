@@ -118,7 +118,7 @@ impl Placed {
         use skelpy_core::check::place::Route;
         match self.plan.routes.get(effect)? {
             Route::Group(name) => Some(group_domain(name)),
-            Route::Row(at) => args.get(*at).map(row_domain),
+            Route::Row(at, row) => args.get(*at).and_then(|given| row.within(given)).map(row_domain),
             Route::Caller => Some(row_domain(caller)),
             // An organisation is on the node its Id falls on, where the call that made it ran.
             Route::Org => tenant.map(row_domain),

@@ -1,0 +1,9 @@
+effect turn() -> Result[Int, Text] {
+  allow anyone
+  ok(1)
+}
+
+test "who calls is said with the call" {
+  let turned = turn()? as anna
+  expect turned == 1
+}

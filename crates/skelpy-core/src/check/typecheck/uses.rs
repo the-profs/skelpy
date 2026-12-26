@@ -8,13 +8,14 @@
 
 use super::super::given::Given;
 use super::lines::unsaid;
-use super::{Checker, Scope, all_marks, asked_of, compared, is_literal, refine, wide};
+use super::methods::said_of;
+use super::{Checker, Scope, all_marks, compared, is_literal, refine, wide};
 use crate::check::cases::miscounted;
 use crate::check::library::library;
 use crate::check::types::{Marks, Named, Ty, TyKind, alike, fits, join, show, unnumbered};
 use crate::errors::{Span, foreign};
 use crate::syntax::ast::{self, Expr, ExprKind, KindParam, Param, copied_from};
-use crate::syntax::show::{show_expr, show_tag};
+use crate::syntax::show::{asked_of, show_tag, show_written};
 use std::collections::HashSet;
 
 // A value, and the kind of the place it is put in, as the declaration says it.
@@ -35,7 +36,7 @@ fn no_value<'t>(place: &'t Ty, got: &'t Ty) -> Option<(&'t str, &'t Ty)> {
 fn as_a_method(name: &str, args: &[&Expr], kinds: &[Ty]) -> Option<String> {
     let ((recv, given), kind) = (args.split_first()?, kinds.first()?);
     library(&kind.kind)?.named(name).find(|method| method.takes.len() == given.len())?;
-    let given: Vec<String> = given.iter().map(|arg| show_expr(arg)).collect();
+    let given: Vec<String> = given.iter().map(|arg| show_written(arg)).collect();
     Some(format!("{name} is asked of {}: {}.{name}({})", show(kind), asked_of(recv), given.join(", ")))
 }
 
@@ -47,7 +48,7 @@ impl<'a> Checker<'a> {
             if let TyKind::Taken(kind) = &ty.kind { Some(&kind.name) } else { ty.holds().into_iter().find_map(taken) }
         }
         let one = || taken(place).map(|kind| format!("{said} {}, and {kind} is one kind in each {each}", show(place)));
-        self.turned(got, want).or_else(one)
+        one().or_else(|| self.turned(got, want))
     }
 
     /// What the kinds a declaration takes stand for where these values are put in its places, which are read, but for the
@@ -352,7 +353,7 @@ impl<'a> Checker<'a> {
         if got.is_any() || matches!(&got.kind, TyKind::Rec(of) if of.name == name) {
             return !got.is_any();
         }
-        let shown = show_expr(of);
+        let shown = show_written(of);
         let inside = matches!(&got.kind, TyKind::Opt(held) if matches!(&held.kind, TyKind::Rec(of) if of.name == name));
         let help = if inside {
             format!("if {shown} is some(found) {{ {name} {{ ..found, ... }} }}")
@@ -384,7 +385,10 @@ impl<'a> Checker<'a> {
             let help = of_a_value
                 .map(|one| format!("{name} is asked of a value that has {one}: x.{name}(), or {one}.{name}(x)"))
                 .or_else(|| as_a_method(name, args, &kinds))
-                .or_else(|| foreign::method(name).map(str::to_string));
+                .or_else(|| {
+                    let own = kinds.first().and_then(|kind| said_of(&kind.kind, name));
+                    own.or_else(|| foreign::method(name)).map(str::to_string)
+                });
             if let Some(help) = help {
                 self.err(span, format!("unknown pure {name}"), Some(help));
                 return Ty::any();

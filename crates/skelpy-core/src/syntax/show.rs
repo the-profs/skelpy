@@ -21,15 +21,16 @@ fn binds(expr: &Expr) -> u8 {
         ExprKind::Lambda(_) | ExprKind::Range { .. } => 0,
         ExprKind::Binop { op, .. } => match conditions(expr) {
             Some(all) if all.len() == 1 => IS,
-            _ => prec(op).unwrap_or(0),
+            _ => operator(op),
         },
         ExprKind::Is { .. } | ExprKind::Related { .. } => IS,
+        ExprKind::Unop { op: Unop::Not, .. } => NOT,
         ExprKind::Unop { .. }
         | ExprKind::If { .. }
         | ExprKind::Match(_)
         | ExprKind::Preview { .. }
         | ExprKind::Forgotten(_)
-        | ExprKind::Pending(_)
+        | ExprKind::Pending { .. }
         | ExprKind::Refusal { .. } => SIGN,
         ExprKind::Int(n) if *n < 0 => SIGN,
         ExprKind::Number(n) if n.show().starts_with('-') => SIGN,
@@ -39,10 +40,17 @@ fn binds(expr: &Expr) -> u8 {
     }
 }
 
-// How tightly `is` binds, and a sign, tighter than any operator, and what a field, an index, or a method is read of.
-const IS: u8 = 3;
-const SIGN: u8 = 10;
-const VALUE: u8 = 11;
+// How tightly an operator binds, with a place between each and the next.
+fn operator(op: &str) -> u8 {
+    prec(op).map_or(0, |tightly| tightly * 2)
+}
+
+// How tightly a `not` binds, less than what compares two values, which it turns, and more than an `and`; an `is`, as what
+// compares; a sign, more than any operator; and what a field, an index, or a method is read of.
+const NOT: u8 = 5;
+const IS: u8 = 6;
+const SIGN: u8 = 20;
+const VALUE: u8 = 21;
 
 // What an `and` joins, when it has an `is` that the parser wrote as many conditions: that `is` alone stands for them, as
 // the program writes it.
@@ -87,6 +95,13 @@ pub fn is_value(expr: &Expr) -> bool {
     binds(expr) == VALUE
 }
 
+/// An expression as the program wrote it, before a method: in parentheses when it is worked out by an operator.
+#[must_use]
+pub fn asked_of(expr: &Expr) -> String {
+    let shown = show_written(expr);
+    if is_value(expr) { shown } else { format!("({shown})") }
+}
+
 // What a method is given, without the zero that the checker gives a sum.
 fn given_by_the_program(method: &Expr, args: &[Expr], written: bool) -> String {
     let args = args.iter().filter(|arg| !is_start(arg, method));
@@ -97,27 +112,66 @@ fn all(exprs: &[Expr], written: bool) -> String {
     exprs.iter().map(|expr| show(expr, written)).collect::<Vec<_>>().join(", ")
 }
 
-/// A text as a program writes it, between its quotes. The marker of a name declared again (`AGAIN`) is escaped, as a
-/// character that no one sees is, so no text a program wrote is read as such a name.
+/// A text as a program writes it, between its quotes, with each character that no one would see by its number. The marker
+/// of a name declared again (`AGAIN`) is one, so no text a program wrote is read as such a name.
 #[must_use]
 pub fn quoted(text: &str) -> String {
     format!("\"{}\"", escaped(text))
 }
 
 fn escaped(text: &str) -> String {
-    text.chars().fold(String::with_capacity(text.len()), |mut out, ch| {
+    let mut out = String::with_capacity(text.len());
+    let mut before = None;
+    let mut rest = text.chars();
+    while let Some(ch) = rest.next() {
         match ch {
             '"' | '\\' | '{' | '}' => out.extend(['\\', ch]),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
-            ch if ch.is_control() || ch == AGAIN => {
+            // What makes one picture of two is seen in the picture.
+            '\u{200d}' if before.is_some_and(pictured) && rest.clone().next().is_some_and(pictured) => out.push(ch),
+            ch if unseen(ch) => {
                 let _ = write!(out, "\\u{{{:x}}}", u32::from(ch));
             }
             ch => out.push(ch),
         }
-        out
-    })
+        before = Some(ch);
+    }
+    out
+}
+
+/// Whether a character is not seen where it is written, or is taken for a space: each blank but the space itself, what
+/// holds no place, `\u{200b}`, and what turns the line the other way, `\u{202e}`.
+#[must_use]
+pub fn unseen(ch: char) -> bool {
+    ch.is_control()
+        || (ch.is_whitespace() && ch != ' ')
+        || matches!(
+            u32::from(ch),
+            0xAD | 0x34F
+                | 0x61C
+                | 0x115F..=0x1160
+                | 0x17B4..=0x17B5
+                | 0x180B..=0x180F
+                | 0x200B..=0x200F
+                | 0x202A..=0x202E
+                | 0x2060..=0x206F
+                | 0x2800
+                | 0x3164
+                | 0xE000
+                | 0xFEFF
+                | 0xFFA0
+                | 0xFFF9..=0xFFFB
+                | 0x1_BCA0..=0x1_BCA3
+                | 0x1_D173..=0x1_D17A
+                | 0xE_0000..=0xE_0FFF
+        )
+}
+
+// Whether a character is one of a picture, as the parts of `👩‍🚀` are, with what says how one is drawn.
+fn pictured(ch: char) -> bool {
+    matches!(u32::from(ch), 0x2190..=0x2BFF | 0xFE0F | 0x1_F000..=0x1_FAFF)
 }
 
 /// A pattern as a program writes it: between double quotes, so one of its own has a `\` before it.
@@ -289,18 +343,18 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Bool(v) => v.to_string(),
         ExprKind::Money { cents, cur } => format!("{cents} {}", cur.to_lowercase()),
         ExprKind::Unop { op, a } => {
-            let sign = match op {
-                Unop::Not => "not ",
-                Unop::Neg => "-",
-                Unop::Bits => "~",
+            let (sign, least) = match op {
+                Unop::Not => ("not ", NOT),
+                Unop::Neg => ("-", SIGN),
+                Unop::Bits => ("~", SIGN),
             };
-            format!("{sign}{}", operand(a, SIGN))
+            format!("{sign}{}", operand(a, least))
         }
         ExprKind::Binop { .. } if let Some(all) = conditions(expr) => {
-            all.iter().map(|one| operand(one, IS)).collect::<Vec<_>>().join(" and ")
+            all.iter().map(|one| operand(one, NOT)).collect::<Vec<_>>().join(" and ")
         }
         ExprKind::Binop { op, a, b } => {
-            let mine = prec(op).unwrap_or(0);
+            let mine = operator(op);
             format!("{} {op} {}", operand(a, mine), operand(b, mine + 1))
         }
         ExprKind::Field { a, name, .. } => match place_name(a, name).filter(|_| written) {
@@ -405,11 +459,13 @@ fn show(expr: &Expr, written: bool) -> String {
                 if roles.len() == 1 { format!(" as {}", roles[0]) } else { format!(" as ({})", roles.join(", ")) }
             });
             let relation = own_name(relation);
-            format!("{} in {}.{relation}{roles}", operand(who, 3), operand(row, VALUE))
+            format!("{} in {}.{relation}{roles}", operand(who, IS), operand(row, VALUE))
         }
         ExprKind::Currency { a, cur } => format!("{} {}", operand(a, VALUE), cur.to_lowercase()),
-        ExprKind::Pending(name) => format!("pending {name}"),
-        ExprKind::Refusal { name, .. } => format!("refusal {name}"),
+        ExprKind::Pending { name, args } if args.is_empty() => format!("pending {name}"),
+        ExprKind::Pending { name, args } => format!("pending {name}({})", all(args)),
+        ExprKind::Refusal { name, args, .. } if args.is_empty() => format!("refusal {name}"),
+        ExprKind::Refusal { name, args, .. } => format!("refusal {name}({})", all(args)),
         ExprKind::Offline => "offline".to_string(),
         ExprKind::Rows { flow, args, .. } => format!("{}({})", name(flow), all(args)),
         ExprKind::Phrase { key, args, .. } => {
@@ -480,6 +536,10 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
                     at += 1;
                     value(expr)
                 }
+                Some(StmtKind::Return(Some(Expr { kind: ExprKind::Name(given), .. }))) if given == name => {
+                    at += 1;
+                    format!("return {}", value(expr))
+                }
                 // `check(order)?` on a line that goes on.
                 next if matches!(expr.kind, ExprKind::Try(_)) && !matches!(next, Some(StmtKind::Cases { .. })) => {
                     value(expr)
@@ -525,7 +585,9 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
             StmtKind::If { cond, then, els } => format!("if {} {} else {}", value(cond), block(then), block(els)),
             StmtKind::Each { item, list, body, .. } => format!("for {} in {} {}", name(item), value(list), block(body)),
             StmtKind::While { cond, body } => format!("while {} {}", value(cond), block(body)),
-            StmtKind::Return(expr) => format!("return {}", value(expr)),
+            StmtKind::Return(expr) => {
+                expr.as_ref().map_or_else(|| "return".to_string(), |expr| format!("return {}", value(expr)))
+            }
             StmtKind::Break => "break".to_string(),
             StmtKind::Continue => "continue".to_string(),
             StmtKind::Result(expr) if out.is_empty() => value(expr),
@@ -818,6 +880,24 @@ mod tests {
         assert_eq!(written_name("total"), "total");
     }
 
+    // Two texts that look alike and are not are told apart by a failed test, which shows them so.
+    #[test]
+    fn a_character_that_no_one_sees_is_shown_by_its_number() {
+        for (text, shown) in [
+            ("a\u{200b}b", "a\\u{200b}b"),
+            ("\u{feff}a\u{ad}", "\\u{feff}a\\u{ad}"),
+            ("1\u{a0}000 m\u{202f}/ s", "1\\u{a0}000 m\\u{202f}/ s"),
+            ("a\u{202e}b\u{2066}c\u{200e}", "a\\u{202e}b\\u{2066}c\\u{200e}"),
+            ("one\u{2028}two\u{0}", "one\\u{2028}two\\u{0}"),
+            ("è 漢字 ß \u{1f980}", "è 漢字 ß \u{1f980}"),
+            // A picture made of two is one, and the same sign between letters is not seen.
+            ("\u{1f469}\u{200d}\u{1f680}", "\u{1f469}\u{200d}\u{1f680}"),
+            ("a\u{200d}b\u{200d}", "a\\u{200d}b\\u{200d}"),
+        ] {
+            assert_eq!(quoted(text), format!("\"{shown}\""));
+        }
+    }
+
     #[test]
     fn a_text_the_program_wrote_keeps_what_it_holds_also_the_marker_itself() {
         let a = AGAIN;
@@ -875,6 +955,10 @@ mod tests {
             "[shop.Order { ..page.first, total: 3 }, Order { ..f(x), id: 1, note: none }]",
             "xs.sum(|x| Order { ..Order { ..x[0], a: 1 }, b: 2 }.c)",
             "not (x.y is (1, some(n)) and n > 2) or f(x) is (Order { state: Paid, total })",
+            "not place is Start and not a == b or not (a and b) == c",
+            "(not a) == b and (not f(x)) != c",
+            "rows[0]?[1]?.name == rows[n + 1]?.at(2)??",
+            "all(3) as anna?.total + 1",
         ] {
             let expr = parse_expr_at(source, &crate::errors::Span::default()).expect("it parses");
             let shown: String = show_written(&expr).split_whitespace().collect::<Vec<_>>().join(" ");

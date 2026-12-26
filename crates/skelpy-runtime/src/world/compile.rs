@@ -5,7 +5,7 @@
 use skelpy_core::check::effects::Touched;
 use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
-use skelpy_core::check::walk::{walk_expr, walk_item};
+use skelpy_core::check::walk::{children, stmt_exprs, walk_expr, walk_item};
 use skelpy_core::errors::Span;
 use skelpy_core::eval::code::Code;
 use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Reply, Step, Stmt, StmtKind};
@@ -90,6 +90,8 @@ pub(crate) struct After {
 pub(crate) struct St {
     pub(crate) span: Span,
     pub(crate) kind: Sk,
+    /// In a test, what each `?` of the line asks, to say which held nothing.
+    pub(crate) asked: Box<[Looked]>,
 }
 
 /// What a test says a model or a service answers.
@@ -150,6 +152,8 @@ pub(crate) enum Sk {
     Write(Box<Write>),
     Reject(Ex),
     Result(Ex),
+    /// What an effect ends with before its last line, when it gives something.
+    Return(Option<Ex>),
     After(Box<After>),
     Stop {
         name: Arc<str>,
@@ -172,7 +176,9 @@ pub(crate) enum Sk {
     Expect {
         value: Ex,
         shown: String,
-        looked: Vec<Looked>,
+        looked: Box<[Looked]>,
+        // The two sides of an `==`.
+        sides: Option<Box<(Ex, Ex)>>,
     },
     ExpectFailure(String),
     ExpectReject(String),
@@ -494,6 +500,7 @@ impl Compiled {
     fn block(&mut self, prog: &Program, stmts: &[Stmt], scope: &mut Scope, in_test: bool) -> Vec<St> {
         let mut out = Vec::new();
         for stmt in stmts {
+            let asked = if in_test { self.looked(asked_by(stmt), scope) } else { Box::default() };
             let kind = match &stmt.kind {
                 StmtKind::Allow(_)
                 | StmtKind::Local { .. }
@@ -505,7 +512,6 @@ impl Compiled {
                 StmtKind::Var { .. }
                 | StmtKind::Each { .. }
                 | StmtKind::While { .. }
-                | StmtKind::Return(_)
                 | StmtKind::Break
                 | StmtKind::Continue => unreachable!("a line of a pure, which the checker keeps out of an effect"),
                 StmtKind::Let { name, expr, .. } => match &expr.kind {
@@ -573,10 +579,11 @@ impl Compiled {
                 // Only what a `forget` cleared is of none of the shapes of its kind.
                 StmtKind::Unmatched => {
                     let said = ExprKind::Text("what is asked about was forgotten".into());
-                    Sk::Reject(self.ex(&Expr { span: stmt.span.clone(), kind: said, level: 0, id: 0, said: None }, scope))
+                    Sk::Reject(self.ex(&Expr::new(stmt.span.clone(), said), scope))
                 }
                 StmtKind::Reject(expr) => Sk::Reject(self.ex(expr, scope)),
                 StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),
+                StmtKind::Return(expr) => Sk::Return(expr.as_ref().map(|expr| self.ex(expr, scope))),
                 StmtKind::After(after) => {
                     #[allow(clippy::cast_possible_truncation)]
                     let wait = match &after.wait {
@@ -615,12 +622,14 @@ impl Compiled {
                     body: self.block(prog, body, scope, in_test),
                 },
                 StmtKind::Expect(expr) => {
-                    let looked = told_by(expr);
-                    let looked = looked
-                        .into_iter()
-                        .map(|read| Looked { ex: self.ex(read, scope), shown: show_written(read) })
-                        .collect();
-                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr), looked }
+                    let looked = self.looked(told_by(expr), scope);
+                    let sides = match &expr.kind {
+                        ExprKind::Binop { op, a, b } if op == "==" => {
+                            Some(Box::new((self.ex(a, scope), self.ex(b, scope))))
+                        }
+                        _ => None,
+                    };
+                    Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr), looked, sides }
                 }
                 StmtKind::ExpectFailure(name) => Sk::ExpectFailure(name.clone()),
                 StmtKind::ExpectReject(text) => Sk::ExpectReject(text.clone()),
@@ -654,9 +663,13 @@ impl Compiled {
                     Sk::If { cond, then, els }
                 }
             };
-            out.push(St { span: stmt.span.clone(), kind });
+            out.push(St { span: stmt.span.clone(), kind, asked });
         }
         out
+    }
+
+    fn looked(&mut self, read: Vec<&Expr>, scope: &mut Scope) -> Box<[Looked]> {
+        read.into_iter().map(|read| Looked { ex: self.ex(read, scope), shown: show_written(read) }).collect()
     }
 }
 
@@ -743,7 +756,7 @@ fn slot_of(at: usize) -> u16 {
 pub(crate) struct InvariantCode {
     pub(crate) ex: Ex,
     pub(crate) text: String,
-    pub(crate) looked: Vec<Looked>,
+    pub(crate) looked: Box<[Looked]>,
     pub(crate) span: Span,
 }
 
@@ -752,6 +765,25 @@ pub(crate) struct InvariantCode {
 pub(crate) struct Looked {
     pub(crate) ex: Ex,
     pub(crate) shown: String,
+}
+
+// What each `?` on a line asks, but for those of the lines that work a value out, which read names of their own.
+fn asked_by(stmt: &Stmt) -> Vec<&Expr> {
+    fn walk<'e>(e: &'e Expr, out: &mut Vec<&'e Expr>) {
+        match &e.kind {
+            ExprKind::Lambda(_) | ExprKind::Block(_) | ExprKind::Match(_) => return,
+            ExprKind::Try(of) => out.push(of),
+            _ => {}
+        }
+        for part in children(e) {
+            walk(part, out);
+        }
+    }
+    let mut out = Vec::new();
+    for e in stmt_exprs(stmt) {
+        walk(e, &mut out);
+    }
+    out
 }
 
 // The values that tell why a condition does not hold: the two sides of a comparison, what a pattern is held against,

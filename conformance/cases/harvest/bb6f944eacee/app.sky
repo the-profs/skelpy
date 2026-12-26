@@ -3,7 +3,7 @@
       pure mine(who: Id) -> Bool { owners.count(|o| o == who) > 0 }
       effect claim() locks owners {
         allow not mine(caller)
-        owners <- append(owners, caller)
+        owners <- owners + [caller]
       }
       test "claim" {
         session anna

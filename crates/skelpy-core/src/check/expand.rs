@@ -6,6 +6,7 @@
 use super::fresh::{copy, copy_condition};
 use super::given::Said;
 use super::json::reads_of;
+use super::once;
 use super::program::Program;
 use super::walk::{
     bound_by, each_ui, free_places, inner_uis, inner_uis_mut, renew, renew_ui, ui_actions, ui_actions_mut, ui_exprs,
@@ -14,8 +15,8 @@ use super::walk::{
 use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    self, Action, Arg, Attr, Expr, ExprKind, Given, Model, Part, SType, Stmt, StmtKind, TUPLE, Ui, UiKind, WidgetOn,
-    WidgetUse,
+    self, Action, Arg, Attr, Expr, ExprKind, Given, Model, OwnValue, Part, SType, Stmt, StmtKind, TUPLE, Ui, UiKind,
+    WidgetOn, WidgetUse,
 };
 use crate::syntax::show::{AGAIN, written_name};
 use crate::text::own_name;
@@ -27,7 +28,10 @@ use std::sync::Arc;
 /// numbered in the order the program is read, so a program gives the same names each time it is compiled, whatever
 /// else was compiled before.
 #[derive(Debug, Default)]
-pub struct Made(Cell<u32>);
+pub struct Made {
+    names: Cell<u32>,
+    once: Cell<u32>,
+}
 
 impl Made {
     /// None made yet.
@@ -39,9 +43,18 @@ impl Made {
     // A name made for a copy, with the mark of a name the compiler makes, which a program cannot write and which every
     // mistake and report takes away (`show::as_written`): the mark twice, so it is no local that `fresh.rs` numbers.
     pub(super) fn fresh(&self, name: &str) -> String {
-        self.0.set(self.0.get() + 1);
-        format!("{name}{AGAIN}{AGAIN}{}", self.0.get())
+        format!("{name}{AGAIN}{AGAIN}{}", next(&self.names))
     }
+
+    // The number of a value that a page works out once (`once`).
+    pub(super) fn number(&self) -> u32 {
+        next(&self.once)
+    }
+}
+
+fn next(of: &Cell<u32>) -> u32 {
+    of.set(of.get() + 1);
+    of.get()
 }
 
 // What a component is given: an expression for each parameter that is not an action, and an action for each that is.
@@ -135,7 +148,7 @@ fn component_node(
     if depth > 8 {
         return fail(&span, "component nesting is too deep");
     }
-    let mut subst = bind_component(component, args, &attrs, &span)?;
+    let mut subst = bind_component(component, args, &attrs, &span, made)?;
     let mut renamed: Vec<(String, String)> = Vec::new();
     for own in &component.own {
         if let StmtKind::Own { name, .. } = &own.kind {
@@ -148,15 +161,16 @@ fn component_node(
     }
     let mut owns = Vec::new();
     for own in &component.own {
-        if let StmtKind::Own { name, expr, .. } = &own.kind {
+        if let StmtKind::Own { name, ty, expr } = &own.kind {
             let mut expr = expr.clone();
             renew(&mut expr);
             copy(&mut expr, &subst.exprs, made);
-            owns.push((subst.owns[name].clone(), expr));
+            owns.push(OwnValue { name: subst.owns[name].clone(), ty: ty.clone(), expr });
         }
     }
     let mut body = component.ui.clone();
     renew_ui(&mut body);
+    once::number_again(&mut body, made);
     for child in &mut body {
         subst_ui(child, &subst, made);
     }
@@ -347,7 +361,13 @@ fn not_taken(of: &str, arg: &Arg, takes: &[String]) -> CompileError {
     Slip { help: near.help.or_else(all), ..near }.told(&arg.span, format!("{of} has no {what} {name}"))
 }
 
-fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], span: &Span) -> Result<Subst> {
+fn bind_component(
+    component: &ast::Component,
+    given: Vec<Arg>,
+    attrs: &[Attr],
+    span: &Span,
+    made: &Made,
+) -> Result<Subst> {
     let mut found = Found::default();
     // A prop written as a plain attribute, `title="Tonight"` or `title="{n} seats"`, is given that text.
     let mut args = given;
@@ -389,7 +409,9 @@ fn bind_component(component: &ast::Component, given: Vec<Arg>, attrs: &[Attr], s
                 subst.actions.insert(param.name.clone(), action.clone());
             }
             Some((_, Some(expr), _)) if param.ty.name != "Action" => {
-                subst.exprs.insert(param.name.clone(), Expr { said, ..expr.clone() });
+                let mut given = Expr { said, ..expr.clone() };
+                once::number(&mut given, made);
+                subst.exprs.insert(param.name.clone(), given);
             }
             Some((at, _, action)) => {
                 let is = if action.is_some() { "is not an action" } else { "is an action" };
@@ -493,8 +515,19 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
     }
 }
 
+// A value that says its kind, where it is read: a line that says it, and what the line names.
+fn of_a_kind(name: &str, ty: Option<&SType>, expr: Expr, made: &Made) -> Expr {
+    let span = expr.span.clone();
+    let of = |kind| Stmt { span: span.clone(), kind };
+    let named = made.fresh(name);
+    let value = Expr::new(span.clone(), ExprKind::Name(named.clone()));
+    let line = of(StmtKind::Let { name: named, shape: None, ty: ty.cloned(), expr });
+    let value = of(StmtKind::Result(value));
+    Expr::new(span.clone(), ExprKind::Block(vec![line, value]))
+}
+
 /// A derived value of a screen or a component (docs/design/views.md): each read of its name in the template is its
-/// expression, so it is worked out again where it is read, and keeps the marks of what it reads. It is read only: an
+/// expression, which keeps the marks of what it reads, and is worked out once for them all (`once`). It is read only: an
 /// action that sets it or an input bound to it does not compile.
 ///
 /// # Errors
@@ -503,9 +536,13 @@ fn subst_ui(node: &mut Ui, subst: &Subst, made: &Made) {
 pub fn derive(own: &[Stmt], ui: &mut [Ui], made: &Made) -> Result<()> {
     let mut exprs: HashMap<String, Expr> = HashMap::new();
     for stmt in own {
-        if let StmtKind::Derived { name, expr, .. } = &stmt.kind {
+        if let StmtKind::Derived { name, ty, expr } = &stmt.kind {
             let mut expr = expr.clone();
             copy(&mut expr, &exprs, made);
+            if ty.is_some() {
+                expr = of_a_kind(name, ty.as_ref(), expr, made);
+            }
+            once::number(&mut expr, made);
             exprs.insert(name.clone(), expr);
         }
     }

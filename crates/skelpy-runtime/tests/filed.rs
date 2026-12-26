@@ -54,9 +54,9 @@ effect by_plus(name: Text) {
   if books[caller] is some(b) { books[caller].people <- b.people + [person(caller, name)] }
 }
 
-effect by_append(name: Text) {
+effect by_written(name: Text) {
   allow anyone
-  if books[caller] is some(b) { books[caller].people <- append(b.people, Person { id: caller, name: name }) }
+  if books[caller] is some(b) { books[caller].people <- b.people + [Person { id: caller, name: name }] }
 }
 
 effect by_test(name: Option[Text]) {
@@ -120,7 +120,7 @@ fn a_forget_leaves_nothing_of_a_person_in_what_their_calls_were_given() {
         ("by_pures", name()),
         ("by_depth", name()),
         ("by_plus", name()),
-        ("by_append", name()),
+        ("by_written", name()),
         ("by_test", Value::Some(Arc::new(name()))),
         ("by_if", Value::Some(Arc::new(name()))),
         ("by_map", list()),
