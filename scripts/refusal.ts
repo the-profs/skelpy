@@ -22,6 +22,8 @@ try {
   const english = await open("en-GB");
   const italian = await open("it-IT");
   const shows = (page: typeof english, text: string) => page.getByText(text, { exact: true }).first().waitFor({ timeout: 3000 }).then(() => true, () => false);
+  // A browser may paint what the window says in the frame before the page without the err, so each is waited for.
+  const saysNoErr = (page: typeof english) => page.locator("form [role=alert]").first().waitFor({ state: "hidden", timeout: 3000 }).then(() => true, () => false);
   const store = async (page: typeof english, boxes: string) => {
     await page.getByRole("textbox").fill(boxes);
     await page.getByRole("textbox").press("Enter");
@@ -37,7 +39,7 @@ try {
   report.check("a page in another language says it in its own", await shows(italian, "Ce ne stanno solo altre 3"));
 
   await store(english, "3");
-  report.check("a call that is taken clears it", (await shows(english, "Tea: 3/3")) && (await english.getByText("Only 3 more fit").count()) === 0);
+  report.check("a call that is taken clears it", (await shows(english, "Tea: 3/3")) && (await saysNoErr(english)));
   report.check("and the form starts again", (await english.getByRole("textbox").inputValue()) === "1");
   await store(english, "1");
   report.check("another err is said with other words", await shows(english, "The shelf is full"));
@@ -45,7 +47,7 @@ try {
   // The page reads an `err` of `store`, which a `reject` is not.
   await store(english, "0");
   report.check("a reject of the same effect is said by the window", await shows(english, "one box or more"));
-  report.check("and the page says no err", (await english.locator("form [role=alert]").count()) === 0);
+  report.check("and the page says no err", await saysNoErr(english));
   await english.getByRole("button", { name: "Clear" }).click();
   report.check("the shelf is cleared", await shows(english, "Tea: 0/3"));
   await english.getByRole("button", { name: "Clear" }).click();
