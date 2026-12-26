@@ -15,6 +15,7 @@ use hyper_rustls::HttpsConnector;
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
+use skelpy_core::hash::{Hash, same, sha256_hex};
 use skelpy_core::log::event::{Crossing, crossing_of, crossing_value, record};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
@@ -261,9 +262,8 @@ impl Link {
     // The signature of a request: an HMAC-SHA256 with the key, of the sending node's name, the route, its time, its
     // word, and the hash of its body, a zero between each two.
     fn sign(&self, from: &str, path: &str, time: &str, word: &str, body: &str) -> String {
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, self.cluster.key.as_bytes());
         let signed = [from, path, time, word, body].join("\0");
-        skelpy_core::value::hex(ring::hmac::sign(&key, signed.as_bytes()).as_ref())
+        skelpy_core::value::hex(&Hash::Sha256.keyed(self.cluster.key.as_bytes(), signed.as_bytes()))
     }
 
     /// A request to another node, signed: the body of its answer, or why there was none, within `ANSWER_WAIT`.
@@ -283,7 +283,7 @@ impl Link {
             .ok_or_else(|| unsent(format!("node {node} is not in the list of nodes")))?;
         let time = wall_clock().to_string();
         let word = new_token();
-        let hash = hash_of(&body);
+        let hash = sha256_hex(&body);
         let signature = self.sign(&self.cluster.own, path, &time, &word, &hash);
         let req = Request::builder()
             .method(Method::POST)
@@ -362,7 +362,7 @@ impl Link {
             return Err(text(StatusCode::FORBIDDEN, ""));
         }
         let body = read_within(req.into_body(), CLUSTER_BYTES, ANSWER_WAIT).await.map_err(unread)?;
-        if hash_of(&body) != hash {
+        if sha256_hex(&body) != hash {
             return Err(text(StatusCode::FORBIDDEN, ""));
         }
         codec::decode(&body).map(|value| (from, value)).map_err(|_| text(StatusCode::BAD_REQUEST, ""))
@@ -672,11 +672,6 @@ impl Taken {
     }
 }
 
-// The hash of a body, as the head of its request says it.
-fn hash_of(body: &[u8]) -> String {
-    skelpy_core::value::hex(ring::digest::digest(&ring::digest::SHA256, body).as_ref())
-}
-
 /// What another node sends: a message it hands this one, answered with what this node did with it, done, duplicate,
 /// held, or retry; a copy of its state, answered with the number of its commit this node's copy holds; its windows; a
 /// call of a domain this node holds, run as the person who made it and answered with its outcome and the number of the
@@ -831,11 +826,6 @@ fn ended(outcome: &Outcome, also: Vec<(&str, Value)>) -> Answer {
     ];
     fields.extend(also);
     codec::encode(&record(fields)).map_or_else(|_| text(StatusCode::BAD_REQUEST, ""), octets)
-}
-
-// Whether two signatures are the same, in a time that does not say where they differ.
-fn same(a: &[u8], b: &[u8]) -> bool {
-    a.len() == b.len() && std::hint::black_box(a.iter().zip(b).fold(0u8, |differ, (x, y)| differ | (x ^ y))) == 0
 }
 
 // What another node asks of the accounts of devices on this node, each on the node its token's hash falls on: the

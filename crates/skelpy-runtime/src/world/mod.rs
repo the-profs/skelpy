@@ -50,6 +50,7 @@ use session::Sessions;
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::Stop;
 use skelpy_core::eval::machine::Machine;
+use skelpy_core::hash::{Hash, Sha256};
 use skelpy_core::log::earlier::as_before;
 use skelpy_core::log::event::{Event, args_hash};
 use skelpy_core::log::jobs::Jobs;
@@ -810,8 +811,7 @@ pub(crate) fn hash_args(keys: &mut Keys, args: &[Value], at: i64) -> String {
             people_of(&personal.subject).iter().filter_map(|one| sealed.get(&one.key()).map(String::as_str)).collect();
         let value = as_before(&personal.value);
         let bytes = codec::encode(value.as_ref().unwrap_or(&personal.value)).unwrap_or_default();
-        let tag = ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), &bytes);
-        Value::text(skelpy_core::value::hex(tag.as_ref()))
+        Value::text(skelpy_core::value::hex(&Hash::Sha256.keyed(key.as_bytes(), &bytes)))
     };
     args_hash(args, Some(&seal))
 }
@@ -873,7 +873,7 @@ pub(crate) fn random_word() -> String {
 /// so a message one node took and another ran is the gate's wherever it is read.
 #[must_use]
 pub fn gate_id(name: &str) -> Value {
-    let mut hash = skelpy_core::hash::Sha256::new();
+    let mut hash = Sha256::new();
     hash.update("skelpy-gate\0");
     hash.update(name);
     let digest = hash.finish();

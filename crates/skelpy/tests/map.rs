@@ -119,6 +119,8 @@ fn the_security_report_says_what_the_program_declares() {
     let gates = report("gate-keys");
     assert!(gates.contains("once for each key, kept for 30.days, signed with the secret stripe_key"), "{gates}");
     assert!(gates.contains("once for each key, kept for 90.days, signed with the secret bank_key"), "{gates}");
+    // A key is no system that the program reaches.
+    assert!(gates.contains("The program reaches no other system."), "{gates}");
     let waits = report("waits");
     assert!(waits.contains("what shop answers count_products is kept in the log, in the event of its call"), "{waits}");
     assert!(!waits.contains("answers ask_help is kept"), "an answer to a person's question is not kept:\n{waits}");

@@ -14,11 +14,11 @@ use crate::surface::{surface_text, surfaces_of};
 use skelpy_core::bounds::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, MESSAGE_BYTES, STEPS, written_count};
 use skelpy_core::check::place::{place_text, plan};
 use skelpy_core::check::program::Program;
+use skelpy_core::hash::sha256_hex;
 use skelpy_core::package::manifest::{Lock, check_lock, check_manifest};
 use skelpy_core::syntax::ast::{self, ItemKind, Source};
 use skelpy_core::syntax::show::show_written;
 use skelpy_core::text::counted;
-use skelpy_core::value::hex;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_runtime::world::serve::{ADDRESS_QUOTA, SOCKETS_PER_ADDRESS, SOCKETS_PER_PERSON};
 use skelpy_runtime::world::{Failed, Ids, Simulated, World};
@@ -171,8 +171,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             if let ItemKind::Widget(widget) = &prog.items[*at].kind { Some(widget.path.as_str()) } else { None }
         })
         .collect();
-    let systems: Vec<String> =
-        prog.secrets().map(|secret| format!("{}: {}", secret.name, system_text(prog, &secret.name))).collect();
+    let systems: Vec<String> = prog.systems().map(|system| system_text(prog, &system.name)).collect();
     let personal: Vec<String> = map
         .records
         .iter()
@@ -576,10 +575,6 @@ impl SecurityReport {
     }
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
-    hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
-}
-
 // The components of the bill of materials: Skelpy, the platform, each package at the hash it is locked at, and each
 // widget's file.
 fn components_of(
@@ -655,12 +650,12 @@ pub fn sbom_of(
     let text = |value: &str| Json::Text(value.to_string());
     let components = components_of(prog, product, lock, file_bytes);
     let services: Vec<Json> = prog
-        .secrets()
-        .map(|secret| {
+        .systems()
+        .map(|system| {
             Json::Object(vec![
-                ("bom-ref".into(), Json::Text(format!("service:{}", secret.name))),
-                ("name".into(), text(&secret.name)),
-                ("description".into(), Json::Text(system_text(prog, &secret.name))),
+                ("bom-ref".into(), Json::Text(format!("service:{}", system.name))),
+                ("name".into(), text(&system.name)),
+                ("description".into(), Json::Text(system_text(prog, &system.name))),
             ])
         })
         .collect();

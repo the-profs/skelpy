@@ -1,0 +1,32 @@
+// Signatures checked in ways that are none, or where a window would check them.
+secret pin = env("PIN")
+
+pure ok(key: Bytes, body: Bytes, seal: Bytes) -> Bool { key.verify(body, seal, "ed25519") }
+
+pure token_name(key: Bytes, body: Bytes, seal: Bytes) -> Bool { key.verify(body, seal, "ES256") }
+
+pure slip(key: Bytes, body: Bytes, seal: Bytes) -> Bool { key.verify(body, seal, "rsa_pss_sha512") }
+
+pure chosen(key: Bytes, body: Bytes, seal: Bytes, how: Text) -> Bool { key.verify(body, seal, how) }
+
+pure of_a_text(key: Bytes, body: Text, seal: Bytes) -> Bool { key.verify(body, seal, "ed25519") }
+
+pure shown(body: Bytes) -> Text { body.sha256() }
+
+pure hashed(body: Text) -> Bytes { body.sha256() }
+
+pure old(body: Bytes) -> Bytes { body.md5() }
+
+effect public(pin: secret, body: Bytes, seal: Bytes) -> Bool {
+  allow anyone
+  pin.verify(body, seal, "ed25519")
+}
+
+effect short(pin: secret, body: Bytes, seal: Bytes) -> Bool {
+  allow anyone
+  pin.verify(body, seal)
+}
+
+shared good = ok(Bytes.of([]), Bytes.of([]), Bytes.of([]))
+
+invariant not ok(Bytes.of([1]), Bytes.of([]), Bytes.of([]))

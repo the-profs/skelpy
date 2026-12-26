@@ -484,6 +484,11 @@ pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
         (Value::Text(_), Lib::StartsWith | Lib::EndsWith, [part, ..]) => compared(recv, part),
         // A value for each byte.
         (Value::Bytes(bytes), Lib::Data(Ask::List), _) => bytes.len() as u64,
+        (Value::Bytes(bytes), Lib::Data(Ask::Hash(_)), _) => hashed(bytes.len()),
+        // Of the key, of the message, and of the hash of the two.
+        (Value::Bytes(bytes), Lib::Data(Ask::Keyed(_)), [Value::Bytes(key)]) => {
+            hashed(0) + hashed(key.len()) + hashed(bytes.len())
+        }
         (Value::Bytes(bytes), Lib::Data(Ask::Slice), [Value::Int(from), Value::Int(to)]) => {
             steps_of(data::slice(bytes, *from, *to).len())
         }
@@ -501,6 +506,11 @@ pub(crate) fn walked(recv: &Value, lib: Lib, args: &[Value]) -> u64 {
         (_, Lib::Split, [Value::Int(n), ..]) if *n <= MOST_PARTS => u64::try_from(*n).unwrap_or(0),
         _ => whole(recv),
     }
+}
+
+/// How many steps so many bytes take to be hashed: one for each 16 of them, and the few of the last block.
+pub(crate) fn hashed(bytes: usize) -> u64 {
+    2 + bytes as u64 / 16
 }
 
 /// Whether a text, or bytes, of so many bytes may be made.

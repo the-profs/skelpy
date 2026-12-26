@@ -8,6 +8,7 @@ use super::rows::Cell;
 use super::tls::{Mode, NOT_OFFERED, Stream, Tls, seal};
 use super::wire::{Address, Reader, dial};
 use super::{Fault, Written};
+use skelpy_core::hash::{Hash, same};
 use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::time::Date;
@@ -751,24 +752,20 @@ impl Scram {
             password.as_bytes(),
             &mut salted,
         );
-        let hmac = |key: &[u8], data: &[u8]| {
-            ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key), data).as_ref().to_vec()
-        };
-        let client_key = hmac(&salted, b"Client Key");
-        let stored = ring::digest::digest(&ring::digest::SHA256, &client_key);
+        let client_key = Hash::Sha256.keyed(&salted, b"Client Key");
+        let stored = Hash::Sha256.of(&client_key);
         let without_proof = format!("c=biws,r={nonce}");
         self.auth = format!("{},{said},{without_proof}", self.bare);
-        let signature = hmac(stored.as_ref(), self.auth.as_bytes());
+        let signature = Hash::Sha256.keyed(&stored, self.auth.as_bytes());
         let proof: Vec<u8> = client_key.iter().zip(&signature).map(|(a, b)| a ^ b).collect();
-        self.server_key = hmac(&salted, b"Server Key");
+        self.server_key = Hash::Sha256.keyed(&salted, b"Server Key");
         Ok(format!("{without_proof},p={}", base64(&proof)))
     }
 
     fn check(&self, said: &str) -> Result<(), Failure> {
-        let signature =
-            ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, &self.server_key), self.auth.as_bytes());
+        let signature = Hash::Sha256.keyed(&self.server_key, self.auth.as_bytes());
         let given = said.split(',').find_map(|part| part.strip_prefix("v=")).and_then(unbase64);
-        if given.as_deref() == Some(signature.as_ref()) {
+        if given.is_some_and(|given| same(&given, &signature)) {
             Ok(())
         } else {
             Err(Failure::Link("the server did not prove it knows the password".into()))

@@ -4,11 +4,12 @@
 
 use super::Stop;
 use super::library::{Bin, Nothing};
+use crate::hash::Hash;
 use crate::value::key::{Key, map_of, set_of};
 use crate::value::number::{Fixed, Width};
 use crate::value::time::{Date, TimeOfDay, Zoned, parse_duration};
 use crate::value::tree::Tree;
-use crate::value::{Value, base64, hex, unbase64, unhex};
+use crate::value::{Value, base64, base64_url, hex, unbase64, unbase64_url, unhex};
 use crate::zones::{Zone, read_time};
 use std::sync::Arc;
 
@@ -39,6 +40,9 @@ pub(crate) enum Ask {
     List,
     Hex,
     Base64,
+    Base64Url,
+    Hash(Hash),
+    Keyed(Hash),
     Text,
     Has,
     With,
@@ -96,6 +100,11 @@ impl Ask {
             "list" => Ask::List,
             "hex" => Ask::Hex,
             "base64" => Ask::Base64,
+            "base64_url" => Ask::Base64Url,
+            "sha256" => Ask::Hash(Hash::Sha256),
+            "sha512" => Ask::Hash(Hash::Sha512),
+            "hmac_sha256" => Ask::Keyed(Hash::Sha256),
+            "hmac_sha512" => Ask::Keyed(Hash::Sha512),
             "text" => Ask::Text,
             "has" => Ask::Has,
             "with" => Ask::With,
@@ -141,6 +150,7 @@ pub(crate) enum Make {
     Bytes,
     BytesOfHex,
     BytesOfBase64,
+    BytesOfBase64Url,
     Map,
     Set,
     TextOfCodes,
@@ -162,6 +172,7 @@ impl Make {
             ("Bytes", "of") => Make::Bytes,
             ("Bytes", "of_hex") => Make::BytesOfHex,
             ("Bytes", "of_base64") => Make::BytesOfBase64,
+            ("Bytes", "of_base64_url") => Make::BytesOfBase64Url,
             ("Map", "of") => Make::Map,
             ("Set", "of") => Make::Set,
             ("Text", "of_codes") => Make::TextOfCodes,
@@ -243,6 +254,9 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
         }
         (Make::BytesOfHex, [Value::Text(text)]) => option(unhex(text).map(|bytes| Value::Bytes(bytes.into()))),
         (Make::BytesOfBase64, [Value::Text(text)]) => option(unbase64(text).map(|bytes| Value::Bytes(bytes.into()))),
+        (Make::BytesOfBase64Url, [Value::Text(text)]) => {
+            option(unbase64_url(text).map(|bytes| Value::Bytes(bytes.into())))
+        }
         (Make::Bytes, [Value::List(items)]) => {
             let bytes: Option<Arc<[u8]>> = items
                 .iter()
@@ -392,6 +406,9 @@ fn of_bytes(bytes: &Arc<[u8]>, what: Ask, args: &[Value]) -> Option<Value> {
         (Ask::List, []) => Value::List(bytes.iter().map(|n| byte(*n)).collect()),
         (Ask::Hex, []) => Value::text(hex(bytes)),
         (Ask::Base64, []) => Value::text(base64(bytes)),
+        (Ask::Base64Url, []) => Value::text(base64_url(bytes)),
+        (Ask::Hash(hash), []) => Value::Bytes(hash.of(bytes).into()),
+        (Ask::Keyed(hash), [Value::Bytes(key)]) => Value::Bytes(hash.keyed(key, bytes).into()),
         (Ask::Text, []) => option(std::str::from_utf8(bytes).ok().map(Value::text)),
         _ => return None,
     })

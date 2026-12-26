@@ -6,6 +6,7 @@
 use super::queue::{self, Quota};
 use super::{Outcome, Thrown, World};
 use crate::outside::words::words_args;
+use skelpy_core::hash::{Hash, same, sha256_hex};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, hex};
 use std::sync::Arc;
@@ -27,10 +28,6 @@ const JOIN_WINDOW_MS: i64 = 10 * 60_000;
 /// The letters of a code a person types: none that looks like another.
 const CODE_ALPHABET: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
-fn sha256_hex(text: &str) -> String {
-    hex(ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref())
-}
-
 fn random<const N: usize>() -> [u8; N] {
     let mut bytes = [0u8; N];
     ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes).expect("the system's randomness");
@@ -49,7 +46,7 @@ pub fn wall_clock() -> i64 {
 /// copy of the log is not a way in.
 #[must_use]
 pub fn token_key(token: &str) -> String {
-    sha256_hex(&format!("skelpy-account\0{token}"))
+    sha256_hex(format!("skelpy-account\0{token}"))
 }
 
 /// A token: 128 random bits, as 32 small hex digits.
@@ -87,7 +84,7 @@ fn typed_code(text: &str) -> String {
 /// The hash a code of `/account` is kept by, which also places it on a node of a cluster.
 #[must_use]
 pub fn code_key(code: &str) -> String {
-    sha256_hex(&format!("skelpy-link\0{}", typed_code(code)))
+    sha256_hex(format!("skelpy-link\0{}", typed_code(code)))
 }
 
 /// A device of a person, as `/account/devices` lists it: the hash of its token, whether it is the one asking, and when
@@ -633,9 +630,8 @@ impl World {
             self.server_log(format!("gate {gate} is closed: its secret {} is not set", found.secret));
             return refused("closed", Some("the gate is closed".into()));
         }
-        let key = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, material.as_bytes());
-        let given = (signature.len() == 64).then(|| skelpy_core::value::unhex(signature)).flatten();
-        if given.is_none_or(|given| ring::hmac::verify(&key, body.as_bytes(), &given).is_err()) {
+        let code = Hash::Sha256.keyed(material.as_bytes(), body.as_bytes());
+        if !skelpy_core::value::unhex(signature).is_some_and(|given| same(&given, &code)) {
             self.server_log(format!("gate {gate} refused a message that {} does not sign", found.secret));
             return refused("forbidden", None);
         }

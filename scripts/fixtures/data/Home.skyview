@@ -16,6 +16,7 @@
       <button type="submit">Visit</button>
     </form>
     <p id="long">{long / 1.min} {split(long / 1.min).0} h {split(long / 1.min).1}</p>
+    <p id="hash">{"abc".bytes().sha256().slice(0, 4)} {"abc".bytes().hmac_sha512("key".bytes()).slice(0, 4).base64_url()}</p>
     <p id="next">{day + 1} {day.plus_months(1)}</p>
     <p id="opens">{opens} {opens.hour()} {if is_late(opens) { "late" } else { "early" }} {opens - "00:30"}</p>
     <ul id="table">

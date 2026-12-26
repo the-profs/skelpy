@@ -3,9 +3,8 @@
 //! The state is signed with a key of this process, so a client cannot make one; it names the call it was given for and
 //! what the person was shown, it lives five minutes, and it is taken once.
 
-use ring::hmac;
 use ring::rand::{SecureRandom as _, SystemRandom};
-use skelpy_core::hash::Sha256;
+use skelpy_core::hash::{Hash, same};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{base64_url, unbase64_url};
 use std::collections::HashMap;
@@ -25,9 +24,7 @@ pub enum Refused {
 }
 
 fn digest(text: &str) -> String {
-    let mut hash = Sha256::new();
-    hash.update(text);
-    base64_url(&hash.finish())
+    base64_url(&Hash::Sha256.of(text.as_bytes()))
 }
 
 fn random<const N: usize>() -> [u8; N] {
@@ -38,7 +35,7 @@ fn random<const N: usize>() -> [u8; N] {
 
 /// The states this process gave, and those taken.
 pub struct Confirmations {
-    key: hmac::Key,
+    key: [u8; 32],
     // The states taken, by their nonce, until they would be too old anyway.
     taken: HashMap<String, i64>,
     now: Box<dyn Fn() -> i64 + Send>,
@@ -48,11 +45,11 @@ impl Confirmations {
     /// The states of a process, read against its clock.
     #[must_use]
     pub fn new(now: Box<dyn Fn() -> i64 + Send>) -> Confirmations {
-        Confirmations { key: hmac::Key::new(hmac::HMAC_SHA256, &random::<32>()), taken: HashMap::new(), now }
+        Confirmations { key: random(), taken: HashMap::new(), now }
     }
 
     fn sign(&self, body: &str) -> String {
-        base64_url(hmac::sign(&self.key, body.as_bytes()).as_ref())
+        base64_url(&Hash::Sha256.keyed(&self.key, body.as_bytes()))
     }
 
     /// The state given with a question: `call` names the call, as the tool and its arguments; `seen` is what the person
@@ -81,11 +78,7 @@ impl Confirmations {
         if body.is_empty() || signature.is_empty() {
             return Err(Refused::Forged);
         }
-        let expected = self.sign(body);
-        // Compared in a time that does not say how much of it agreed.
-        let same = expected.len() == signature.len()
-            && expected.bytes().zip(signature.bytes()).fold(0u8, |out, (a, b)| out | (a ^ b)) == 0;
-        if !same {
+        if !same(self.sign(body).as_bytes(), signature.as_bytes()) {
             return Err(Refused::Forged);
         }
         let payload = unbase64_url(body)

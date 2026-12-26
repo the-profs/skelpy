@@ -524,6 +524,12 @@ impl Program {
         })
     }
 
+    /// The other systems the program reaches, in order: its secrets but those that are a text of the environment, which
+    /// it checks something by.
+    pub fn systems(&self) -> impl Iterator<Item = &ast::Secret> {
+        self.secrets().filter(|secret| secret.source != ast::Source::Env)
+    }
+
     /// A secret by its name.
     #[must_use]
     pub fn secret(&self, name: &str) -> Option<&ast::Secret> {

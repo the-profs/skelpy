@@ -14,6 +14,7 @@ pub mod package;
 pub mod pattern;
 pub mod plural;
 pub mod sentences;
+pub mod signature;
 pub mod syntax;
 pub mod text;
 pub mod url;

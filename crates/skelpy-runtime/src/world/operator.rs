@@ -5,9 +5,10 @@
 use super::tenant::Given;
 use super::{Outcome, World};
 use crate::log::keys::person_of;
+use skelpy_core::hash::{Hash, same, sha256_hex};
 use skelpy_core::log::why::{fields_at, part_of, value_path};
 use skelpy_core::value::json::{Json, Private, json_of};
-use skelpy_core::value::{Value, codec, hex};
+use skelpy_core::value::{Value, codec};
 use skelpy_core::zones::iso_instant;
 
 /// The reads of the operator, and of an agent, of a running server.
@@ -71,7 +72,7 @@ impl Stamp {
 #[must_use]
 pub fn operator_text(name: &str, args: &[Value], time: i64, nonce: &str, tenant: Option<&Value>) -> String {
     let bytes = codec::encode(&Value::List(args.to_vec().into())).unwrap_or_default();
-    let digest = hex(ring::digest::digest(&ring::digest::SHA256, &bytes).as_ref());
+    let digest = sha256_hex(&bytes);
     let place = tenant.map(|tenant| format!(".{}", tenant.key())).unwrap_or_default();
     format!("{name}.{digest}.{time}.{nonce}{place}")
 }
@@ -123,9 +124,8 @@ impl World {
             return false;
         }
         let signed = operator_text(name, args, stamp.time, &stamp.nonce, tenant);
-        let secret = ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.secret.as_bytes());
-        let Some(given) = skelpy_core::value::unhex(&stamp.signature) else { return false };
-        if ring::hmac::verify(&secret, signed.as_bytes(), &given).is_err() {
+        let code = Hash::Sha256.keyed(key.secret.as_bytes(), signed.as_bytes());
+        if !skelpy_core::value::unhex(&stamp.signature).is_some_and(|given| same(&given, &code)) {
             return false;
         }
         self.operator.nonces.insert(stamp.nonce.clone(), stamp.time);

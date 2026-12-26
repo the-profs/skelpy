@@ -102,7 +102,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Settled { dst, .. }
         | Op::Count { dst }
         | Op::Mean { dst } => none().to(*dst),
-        Op::Related { dst, first, .. } => none().all(*first, 3).to(*dst),
+        Op::Related { dst, first, .. } | Op::Signed { dst, first, .. } => none().all(*first, 3).to(*dst),
         Op::List { dst, first, n }
         | Op::Tuple { dst, first, n }
         | Op::Held { dst, first, n, .. }

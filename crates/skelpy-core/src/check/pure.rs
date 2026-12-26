@@ -4,9 +4,10 @@
 use super::expr::reject_id_new;
 use super::personal::personal_of;
 use super::program::Program;
-use super::walk::{children, idents, walk_expr};
-use crate::errors::{Found, fail};
+use super::walk::{children, idents, walk_expr, walk_item};
+use crate::errors::{Found, Result, fail, fail_help};
 use crate::syntax::ast::{Expr, ExprKind, ItemKind, Pure, StmtKind};
+use crate::syntax::show::written_name;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 /// Checks that no pure makes an `Id` or reads a presence, which only an effect and a screen do.
@@ -162,12 +163,53 @@ pub fn pure_fields<'p>(prog: &'p Program, name: &str) -> &'p BTreeSet<String> {
 /// When the program has no pure of this name.
 #[must_use]
 pub fn pure_publishes<'p>(prog: &'p Program, name: &str) -> &'p BTreeSet<String> {
-    let own = |pure: &Pure| {
-        let mut publishes = false;
-        walk_expr(&pure.body, &mut |e| publishes |= matches!(e.kind, ExprKind::Declassify { .. }));
-        publishes.then(|| pure.name.clone()).into_iter().collect()
-    };
+    let own = having(|e| matches!(e.kind, ExprKind::Declassify { .. }));
     prog.pure_publishes.get_or_init(|| with_called(prog, own)).get(name).expect("a pure")
+}
+
+// The name of a pure, when there is such an expression in it.
+fn having(is: impl Fn(&Expr) -> bool) -> impl Fn(&Pure) -> BTreeSet<String> {
+    move |pure| {
+        let mut has = false;
+        walk_expr(&pure.body, &mut |e| has |= is(e));
+        has.then(|| pure.name.clone()).into_iter().collect()
+    }
+}
+
+/// Checks that a signature is checked by an effect, or by a pure that one calls: a check that a window makes is in the
+/// hands of who is checked, and what is worked out at each start of the server is no check of a call. It is asked once each
+/// method of an interface is a call of its pure, since one of a program may be named `verify` too.
+///
+/// # Errors
+///
+/// The first check of each item that is checked elsewhere.
+pub fn check_signed(prog: &Program) -> Result<()> {
+    let mut found = Found::default();
+    let verifies = |e: &Expr| matches!(&e.kind, ExprKind::Method { name, .. } if name == "verify");
+    let all = with_called(prog, having(verifies));
+    for item in &prog.items {
+        if matches!(item.kind, ItemKind::Effect(_) | ItemKind::Pure(_) | ItemKind::Versioned(_) | ItemKind::Test(_)) {
+            continue;
+        }
+        let mut first = Ok(());
+        walk_item(item, &mut |e| {
+            let by = match &e.kind {
+                _ if first.is_err() => return,
+                ExprKind::Call { name, .. } if all.get(name).is_some_and(|by| !by.is_empty()) => {
+                    format!("{} checks a signature with verify, which", written_name(name))
+                }
+                _ if verifies(e) => "verify".to_string(),
+                _ => return,
+            };
+            first = fail_help(
+                &e.span,
+                format!("{by} is only available inside an effect"),
+                "let an effect check it, write in the state what it found, and read it there",
+            );
+        });
+        found.attempt(first);
+    }
+    found.settle()
 }
 
 /// The personal field an expression reads, as `Record.field`; none when it reads no such field.

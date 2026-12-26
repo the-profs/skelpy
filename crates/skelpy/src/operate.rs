@@ -8,6 +8,7 @@ use crate::dev::{Taking, opened};
 use crate::site::Site;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::suggest::nearest_in_modules;
+use skelpy_core::hash::Hash;
 use skelpy_core::log::event::record;
 use skelpy_core::syntax::show::{show_type, written_name};
 use skelpy_core::text::counted;
@@ -149,13 +150,12 @@ pub fn ask_operator(
         Running::Remote { address, key, key_id } => {
             let (time, nonce) = (wall_clock(), uuid());
             let signed = operator_text(signs.name, signs.args, time, &nonce, signs.tenant);
-            let hmac =
-                ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key.as_bytes()), signed.as_bytes());
+            let code = Hash::Sha256.keyed(key.as_bytes(), signed.as_bytes());
             let stamp = record(vec![
                 ("key", Value::text(key_id.as_str())),
                 ("nonce", Value::text(nonce.as_str())),
                 ("time", Value::Int(time)),
-                ("signature", Value::text(hex(hmac.as_ref()).as_str())),
+                ("signature", Value::text(hex(&code).as_str())),
             ]);
             let mut fields = match asked {
                 Value::Rec(rec) => rec.fields(),

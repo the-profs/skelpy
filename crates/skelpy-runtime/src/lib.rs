@@ -11,6 +11,7 @@ pub mod disk;
 pub mod log;
 pub mod outside;
 pub mod said;
+pub mod signature;
 pub mod world;
 
 /// The stack of a thread that runs a world, or reads what comes from outside: a value may nest `MAX_DEPTH` deep

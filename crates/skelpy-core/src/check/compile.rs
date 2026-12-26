@@ -19,7 +19,7 @@ use super::payload::{check_crossings, check_payload};
 use super::personal::{check_owned, check_personal};
 use super::plain::{plain_tag, plain_tags};
 use super::program::{Program, Texts};
-use super::pure::check_pures;
+use super::pure::{check_pures, check_signed};
 use super::purpose::check_purposes;
 use super::relation::{makes_with_ties, settle_relations};
 use super::replica::{check_lookups, check_mixed, check_reads};
@@ -457,9 +457,12 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     after.attempt(check_was_tags(&mut prog));
     call_pures(&mut prog);
     after.attempt(check_functions(&prog));
-    if runs {
+    let signed = check_signed(&prog);
+    // A start that checks a signature is one that nothing works out.
+    if runs && signed.is_ok() {
         after.attempt(check_starts(&prog));
     }
+    after.attempt(signed);
     check_touched(&prog, &mut after);
     // What an effect says it reads of a copy is checked once a copy mixed with what it copies has been refused.
     for name in prog.effects.keys() {

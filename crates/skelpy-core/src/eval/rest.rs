@@ -6,8 +6,8 @@
 use super::code::{Code, CopyCode, Op, Piece, Src};
 use super::data::{self, Ask};
 use super::library::{
-    Bin, Lib, bin, compared, depth, goes_before, held_bytes, library, mean, of_kind, one, order, step, steps_of,
-    taken_apart, unknown, walked, whole, written,
+    Bin, Lib, bin, compared, depth, goes_before, hashed, held_bytes, library, mean, of_kind, one, order, step,
+    steps_of, taken_apart, unknown, walked, whole, written,
 };
 use super::lists;
 use super::machine::{At, Copied, Machine, Run};
@@ -567,6 +567,14 @@ impl Machine {
                 step!(self, steps_of(text.len()));
                 put!(self, at, dst, Value::Bool(run.hooks.verify(secret, text)?));
             }
+            Op::Signed { dst, first, by } => {
+                let first = at.base + usize::from(first);
+                let [key, message, signature] = [0, 1, 2].map(|place| self.frames[first + place].reveal());
+                let (message, signature) = (bytes_to_check(message)?, bytes_to_check(signature)?);
+                let size = if let Value::Bytes(key) = key { key.len() } else { 0 };
+                step!(self, by.steps(size) + hashed(message.len()));
+                put!(self, at, dst, Value::Bool(run.hooks.signed(by, key, message, signature)?));
+            }
             Op::IdNew { dst } => put!(self, at, dst, run.hooks.id_new()?),
             Op::IdParse { dst, src } => {
                 step!(self, whole(get!(self, code, at, src).reveal()));
@@ -778,4 +786,13 @@ fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, give
         let Some(roles) = &relation.roles else { return true };
         matches!(tie.field("role").map(Value::reveal), Some(Value::Tag(role)) if roles.iter().any(|one| **one == **role))
     })
+}
+
+// A message or a signature that `verify` is given: what was forgotten is read as no bytes.
+fn bytes_to_check(value: &Value) -> Result<&[u8], Stop> {
+    match value {
+        Value::Bytes(bytes) => Ok(bytes),
+        Value::Forgotten => Ok(&[]),
+        _ => Err(Stop::said("verify takes Bytes")),
+    }
 }

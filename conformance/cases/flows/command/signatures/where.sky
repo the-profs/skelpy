@@ -1,0 +1,27 @@
+// A signature checked where no effect does: at the start of the server, at each of its writes, and in a window.
+record Letter { id: Id, body: Text, seal: Bytes }
+
+shared letters: List[Letter] = []
+
+pure sealed(body: Text, seal: Bytes) -> Bool {
+  Bytes.of_hex("11").default(Bytes.of([])).verify(body.bytes(), seal, "ed25519")
+}
+
+pure fine(letter: Letter) -> Bool { sealed(letter.body, letter.seal) }
+
+shared good = sealed("a", Bytes.of([]))
+
+invariant letters.all(|letter| fine(letter))
+
+view Shown(Letter) {
+  allow anyone
+  id, body, seal
+}
+
+flow open(letters) as Shown where sealed(body, seal)
+
+effect keep(body: Text, seal: Bytes) locks letters {
+  allow sealed(body, seal)
+  let id = Id.new()
+  letters[id] <- Letter { id: id, body: body, seal: seal }
+}

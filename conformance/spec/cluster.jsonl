@@ -682,6 +682,48 @@
 {"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":1,"broken":null,"steps":40,"trace":"d46088e1d4e7cb6e34799bba"}
 {"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":2,"broken":null,"steps":38,"trace":"49499345bf69b2aef83d28a2"}
 {"file":"flows/command/shapes/app.sky","test":"what is refused","nodes":3,"seed":3,"broken":null,"steps":35,"trace":"90ffb1a0f21c13208874ae7a"}
+{"file":"flows/command/signatures/app.sky","test":"a token is read when its key signs it, and by no other key or way","nodes":2,"seed":1,"broken":null,"steps":23,"trace":"cf8c607c80f98599c7f274f3"}
+{"file":"flows/command/signatures/app.sky","test":"a token is read when its key signs it, and by no other key or way","nodes":2,"seed":2,"broken":null,"steps":30,"trace":"ee95c3200751d870a9330731"}
+{"file":"flows/command/signatures/app.sky","test":"a token is read when its key signs it, and by no other key or way","nodes":2,"seed":3,"broken":null,"steps":22,"trace":"8f67e28bb3fb07dd984917d6"}
+{"file":"flows/command/signatures/app.sky","test":"a token is read when its key signs it, and by no other key or way","nodes":3,"seed":1,"broken":null,"steps":34,"trace":"9d1c64ccdc92003975d52623"}
+{"file":"flows/command/signatures/app.sky","test":"a token is read when its key signs it, and by no other key or way","nodes":3,"seed":2,"broken":null,"steps":35,"trace":"4dc5dd7458521866a54a7d4a"}
+{"file":"flows/command/signatures/app.sky","test":"a token is read when its key signs it, and by no other key or way","nodes":3,"seed":3,"broken":null,"steps":37,"trace":"b39276af5db4683c4a59ead3"}
+{"file":"flows/command/signatures/app.sky","test":"a token of Ed25519 carries what it says","nodes":2,"seed":1,"broken":null,"steps":4,"trace":"5c83bd333366af3360005307"}
+{"file":"flows/command/signatures/app.sky","test":"a token of Ed25519 carries what it says","nodes":2,"seed":2,"broken":null,"steps":4,"trace":"7a8ef9503e69a31527ae6bc5"}
+{"file":"flows/command/signatures/app.sky","test":"a token of Ed25519 carries what it says","nodes":2,"seed":3,"broken":null,"steps":4,"trace":"7a8ef9503e69a31527ae6bc5"}
+{"file":"flows/command/signatures/app.sky","test":"a token of Ed25519 carries what it says","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"c66a5d86c9fe8b5636e07040"}
+{"file":"flows/command/signatures/app.sky","test":"a token of Ed25519 carries what it says","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"27b9b691d516cdf3388cd71b"}
+{"file":"flows/command/signatures/app.sky","test":"a token of Ed25519 carries what it says","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"cbe5a089571b50a28d0dedb3"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a key that both have","nodes":2,"seed":1,"broken":null,"steps":6,"trace":"91d78c8cecf94fcb3f408392"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a key that both have","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"7fda4d57d3e0099234868a8d"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a key that both have","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"7fda4d57d3e0099234868a8d"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a key that both have","nodes":3,"seed":1,"broken":null,"steps":10,"trace":"d6935e67b2ce28571ec0a988"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a key that both have","nodes":3,"seed":2,"broken":null,"steps":10,"trace":"e6402f7bc3a34c2e5f76e83e"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a key that both have","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"9039f884522aa1e1c18fed68"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a secret","nodes":2,"seed":1,"broken":null,"steps":16,"trace":"14bc8679e114c335fdf1d42c"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a secret","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"5924d114eb2e1ae1f701d224"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a secret","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"d55dcee7d8e56c38ac33a668"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a secret","nodes":3,"seed":1,"broken":null,"steps":20,"trace":"4a023a56393913d2ebe17804"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a secret","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"4cdc3a4d092a6554b9491e51"}
+{"file":"flows/command/signatures/app.sky","test":"a code under a secret","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"5a4442271c42c9192d31a07f"}
+{"file":"flows/command/signatures/app.sky","test":"a secret that is not set checks nothing, and not by an empty key","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"41b20ebecdd7c688098e4903"}
+{"file":"flows/command/signatures/app.sky","test":"a secret that is not set checks nothing, and not by an empty key","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"750633a1385c0a57895b448f"}
+{"file":"flows/command/signatures/app.sky","test":"a secret that is not set checks nothing, and not by an empty key","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"8e784ff8496e84b901c14238"}
+{"file":"flows/command/signatures/app.sky","test":"a secret that is not set checks nothing, and not by an empty key","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"abb372181d1fb639782b9ffb"}
+{"file":"flows/command/signatures/app.sky","test":"a secret that is not set checks nothing, and not by an empty key","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"bc496b68f366c41650a61a2c"}
+{"file":"flows/command/signatures/app.sky","test":"a secret that is not set checks nothing, and not by an empty key","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"f3e9605f401e80c59f5453eb"}
+{"file":"flows/command/signatures/app.sky","test":"a move changed after it was played is seen","nodes":2,"seed":1,"broken":null,"steps":6,"trace":"eb7a0759fbca07f5f7a00000"}
+{"file":"flows/command/signatures/app.sky","test":"a move changed after it was played is seen","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"3187dcde427aaac14ca813a8"}
+{"file":"flows/command/signatures/app.sky","test":"a move changed after it was played is seen","nodes":2,"seed":3,"broken":null,"steps":6,"trace":"3187dcde427aaac14ca813a8"}
+{"file":"flows/command/signatures/app.sky","test":"a move changed after it was played is seen","nodes":3,"seed":1,"broken":null,"steps":10,"trace":"8f4aa3f4868ff8d98dcfa0f1"}
+{"file":"flows/command/signatures/app.sky","test":"a move changed after it was played is seen","nodes":3,"seed":2,"broken":null,"steps":10,"trace":"39a3fd2a2c72da18a9629a61"}
+{"file":"flows/command/signatures/app.sky","test":"a move changed after it was played is seen","nodes":3,"seed":3,"broken":null,"steps":10,"trace":"4e7565aee79080e8ff13cfd2"}
+{"file":"flows/command/signatures/app.sky","test":"hashes","nodes":2,"seed":1,"broken":null,"steps":4,"trace":"5dcde14cc8aeb80710233f0a"}
+{"file":"flows/command/signatures/app.sky","test":"hashes","nodes":2,"seed":2,"broken":null,"steps":4,"trace":"c0351257a55252c3c9b560a2"}
+{"file":"flows/command/signatures/app.sky","test":"hashes","nodes":2,"seed":3,"broken":null,"steps":4,"trace":"c0351257a55252c3c9b560a2"}
+{"file":"flows/command/signatures/app.sky","test":"hashes","nodes":3,"seed":1,"broken":null,"steps":8,"trace":"331464d82e95e53ed52ef8aa"}
+{"file":"flows/command/signatures/app.sky","test":"hashes","nodes":3,"seed":2,"broken":null,"steps":8,"trace":"52d121f996872b5ea2577713"}
+{"file":"flows/command/signatures/app.sky","test":"hashes","nodes":3,"seed":3,"broken":null,"steps":8,"trace":"991580f1a4650a2af6fed799"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":22,"trace":"ba077e601499786fc5a6c718"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":16,"trace":"d0522c4591c79bf8df56d842"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":2,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":19,"trace":"9ca008e67317fb75778da847"}

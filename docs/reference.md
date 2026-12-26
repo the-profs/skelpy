@@ -151,7 +151,7 @@ A name means one thing, and the compiler holds a program to it.
 - `caller`, `operator`, and `clock` are made by the language, and so is `tenant` in a program that keeps organisations apart. A program reads them, and a parameter, a `let`, a `local`, a loop variable, or a `shared` cannot take one of those names.
 - A name made inside an effect, a pure, a flow, a component, a screen, or a test does not take the place of another name that can be seen from there. A parameter does not hide a `shared`. A `let` may declare a local again, as in Rust, `let total = total + line.price`: a parameter, a `let` before it, a row of a `for`, or a name a test of `if` holds; the new one is read from its line to the end of its block, and its own value reads the one before. A declaration of the program, a session, `caller`, `operator`, and `clock` are not declared again, and a row of a `for`, a name a test holds, and a name a function is given do not take the place of a local. Two blocks that do not contain each other may use one name, and so may two tests of an option, `is some(x)`.
 - The one exception is a `secret` parameter: `effect charge(db: secret)` asks for the secret `db`, and it names it on purpose. An effect that uses a secret asks for it, to query a database, to ask a model or a service, to write to one, or to verify a text, so what it reaches outside is read where it is declared. It names a declared secret, the server gives it, and a call does not pass it: `charge(total)` for `charge(db: secret, total: Int)`.
-- A secret is used in two ways only: to reach the system it opens, `db.query("select ...", x)` or `bank.get("/rate")`, and by `pin.verify(text)`, which compares a text with the secret in a time that does not depend on how much of it matches. A secret is not stored, compared, combined, put in a text, or read by a screen.
+- A secret is used in two ways only: to reach the system it opens, `db.query("select ...", x)` or `bank.get("/rate")`, and by `verify`: `pin.verify(text)` compares a text with the secret, and `hook.verify(body, code, "hmac_sha256")` says whether a code was made of a message with it ([Hashes and signatures](#hashes-and-signatures)), both in a time that does not depend on how much of it matches. A secret is not stored, compared, combined, put in a text, or read by a screen.
 
 ## Types
 
@@ -542,7 +542,7 @@ test "bytes" {
 }
 ```
 
-`Bytes.of(list)` takes a `List[u8]`, and `text.bytes()` gives the bytes of a text in UTF-8. `Bytes.of_hex(t)` and `Bytes.of_base64(t)` read a text, base64 with its padding, and give an `Option`. `b[i]` is the byte at a position, from 0, an `Option[u8]`; `b.slice(from, to)` the bytes from one position to before another, as many of them as there are; and `a + b` one after the other. `b.text()` is an `Option[Text]`, `none` when the bytes are not UTF-8. A text shows bytes in hex.
+`Bytes.of(list)` takes a `List[u8]`, and `text.bytes()` gives the bytes of a text in UTF-8. `Bytes.of_hex(t)`, `Bytes.of_base64(t)`, and `Bytes.of_base64_url(t)` read a text and give an `Option`: base64 with its padding, and the base64 of tokens and addresses, with `-` and `_`, without. `b[i]` is the byte at a position, from 0, an `Option[u8]`; `b.slice(from, to)` the bytes from one position to before another, as many of them as there are; and `a + b` one after the other. `b.text()` is an `Option[Text]`, `none` when the bytes are not UTF-8. A text shows bytes in hex.
 
 ### What may be missing, and what may fail
 
@@ -1220,6 +1220,63 @@ Each kind has one form in JSON, wherever a value goes as JSON: here, to a [servi
 
 A `Time` that another system counts in seconds or in milliseconds since 1970 is a number, and is read as an `Int`: `Time.of_unix(seconds)` is the `Time`. A column of JSON in a database is a text, `Json.read[Cave](row.cave)` of a `select cave::text`.
 
+### Hashes and signatures
+
+A hash is a short value that stands for a long one: the same bytes always have the same, and no one can make others that have it. A signature says who wrote a message, and that not a bit of it changed since ([design](design/library.md#hashes-and-signatures)).
+
+```sky
+secret hook = env("HOOK")
+
+shared tides: List[Text] = []
+
+pure read(hex: Text) -> Bytes { Bytes.of_hex(hex).default(Bytes.of([])) }
+
+// The public key of the station that measures the sea.
+pure station() -> Bytes { read("62dead747fac9560656ba09958eaa4c30faf3c67f02c2046ec7a090a81807d77") }
+
+effect measured(said: Text, seal: Text) locks tides {
+  allow station().verify(said.bytes(), read(seal), "ed25519")
+  tides <- tides + [said]
+}
+
+effect told(hook: secret, said: Text, code: Text) locks tides {
+  allow hook.verify(said.bytes(), read(code), "hmac_sha256")
+  tides <- tides + [said]
+}
+
+test "a message is taken when it is signed" {
+  hook = "low tide"
+  let said = "the tide turns at 6:42"
+  let seal = "17ab367b3dbd0158c66c8069d6ecebe65235c47b882e86df11cda6e63350c376a120964c8f047ac0c1a96d8572801a3b650cb5bacb90a0838218e52072a7ef0f"
+  measured(said, seal)
+  measured("the tide turns at 7:42", seal)
+  expect failure forbidden
+  told(said, "669bb5b54598a0ab7bb0acc56d9377df8aba96e63e72c24c037c8a57c658b13b")
+  expect tides == [said, said]
+  expect said.bytes().sha256().slice(0, 4).hex() == "0204a5d8"
+}
+```
+
+- **A hash** is `bytes.sha256()`, of 32 bytes, or `bytes.sha512()`, of 64, in an effect, a pure, or a window. Of a text it is that of its bytes, `said.bytes().sha256()`, and of any value that of its JSON, `Json.write(level).bytes().sha256()`, whose names are in one order. MD5 and SHA-1 are not here, since two contents are made with the same one.
+- **A code under a key**, HMAC, is `bytes.hmac_sha256(key)` or `bytes.hmac_sha512(key)`: only one who has the key makes it, and who checks it has the same key.
+- **A check** is `key.verify(message, signature, how)`, a `Bool`, with the key, the message, and the signature as `Bytes`. How it is signed is one of the words of the table, which the program writes, and which the message is never asked: one that chose it could choose a way it can forge.
+- **A secret checks a code too**, `hook.verify(message, code, "hmac_sha256")`, or `"hmac_sha512"`, and the key stays a secret. One whose variable is not set verifies nothing.
+- **What is wrong is `false`**: another key, another message, a signature cut short, bytes that are no key. Nothing says which, as it would help only who tries.
+- **Only an effect checks a signature**, in its `allow` or its lines, and the pures it calls; a test does too. A window is in the hands of who is checked, so there, in a flow, and in what a `shared` starts as, `verify` does not compile ([signature](errors.md#signature)): let the effect write what it found.
+- **Whose it is.** The hash of a person's value is that person's, as a short text is found again by hashing all there are, and so is what a check says of it.
+- **A password is not kept by its hash**: a machine tries a thousand million of them in a second.
+
+| How | The signature | The key |
+| --- | --- | --- |
+| `"ed25519"` | 64 bytes. `EdDSA` in a token | 32 bytes |
+| `"ecdsa_p256_sha256"` | The two numbers one after the other, 64 bytes, or as ASN.1 writes them. `ES256` | The point, 65 bytes, the first of them 4 |
+| `"ecdsa_p384_sha384"` | The same, of 96 bytes. `ES384` | The point, 97 bytes |
+| `"rsa_pkcs1_sha256"` | As many bytes as the key has. `RS256` | From 2048 to 8192 bits, an `RSAPublicKey` of PKCS #1 |
+| `"rsa_pss_sha256"` | The same. `PS256` | The same |
+| `"hmac_sha256"`, `"hmac_sha512"` | 32 bytes, or 64. `HS256`, `HS512` | Any bytes, the same that made it |
+
+A public key is also read as X.509 writes it, which says its algorithm: that is what a file that begins with `-----BEGIN PUBLIC KEY-----` holds, in base64. Its lines but the first and the last, one after the other, are read by `Bytes.of_base64`. One that says another algorithm than the check asks for verifies nothing.
+
 ### Steps
 
 The runtime counts the steps of what it works out, so that a loop that does not end stops, and holds no other call for longer than a bound. A step is at most about a tenth of a microsecond of work, and most often a quarter of that:
@@ -1228,7 +1285,8 @@ The runtime counts the steps of what it works out, so that a loop that does not 
 | --- | --- |
 | A turn of a loop, a call of a pure or of a function | One, and one more for each 16 small operations of its lines after the first 16, on the longest way through them. A name or a test is one of them, an operator or a field two, `some(x)` or `rows[0]` four, a record or a list eight |
 | A text with holes; a method of a text, an amount, a `Decimal`, a day or an instant, a map, a set, or bytes; an operator between two `Decimal`s | One, besides what it reads and makes |
-| What an operation reads or makes | One for each item of a list, a tuple, a record, a map, or a set, for each 64 bytes of a text or of bytes, for each 16 of a number or a day written out and of [JSON](#json) written, and for each 8 of JSON read. A [pattern](#patterns) reads 8 characters of a text in one, and takes a few more where it matches, by its size. Of two values compared, eight of what they hold are one. A key looked for among a thousand, `prices["tea"]`, is ten, the times they are halved |
+| What an operation reads or makes | One for each item of a list, a tuple, a record, a map, or a set, for each 64 bytes of a text or of bytes, for each 16 of a number or a day written out and of [JSON](#json) written, and for each 8 of JSON read. A [pattern](#patterns) reads 8 characters of a text in one, and takes a few more where it matches, by its size. A [hash](#hashes-and-signatures) reads 16 bytes in one, and a code under a key too. Of two values compared, eight of what they hold are one. A key looked for among a thousand, `prices["tea"]`, is ten, the times they are halved |
+| A check of a signature | 500 of Ed25519, 600 of P-256, 5,200 of P-384, and of RSA 300 for a key of 2048 bits to 3,300 for one of 8192, besides the hash of the message |
 
 The lines of a loop inside another are counted at its own turns, and a small pure, which the compiler writes in the place of its call, counts as the operations it is.
 
@@ -1856,7 +1914,7 @@ Its screen and a component are views beside it, `shop.sky` being the program's e
 - **Operators.** `+`, `-`, `*`, `/`, `%`; `&`, `|`, `^`, `~`, `<<`, `>>`, of the bits of whole numbers, with `|`, `&`, and `-` of sets too; `==`, `!=`, `<`, `>`, `<=`, `>=`; `and`, `or`, `not`. How tightly each binds is in [Numbers](#numbers). `if a { x } else if b { y } else { z }` and `match a { Open -> x, _ -> y }` are expressions too, and `a?` is what `a` holds or the end of the pure or the effect ([What may fail](#what-may-be-missing-and-what-may-fail)); `a..b` is a range, and `|x| x + 1` a function ([Pures that compute](#pures-that-compute)).
 - **`every 1.day { tick() }`** calls an effect on a schedule, as `clock`. The effect allows `caller == clock`. **`every 1.day at "03:00" in "Europe/Rome"`** calls it at that time of day in that zone, `UTC` when no zone is given; a zone is a name of the time-zone database, read without regard to case and the same on every system, or an offset, `+01:00`, `-0530`, or `+01`; and follows the zone when its clocks change: a time that happens twice is the first, and one the clocks skip runs when the skip ends, at 03:00 for a job at 02:30 on the night the clocks go from 02:00 to 03:00. Each run is in the log, whether it commits or is refused. A time missed while the server was down, or while its machine slept, runs once when it runs again, and not once for each period or each day; a test that moves its clock with `at 3.day` runs each. A job is first due a period, or at its time of day, after a server first has it, and its periods go on from there over restarts, whatever else runs its effect. One whose arguments stop with a mistake is said in the server's log, and is tried at its next time.
 - **`after 15.min expire(id)`** in an effect calls another later, as `clock`; with `key` and `else`, it is a [message](#messages). When it is due may be worked out, in parentheses: `after (booking.start - 1.day) remind(id)` is due at that `Time`, `after (day.at("09:00", "Europe/Rome")) open(id)` at that hour of a day, and `after (wait * 2) retry(id)` that `Duration` after the call. One due before the call is due at once. It is fixed when the effect commits, and what the state says later does not move it: `stop` takes the job away, and another `after` sets it again. It is no personal value, since the log keeps it as it is.
-- **`secret stripe_key = env("STRIPE_KEY")`** reads a secret from the environment when the server starts; it is never sent to a window. A parameter of the kind `secret` is checked with `verify`. **`secret shop = postgres(env("SHOP_URL"))`** is a PostgreSQL database, whose address, password included, is read from the environment and never from the program; **`secret db = connect("memory://shop")`** is the in-memory stand-in of tests. See [Databases](#databases).
+- **`secret stripe_key = env("STRIPE_KEY")`** reads a secret from the environment when the server starts; it is never sent to a window. A parameter of the kind `secret` is checked with `verify`, with a text or with the code of a message ([Hashes and signatures](#hashes-and-signatures)). **`secret shop = postgres(env("SHOP_URL"))`** is a PostgreSQL database, whose address, password included, is read from the environment and never from the program; **`secret db = connect("memory://shop")`** is the in-memory stand-in of tests. See [Databases](#databases).
 - **`gate stripe secret stripe_key key event: Text { paid(id: Id) }`** is a door for another system: a request signed with the secret calls one of the effects it lists, as `stripe`, once per `key`. In a test, `gate stripe key "evt_1" { paid(anna) }` delivers one. The other system sends `POST /gates/stripe` with a body of JSON, `{ "key": "evt_1", "call": "paid", "args": ["<32 hex digits>"] }`, at most 2 MiB, each argument a text read by the kind of its parameter as `skelpy call` reads its words, and the header `x-skelpy-signature`, the HMAC-SHA256 of the whole body under the secret, in hex. The answer is JSON: 200 when the call ran, `{ "ok": true, "result": ... }`, when the key was taken before, `{ "ok": true, "duplicate": true }`, or when the effect refused it for good, `{ "ok": false, "reject": ... }`; 403, with nothing said, when it is not signed so; 400 when it names no call the gate lists or its arguments do not read, with why; and 503, with `retry-after`, when it may be sent again, as when the queue is held. A key whose call did not run may be sent again. A gate keeps the keys it took thirty days, or as long as it says after the kind of its key, `gate bank secret bank_key key transfer: Text keep 90.days { ... }`, a day at least, since another system sends a message again for hours or days, and a year at most, since a server holds each key as long as it is kept: a message sent again in that time is a duplicate, and one sent after it runs again. A key is kept by the hour it was taken in, and let go of with that hour, at most an hour after its time and never before, also after a restart, as each checkpoint keeps the keys with their hours. What a server holds of a gate's keys is so what came in that time, 16 bytes of a hash for each. A gate is not named `cross`, the name the log keeps the keys of messages between effects under. A gate does not wait in the queue behind a window: the other system sends its message again. On a node of a cluster, a message whose effect's domain another node holds is sent on to that node with its key, at `POST /cluster/gate`, and taken there once for it, whichever node it reached; when that node does not answer, the answer is 503. A gate has the same identity on every node and in every log, as the clock and the operator have.
 - **What is asked of a list** is a method that takes a function, `orders.filter(|o| o.paid).sum(|o| o.total)`, in a pure, an effect, a flow, and a screen ([Lists](#lists)).
 - **Screens and components** are `.skyview` files ([Views](#views)): `<Price label="total" :amount="revenue" />` uses a component, whose props are checked against their kinds, and whose `Action` props, `on_press`, it is given as `@press="..."`; an action it is given names the names of the template it is written in.
@@ -1900,7 +1958,9 @@ The library is closed: a method not on it does not compile.
 | `Zoned` | `hour()`, `minute()`, `second()`; `weekday()`, 1 for Monday to 7 | `Int` |
 | `Zoned` | `plus_days(n)`, `plus_months(n)`, `plus_years(n)`: the same hour of another day | `Zoned` |
 | `Bytes` | `length()`; `slice(from, to)`; `list()` | `Int`; `Bytes`; `List[u8]` |
-| `Bytes` | `hex()`, `base64()`; `text()`, of bytes that are UTF-8 | `Text`; `Option[Text]` |
+| `Bytes` | `hex()`, `base64()`, `base64_url()`; `text()`, of bytes that are UTF-8 | `Text`; `Option[Text]` |
+| `Bytes` | `sha256()`, `sha512()`; `hmac_sha256(key)`, `hmac_sha512(key)` | `Bytes` |
+| `Bytes`, a public key | `verify(message, signature, "ed25519")`, or another [way of signing](#hashes-and-signatures), in an effect | `Bool` |
 | a `Map` | `length()`; `has(key)`; `with(key, value)`, `without(key)` | `Int`; `Bool`; the kind of the map |
 | a `Map` | `keys()`; `values()`; `entries()`, each a tuple of a key and its value | a `List` of each, in the order of the keys |
 | a `Map` | `map_values(f)`: the same keys, each with what `f` gives of its value | a `Map` |
@@ -1909,7 +1969,7 @@ The library is closed: a method not on it does not compile.
 | `Date` | `Date.of(2026, 12, 25)`, of numbers that are written; `Date.of_parts(year, month, day)`, of any | `Date`; `Option[Date]` |
 | `TimeOfDay` | `TimeOfDay.of_parts(hour, minute)`, `TimeOfDay.of_parts(hour, minute, second)` | `Option[TimeOfDay]` |
 | `Time` | `Time.of_unix(seconds)`: the instant so many seconds after the start of 1970 in UTC | `Time` |
-| `Bytes` | `Bytes.of(list)`, of a `List[u8]`; `Bytes.of_hex(t)`, `Bytes.of_base64(t)` | `Bytes`; `Option[Bytes]` |
+| `Bytes` | `Bytes.of(list)`, of a `List[u8]`; `Bytes.of_hex(t)`, `Bytes.of_base64(t)`, `Bytes.of_base64_url(t)` | `Bytes`; `Option[Bytes]` |
 | `Map`, `Set` | `Map.of(pairs)`, of a list of tuples of two; `Set.of(list)` | a `Map`; a `Set` |
 | `Json` | `Json.read[K](text)`, a text of [JSON](#json) read as the kind `K`; `Json.write(x)`, a value as JSON | `Result[K, Text]`; `Text` |
 

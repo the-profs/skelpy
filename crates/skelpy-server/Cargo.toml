@@ -14,7 +14,6 @@ http-body-util.workspace = true
 hyper.workspace = true
 hyper-rustls.workspace = true
 hyper-util.workspace = true
-ring.workspace = true
 rustls.workspace = true
 rustls-platform-verifier.workspace = true
 skelpy-core.workspace = true
@@ -35,6 +34,8 @@ brotli = "8"
 flate2 = "1"
 # Certificates made for the tests of TLS.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
+# A request of another node, signed by other code than the server's own.
+ring.workspace = true
 # The session a browser runs.
 skelpy-client.workspace = true
 # A clock the tests move, so what takes a minute is tested at once.

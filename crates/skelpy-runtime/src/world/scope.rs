@@ -17,7 +17,10 @@ use std::sync::Arc;
 
 use crate::outside::rows::{Cell, Cells, row_value};
 use crate::outside::{Again, Asked, Fault};
+use crate::signature::is_signed;
 use skelpy_core::bounds::{GIVEN_BYTES_MOST, QUERY_ROWS, READ_STEPS, written_count};
+use skelpy_core::hash::same;
+use skelpy_core::signature::Algorithm;
 use skelpy_core::syntax::ast::Source as Reached;
 use skelpy_core::syntax::show::show_type;
 use skelpy_core::value::json::{Extra, How, Private, Reads, write_json};
@@ -385,6 +388,20 @@ pub(crate) struct Server<'a> {
 }
 
 impl Server<'_> {
+    // The text of a secret, which the environment says, or the test; none of one that is not set, which nothing is
+    // checked with.
+    fn held(&self, secret: &Value) -> Result<Option<String>, Stop> {
+        let name = if let Value::Tag(tag) = secret { tag.strip_prefix("secret:") } else { None };
+        let name = name.ok_or_else(|| Stop::said("verify needs a secret"))?;
+        let held = if self.outside.is_of_a_test() {
+            self.outside.stand_ins().held(name)
+        } else {
+            let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
+            at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default()
+        };
+        Ok((!held.is_empty()).then_some(held))
+    }
+
     // A call that another system did not answer: what the server's log says of it, and, for the clock, whether the call
     // may be run again later.
     fn unanswered(&mut self, name: &str, fault: &Fault) -> Stop {
@@ -636,28 +653,16 @@ impl Hooks for Server<'_> {
     }
 
     fn verify(&mut self, secret: &Value, text: &str) -> Result<bool, Stop> {
-        let name = match secret {
-            Value::Tag(tag) => tag.strip_prefix("secret:"),
-            _ => None,
-        };
-        let Some(name) = name else { return Err(Stop::said("verify needs a secret")) };
-        let at = self.st.secrets.iter().position(|(held, _)| **held == *name);
-        let material = if self.outside.is_of_a_test() {
-            self.outside.stand_ins().held(name)
-        } else {
-            at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default()
-        };
-        if material.is_empty() {
-            return Ok(false);
+        let held = self.held(secret)?;
+        Ok(held.is_some_and(|held| same(held.as_bytes(), text.as_bytes())))
+    }
+
+    fn signed(&mut self, by: Algorithm, key: &Value, message: &[u8], signature: &[u8]) -> Result<bool, Stop> {
+        if let Value::Bytes(key) = key {
+            return Ok(is_signed(by, key, message, signature));
         }
-        // Compared by their hashes, which take as long whatever the text is.
-        let digest = |bytes: &[u8]| {
-            let mut hash = skelpy_core::hash::Sha256::new();
-            hash.update(bytes);
-            hash.finish()
-        };
-        let (a, b) = (digest(material.as_bytes()), digest(text.as_bytes()));
-        Ok(a.iter().zip(&b).fold(0u8, |differ, (x, y)| differ | (x ^ y)) == 0)
+        let held = self.held(key)?;
+        Ok(held.is_some_and(|held| is_signed(by, held.as_bytes(), message, signature)))
     }
 
     fn id_new(&mut self) -> Result<Value, Stop> {

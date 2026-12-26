@@ -20,6 +20,7 @@ mod texts;
 pub(crate) use build::{places, places_of};
 
 use crate::errors::Span;
+use crate::signature::Algorithm;
 use crate::syntax::ast::SType;
 use crate::value::Value;
 use crate::value::json::Reads;
@@ -217,6 +218,15 @@ pub trait Hooks {
     /// # Errors
     /// When there is no secret here.
     fn verify(&mut self, _secret: &Value, _text: &str) -> Result<bool, Stop> {
+        Err(Stop::said("verify is only available on the server"))
+    }
+
+    /// Whether this is the signature of a message by a key, `key.verify(message, signature, "ed25519")`: a secret, or the
+    /// bytes of one.
+    ///
+    /// # Errors
+    /// When none is checked here.
+    fn signed(&mut self, _by: Algorithm, _key: &Value, _message: &[u8], _signature: &[u8]) -> Result<bool, Stop> {
         Err(Stop::said("verify is only available on the server"))
     }
 

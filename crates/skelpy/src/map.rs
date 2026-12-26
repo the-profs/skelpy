@@ -1126,8 +1126,7 @@ fn record_maps(prog: &Program) -> Vec<RecordMap> {
 
 // The databases a program reaches, each with where its address is read.
 fn connections(prog: &Program) -> Vec<String> {
-    prog.secrets()
-        .filter(|secret| secret.source != Source::Env)
+    prog.systems()
         .map(|secret| {
             // A model or a service is at its address, with its key in the environment, and waited for as long as its
             // secret says.

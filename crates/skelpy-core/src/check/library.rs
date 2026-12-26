@@ -5,6 +5,7 @@
 //! such a pure is: what it is asked of and what it is given say what the kinds it takes stand for.
 
 use super::types::{Ty, TyKind, plain};
+use crate::signature::ALGORITHMS;
 use crate::syntax::ast::{Expr, ExprKind, FUNCTION, KindParam, SELF, SType, TUPLE};
 use crate::syntax::parser::{parse_kind, parse_signature};
 use crate::value::json::JSON;
@@ -18,6 +19,8 @@ pub(super) enum Takes {
     Kind(Ty),
     /// How a result is rounded, written.
     Rounding,
+    /// How a message is signed, written.
+    Algorithm,
     /// A share in whole parts of a hundred, or a `Decimal` of them.
     Share,
     /// A pattern, written, what it finds being `Found`.
@@ -254,7 +257,13 @@ static OF_VALUES: [Asked; 15] = [
         list() -> List[u8]
         hex() -> Text
         base64() -> Text
-        text() -> Option[Text]",
+        base64_url() -> Text
+        text() -> Option[Text]
+        sha256() -> Bytes
+        sha512() -> Bytes
+        hmac_sha256(key: Bytes) -> Bytes
+        hmac_sha512(key: Bytes) -> Bytes
+        verify(message: Bytes, signature: Bytes, how: Algorithm) -> Bool",
     ),
     asked_of(
         "Map[K, V]",
@@ -305,7 +314,8 @@ static OF_KINDS: [Asked; 10] = [
         "Bytes",
         "of(items: List[u8]) -> Bytes
         of_hex(typed: Text) -> Option[Bytes]
-        of_base64(typed: Text) -> Option[Bytes]",
+        of_base64(typed: Text) -> Option[Bytes]
+        of_base64_url(typed: Text) -> Option[Bytes]",
     ),
     asked_of("Map", "of[K, V](entries: List[(K, V)]) -> Map[K, V]"),
     asked_of("Set", "of[T](items: List[T]) -> Set[T]"),
@@ -381,6 +391,7 @@ impl Asked {
 fn takes(ty: &SType, kinds: &[KindParam]) -> Takes {
     match ty.name.as_str() {
         "Rounding" => Takes::Rounding,
+        "Algorithm" => Takes::Algorithm,
         "Share" => Takes::Share,
         "Pattern" => Takes::Pattern,
         _ => Takes::Kind(kind_of(ty, kinds)),
@@ -424,7 +435,16 @@ impl Takes {
     pub(super) fn kind(&self) -> Option<Ty> {
         match self {
             Takes::Kind(kind) => Some(kind.clone()),
-            Takes::Rounding | Takes::Share | Takes::Pattern => None,
+            Takes::Rounding | Takes::Algorithm | Takes::Share | Takes::Pattern => None,
+        }
+    }
+
+    /// The words it is one of, written; none of what is a value.
+    pub(super) fn words(&self) -> Vec<&'static str> {
+        match self {
+            Takes::Rounding => ROUNDINGS.to_vec(),
+            Takes::Algorithm => ALGORITHMS.iter().map(|(name, _)| *name).collect(),
+            Takes::Kind(_) | Takes::Share | Takes::Pattern => Vec::new(),
         }
     }
 
@@ -433,15 +453,16 @@ impl Takes {
         match self {
             Takes::Kind(kind) => return shown(kind),
             Takes::Rounding => "rounding",
+            Takes::Algorithm => "an algorithm",
             Takes::Share => "Int or Decimal",
             Takes::Pattern => "a pattern",
         }
         .to_string()
     }
 
-    /// Whether a value is how a result is rounded.
-    pub(super) fn is_rounding(given: &Expr) -> bool {
-        matches!(&given.kind, ExprKind::Text(text) if ROUNDINGS.contains(&text.as_str()))
+    /// Whether a value is one of its words.
+    pub(super) fn is_word(&self, given: &Expr) -> bool {
+        matches!(&given.kind, ExprKind::Text(text) if self.words().contains(&text.as_str()))
     }
 }
 

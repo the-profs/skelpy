@@ -8,7 +8,7 @@
 //! the day ends, and none is made for a day that ended.
 
 use ring::aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey};
-use skelpy_core::hash::Sha256;
+use skelpy_core::hash::{Sha256, sha256_hex};
 use skelpy_core::log::event::int_of;
 use skelpy_core::log::sqlite::{Database, Unread};
 use skelpy_core::map::Map;
@@ -152,8 +152,7 @@ impl Keys {
         let origin = self.origin.as_deref();
         let key = self.by_subject.entry(subject.to_string()).or_insert_with(|| {
             if let Some(origin) = origin {
-                let digest = ring::digest::digest(&ring::digest::SHA256, format!("{origin}:{subject}").as_bytes());
-                return Key { hex: skelpy_core::value::hex(digest.as_ref()), from: at };
+                return Key { hex: sha256_hex(format!("{origin}:{subject}")), from: at };
             }
             let mut bytes = [0u8; 32];
             ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)

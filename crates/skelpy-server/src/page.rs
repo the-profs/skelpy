@@ -2,6 +2,7 @@
 //! window", "The person of a device"): the same bytes as the first build sends.
 
 use skelpy_core::check::program::Program;
+use skelpy_core::hash::sha256_hex;
 use skelpy_runtime::world::serve::is_token;
 use std::fmt::Write as _;
 
@@ -309,7 +310,7 @@ pub fn cookie_token(cookie: Option<&str>) -> Option<&str> {
 /// The first 16 hex digits of the SHA-256 of a text: a version a window says it was drawn with.
 #[must_use]
 pub fn digest(text: &str) -> String {
-    skelpy_core::value::hex(&ring::digest::digest(&ring::digest::SHA256, text.as_bytes()).as_ref()[..8])
+    sha256_hex(text)[..16].to_string()
 }
 
 #[cfg(test)]

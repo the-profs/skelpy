@@ -1,0 +1,139 @@
+// Tokens, each read once its signature is checked, with those that the standards print (RFC 7515, A.1 to A.3, and RFC 8037,
+// A.4); and a chain of moves of a game, each held to the one before by its hash.
+
+secret shared_key = env("SHARED_KEY")
+
+record Claims { iss: Text, exp: Int }
+
+enum Signer { Edwards, Curve, Rsa }
+
+// What a token signs, and its signature.
+pure parted(token: Text) -> Option[(Text, Bytes)] {
+  let (head, rest) = token.split_once(".")?
+  let (body, seal) = rest.split_once(".")?
+  some(("{head}.{body}", Bytes.of_base64_url(seal)?))
+}
+
+// The text a token carries, when the key signs it: the program says how, and never the token.
+pure carried(token: Text, key: Bytes, by: Signer) -> Result[Text, Text] {
+  let (signed, seal) = parted(token).or_err("no token")?
+  let good = match by {
+    Edwards -> key.verify(signed.bytes(), seal, "ed25519")
+    Curve -> key.verify(signed.bytes(), seal, "ecdsa_p256_sha256")
+    Rsa -> key.verify(signed.bytes(), seal, "rsa_pkcs1_sha256")
+  }
+  if not good { return err("not signed by the key") }
+  let (_, body) = signed.split_once(".").or_err("no token")?
+  let read = Bytes.of_base64_url(body).or_err("no body")?
+  read.text().or_err("no text")
+}
+
+pure key_of(typed: Text) -> Bytes { Bytes.of_base64_url(typed).default(Bytes.of([])) }
+
+shared opened: Int = 0
+
+effect open_door(token: Text, key: Text, by: Signer) -> Result[Claims, Text] locks opened {
+  allow anyone
+  let said = carried(token, key_of(key), by)?
+  opened <- opened + 1
+  Json.read[Claims](said)
+}
+
+effect told(shared_key: secret, message: Text, code: Text) -> Bool {
+  allow anyone
+  shared_key.verify(message.bytes(), Bytes.of_hex(code).default(Bytes.of([])), "hmac_sha256")
+}
+
+pure curve_token() -> Text {
+  "eyJhbGciOiJFUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19"
+    + "yb290Ijp0cnVlfQ.DtEhU3ljbEg8L38VWAfUAqOyKAM6-Xx-F4GawxaepmXFCgfTjDxw5djxLa8ISlSApmWQxfKTUJqPP3-Kg6NU"
+    + "1Q"
+}
+
+pure rsa_token() -> Text {
+  "eyJhbGciOiJSUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogImh0dHA6Ly9leGFtcGxlLmNvbS9pc19"
+    + "yb290Ijp0cnVlfQ.cC4hiUPoj9Eetdgtv3hF80EGrhuB__dzERat0XF9g2VtQgr9PJbu3XOiZj5RZmh7AAuHIm4Bh-0Qc_lF5YKt"
+    + "_O8W2Fp5jujGbds9uJdbF9CUAr7t1dnZcAcQjbKBYNX4BAynRFdiuB--f_nZLgrnbyTyWzO75vRK5h6xBArLIARNPvkSjtQBMHlb"
+    + "1L07Qe7K0GarZRmB_eSN9383LcOLn6_dO--xi12jzDwusC-eOkHWEsqtFZESc6BfI7noOPqvhJ1phCnvWh6IeYI2w9QOYEUipUTI"
+    + "8np6LbgGY9Fs98rqVt5AXLIhWkWywlVmtVrBp0igcN_IoypGlUPQGe77Rw"
+}
+
+pure rsa_key() -> Text {
+  "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAofgWCuLjybRlzo0tZWJjNiuSfb4p4fAkd_wWJcyQoTbji9k0l8W26mPd"
+    + "dxHmfHQp-Vaw-4qPCJrcS2mJPMEzP1Pt0Bm4d4QlL-yRT-SFd2lZS-pCgNMsD1W_YpRPEwOWvG6b32690r2jZ47soMZo9wGzjb_7"
+    + "OMg0LOL-bSf63kpaSHSXndS5z5rexMdbBYUsLA9e-KXBdQOS-UTo7WTBEMa2R2CapHg665xsmtdVMTBQY4uDZlxvb3qCo5ZwKh9k"
+    + "G4LT6_I5IhlJH7aGhyxXFvUK-DWNmoudF8NAco9_h9iaGNj8q2ethFkMLs91kzk2PAcDTW9gb54h4FRWyuXpoQIDAQAB"
+}
+
+test "a token is read when its key signs it, and by no other key or way" {
+  let key = "BH_Nzidw9sRdQYPL7m_bS3tYBzM1e-nvE7rPbjx70VRFx_FEzRu9m36HLN_tue659LNpXW6pCyStikYjKIWI5a0"
+  let read_of = open_door(curve_token(), key, Curve)
+  expect read_of == ok(Claims { iss: "joe", exp: 1300819380 })
+  let changed = open_door(curve_token().replace("OjEzMDA4", "OjEzMDA5"), key, Curve)
+  expect changed == err("not signed by the key")
+  let other = open_door(curve_token(), key, Edwards)
+  expect other == err("not signed by the key")
+  let rsa = open_door(rsa_token(), rsa_key(), Rsa)
+  expect rsa is ok(claims) and claims.iss == "joe"
+  let crossed = open_door(rsa_token(), key, Rsa)
+  expect crossed == err("not signed by the key")
+  let none_of = open_door("a.b", key, Rsa)
+  expect none_of == err("no token") and opened == 2
+}
+
+test "a token of Ed25519 carries what it says" {
+  let token = "eyJhbGciOiJFZERTQSJ9.RXhhbXBsZSBvZiBFZDI1NTE5IHNpZ25pbmc.hgyY0il_MGCjP"
+    + "0JzlnLWG1PPOt7-09PGcvMg3AIbQR6dWbhijcNR4ki4iylGjg5BhVsPt9g7sVvpAr_MuM0KAg"
+  expect carried(token, key_of("11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"), Edwards) == ok("Example of Ed25519 signing")
+}
+
+test "a code under a key that both have" {
+  let token = "eyJ0eXAiOiJKV1QiLA0KICJhbGciOiJIUzI1NiJ9.eyJpc3MiOiJqb2UiLA0KICJleHAiOjEzMDA4MTkzODAsDQogI"
+    + "mh0dHA6Ly9leGFtcGxlLmNvbS9pc19yb290Ijp0cnVlfQ.dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"
+  let key = key_of("AyM1SysPpbyDfgZld3umj1qzKObwVMkoqQ-EstJQLr_T-1qS0gZH75aKtMN3Yj0iPS4hcgUuTwjAzZr1Z9CAow")
+  expect parted(token) is some((signed, seal)) and key.verify(signed.bytes(), seal, "hmac_sha256")
+  expect parted(token) is some((signed, seal)) and signed.bytes().hmac_sha256(key) == seal
+}
+
+test "a code under a secret" {
+  shared_key = "Jefe"
+  let good = told("what do ya want for nothing?", "5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843")
+  let bad = told("what do ya want for nothing?", "5bdcc146")
+  expect good and not bad
+}
+
+test "a secret that is not set checks nothing, and not by an empty key" {
+  let good = told("what do ya want for nothing?", "76d9e7194e7dbc3aa00bbe8ffb9f6fcb5a932170f971f948bb2ab61607d2b9d6")
+  expect not good
+}
+
+record Move { piece: Text, to: Text, after: Bytes }
+
+pure hash_of(move: Move) -> Bytes { Json.write(move).bytes().sha256() }
+
+pure played(moves: List[(Text, Text)]) -> List[Move] {
+  var last = Bytes.of([])
+  var all: List[Move] = []
+  for (piece, to) in moves {
+    let move = Move { piece: piece, to: to, after: last }
+    all = all + [move]
+    last = hash_of(move)
+  }
+  all
+}
+
+pure holds(moves: List[Move]) -> Bool {
+  moves.zip(moves.skip(1)).all(|(one, next)| next.after == hash_of(one))
+}
+
+test "a move changed after it was played is seen" {
+  let game = played([("pawn", "e4"), ("knight", "f3"), ("bishop", "c4")])
+  expect holds(game) and game.last() is some(end) and end.after.length() == 32
+  let first = Move { piece: "pawn", to: "d4", after: Bytes.of([]) }
+  expect not holds(game.with(0, first))
+}
+
+test "hashes" {
+  expect "abc".bytes().sha256().hex() == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+  expect "abc".bytes().sha512().base64_url() == "3a81oZNherrMQXNJriBBMRLm-k6JqX6iCp7u5ktV05ohkpkqJ0_BqDa6PCOj_uu9RU1EI2Q86A4qmslPpUyknw"
+}

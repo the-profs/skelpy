@@ -40,6 +40,7 @@ try {
   report.check("one of a time of day holds it", (await opens.inputValue()) === "09:30");
   report.check("and one of a length of time its units", (await long.inputValue()) === "1h 30min");
   report.check("a tuple a pure gives is read by its places", (await page.locator("#long").textContent()) === "90 1 h 30 min");
+  report.check("a hash is worked out in the window", (await page.locator("#hash").textContent()) === "ba7816bf OSaiBw");
 
   await day.fill("2026-01-31");
   report.check("a day moves by the calendar in the window", (await page.locator("#next").textContent()) === "2026-02-01 2026-02-28");

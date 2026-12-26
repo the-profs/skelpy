@@ -135,6 +135,10 @@ pub fn method(name: &str) -> Option<&'static str> {
         "json" | "to_json" | "toJson" | "toJSON" | "stringify" | "from_json" | "fromJson" | "of_json" => {
             "Json.write(x) is the JSON of a value, and Json.read[Order](text) the Order that a text of JSON says"
         }
+        "md5" | "sha1" | "sha" | "hash" | "digest" | "checksum" => {
+            "text.bytes().sha256() is a hash; two contents are made with the same MD5 or SHA-1, so neither is here"
+        }
+        "hmac" => "body.bytes().hmac_sha256(key) is the code of a message under a key",
         "strip" => "text.trim()",
         "trimStart" | "trim_start" | "lstrip" | "trimLeft" => "text.replace(r\"^\\s+\", \"\")",
         "trimEnd" | "trim_end" | "rstrip" | "trimRight" => "text.replace(r\"\\s+$\", \"\")",

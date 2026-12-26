@@ -231,6 +231,33 @@ pure line(tile: Tile) -> Text { Json.write(tile) }
 
 What each kind is in JSON is in the [reference](reference.md#json).
 
+## signature
+
+A signature checked in a way that says too little, or where a check proves nothing. `key.verify(message, signature, "ed25519")` says whether the signature is one of the message by the key.
+
+- **`verify says how the message is signed, as one of "ed25519", ...`.** The program writes how, a word of the list, and does not read it from the message: a token whose own head names the way it is checked is checked as its forger likes. A program that takes two ways has a line for each, chosen by the key.
+- **`verify is only available inside an effect`**, and **`sealed checks a signature with verify, which is only available inside an effect`**, of a pure that a window, a flow, an invariant, or the start of a `shared` calls. A window is in the hands of who is checked, so what it says of a signature proves nothing. An effect checks it, in its `allow` most often, and writes what it found.
+- **`a signature of ed25519 is checked with the public key, which is Bytes and no secret`.** A secret checks a code that was made with it, `"hmac_sha256"` or `"hmac_sha512"`. A public key is no secret, and the program may write it.
+
+```sky wrong
+shared scores: List[Int] = []
+
+pure made(key: Bytes, line: Text, seal: Bytes, how: Text) -> Bool { key.verify(line.bytes(), seal, how) }
+```
+
+```sky
+shared scores: List[Int] = []
+
+pure made(key: Bytes, line: Text, seal: Bytes) -> Bool { key.verify(line.bytes(), seal, "ed25519") }
+
+effect keep(key: Bytes, score: Int, seal: Bytes) locks scores {
+  allow made(key, "score {score}", seal)
+  scores <- scores + [score]
+}
+```
+
+Each way, with the signature and the key it takes, is in the [reference](reference.md#hashes-and-signatures).
+
 ## endless
 
 A record that holds one of itself, by a field or through another record, can never be made: the first would need a second, and the second a third. So can no value of an enum whose every tag holds one of it. A `List`, a `Map`, a `Set`, and an `Option` may be empty, which ends it, and so does a tag that holds none.

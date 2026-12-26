@@ -12,6 +12,7 @@ use super::texts::Matching;
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
 use crate::pattern::Pattern;
+use crate::signature::Algorithm;
 use crate::syntax::ast::Expr;
 use crate::value::json::Reads;
 use crate::value::number::{Number, OneOp};
@@ -179,6 +180,8 @@ pub(crate) enum Op {
     Outside { dst: u16, at: u32, first: u16, n: u16 },
     /// `secret.verify(text)`.
     Verify { dst: u16, secret: Src, text: Src },
+    /// `key.verify(message, signature, "ed25519")`, of the key, the message, and the signature in three places.
+    Signed { dst: u16, first: u16, by: Algorithm },
     /// `Id.new()`.
     IdNew { dst: u16 },
     /// `Id.parse(text)`.

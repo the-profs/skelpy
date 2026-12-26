@@ -13,20 +13,21 @@ use super::{
     unnumbered,
 };
 use crate::check::types::{Ask, Ty, TyKind, fits, join, show};
-use crate::errors::suggest::{Slip, slip};
+use crate::errors::suggest::{Slip, nearest, slip};
 use crate::errors::{Replace, Span, foreign};
 use crate::pattern::Pattern;
+use crate::signature::{Algorithm, in_a_token};
 use crate::syntax::ast::{Expr, ExprKind, KindParam, Lambda, Source};
 use crate::syntax::show::{quoted_pattern, show_expr};
 use crate::value::json::JSON;
-use crate::value::number::{Number, ROUNDINGS, Width};
+use crate::value::number::{Number, Width};
 use crate::value::time::Date;
 use crate::value::{Currency, Value};
 
 // A call that says no rounding, with one, as its help writes it.
-fn rounded_call(recv: &Expr, name: &str, args: &[Expr]) -> String {
+fn with_word(recv: &Expr, name: &str, args: &[Expr], word: &str) -> String {
     let given: Vec<String> = args.iter().take(args.len().saturating_sub(1)).map(show_expr).collect();
-    format!("{}.{name}({}, \"half_even\")", asked_of(recv), given.join(", "))
+    format!("{}.{name}({}, \"{word}\")", asked_of(recv), given.join(", "))
 }
 
 // Where what a function gives is said, or a value given in its place.
@@ -264,7 +265,7 @@ impl<'a> Checker<'a> {
                 (got, Ty::any())
             };
             let fine = match takes {
-                Takes::Rounding => Takes::is_rounding(arg),
+                Takes::Rounding | Takes::Algorithm => takes.is_word(arg),
                 Takes::Pattern => false,
                 Takes::Share => fits(&got, &int()) || got.kind == TyKind::Number(Number::Decimal),
                 Takes::Kind(_) => fits(&got, &want),
@@ -438,10 +439,19 @@ impl<'a> Checker<'a> {
             self.err(&arg.span, format!("{name} takes a pattern, found {}", show(got)), Some(help));
             return;
         }
-        if let (Takes::Rounding, Some(recv)) = (&method.takes[at], recv) {
-            let all: Vec<String> = ROUNDINGS.iter().map(|one| format!("\"{one}\"")).collect();
-            let message = format!("{name} says how it rounds, as one of {}", all.join(", "));
-            self.err(&arg.span, message, Some(rounded_call(recv, name, args)));
+        if let (words @ [first, ..], Some(recv)) = (&*method.takes[at].words(), recv) {
+            let rounds = method.takes[at] == Takes::Rounding;
+            let says = if rounds { "it rounds" } else { "the message is signed" };
+            // The one that is meant, by a slip or by the name a token has for it.
+            let meant = match &arg.kind {
+                ExprKind::Text(word) => {
+                    in_a_token(word).filter(|_| !rounds).or_else(|| nearest(word, words.iter().copied()))
+                }
+                _ => None,
+            };
+            let all: Vec<String> = words.iter().map(|one| format!("\"{one}\"")).collect();
+            let message = format!("{name} says how {says}, as one of {}", all.join(", "));
+            self.err(&arg.span, message, Some(with_word(recv, name, args, meant.unwrap_or(first))));
             return;
         }
         if let ("replace", 1, TyKind::Func(..), Some(recv)) = (name.as_str(), at, &got.kind, recv) {
@@ -453,6 +463,34 @@ impl<'a> Checker<'a> {
         let place = if all.len() == 1 { String::new() } else { format!(": {} is {}", method.names[at], all[at]) };
         let message = format!("{name} takes {}{place}, found {}", listed(&all), show(got));
         self.err(&arg.span, message, self.turned(got, want));
+    }
+
+    // `pin.verify(code)`, a text that is the secret, or `key.verify(message, signature, "hmac_sha256")`, the code of a
+    // message under it.
+    fn by_a_secret(&mut self, e: &Expr, recv: &Expr, args: &[Expr], given: &[Ty]) {
+        let bytes = Ty::of(TyKind::Bytes);
+        let named = args.last().and_then(|how| match &how.kind {
+            ExprKind::Text(name) => Some((name, Algorithm::of(name)?)),
+            _ => None,
+        });
+        let (reason, help) = match (given, named) {
+            ([code], _) if fits(code, &text()) => return,
+            ([message, code, _], Some((name, how))) if fits(message, &bytes) && fits(code, &bytes) => {
+                if how.is_shared() {
+                    return;
+                }
+                (
+                    format!("a signature of {name} is checked with the public key, which is Bytes and no secret"),
+                    format!("{}, the code of a message under a secret", with_word(recv, "verify", args, "hmac_sha256")),
+                )
+            }
+            ([_, _, ..], _) => (
+                "verify takes the Bytes of a message, those of its code, and how it is made, \"hmac_sha256\" or \"hmac_sha512\"".into(),
+                format!("{}.verify(body.bytes(), code, \"hmac_sha256\")", asked_of(recv)),
+            ),
+            _ => ("verify takes the Text to compare with the secret".into(), "allow pin.verify(code)".into()),
+        };
+        self.err(&e.span, reason, Some(help));
     }
 
     // What a pattern finds: its match, a Text, or what its groups take, the only one by itself and more as a tuple.
@@ -722,13 +760,7 @@ impl<'a> Checker<'a> {
             }
 
             if name == "verify" {
-                if given.len() != 1 || !fits(&given[0], &text()) {
-                    self.err(
-                        &e.span,
-                        "verify takes the Text to compare with the secret",
-                        Some("allow pin.verify(code)".into()),
-                    );
-                }
+                self.by_a_secret(e, recv, args, &given);
                 return boolean();
             }
             self.err(
@@ -798,11 +830,18 @@ impl<'a> Checker<'a> {
             let mut help: Vec<String> = ours.map(str::to_string).into_iter().collect();
             if t.kind == TyKind::Time && others.contains(&"Zoned") {
                 help.push(format!("a Time is read in a zone, time.in_zone(\"Europe/Rome\"), which has {name}"));
+            } else if t.kind == TyKind::Text && others == ["Bytes"] {
+                let given: Vec<String> = args.iter().map(show_expr).collect();
+                help.push(format!(
+                    "the bytes of a Text have it: {}.bytes().{name}({})",
+                    asked_of(recv),
+                    given.join(", ")
+                ));
             } else if !others.is_empty() {
                 help.push(format!("{name} is a method of {}", others.join(", ")));
             }
             // What is written here for it is all there is to know.
-            if ours.is_none() {
+            if ours.is_none() && !(t.kind == TyKind::Text && others == ["Bytes"]) {
                 help.push(format!("the methods of {shown} are {}", names.join(", ")));
             }
             if let TyKind::Taken(kind) = &t.kind {

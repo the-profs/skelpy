@@ -18,6 +18,7 @@ use hyper::header::{HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY, SEC_WE
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
 use skelpy_core::bounds::MESSAGE_BYTES;
+use skelpy_core::hash::sha256_hex;
 use skelpy_core::url::decode_component;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
@@ -809,10 +810,6 @@ fn field<'j>(json: &'j Json, name: &str) -> Option<&'j Json> {
         Json::Object(fields) => fields.iter().find(|(held, _)| held == name).map(|(_, value)| value),
         _ => None,
     }
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    skelpy_core::value::hex(ring::digest::digest(&ring::digest::SHA256, bytes).as_ref())
 }
 
 // A file of the browser's runtime, compressed as the browser takes it: Brotli, gzip, or as it is.

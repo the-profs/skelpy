@@ -1211,6 +1211,12 @@ impl<'a> Checker<'a> {
                     "a day is written Date.of(2026, 12, 25), and Date.parse(text) is an Option of the one that a text writes"
                 }
                 (K::Time, K::Zoned) => "a Time is read in a zone: time.in_zone(\"Europe/Rome\")",
+                (K::Text, K::Bytes) => {
+                    "the bytes of a Text are text.bytes(), and Bytes.of_hex(text) is an Option of those that it writes"
+                }
+                (K::Bytes, K::Text) => {
+                    "Bytes are written by their hex() or base64(), and text() is an Option of the Text they are"
+                }
                 (K::List(_), K::Set(_)) => "a Set is made of a List, Set.of([1, 2]), and an empty one is Set.of([])",
                 (K::List(_), K::Map(..)) => "a Map is made of a List of pairs, Map.of(pairs), and an empty one is [:]",
                 (K::Set(_), K::List(_)) => "the values of a Set are a List: set.list()",

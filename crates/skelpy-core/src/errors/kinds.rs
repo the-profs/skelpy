@@ -250,6 +250,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^Json(\.read|\.write| has read and write| is a kind, and is not a value$)|^JSON is read as |^a secret is never written$",
         None,
     ),
+    (
+        "signature",
+        r"^verify (says how |takes the (Bytes of a message|Text to compare)|is only available )|^\S+ checks a signature with |^a signature of ",
+        None,
+    ),
     ("endless", r" cannot contain itself$|^\S+ contains itself: ", None),
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
@@ -426,6 +431,10 @@ mod tests {
             ("an effect has no while, and a pure does", "pure-lines"),
             ("a function is not kept, and is not sent", "function-value"),
             ("Json.read says the kind that it reads a text as", "json"),
+            ("verify says how the message is signed, as one of \"ed25519\"", "signature"),
+            ("verify is only available inside an effect", "signature"),
+            ("sealed checks a signature with verify, which is only available inside an effect", "signature"),
+            ("a signature of ed25519 is checked with the public key, which is Bytes and no secret", "signature"),
             ("Json has read and write, and not parse", "json"),
             ("JSON is read as a kind that is known where it is written, and T is another in each call", "json"),
             ("Json is a kind, and is not a value", "json"),

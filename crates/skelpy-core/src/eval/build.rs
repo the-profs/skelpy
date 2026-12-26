@@ -11,6 +11,7 @@ use super::{Read, Site, Stop};
 use super::{cost, direct, live};
 use crate::bounds::TEXT_BYTES_MOST;
 use crate::check::walk::{children, free_names, inner_blocks, stmt_exprs, tuple_place, walk_own};
+use crate::signature::Algorithm;
 use crate::syntax::ast::{
     Base, Expr, ExprKind, FieldValue, Lambda, Part, Pattern, SType, Stmt, StmtKind, Unop, copied_from,
 };
@@ -1583,6 +1584,11 @@ impl Builder<'_> {
             ("verify", [text], _) => {
                 let (secret, text) = (self.src(recv), self.src(text));
                 self.op(Op::Verify { dst, secret, text });
+            }
+            ("verify", [message, signature, Expr { kind: ExprKind::Text(by), .. }], _) => {
+                let Some(by) = Algorithm::of(by) else { return self.fail(unknown) };
+                let (first, _) = self.all([recv, message, signature]);
+                self.op(Op::Signed { dst, first, by });
             }
             ("new", [], Some("Id")) => {
                 self.op(Op::IdNew { dst });
