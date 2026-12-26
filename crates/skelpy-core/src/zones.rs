@@ -6,6 +6,7 @@
 
 use crate::map::Map;
 use crate::value::time::Date;
+use std::cmp::Ordering;
 use std::sync::OnceLock;
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -152,6 +153,19 @@ impl Zone {
                 changes.offset[at] * 1000
             }
         }
+    }
+}
+
+impl PartialOrd for Zone {
+    fn partial_cmp(&self, other: &Zone) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Zone {
+    // By their names, so the order is the same whatever table of the zones a machine has.
+    fn cmp(&self, other: &Zone) -> Ordering {
+        if self == other { Ordering::Equal } else { self.name().cmp(&other.name()) }
     }
 }
 

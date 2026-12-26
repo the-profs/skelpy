@@ -30,7 +30,7 @@ pure spelled(words: List[Text]) -> Map[Text, Int] {
   words.fold([:], |found, word| found.with(word, (if found[word] is some(n) { n } else { 0 }) + 1))
 }
 
-effect come(day: Date, long: Duration, zone: Text) -> Id {
+effect come(day: Date, long: Duration, zone: Zone) -> Id {
   allow anyone
   let id = Id.new()
   let (half, said) = halved(9)
@@ -50,7 +50,7 @@ effect leave(id: Id) {
   if visits[id] is some(v) and late(v.at, now, 10.min) { drop visits[id] }
 }
 
-effect opens(day: Date, hour: Text, zone: Text) -> Text {
+effect opens(day: Date, hour: TimeOfDay, zone: Zone) -> Text {
   allow anyone
   "{day.at(hour, zone)} {day.start(zone).time()}"
 }

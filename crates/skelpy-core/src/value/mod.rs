@@ -24,11 +24,11 @@ use list::List;
 use number::{Decimal, Fixed, Float, Number};
 pub use rec::{Rec, Shape};
 pub use text::Text;
-use time::{Date, Zoned};
+use time::{Date, TimeOfDay, Zoned};
 use tree::Tree;
 
 use crate::text::own_name;
-use crate::zones::{iso_instant, read_time};
+use crate::zones::{Zone, iso_instant, read_time};
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -69,8 +69,12 @@ pub enum Value {
     Duration(i64),
     /// A day of the calendar.
     Date(Date),
+    /// A time of day.
+    TimeOfDay(TimeOfDay),
     /// An instant and the zone it is read in.
     Zoned(Zoned),
+    /// A time zone.
+    Zone(Zone),
     /// Bytes.
     Bytes(Arc<[u8]>),
     /// Two values or more, each of its own kind.
@@ -255,7 +259,9 @@ impl Value {
             | (Value::Time(a), Value::Time(b))
             | (Value::Duration(a), Value::Duration(b)) => a == b,
             (Value::Date(a), Value::Date(b)) => a == b,
+            (Value::TimeOfDay(a), Value::TimeOfDay(b)) => a == b,
             (Value::Zoned(a), Value::Zoned(b)) => a == b,
+            (Value::Zone(a), Value::Zone(b)) => a == b,
             (Value::Bytes(a), Value::Bytes(b)) => same_bytes(a, b, left)?,
             (Value::Fixed(a), Value::Fixed(b)) => a == b,
             (Value::Decimal(a), Value::Decimal(b)) => a == b,
@@ -572,7 +578,9 @@ impl Value {
             Value::Time(_) => "Time".to_string(),
             Value::Duration(_) => "Duration".to_string(),
             Value::Date(_) => "Date".to_string(),
+            Value::TimeOfDay(_) => "TimeOfDay".to_string(),
             Value::Zoned(_) => "Zoned".to_string(),
+            Value::Zone(_) => "Zone".to_string(),
             Value::Bytes(_) => "Bytes".to_string(),
             Value::Tuple(items) => {
                 format!("({})", items.iter().map(Value::kind_name).collect::<Vec<_>>().join(", "))
@@ -684,7 +692,9 @@ impl Value {
             Value::Time(at) => out.push_str(&iso_instant(*at)),
             Value::Duration(ms) => out.push_str(&time::show_duration(*ms)),
             Value::Date(day) => out.push_str(&day.show()),
+            Value::TimeOfDay(time) => out.push_str(&time.show()),
             Value::Zoned(at) => out.push_str(&at.show()),
+            Value::Zone(zone) => out.push_str(&zone.name()),
             Value::Bytes(bytes) => out.push_str(&hex(bytes)),
             Value::None => out.push_str("none"),
             Value::Forgotten => out.push_str("forgotten"),
@@ -730,8 +740,8 @@ impl Value {
     }
 
     /// The value a person types for a kind besides `Text`, in an input of a page or as a word of a command: a number as a
-    /// program writes one, a day `2026-12-25`, a length of time `1h 30min`, an instant with its zone
-    /// `2026-12-25T09:30:00Z`, bytes in hex, and `true` or `false`. None for a text that is not one, and for a kind no
+    /// program writes one, a day `2026-12-25`, a time of day `09:30`, a length of time `1h 30min`, an instant with its
+    /// zone `2026-12-25T09:30:00Z`, a zone `Europe/Rome`, bytes in hex, and `true` or `false`. None for a text that is not one, and for a kind no
     /// one types.
     #[must_use]
     pub fn typed(kind: &str, text: &str) -> Option<Value> {
@@ -744,7 +754,9 @@ impl Value {
             "Date" => Date::parse(text).map(Value::Date),
             "Duration" => time::parse_duration(text).map(Value::Duration),
             "Time" => read_time(text).map(Value::Time),
+            "TimeOfDay" => TimeOfDay::parse(text).map(Value::TimeOfDay),
             "Zoned" => Zoned::parse(text).map(Value::Zoned),
+            "Zone" => Zone::of(text).map(Value::Zone),
             "Bytes" => unhex(text).map(|bytes| Value::Bytes(bytes.into())),
             _ => Number::of(kind)?.parse(text),
         }

@@ -1,10 +1,11 @@
 <skelpy setup screen>
-  params(day: Date, long: Duration)
+  params(day: Date, opens: TimeOfDay, zone: Zone, long: Duration)
 </skelpy>
 
 <template>
   <main>
     <h1>On {day}</h1>
     <p id="for">{long}</p>
+    <p id="from">{day.at(opens, zone)}</p>
   </main>
 </template>

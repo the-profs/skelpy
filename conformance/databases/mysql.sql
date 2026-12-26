@@ -48,3 +48,16 @@ insert into skelpy_data values
   (3, '2026-12-25', '2026-00-00', '', '2026-12-23 11:12:00', 0, 0, null),
   (4, '2026-12-25', null, '', '0000-00-00 00:00:00', 0, 0, null),
   (9, '2026-12-25', null, '', '2026-12-23 11:12:00', 0, 0, null);
+
+drop table if exists skelpy_stations;
+create table skelpy_stations (
+  id int primary key,
+  opens time(3) not null,
+  closes time(3),
+  place varchar(40) not null
+);
+insert into skelpy_stations values
+  (1, '06:00:30.25', null, 'Europe/Rome'),
+  (2, '24:00', null, 'UTC'),
+  (3, '08:00', '20:00', 'Atlantis/Centre'),
+  (9, '08:00', '20:00', 'UTC');

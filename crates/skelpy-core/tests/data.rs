@@ -5,7 +5,7 @@ use skelpy_core::value::codec::{decode, encode};
 use skelpy_core::value::json::{json_of, parse_json};
 use skelpy_core::value::key::{Key, map_of, set_of};
 use skelpy_core::value::number::{Decimal, Float, Number};
-use skelpy_core::value::time::{Date, Zoned, parse_duration, show_duration};
+use skelpy_core::value::time::{Date, TimeOfDay, Zoned, parse_duration, show_duration};
 use skelpy_core::value::{Currency, Rec, Value};
 use skelpy_core::zones::{Zone, read_time};
 use std::cmp::Ordering;
@@ -50,6 +50,10 @@ impl Draw {
         Zone::of(names[self.below(names.len())]).expect("a zone")
     }
 
+    fn clock(&mut self) -> TimeOfDay {
+        TimeOfDay::of_ms(i64::try_from(self.below(86_400_000)).expect("small")).expect("a time of day")
+    }
+
     fn text(&mut self) -> Value {
         Value::text(["", "a", "b", "ab", "é", "🌍", "A"][self.below(7)])
     }
@@ -59,7 +63,7 @@ impl Draw {
     }
 
     fn key(&mut self, depth: usize) -> Value {
-        let kind = self.below(if depth < 2 { 13 } else { 12 });
+        let kind = self.below(if depth < 2 { 15 } else { 14 });
         self.key_of(kind, depth)
     }
 
@@ -77,6 +81,8 @@ impl Draw {
             9 => Value::Money { amount: self.int(), currency: Currency::of("EUR").expect("a currency") },
             10 => Value::Decimal(Decimal::parse(["0", "1.5", "-1.5", "10"][self.below(4)]).expect("a decimal")),
             11 => Value::Float(Float::of([0.0, 1.5, -1.5, 1e300][self.below(4)]).expect("a float")),
+            12 => Value::TimeOfDay(self.clock()),
+            13 => Value::Zone(self.zone()),
             _ => Value::Tuple((0..2 + self.below(2)).map(|_| self.key(depth + 1)).collect()),
         }
     }
@@ -88,9 +94,9 @@ impl Draw {
             1 => Value::Tuple((0..2 + many).map(|_| self.value(depth + 1)).collect::<Vec<_>>().into()),
             2 => {
                 // The keys of a map are of one kind.
-                let kind = self.below(13);
+                let kind = self.below(15);
                 let one = |draw: &mut Draw| match kind {
-                    12 => key(Value::Tuple([draw.text(), draw.text()].into())),
+                    14 => key(Value::Tuple([draw.text(), draw.text()].into())),
                     kind => key(draw.key_of(kind, 1)),
                 };
                 Value::Map(map_of((0..many).map(|_| (one(self), self.value(depth + 1))).collect()))
@@ -261,8 +267,8 @@ fn an_hour_of_a_day_in_a_zone_is_the_instant_that_shows_it_there() {
     for _ in 0..40_000 {
         let zone = draw.zone();
         let day = Date::of_days(first + i64::try_from(draw.below(130 * 365)).expect("small")).expect("a day");
-        let clock = i64::try_from(draw.below(86_400)).expect("small") * 1000;
-        let there = Zoned { at: day.at(clock, zone), zone };
+        let clock = TimeOfDay::of_ms(i64::try_from(draw.below(86_400)).expect("small") * 1000).expect("a time of day");
+        let there = day.at(clock, zone);
         // An hour a clock skips is the one after the gap, a day at most later; any other is shown as it was asked.
         if (there.date(), there.clock()) == (Some(day), clock) {
             shown += 1;
@@ -270,8 +276,9 @@ fn an_hour_of_a_day_in_a_zone_is_the_instant_that_shows_it_there() {
             assert_ne!((hour_before.date(), hour_before.clock()), (Some(day), clock), "the first of two is taken");
         } else {
             skipped += 1;
-            let late = (there.date().expect("a day").days() - day.days()) * DAY + there.clock() - clock;
-            assert!((1..=DAY).contains(&late), "{} for {} at {clock}", there.show(), day.show());
+            let days = there.date().expect("a day").days() - day.days();
+            let late = days * DAY + there.clock().ms() - clock.ms();
+            assert!((1..=DAY).contains(&late), "{} for {} at {}", there.show(), day.show(), clock.show());
         }
         // The text of a time in a zone holds its instant.
         let text = there.show();

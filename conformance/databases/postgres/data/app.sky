@@ -47,3 +47,23 @@ effect renew(shop: secret, id: Int, born: Date, died: Date, photo: Bytes, at: Ti
 effect no(sent: Id) {
   allow caller == clock
 }
+// A time of day in a column of its own, and a zone by its name in one of texts.
+record Station {
+  id: Int
+  opens: TimeOfDay
+  closes: Option[TimeOfDay]
+  place: Zone
+}
+effect station(shop: secret, id: Int) -> Option[Station] {
+  allow anyone
+  shop.one[Station]("select id, opens, closes, place from skelpy_cases.stations where id = $1", id)
+}
+effect open_at(shop: secret, time: TimeOfDay, place: Zone) -> List[Station] {
+  allow anyone
+  shop.query[Station]("select id, opens, closes, place from skelpy_cases.stations where opens <= $1 and place = $2 order by id", time, place)
+}
+effect move(shop: secret, id: Int, opens: TimeOfDay, closes: TimeOfDay, place: Zone) {
+  allow anyone
+  let sent = Id.new()
+  after 0.ms shop.exec("update skelpy_cases.stations set opens = $2, closes = $3, place = $4 where id = $1", id, opens, some(closes), place) key sent else no(sent)
+}

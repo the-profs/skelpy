@@ -205,7 +205,9 @@ pub(crate) fn kind(value: &Value) -> &'static str {
         Value::Time(_) => "time",
         Value::Duration(_) => "duration",
         Value::Date(_) => "date",
+        Value::TimeOfDay(_) => "time of day",
         Value::Zoned(_) => "zoned",
+        Value::Zone(_) => "zone",
         Value::Bytes(_) => "bytes",
         Value::Tuple(_) => "tuple",
         Value::Map(_) => "map",
@@ -348,6 +350,7 @@ pub(crate) fn order(a: &Value, b: &Value) -> Result<Ordering, Stop> {
         | (Value::Time(left), Value::Time(right))
         | (Value::Duration(left), Value::Duration(right)) => Ok(left.cmp(right)),
         (Value::Date(left), Value::Date(right)) => Ok(left.cmp(right)),
+        (Value::TimeOfDay(left), Value::TimeOfDay(right)) => Ok(left.cmp(right)),
         (Value::Zoned(left), Value::Zoned(right)) => Ok(left.at.cmp(&right.at)),
         (Value::Money { amount: left, currency }, Value::Money { amount: right, currency: other })
             if currency == other =>
@@ -628,9 +631,11 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value, left: &mut u64) -> Result<Value
         return Ok(if op.order(Ordering::Equal).is_some() { Value::Bool(false) } else { Value::Forgotten });
     }
     match (a, b, op) {
-        (Value::Date(_) | Value::Zoned(_) | Value::Text(_) | Value::Bool(_) | Value::Tuple(_), _, op)
-            if op.order(Ordering::Equal).is_some() =>
-        {
+        (
+            Value::Date(_) | Value::TimeOfDay(_) | Value::Zoned(_) | Value::Text(_) | Value::Bool(_) | Value::Tuple(_),
+            _,
+            op,
+        ) if op.order(Ordering::Equal).is_some() => {
             return Ok(Value::Bool(op.order(order(a, b)?).unwrap_or_default()));
         }
         (Value::Text(x), Value::Text(y), Bin::Add) => return joined(x.clone(), y, left),

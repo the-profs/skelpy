@@ -1,26 +1,29 @@
 <skelpy setup screen home>
-  import app { all, place, split, table, visit }
+  import app { all, is_late, place, split, table, visit }
   local day = Date.of(2026, 3, 29)
   local long = 90.min
-  local zone = "Europe/Rome"
+  local opens: TimeOfDay = "09:30"
+  local zone: Zone = "Europe/Rome"
 </skelpy>
 
 <template>
   <main>
-    <form role="form" s-form @submit="visit(day, long, zone)">
+    <form role="form" s-form @submit="visit(day, opens, long, zone)">
       <label>Day <input type="date" s-model="day" /></label>
+      <label>Opens <input type="time" s-model="opens" /></label>
       <label>Long <input s-model="long" /></label>
       <label>Zone <input s-model="zone" /></label>
       <button type="submit">Visit</button>
     </form>
     <p id="long">{long / 1.min} {split(long / 1.min).0} h {split(long / 1.min).1}</p>
     <p id="next">{day + 1} {day.plus_months(1)}</p>
+    <p id="opens">{opens} {opens.hour()} {if is_late(opens) { "late" } else { "early" }} {opens - "00:30"}</p>
     <ul id="table">
       <li s-for="entry in table.entries()">{entry.0}: {entry.1}</li>
     </ul>
     <p id="tea"><span s-if='table["tea"] is some(price)'>{price}</span></p>
     <ul id="visits">
-      <li s-for="r in all key r.id"><span class="day">{r.day}</span> <span class="long">{r.long}</span> <span class="hour">{r.where.hour()}</span> <span class="server">{r.said}</span> <span class="window">{place(r.day, r.where.zone())}</span> <span class="tags">{r.tags.length()}</span> <button type="button" @click="go On(r.day, r.long)">Open {r.day}</button></li>
+      <li s-for="r in all key r.id"><span class="day">{r.day}</span> <span class="long">{r.long}</span> <span class="hour">{r.where.hour()}</span> <span class="server">{r.said}</span> <span class="window">{place(r.day, r.opens, r.place)}</span> <span class="tags">{r.tags.length()}</span> <button type="button" @click="go On(r.day, r.opens, r.place, r.long)">Open {r.day}</button></li>
     </ul>
   </main>
 </template>

@@ -1,12 +1,12 @@
 //! What the kinds of data besides the numbers are asked: times, days, and zones, bytes, tuples, maps, and sets
-//! (docs/reference.md, "The library"). The checker holds a program to what each has; what it cannot know, a zone that
-//! is worked out and is none, a day past the calendar's end, stops the effect and is said.
+//! (docs/reference.md, "The library"). The checker holds a program to what each has; what it cannot know, a day
+//! past the calendar's end, stops the effect and is said.
 
 use super::Stop;
 use super::library::{Bin, Nothing};
 use crate::value::key::{Key, map_of, set_of};
 use crate::value::number::{Fixed, Width};
-use crate::value::time::{Date, Zoned, parse_clock, parse_duration};
+use crate::value::time::{Date, TimeOfDay, Zoned, parse_duration};
 use crate::value::tree::Tree;
 use crate::value::{Value, base64, hex, unbase64, unhex};
 use crate::zones::{Zone, read_time};
@@ -30,6 +30,7 @@ pub(crate) enum Ask {
     Start,
     Time,
     Date,
+    TimeOfDay,
     Offset,
     Zone,
     Bytes,
@@ -85,6 +86,7 @@ impl Ask {
             "start" => Ask::Start,
             "time" => Ask::Time,
             "date" => Ask::Date,
+            "time_of_day" => Ask::TimeOfDay,
             "offset" => Ask::Offset,
             "zone" => Ask::Zone,
             "bytes" => Ask::Bytes,
@@ -130,7 +132,10 @@ pub(crate) enum Make {
     Duration,
     Date,
     Zoned,
-    DateOf,
+    Zone,
+    TimeOfDay,
+    DateOfParts,
+    TimeOfDayOfParts,
     Bytes,
     BytesOfHex,
     BytesOfBase64,
@@ -147,7 +152,10 @@ impl Make {
             ("Duration", "parse") => Make::Duration,
             ("Date", "parse") => Make::Date,
             ("Zoned", "parse") => Make::Zoned,
-            ("Date", "of") => Make::DateOf,
+            ("Zone", "parse") => Make::Zone,
+            ("TimeOfDay", "parse") => Make::TimeOfDay,
+            ("Date", "of_parts") => Make::DateOfParts,
+            ("TimeOfDay", "of_parts") => Make::TimeOfDayOfParts,
             ("Bytes", "of") => Make::Bytes,
             ("Bytes", "of_hex") => Make::BytesOfHex,
             ("Bytes", "of_base64") => Make::BytesOfBase64,
@@ -171,7 +179,6 @@ fn byte(n: u8) -> Value {
     Value::Fixed(Fixed::of_bytes(Width::U8, &[n]).expect("a byte is a u8"))
 }
 
-// A day a calendar ends before.
 // What an operator of times says when it gives one that is not kept.
 #[cold]
 fn past(op: Bin) -> Stop {
@@ -185,10 +192,6 @@ fn day(date: Option<Date>) -> Result<Date, Stop> {
 fn moved(at: Option<Zoned>) -> Result<Value, Stop> {
     at.map(Value::Zoned)
         .ok_or_else(|| Stop::said("a Date is from the year 1 to the year 9999, and this is outside them"))
-}
-
-fn zone(name: &str) -> Result<Zone, Stop> {
-    Zone::of(name).ok_or_else(|| Stop::said(format!("{name} is not a time zone")))
 }
 
 /// A key of a map or a set.
@@ -217,10 +220,19 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
         (Make::Duration, [Value::Text(text)]) => option(parse_duration(text).map(Value::Duration)),
         (Make::Date, [Value::Text(text)]) => option(Date::parse(text).map(Value::Date)),
         (Make::Zoned, [Value::Text(text)]) => option(Zoned::parse(text).map(Value::Zoned)),
-        (Make::DateOf, [Value::Int(y), Value::Int(m), Value::Int(d)]) => Value::Date(
-            Date::of(*y, *m, *d)
-                .ok_or_else(|| Stop::said(format!("{y}-{m:02}-{d:02} is not a day of the calendar")))?,
-        ),
+        (Make::Zone, [Value::Text(text)]) => option(Zone::of(text).map(Value::Zone)),
+        (Make::TimeOfDay, [Value::Text(text)]) => option(TimeOfDay::parse(text).map(Value::TimeOfDay)),
+        (Make::DateOfParts, [Value::Int(y), Value::Int(m), Value::Int(d)]) => {
+            option(Date::of(*y, *m, *d).map(Value::Date))
+        }
+        (Make::TimeOfDayOfParts, [Value::Int(h), Value::Int(m), rest @ ..]) => {
+            let second = match rest {
+                [] => 0,
+                [Value::Int(s)] => *s,
+                _ => return Ok(None),
+            };
+            option(TimeOfDay::of(*h, *m, second).map(Value::TimeOfDay))
+        }
         (Make::BytesOfHex, [Value::Text(text)]) => option(unhex(text).map(|bytes| Value::Bytes(bytes.into()))),
         (Make::BytesOfBase64, [Value::Text(text)]) => option(unbase64(text).map(|bytes| Value::Bytes(bytes.into()))),
         (Make::Bytes, [Value::List(items)]) => {
@@ -267,7 +279,8 @@ pub(crate) fn make(what: Make, args: &[Value]) -> Result<Option<Value>, Stop> {
 /// kind the method is of.
 pub(crate) fn ask(recv: &Value, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
     Ok(Some(match (recv, what, args) {
-        (Value::Time(at), Ask::InZone, [Value::Text(name)]) => Value::Zoned(Zoned { at: *at, zone: zone(name)? }),
+        (Value::Time(at), Ask::InZone, [Value::Zone(zone)]) => Value::Zoned(Zoned { at: *at, zone: *zone }),
+        (Value::TimeOfDay(time), ..) => return Ok(of_time(*time, what, args)),
         (Value::Date(date), ..) => return of_date(*date, what, args),
         (Value::Zoned(at), ..) => return of_zoned(*at, what, args),
         (Value::Bytes(bytes), ..) => return Ok(of_bytes(bytes, what, args)),
@@ -321,15 +334,8 @@ fn of_date(date: Date, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop>
         (Ask::Weekday, []) => Value::Int(date.weekday()),
         (Ask::PlusMonths, [Value::Int(n)]) => Value::Date(day(date.plus_months(*n))?),
         (Ask::PlusYears, [Value::Int(n)]) => Value::Date(day(years(date, *n))?),
-        (Ask::At, [Value::Text(clock), Value::Text(name)]) => {
-            let ms = parse_clock(clock).ok_or_else(|| Stop::said(format!("{clock} is not a time of day")))?;
-            let zone = zone(name)?;
-            Value::Zoned(Zoned { at: date.at(ms, zone), zone })
-        }
-        (Ask::Start, [Value::Text(name)]) => {
-            let zone = zone(name)?;
-            Value::Zoned(Zoned { at: date.at(0, zone), zone })
-        }
+        (Ask::At, [Value::TimeOfDay(time), Value::Zone(zone)]) => Value::Zoned(date.at(*time, *zone)),
+        (Ask::Start, [Value::Zone(zone)]) => Value::Zoned(date.at(TimeOfDay::MIDNIGHT, *zone)),
         _ => return Ok(None),
     }))
 }
@@ -339,17 +345,24 @@ fn years(date: Date, n: i64) -> Option<Date> {
     date.plus_months(n.checked_mul(12)?)
 }
 
+fn of_time(time: TimeOfDay, what: Ask, args: &[Value]) -> Option<Value> {
+    Some(Value::Int(match (what, args) {
+        (Ask::Hour, []) => time.hour(),
+        (Ask::Minute, []) => time.minute(),
+        (Ask::Second, []) => time.second(),
+        _ => return None,
+    }))
+}
+
 fn of_zoned(at: Zoned, what: Ask, args: &[Value]) -> Result<Option<Value>, Stop> {
-    let clock = at.clock();
     Ok(Some(match (what, args) {
         (Ask::Time, []) => Value::Time(at.at),
         (Ask::Date, []) => Value::Date(day(at.date())?),
-        (Ask::Hour, []) => Value::Int(clock / 3_600_000),
-        (Ask::Minute, []) => Value::Int(clock / 60_000 % 60),
-        (Ask::Second, []) => Value::Int(clock / 1000 % 60),
+        (Ask::TimeOfDay, []) => Value::TimeOfDay(at.clock()),
+        (Ask::Hour | Ask::Minute | Ask::Second, []) => return Ok(of_time(at.clock(), what, args)),
         (Ask::Weekday, []) => Value::Int(day(at.date())?.weekday()),
         (Ask::Offset, []) => Value::Duration(at.zone.offset_at(at.at)),
-        (Ask::Zone, []) => Value::text(at.zone.name()),
+        (Ask::Zone, []) => Value::Zone(at.zone),
         (Ask::PlusDays, [Value::Int(n)]) => moved(at.moved(|date| date.plus_days(*n)))?,
         (Ask::PlusMonths, [Value::Int(n)]) => moved(at.moved(|date| date.plus_months(*n)))?,
         (Ask::PlusYears, [Value::Int(n)]) => moved(at.moved(|date| years(date, *n)))?,
@@ -450,6 +463,7 @@ pub(crate) fn bin(op: Bin, a: &Value, b: &Value) -> Option<Result<Value, Stop>> 
         (Bin::Add, V::Date(x), V::Int(n)) | (Bin::Add, V::Int(n), V::Date(x)) => days(*x, Some(*n)),
         (Bin::Sub, V::Date(x), V::Int(n)) => days(*x, n.checked_neg()),
         (Bin::Sub, V::Date(x), V::Date(y)) => Some(Ok(V::Int(x.days() - y.days()))),
+        (Bin::Sub, V::TimeOfDay(x), V::TimeOfDay(y)) => Some(Ok(V::Duration(x.ms() - y.ms()))),
         (Bin::Add, V::Bytes(x), V::Bytes(y)) => Some(Ok(V::Bytes([&**x, &**y].concat().into()))),
         // The smaller is put in the larger, whose nodes it shares.
         (Bin::Add, V::Map(x), V::Map(y)) => {

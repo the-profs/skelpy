@@ -223,7 +223,7 @@ pub fn model_kind(model: &Value) -> ModelKind {
         }
         "Money" => Currency::of(said("cur")).map_or(ModelKind::Of("Text"), ModelKind::Money),
         kind => {
-            let known = ["Bool", "Date", "Duration", "Id"].into_iter().find(|one| *one == kind);
+            let known = ["Bool", "Date", "TimeOfDay", "Duration", "Zone", "Id"].into_iter().find(|one| *one == kind);
             ModelKind::Of(known.or_else(|| Number::of(kind).map(Number::name)).unwrap_or("Text"))
         }
     };

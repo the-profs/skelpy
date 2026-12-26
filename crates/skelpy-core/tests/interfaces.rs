@@ -190,7 +190,7 @@ enum Suit { Hearts, Spades }
         (
             "pure p() -> Int { counted([some(1)]).length() }",
             "K of counted is a kind that has Key, and Option[Int] has none",
-            "a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a \
+            "a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, an amount, Bytes, or a tuple or a \
              tag of these",
         ),
         (

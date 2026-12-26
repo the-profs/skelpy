@@ -10,7 +10,7 @@ use skelpy_core::text::own_name;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_core::value::key::{Key, map_of, set_of};
 use skelpy_core::value::number::{Float, Number, written_out};
-use skelpy_core::value::time::{Date, Zoned};
+use skelpy_core::value::time::{Date, TimeOfDay, Zoned};
 use skelpy_core::value::{Currency, Held, Rec, Value, unbase64};
 use skelpy_core::zones::read_time;
 use std::sync::Arc;
@@ -39,6 +39,8 @@ pub enum Cell {
     Time(i64),
     /// A day of the calendar.
     Date(Date),
+    /// A time of day.
+    TimeOfDay(TimeOfDay),
     /// What no kind of the language is read from, as a mistake says it: a day or a time that is none, as `infinity` or
     /// `0000-00-00`, or a JSON value.
     Strange(String),
@@ -51,6 +53,16 @@ impl Cell {
     #[must_use]
     pub fn no_day(text: &str) -> Cell {
         Cell::Strange(format!("the day {text}, which is no day of the years 1 to 9999"))
+    }
+
+    /// A time a database keeps of a day, `09:30:00` or `09:30:00.25`, to the thousandth of a second: one past the day's
+    /// end, or a length of time, as the database writes it, when it is none.
+    #[must_use]
+    pub fn time_of_day(text: &str) -> Cell {
+        let (whole, part) = text.split_once('.').unwrap_or((text, ""));
+        let part = format!("{part:0<3}");
+        let read = part.get(..3).and_then(|ms| TimeOfDay::parse(&format!("{whole}.{ms}")));
+        read.map_or_else(|| Cell::Strange(format!("the time {text}, which is no time of day")), Cell::TimeOfDay)
     }
 
     /// A time a database holds that is no instant, as the database writes it.
@@ -75,6 +87,7 @@ impl Cell {
             Cell::Bytes(_) => "bytes".into(),
             Cell::Time(_) => "a time".into(),
             Cell::Date(_) => "a day".into(),
+            Cell::TimeOfDay(_) => "a time of day".into(),
             Cell::Strange(what) => what.clone(),
             Cell::Null => "NULL".into(),
             Cell::Value(value) => format!("a {}", value_kind(value)),
@@ -94,7 +107,9 @@ pub(crate) fn value_kind(value: &Value) -> &'static str {
         Value::Time(_) => "time",
         Value::Duration(_) => "duration",
         Value::Date(_) => "date",
+        Value::TimeOfDay(_) => "time of day",
         Value::Zoned(_) => "zoned",
+        Value::Zone(_) => "zone",
         Value::Bytes(_) => "bytes",
         Value::Tuple(_) => "tuple",
         Value::Map(_) => "map",
@@ -239,6 +254,33 @@ pub struct Cells {
     pub bool_from_int: bool,
 }
 
+// A value that a row of the memory stand-in holds already, which is checked as a database's are. A time and a length of
+// time are in it as their milliseconds.
+fn held_value(prog: &Program, type_: &SType, value: &Value, at: &dyn Fn() -> String) -> Result<Value, String> {
+    let expected = match type_.name.as_str() {
+        "Time" | "Duration" => Some("int"),
+        "Date" => Some("date"),
+        "TimeOfDay" => Some("time of day"),
+        "Zone" => Some("zone"),
+        "Bytes" => Some("bytes"),
+        "Text" => Some("text"),
+        "Bool" => Some("bool"),
+        "Money" => Some("money"),
+        "Id" => Some("id"),
+        name if prog.enums.contains(name) => Some("tag"),
+        name => Number::of(name).map(|number| value_kind(&number.zero())),
+    };
+    let kind = value_kind(value);
+    if Some(kind) != expected {
+        return Err(format!("{} is a {kind}, where {} is asked for", at(), type_.name));
+    }
+    Ok(match (type_.name.as_str(), value) {
+        ("Time", Value::Int(ms)) => Value::Time(*ms),
+        ("Duration", Value::Int(ms)) => Value::Duration(*ms),
+        _ => value.clone(),
+    })
+}
+
 /// A cell read as a kind: an `Option` from NULL or what it holds, and any other kind from what its column holds. Where
 /// it is, `at`, is worked out only to say a mistake, so a row read whole costs no text.
 ///
@@ -265,28 +307,7 @@ pub fn cell_value(
         return Err(format!("{} is NULL, and is not an Option", at()));
     }
     if let Cell::Value(value) = cell {
-        // A row of the memory stand-in holds values already, which are checked as a database's are. A time and a length of
-        // time are in it as their milliseconds.
-        let expected = match type_.name.as_str() {
-            "Time" | "Duration" => Some("int"),
-            "Date" => Some("date"),
-            "Bytes" => Some("bytes"),
-            "Text" => Some("text"),
-            "Bool" => Some("bool"),
-            "Money" => Some("money"),
-            "Id" => Some("id"),
-            name if prog.enums.contains(name) => Some("tag"),
-            name => Number::of(name).map(|number| value_kind(&number.zero())),
-        };
-        let kind = value_kind(value);
-        if Some(kind) != expected {
-            return Err(format!("{} is a {kind}, where {} is asked for", at(), type_.name));
-        }
-        return Ok(match (type_.name.as_str(), value) {
-            ("Time", Value::Int(ms)) => Value::Time(*ms),
-            ("Duration", Value::Int(ms)) => Value::Duration(*ms),
-            _ => value.clone(),
-        });
+        return held_value(prog, type_, value, at);
     }
     let wrong = |what: String| format!("{} is {what}, where {} is asked for", at(), show_type(type_));
     let within = |n: i128| i64::try_from(n).map_err(|_| wrong("outside 64 bits".into()));
@@ -304,6 +325,14 @@ pub fn cell_value(
             Cell::Date(day) => Ok(Value::Date(*day)),
             Cell::Text(text) => {
                 Date::parse(text).map(Value::Date).ok_or_else(|| wrong(format!("\"{text}\", which is no day")))
+            }
+            other => Err(wrong(other.said())),
+        },
+        "TimeOfDay" | "Zone" => match cell {
+            Cell::TimeOfDay(time) if type_.name == "TimeOfDay" => Ok(Value::TimeOfDay(*time)),
+            Cell::Text(text) => {
+                let what = if type_.name == "Zone" { "time zone" } else { "time of day" };
+                Value::typed(&type_.name, text).ok_or_else(|| wrong(format!("\"{text}\", which is no {what}")))
             }
             other => Err(wrong(other.said())),
         },
@@ -477,7 +506,8 @@ fn json_value(prog: &Program, said: Said, data: &Json, at: &str) -> Result<Value
         }
         let (key, value) = (held(0)?, held(1)?);
         // A kind whose JSON is a text is its own name there, and any other is read from the JSON the name writes.
-        let plain = ["Text", "Id", "Date", "Zoned", "Decimal", "Bytes"].contains(&key.ty.name.as_str())
+        let plain = ["Text", "Id", "Date", "TimeOfDay", "Zoned", "Zone", "Decimal", "Bytes"]
+            .contains(&key.ty.name.as_str())
             || prog.is_plain(&key.ty.name);
         let mut read = Vec::with_capacity(entries.len());
         for (name, item) in entries {

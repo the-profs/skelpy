@@ -1,0 +1,25 @@
+record Slot { id: Id, starts: TimeOfDay, zone: Zone, day: Date }
+shared slots: List[Slot] = []
+shared opens: TimeOfDay = "25:00"
+shared home: Zone = "Atlantis/Centre"
+shared by_hour: Map[TimeOfDay, Int] = ["9:00": 1]
+pure read_out(day: Date, text: Text) -> Zoned { day.at(text, "Europe/Rome") }
+pure zone_of(day: Date, text: Text) -> Zoned { day.start(text) }
+pure put_in(day: Date, hour: Int) -> Zoned { day.at("{hour}:00", "UTC") }
+pure of_year(year: Int) -> Date { Date.of(year, 1, 1) }
+pure no_day() -> Date { Date.of(2026, 2, 30) }
+pure later(time: TimeOfDay) -> TimeOfDay { time + 30.min }
+pure by_minutes(time: TimeOfDay) -> TimeOfDay { time - 30 }
+pure before(time: TimeOfDay, at: Time) -> Bool { time < at }
+pure before_there(time: TimeOfDay, at: Zoned) -> Bool { time < at }
+pure on_day(day: Date, time: TimeOfDay) -> Zoned { day + time }
+pure of_instant(at: Time) -> TimeOfDay { at }
+pure hour_of(at: Time) -> Int { at.hour() }
+pure named(zone: Zone) -> Text { zone }
+pure made() -> TimeOfDay { TimeOfDay.of(9, 30) }
+pure made_zone() -> Zone { Zone.of("UTC") }
+pure first(zone: Zone) -> Bool { zone < "UTC" }
+pure sorted(all: List[Slot]) -> List[Slot] { all.sort_by(|slot| slot.zone) }
+pure summed(all: List[Slot]) -> Duration { all.sum(|slot| slot.starts) }
+pure either(early: Bool) -> TimeOfDay { if early { "09:30" } else { "six" } }
+pure some_time(time: Option[TimeOfDay]) -> Bool { time == "09:30" }

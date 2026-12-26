@@ -365,6 +365,34 @@
       "hex": "1700a8e84a9b010000090000004574632f474d542b35"
     },
     {
+      "text": "time_of_day(00:00)",
+      "hex": "1f00000000"
+    },
+    {
+      "text": "time_of_day(09:30)",
+      "hex": "1fc0d90902"
+    },
+    {
+      "text": "time_of_day(09:30:15)",
+      "hex": "1f58140a02"
+    },
+    {
+      "text": "time_of_day(09:30:00.250)",
+      "hex": "1fbada0902"
+    },
+    {
+      "text": "time_of_day(23:59:59.999)",
+      "hex": "1fff5b2605"
+    },
+    {
+      "text": "zone(\"Europe/Rome\")",
+      "hex": "200b0000004575726f70652f526f6d65"
+    },
+    {
+      "text": "zone(\"+05:45\")",
+      "hex": "20060000002b30353a3435"
+    },
+    {
       "text": "bytes()",
       "hex": "1800000000"
     },
@@ -465,6 +493,14 @@
       "hex": "1b020000001518fcffffffffffff150100000000000000"
     },
     {
+      "text": "set(time_of_day(08:00), time_of_day(20:00))",
+      "hex": "1b020000001f0074b7011f00a24a04"
+    },
+    {
+      "text": "set(zone(\"+01:00\"), zone(\"Asia/Tokyo\"), zone(\"UTC\"))",
+      "hex": "1b0300000020060000002b30313a3030200a000000417369612f546f6b796f2003000000555443"
+    },
+    {
       "text": "set(bytes(), bytes(00), bytes(00ff), bytes(01))",
       "hex": "1b040000001800000000180100000000180200000000ff180100000001"
     },
@@ -504,7 +540,7 @@
     },
     {
       "why": "a kind byte no kind has",
-      "hex": "1f"
+      "hex": "21"
     },
     {
       "why": "nothing",
@@ -619,6 +655,22 @@
       "hex": "17000000000000000000000000"
     },
     {
+      "why": "a time of day cut short",
+      "hex": "1f0000"
+    },
+    {
+      "why": "a time of day that is the next midnight",
+      "hex": "1f005c2605"
+    },
+    {
+      "why": "a zone alone that is not one",
+      "hex": "20090000004d6172732f42617365"
+    },
+    {
+      "why": "a zone alone not in its one form, its capitals missing",
+      "hex": "200b0000006575726f70652f726f6d65"
+    },
+    {
       "why": "more bytes than are left",
       "hex": "180300000000ff"
     },
@@ -729,6 +781,10 @@
     {
       "why": "a tag that holds more values than there are",
       "hex": "1e02000000417402000000020100000000000000"
+    },
+    {
+      "why": "bytes as a key before a time of day",
+      "hex": "1b0200000018000000001f00000000"
     }
   ]
 }

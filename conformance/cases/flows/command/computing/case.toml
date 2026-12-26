@@ -40,7 +40,7 @@ stderr = "error: a function is not a value to keep, to show, or to compare\n -->
 [[step]]
 run = ["check", "kinds.sky"]
 exit = 1
-stderr = "error: text is Text, found Int\n --> kinds.sky:3:10\n  |\n3 |   text = n\n  |          ^\n  = see: skelpy explain wrong-kind\n\nerror: expected a List, found Int\n --> kinds.sky:9:15\n  |\n9 |   for item in n { sum = sum + item }\n  |               ^\n  = see: skelpy explain wrong-kind\n\nerror: given returns Text, found Int\n  --> kinds.sky:14:21\n   |\n14 |   if n > 3 { return n }\n   |                     ^\n   = see: skelpy explain wrong-kind\n\nerror: expected Int, found Text\n  --> kinds.sky:18:40\n   |\n18 | pure between(n: Int) -> List[Int] { 0..\"{n}\" }\n   |                                        ^\n   = see: skelpy explain wrong-kind\n\n4 errors\n"
+stderr = "error: text is Text, found Int\n --> kinds.sky:3:10\n  |\n3 |   text = n\n  |          ^\n  = help: a text shows a value in a hole: \"{x}\"\n  = see: skelpy explain wrong-kind\n\nerror: expected a List, found Int\n --> kinds.sky:9:15\n  |\n9 |   for item in n { sum = sum + item }\n  |               ^\n  = see: skelpy explain wrong-kind\n\nerror: given returns Text, found Int\n  --> kinds.sky:14:21\n   |\n14 |   if n > 3 { return n }\n   |                     ^\n   = help: a text shows a value in a hole: \"{x}\"\n   = see: skelpy explain wrong-kind\n\nerror: expected Int, found Text\n  --> kinds.sky:18:40\n   |\n18 | pure between(n: Int) -> List[Int] { 0..\"{n}\" }\n   |                                        ^\n   = see: skelpy explain wrong-kind\n\n4 errors\n"
 
 [[step]]
 run = ["check", "writes.sky"]

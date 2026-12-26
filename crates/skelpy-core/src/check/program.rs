@@ -351,15 +351,15 @@ impl Program {
         Some(format!("{name} is a module, which this file reaches when it imports it: import {module}"))
     }
 
-    /// Whether a window may read a time zone: a `Zoned` is in what the program keeps or an effect takes, which a window
-    /// may be sent, or an expression that is not of the server alone gives one.
+    /// Whether a window may read a time zone: a `Zoned` or a `Zone` is in what the program keeps or an effect takes,
+    /// which a window may be sent, or an expression that is not of the server alone gives one.
     #[must_use]
     pub fn window_zones(&self) -> bool {
         fn written(ty: &SType) -> bool {
-            ty.name == "Zoned" || ty.args.iter().any(written)
+            ty.name == "Zoned" || ty.name == "Zone" || ty.args.iter().any(written)
         }
         fn found(ty: &Ty) -> bool {
-            ty.kind == TyKind::Zoned || ty.holds().into_iter().any(found)
+            matches!(ty.kind, TyKind::Zoned | TyKind::Zone) || ty.holds().into_iter().any(found)
         }
         let kept = self.records.keys().chain(self.enums.keys()).flat_map(|name| self.parts_of(name));
         let taken = self.effects().flat_map(|effect| &effect.params);

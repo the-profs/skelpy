@@ -3,7 +3,7 @@
 use super::held::Held;
 use super::key::Key;
 use super::number::{Decimal, Fixed, Float, Width};
-use super::time::{Date, Zoned};
+use super::time::{Date, TimeOfDay, Zoned};
 use super::tree::Tree;
 use super::{Currency, Locked, Personal, Rec, Value};
 use crate::zones::Zone;
@@ -40,6 +40,8 @@ const SET: u8 = 27;
 const OK: u8 = 28;
 const ERR: u8 = 29;
 const HELD: u8 = 30;
+const TIME_OF_DAY: u8 = 31;
+const ZONE: u8 = 32;
 
 /// How deep the bytes of a value may nest, each list, record, tuple, map, set, `some`, tag that holds values, and
 /// person's value one level: deeper bytes are not a value, and a value deeper has no bytes. It bounds what a window, a
@@ -274,6 +276,14 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
             out.put(&zoned.at.to_le_bytes());
             text(&zoned.zone.name(), out)?;
         }
+        Value::TimeOfDay(time) => {
+            out.byte(TIME_OF_DAY);
+            out.put(&time.ms().to_le_bytes()[..4]);
+        }
+        Value::Zone(zone) => {
+            out.byte(ZONE);
+            text(&zone.name(), out)?;
+        }
         Value::Bytes(bytes) => {
             out.byte(BYTES);
             length(bytes.len(), out)?;
@@ -434,6 +444,14 @@ impl<'a> Reader<'a> {
         Ok(i64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
     }
 
+    // A zone, by its name in its one form.
+    fn zone(&mut self) -> Result<Zone, NotAValue> {
+        let name = self.name()?;
+        Zone::of(&name)
+            .filter(|zone| *zone.name() == *name)
+            .ok_or_else(|| NotAValue(format!("a zone that is not one, or not in its one form, {name}")))
+    }
+
     // A count of items, which cannot be more than the bytes left, as each takes one at least.
     fn count(&mut self) -> Result<usize, NotAValue> {
         let n = self.u32()?;
@@ -522,7 +540,7 @@ impl<'a> Reader<'a> {
             INT | FLOAT | TIME | DURATION => {
                 self.take(8)?;
             }
-            DATE => {
+            DATE | TIME_OF_DAY => {
                 self.take(4)?;
             }
             DECIMAL => {
@@ -535,7 +553,7 @@ impl<'a> Reader<'a> {
             ID => {
                 self.take(16)?;
             }
-            TEXT | TAG | BYTES => {
+            TEXT | TAG | BYTES | ZONE => {
                 let n = self.u32()?;
                 self.take(n)?;
             }
@@ -636,12 +654,14 @@ impl<'a> Reader<'a> {
             }
             ZONED => {
                 let at = self.i64()?;
-                let name = self.name()?;
-                let zone = Zone::of(&name)
-                    .filter(|zone| *zone.name() == *name)
-                    .ok_or_else(|| NotAValue(format!("a zone that is not one, or not in its one form, {name}")))?;
-                Value::Zoned(Zoned { at, zone })
+                Value::Zoned(Zoned { at, zone: self.zone()? })
             }
+            TIME_OF_DAY => i64::try_from(self.u32()?)
+                .ok()
+                .and_then(TimeOfDay::of_ms)
+                .map(Value::TimeOfDay)
+                .ok_or_else(|| NotAValue("a time of day of 24 hours or more".to_string()))?,
+            ZONE => Value::Zone(self.zone()?),
             BYTES => {
                 let n = self.u32()?;
                 Value::Bytes(self.take(n)?.into())

@@ -42,6 +42,10 @@ pub enum Value {
     Date(i32),
     /// An instant, in milliseconds since 1970, and the zone it is read in.
     Zoned(i64, String),
+    /// A time of day, in milliseconds after midnight.
+    TimeOfDay(i64),
+    /// A time zone, by its name.
+    Zone(String),
     /// Bytes.
     Bytes(Vec<u8>),
     /// A text.
@@ -89,7 +93,7 @@ impl Value {
         }
     }
 
-    /// Whether the value is of a kind that only a log of format 6 holds, bytes 17 to 30, or holds one.
+    /// Whether the value is of a kind that only a log of format 6 holds, bytes 17 to 32, or holds one.
     pub fn has_newer_kinds(&self) -> bool {
         match self {
             Value::Fixed(..)
@@ -99,6 +103,8 @@ impl Value {
             | Value::Duration(_)
             | Value::Date(_)
             | Value::Zoned(..)
+            | Value::TimeOfDay(_)
+            | Value::Zone(_)
             | Value::Bytes(_)
             | Value::Tuple(_)
             | Value::Map(_)
@@ -138,8 +144,10 @@ impl Value {
             Value::Time(_) => 9,
             Value::Duration(_) => 10,
             Value::Date(_) => 11,
-            Value::Bytes(_) => 12,
-            Value::Tuple(items) if items.iter().all(|item| item.rank().is_some()) => 13,
+            Value::TimeOfDay(_) => 12,
+            Value::Zone(_) => 13,
+            Value::Bytes(_) => 14,
+            Value::Tuple(items) if items.iter().all(|item| item.rank().is_some()) => 15,
             _ => return None,
         })
     }
@@ -152,14 +160,17 @@ impl Value {
             (Value::Bool(a), Value::Bool(b)) => a.cmp(b),
             (Value::Int(a), Value::Int(b))
             | (Value::Time(a), Value::Time(b))
-            | (Value::Duration(a), Value::Duration(b)) => a.cmp(b),
+            | (Value::Duration(a), Value::Duration(b))
+            | (Value::TimeOfDay(a), Value::TimeOfDay(b)) => a.cmp(b),
             // Those with a sign are first, then those of fewer bytes.
             (Value::Fixed(size, sign, a), Value::Fixed(other_size, other_sign, b)) => {
                 (!sign, size).cmp(&(!other_sign, other_size)).then_with(|| digits_order(a, b))
             }
             (Value::Decimal(..), Value::Decimal(..)) => digits_order(&self.digits(), &other.digits()),
             (Value::Float(a), Value::Float(b)) => f64::from_bits(*a).total_cmp(&f64::from_bits(*b)),
-            (Value::Text(a), Value::Text(b)) | (Value::Tag(a), Value::Tag(b)) => units(a, b),
+            (Value::Text(a), Value::Text(b)) | (Value::Tag(a), Value::Tag(b)) | (Value::Zone(a), Value::Zone(b)) => {
+                units(a, b)
+            }
             (Value::Id(a), Value::Id(b)) => a.cmp(b),
             (Value::Money(a, currency), Value::Money(b, other)) => currency.cmp(other).then(a.cmp(b)),
             (Value::Date(a), Value::Date(b)) => a.cmp(b),
@@ -217,6 +228,12 @@ impl Value {
             }
             Value::Zoned(ms, zone) => {
                 let _ = write!(out, "zoned({ms}, {})", quoted(zone));
+            }
+            Value::TimeOfDay(ms) => {
+                let _ = write!(out, "time_of_day({})", clock(*ms));
+            }
+            Value::Zone(zone) => {
+                let _ = write!(out, "zone({})", quoted(zone));
             }
             Value::Bytes(bytes) => {
                 out.push_str("bytes(");
@@ -375,6 +392,30 @@ fn days_of(text: &str) -> Option<i32> {
     let lengths = months(year);
     lengths.get(month.checked_sub(1)?).filter(|length| held(length))?;
     Some(FIRST_DAY + days_before(year) + lengths[..month - 1].iter().sum::<i32>() + day - 1)
+}
+
+// So many milliseconds are a day.
+const DAY: i64 = 86_400_000;
+
+// A time of day as ISO 8601 writes it, `09:30`, with the seconds and the thousandths of one that it has.
+fn clock(ms: i64) -> String {
+    let mut out = format!("{:02}:{:02}", ms / 3_600_000, ms / 60_000 % 60);
+    let (second, part) = (ms / 1000 % 60, ms % 1000);
+    if second != 0 || part != 0 {
+        let _ = write!(out, ":{second:02}");
+    }
+    if part != 0 {
+        let _ = write!(out, ".{part:03}");
+    }
+    out
+}
+
+// The milliseconds after midnight of a time of day, as `clock` writes it.
+fn clock_of(text: &str) -> Option<u32> {
+    let mut parts = text.split([':', '.']);
+    let mut next = || parts.next().map_or(Some(0), |part| part.parse::<i64>().ok());
+    let ms = ((next()? * 60 + next()?) * 60 + next()?) * 1000 + next()?;
+    (clock(ms) == text && ms < DAY).then(|| u32::try_from(ms).ok()).flatten()
 }
 
 // Whether a text is a zone in its one form: a name of the list, or an offset, `+01:00`.
@@ -547,7 +588,7 @@ impl Reader<'_> {
                 Value::Locked(Box::new(owner), self.take(n)?.to_vec(), until)
             }
             17..=19 => self.number(kind)?,
-            20..=27 => self.data(kind)?,
+            20..=27 | 31 | 32 => self.data(kind)?,
             other => return Err(NotAValue(format!("no kind is the byte {other}"))),
         })
     }
@@ -593,6 +634,15 @@ impl Reader<'_> {
         })
     }
 
+    // The name of a zone, in its one form.
+    fn zone(&mut self) -> Result<String, NotAValue> {
+        let zone = self.text()?;
+        if !is_zone(&zone) {
+            return Err(NotAValue(format!("a zone that is none, or is not in its one form, {zone}")));
+        }
+        Ok(zone)
+    }
+
     // A kind of time, bytes, a tuple, a map, or a set.
     fn data(&mut self, kind: u8) -> Result<Value, NotAValue> {
         Ok(match kind {
@@ -608,12 +658,16 @@ impl Reader<'_> {
             }
             23 => {
                 let at = self.i64()?;
-                let zone = self.text()?;
-                if !is_zone(&zone) {
-                    return Err(NotAValue(format!("a zone that is none, or is not in its one form, {zone}")));
-                }
-                Value::Zoned(at, zone)
+                Value::Zoned(at, self.zone()?)
             }
+            31 => {
+                let ms = i64::try_from(self.u32()?).unwrap_or(i64::MAX);
+                if ms >= DAY {
+                    return Err(NotAValue(format!("the time of day {ms}, which is past the end of the day")));
+                }
+                Value::TimeOfDay(ms)
+            }
+            32 => Value::Zone(self.zone()?),
             24 => {
                 let n = self.u32()?;
                 Value::Bytes(self.take(n)?.to_vec())
@@ -902,6 +956,18 @@ impl Writer<'_> {
                 self.out.extend_from_slice(&at.to_le_bytes());
                 self.put_text(&zone);
             }
+            "time_of_day" => {
+                let ms = clock_of(&self.inside()?).ok_or_else(|| self.mistake("a time of day, 09:30"))?;
+                self.out.push(31);
+                self.out.extend_from_slice(&ms.to_le_bytes());
+            }
+            "zone" => {
+                self.eat("(")?;
+                let zone = self.quoted()?;
+                self.eat(")")?;
+                self.out.push(32);
+                self.put_text(&zone);
+            }
             "bytes" => {
                 let digits = self.inside()?;
                 let bytes = unhex(&digits).ok_or_else(|| self.mistake("two hex digits for each byte"))?;
@@ -930,7 +996,9 @@ impl Writer<'_> {
             "decimal" | "float" | "i8" | "i16" | "i32" | "i128" | "u8" | "u16" | "u32" | "u64" | "u128" => {
                 self.number(&word)?;
             }
-            "time" | "duration" | "date" | "zoned" | "bytes" | "tuple" | "map" | "set" => self.data(&word)?,
+            "time" | "duration" | "date" | "zoned" | "time_of_day" | "zone" | "bytes" | "tuple" | "map" | "set" => {
+                self.data(&word)?;
+            }
             "true" | "false" => self.out.extend_from_slice(&[1, u8::from(word == "true")]),
             "forgotten" => self.out.push(11),
             "sealed" => self.out.push(13),

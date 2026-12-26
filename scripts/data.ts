@@ -1,4 +1,4 @@
-// Opens a program of days, lengths of time, zones, a map, and a set in a real browser and checks that the window works
+// Opens a program of days, times of day, lengths of time, zones, a map, and a set in a real browser and checks that the window works
 // out the calendar of a zone as the server does, from the table of zones its page is given; that an input holds a day
 // and a length of time and says a text that is neither; that a map is drawn, and drawn again as it changes; that an
 // address holds a day; and that a program that reads no zone is not given the table.
@@ -30,17 +30,22 @@ try {
   page.on("request", (req) => asked.push(new URL(req.url()).pathname));
   await page.goto(dev.url);
   const day = page.getByLabel("Day");
+  const opens = page.getByLabel("Opens");
   const long = page.getByLabel("Long");
   const zone = page.getByLabel("Zone");
   const visit = page.getByRole("button", { name: "Visit" });
   await day.waitFor({ timeout: 3000 });
   report.check("the page is given the time zones, once", asked.filter((path) => /^\/zones\.[0-9a-f]{12}\.txt$/.test(path)).length === 1);
   report.check("an input of a day holds it", (await day.inputValue()) === "2026-03-29");
+  report.check("one of a time of day holds it", (await opens.inputValue()) === "09:30");
   report.check("and one of a length of time its units", (await long.inputValue()) === "1h 30min");
   report.check("a tuple a pure gives is read by its places", (await page.locator("#long").textContent()) === "90 1 h 30 min");
 
   await day.fill("2026-01-31");
   report.check("a day moves by the calendar in the window", (await page.locator("#next").textContent()) === "2026-02-01 2026-02-28");
+  await opens.fill("14:05");
+  report.check("a time of day is read as it is given", (await page.locator("#opens").textContent()) === "14:05 14 late 13h 35min");
+  await opens.fill("09:30");
   await long.fill("2h");
   report.check("a length of time is read as it is typed", (await page.locator("#long").textContent()) === "120 2 h 0 min");
   await long.fill("2 hours");
@@ -49,6 +54,11 @@ try {
   await page.waitForTimeout(300);
   report.check("and nothing is sent for it", (await page.locator("#visits li").count()) === 0);
   await long.fill("45min");
+  await zone.fill("Mars/Base");
+  report.check("a zone that is none is said by its input", (await zone.getAttribute("aria-invalid")) === "true");
+  await visit.click();
+  await page.waitForTimeout(300);
+  report.check("and is not sent either", (await page.locator("#visits li").count()) === 0);
 
   report.check("a map is drawn in the order of its keys", (await page.locator("#table li").allTextContents()).join() === "cocoa: 400,tea: 250");
   report.check("and read by a key", (await page.locator("#tea").textContent()) === "250");
@@ -73,7 +83,7 @@ try {
   await page.locator("h1").waitFor({ timeout: 3000 });
   await page.reload();
   await page.locator("h1").waitFor({ timeout: 3000 });
-  report.check("a day and a length of time in an address open the same screen again", (await page.locator("h1").textContent()) === "On 2028-02-29" && (await page.locator("#for").textContent()) === "45min");
+  report.check("a day, a time of day, a zone, and a length of time in an address open the same screen again", (await page.locator("h1").textContent()) === "On 2028-02-29" && (await page.locator("#for").textContent()) === "45min" && (await page.locator("#from").textContent()) === "2028-02-29T09:30:00-03:30");
 
   await page.goto("about:blank");
   dev.stop();

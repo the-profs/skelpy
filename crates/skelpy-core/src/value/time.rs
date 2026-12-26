@@ -1,6 +1,6 @@
-//! The kinds of time beside an instant: a length of time, `1d 2h 30min`; a day of the calendar, `2026-12-25`; and an
-//! instant read in a zone, `2026-12-25T09:30:00+01:00 Europe/Rome`. The calendar is the proleptic one of ISO 8601, and
-//! the zones are those of the binary (`zones`), so each is worked out alike on every machine.
+//! The kinds of time beside an instant: a length of time, `1d 2h 30min`; a day of the calendar, `2026-12-25`; a time of
+//! day, `09:30`; and an instant read in a zone, `2026-12-25T09:30:00+01:00 Europe/Rome`. The calendar is the proleptic
+//! one of ISO 8601, and the zones are those of the binary (`zones`), so each is worked out alike on every machine.
 
 use crate::zones::{Zone, civil, days_of, instant_of, read_time};
 use std::cmp::Ordering;
@@ -169,10 +169,10 @@ impl Date {
         format!("{year:04}-{month:02}-{day:02}")
     }
 
-    /// The instant the clocks of a zone show a time of this day, in milliseconds after midnight (`instant_of`).
+    /// The instant the clocks of a zone show a time of this day (`instant_of`).
     #[must_use]
-    pub fn at(self, ms: i64, zone: Zone) -> i64 {
-        instant_of(self.days() * DAY + ms, zone)
+    pub fn at(self, clock: TimeOfDay, zone: Zone) -> Zoned {
+        Zoned { at: instant_of(self.days() * DAY + clock.ms(), zone), zone }
     }
 }
 
@@ -186,19 +186,81 @@ fn month_days(year: i64, month: i64) -> i64 {
     }
 }
 
-/// The milliseconds after midnight of a time of day, `09:30` or `09:30:15`; none of a text that is not one.
-#[must_use]
-pub fn parse_clock(text: &str) -> Option<i64> {
-    let bytes = text.as_bytes();
-    if !matches!(bytes.len(), 5 | 8) || bytes.iter().skip(2).step_by(3).any(|b| *b != b':') {
-        return None;
+/// A time of day, what a clock on a wall shows, `09:30`, as its count of milliseconds after midnight.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct TimeOfDay(u32);
+
+impl TimeOfDay {
+    /// The start of the day, `00:00`.
+    pub const MIDNIGHT: TimeOfDay = TimeOfDay(0);
+
+    /// The time so many milliseconds after midnight, when the day has it.
+    #[must_use]
+    pub fn of_ms(ms: i64) -> Option<TimeOfDay> {
+        u32::try_from(ms).ok().filter(|ms| i64::from(*ms) < DAY).map(TimeOfDay)
     }
-    let two = |at: usize| -> Option<i64> {
-        let (a, b) = (bytes[at], bytes[at + 1]);
-        (a.is_ascii_digit() && b.is_ascii_digit()).then(|| i64::from(a - b'0') * 10 + i64::from(b - b'0'))
-    };
-    let (hours, minutes, seconds) = (two(0)?, two(3)?, if bytes.len() == 8 { two(6)? } else { 0 });
-    (hours < 24 && minutes < 60 && seconds < 60).then_some(((hours * 60 + minutes) * 60 + seconds) * 1000)
+
+    /// Its count of milliseconds after midnight.
+    #[must_use]
+    pub fn ms(self) -> i64 {
+        i64::from(self.0)
+    }
+
+    /// The time of an hour, a minute, and a second, when a clock shows it.
+    #[must_use]
+    pub fn of(hour: i64, minute: i64, second: i64) -> Option<TimeOfDay> {
+        let shown = (0..24).contains(&hour) && (0..60).contains(&minute) && (0..60).contains(&second);
+        shown.then(|| TimeOfDay::of_ms(((hour * 60 + minute) * 60 + second) * 1000)).flatten()
+    }
+
+    /// The hour it shows, from 0 to 23.
+    #[must_use]
+    pub fn hour(self) -> i64 {
+        self.ms() / 3_600_000
+    }
+
+    /// The minute it shows.
+    #[must_use]
+    pub fn minute(self) -> i64 {
+        self.ms() / 60_000 % 60
+    }
+
+    /// The second it shows.
+    #[must_use]
+    pub fn second(self) -> i64 {
+        self.ms() / 1000 % 60
+    }
+
+    /// The time `09:30`, `09:30:15`, or `09:30:15.250` writes, two digits for each and three for the thousandths; none
+    /// of a text that is not one.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<TimeOfDay> {
+        fn number(digits: &str, many: usize) -> Option<i64> {
+            (digits.len() == many && digits.bytes().all(|b| b.is_ascii_digit())).then(|| digits.parse().ok()).flatten()
+        }
+        let (hour, rest) = text.split_once(':')?;
+        let (minute, rest) = rest.split_once(':').map_or((rest, None), |(minute, rest)| (minute, Some(rest)));
+        let (second, ms) = match rest.map(|rest| rest.split_once('.').map_or((rest, None), |(s, ms)| (s, Some(ms)))) {
+            None => (0, 0),
+            Some((second, ms)) => (number(second, 2)?, ms.map_or(Some(0), |ms| number(ms, 3))?),
+        };
+        TimeOfDay::of_ms(TimeOfDay::of(number(hour, 2)?, number(minute, 2)?, second)?.ms() + ms)
+    }
+
+    /// The time as ISO 8601 writes it, `09:30`, with its seconds when it has some, `09:30:15`, and its thousandths of one
+    /// when it has some, `09:30:15.250`.
+    #[must_use]
+    pub fn show(self) -> String {
+        let mut out = format!("{:02}:{:02}", self.hour(), self.minute());
+        let ms = self.ms() % 1000;
+        if self.second() != 0 || ms != 0 {
+            let _ = write!(out, ":{:02}", self.second());
+        }
+        if ms != 0 {
+            let _ = write!(out, ".{ms:03}");
+        }
+        out
+    }
 }
 
 /// An instant, and the zone it is read in. Two are equal when both are; they are ordered by their instant.
@@ -222,17 +284,16 @@ impl Zoned {
         Date::of_days(self.wall().div_euclid(DAY))
     }
 
-    /// The milliseconds its clock shows after midnight.
+    /// What its clock shows.
     #[must_use]
-    pub fn clock(self) -> i64 {
-        self.wall().rem_euclid(DAY)
+    pub fn clock(self) -> TimeOfDay {
+        TimeOfDay::of_ms(self.wall().rem_euclid(DAY)).unwrap_or(TimeOfDay::MIDNIGHT)
     }
 
     /// The same hour of the day a `Date` moves to, in its zone.
     #[must_use]
     pub fn moved(self, to: impl FnOnce(Date) -> Option<Date>) -> Option<Zoned> {
-        let at = to(self.date()?)?.at(self.clock(), self.zone);
-        Some(Zoned { at, zone: self.zone })
+        Some(to(self.date()?)?.at(self.clock(), self.zone))
     }
 
     /// The instant and the zone a text writes, as `show` does, `2026-12-25T09:30:00+01:00 Europe/Rome`, or with an
@@ -261,15 +322,11 @@ impl Zoned {
     pub fn show(self) -> String {
         let wall = self.wall();
         let (year, month, day) = civil(wall.div_euclid(DAY));
-        let ms = wall.rem_euclid(DAY);
-        let mut out = format!(
-            "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}",
-            ms / 3_600_000,
-            ms / 60_000 % 60,
-            ms / 1000 % 60
-        );
-        if ms % 1000 != 0 {
-            let _ = write!(out, ".{:03}", ms % 1000);
+        let clock = self.clock();
+        let mut out =
+            format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", clock.hour(), clock.minute(), clock.second());
+        if clock.ms() % 1000 != 0 {
+            let _ = write!(out, ".{:03}", clock.ms() % 1000);
         }
         // An offset is of whole minutes, but for a few zones before 1973.
         let offset = self.zone.offset_at(self.at) / 1000;
@@ -294,17 +351,14 @@ impl PartialOrd for Zoned {
 }
 
 impl Ord for Zoned {
-    // Two of one instant in two zones are ordered by the names of the zones, so the order is the same on every machine.
     fn cmp(&self, other: &Zoned) -> Ordering {
-        self.at.cmp(&other.at).then_with(|| {
-            if self.zone == other.zone { Ordering::Equal } else { self.zone.name().cmp(&other.zone.name()) }
-        })
+        self.at.cmp(&other.at).then_with(|| self.zone.cmp(&other.zone))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Date, Zoned, parse_clock, parse_duration, show_duration, write_duration};
+    use super::{Date, TimeOfDay, Zoned, parse_duration, show_duration, write_duration};
     use crate::zones::Zone;
 
     #[test]
@@ -359,9 +413,8 @@ mod tests {
     #[test]
     fn a_time_in_a_zone_shows_its_clock_and_moves_by_its_calendar() {
         let rome = Zone::of("Europe/Rome").expect("a zone");
-        let at = |day: &str, clock: &str| Zoned {
-            at: Date::parse(day).expect("a day").at(parse_clock(clock).expect("a time"), rome),
-            zone: rome,
+        let at = |day: &str, clock: &str| {
+            Date::parse(day).expect("a day").at(TimeOfDay::parse(clock).expect("a time"), rome)
         };
         assert_eq!(at("2026-12-25", "09:30").show(), "2026-12-25T09:30:00+01:00 Europe/Rome");
         // Nine in the morning is nine in the morning the day after the clocks change, 23 hours later.
@@ -373,6 +426,7 @@ mod tests {
         let offset = Zoned { at: 1, zone: Zone::Offset(-330) };
         assert_eq!(offset.show(), "1969-12-31T18:30:00.001-05:30");
         assert_eq!(offset.date(), Date::parse("1969-12-31"));
+        assert_eq!((offset.clock().show(), offset.clock().ms()), ("18:30:00.001".into(), 66_600_001));
         // What it shows is read back, an offset of seconds and an hour shown twice among them.
         let paris = Zoned { at: -2_000_000_000_000, zone: Zone::of("Europe/Paris").expect("a zone") };
         let twice = Zoned { at: at("2026-10-25", "02:30").at + 3_600_000, zone: rome };
@@ -383,9 +437,42 @@ mod tests {
         for wrong in ["2026-12-25", "2026-12-25T09:30:00", "2026-12-25T09:30:00+01:00 Mars/One", "T+01:00", "+01:00"] {
             assert_eq!(Zoned::parse(wrong), None, "{wrong}");
         }
-        for wrong in ["9:30", "24:00", "09:60", "09:30:60", "09:30:1", "0930", "09-30", "09:30:15.5"] {
-            assert_eq!(parse_clock(wrong), None, "{wrong}");
+    }
+
+    #[test]
+    fn a_time_of_day_is_what_a_clock_shows() {
+        for (ms, text) in [
+            (0, "00:00"),
+            (34_200_000, "09:30"),
+            (34_215_000, "09:30:15"),
+            (34_200_250, "09:30:00.250"),
+            (86_399_999, "23:59:59.999"),
+        ] {
+            let time = TimeOfDay::of_ms(ms).expect("a time");
+            assert_eq!((time.show().as_str(), TimeOfDay::parse(text)), (text, Some(time)));
         }
-        assert_eq!(parse_clock("23:59:59"), Some(86_399_000));
+        assert_eq!(TimeOfDay::parse("09:30:00"), TimeOfDay::of(9, 30, 0));
+        assert_eq!((TimeOfDay::of_ms(-1), TimeOfDay::of_ms(86_400_000)), (None, None));
+        assert_eq!((TimeOfDay::of(24, 0, 0), TimeOfDay::of(0, 60, 0), TimeOfDay::of(0, 0, -1)), (None, None, None));
+        for wrong in [
+            "",
+            ":",
+            "9:30",
+            "24:00",
+            "09:60",
+            "09:30:60",
+            "09:30:1",
+            "0930",
+            "09-30",
+            "09:30:15.5",
+            "09:30.250",
+            "+9:30",
+            "09:30:",
+            "09:30:15.",
+            "09:30:15.250.1",
+            "09:30:15:10",
+        ] {
+            assert_eq!(TimeOfDay::parse(wrong), None, "{wrong}");
+        }
     }
 }

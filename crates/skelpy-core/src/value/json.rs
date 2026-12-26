@@ -1,7 +1,7 @@
 //! A value as JSON, as `skelpy person` exports it and a call sends it to a service over HTTP. A whole number that a
 //! double does not hold exactly is its digits, a `Decimal` its digits too, a `Float` a number, an amount its amount and
-//! its currency, an `Id` its 32 hex digits, a time and a length of time its milliseconds, a day and a time in a zone
-//! its text, bytes their base64, a tuple and a set an array, a map an object, a tag its name, and a value that may be
+//! its currency, an `Id` its 32 hex digits, a time and a length of time its milliseconds, a day, a time of day, a
+//! time in a zone, and a zone its text, bytes their base64, a tuple and a set an array, a map an object, a tag its name, and a value that may be
 //! missing `null` when it is. What a person's value becomes is the caller's to say: `personal` is given each one,
 //! sealed or not.
 
@@ -58,7 +58,7 @@ pub fn json_of(value: &Value, personal: &mut impl FnMut(&Value) -> Json) -> Json
             ])
         }
         Value::Id(_) => Json::Text(value.key()),
-        Value::Date(_) | Value::Zoned(_) => Json::Text(value.show()),
+        Value::Date(_) | Value::TimeOfDay(_) | Value::Zoned(_) | Value::Zone(_) => Json::Text(value.show()),
         Value::Bytes(bytes) => Json::Text(base64(bytes)),
         Value::List(items) => Json::List(items.iter().map(|item| json_of(item, personal)).collect()),
         Value::Tuple(items) => Json::List(items.iter().map(|item| json_of(item, personal)).collect()),

@@ -31,8 +31,8 @@ fn reads(action: &Value, name: &str) -> bool {
 }
 
 // A value a widget gave for a parameter of a kind: a number, by its digits where a double does not hold it, a text of at
-// most 4096 characters, a `Bool`, an `Id` as its 32 hex digits, a time and a length of time in milliseconds, a day as
-// its text, and bytes in base64, each as a widget is given one; anything else is not one.
+// most 4096 characters, a `Bool`, an `Id` as its 32 hex digits, a time and a length of time in milliseconds, a day, a
+// time of day, and a zone as its text, and bytes in base64, each as a widget is given one; anything else is not one.
 fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
     if let Some(kind) = Number::of(kind) {
         return match raw {
@@ -48,7 +48,7 @@ fn widget_value(kind: &str, raw: &Json) -> Option<Value> {
         ("Id", Json::Text(text)) if text.len() == 32 => Value::id_of_hex(text),
         ("Time", Json::Int(at)) => Some(Value::Time(*at)),
         ("Duration", Json::Int(ms)) => Some(Value::Duration(*ms)),
-        ("Date", Json::Text(day)) => Value::typed(kind, day),
+        ("Date" | "TimeOfDay" | "Zone", Json::Text(text)) => Value::typed(kind, text),
         ("Bytes", Json::Text(text)) => unbase64(text).map(|bytes| Value::Bytes(bytes.into())),
         _ => None,
     }

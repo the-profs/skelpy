@@ -5,9 +5,10 @@
 //! read the same, by their characters. What is none of these is put after them by its text.
 
 use super::number::{Decimal, Fixed, Float};
-use super::time::{Date, Zoned};
+use super::time::{Date, TimeOfDay, Zoned};
 use super::{Text, Value};
 use crate::text::own_name;
+use crate::zones::Zone;
 use std::cmp::Ordering;
 use std::sync::Arc;
 use unicode_normalization::UnicodeNormalization;
@@ -46,6 +47,8 @@ fn rank(value: &Value) -> u8 {
         Value::Date(_) => 13,
         Value::Zoned(_) => 14,
         Value::Bytes(_) => 15,
+        Value::TimeOfDay(_) => 16,
+        Value::Zone(_) => 17,
         Value::Tag(_) => 5,
         Value::Id(_) => 6,
         _ => 7,
@@ -77,7 +80,9 @@ pub fn compare_for_sort(a: Option<&Value>, b: Option<&Value>, tags: &[String]) -
         | (Value::Time(x), Value::Time(y))
         | (Value::Duration(x), Value::Duration(y)) => x.cmp(y),
         (Value::Date(x), Value::Date(y)) => x.cmp(y),
+        (Value::TimeOfDay(x), Value::TimeOfDay(y)) => x.cmp(y),
         (Value::Zoned(x), Value::Zoned(y)) => x.cmp(y),
+        (Value::Zone(x), Value::Zone(y)) => x.cmp(y),
         (Value::Bytes(x), Value::Bytes(y)) => x.cmp(y),
         (Value::Fixed(x), Value::Fixed(y)) => x.cmp(y),
         (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),
@@ -139,6 +144,10 @@ pub enum SortKey {
     Zoned(Zoned),
     /// Bytes.
     Bytes(Arc<[u8]>),
+    /// A time of day.
+    TimeOfDay(TimeOfDay),
+    /// A zone.
+    Zone(Zone),
 }
 
 /// The key of a value of a field, with the tags of the field's kind in the order it declares them.
@@ -161,6 +170,8 @@ pub fn sort_key(value: Option<&Value>, tags: &[String]) -> SortKey {
         Value::Date(day) => SortKey::Date(*day),
         Value::Zoned(at) => SortKey::Zoned(*at),
         Value::Bytes(bytes) => SortKey::Bytes(bytes.clone()),
+        Value::TimeOfDay(time) => SortKey::TimeOfDay(*time),
+        Value::Zone(zone) => SortKey::Zone(*zone),
         Value::Money { amount, currency } => {
             let mut code = [0u8; 3];
             code.copy_from_slice(&currency.as_str().as_bytes()[..3]);

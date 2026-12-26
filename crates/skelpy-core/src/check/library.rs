@@ -8,8 +8,6 @@ use super::types::{Ty, TyKind, plain};
 use crate::syntax::ast::{Expr, ExprKind, FUNCTION, KindParam, SELF, SType, TUPLE};
 use crate::syntax::parser::{parse_kind, parse_signature};
 use crate::value::number::{Number, ROUNDINGS};
-use crate::value::time::parse_clock;
-use crate::zones::Zone;
 use std::sync::OnceLock;
 
 /// What a method takes.
@@ -21,10 +19,6 @@ pub(super) enum Takes {
     Rounding,
     /// A share in whole parts of a hundred, or a `Decimal` of them.
     Share,
-    /// The name of a zone, `Europe/Rome`.
-    Zone,
-    /// A time of day, `09:30`.
-    Clock,
     /// A pattern, written, what it finds being `Found`.
     Pattern,
 }
@@ -65,7 +59,7 @@ const fn asked_of(of: &'static str, written: &'static str) -> Asked {
 }
 
 // The methods of each kind of value. `Self` is the kind of what one is asked of, where it is not one alone.
-static OF_VALUES: [Asked; 14] = [
+static OF_VALUES: [Asked; 15] = [
     asked_of(
         "Text",
         "length() -> Int
@@ -224,19 +218,26 @@ static OF_VALUES: [Asked; 14] = [
         weekday() -> Int
         plus_months(many: Int) -> Date
         plus_years(many: Int) -> Date
-        at(clock: Clock, zone: Zone) -> Zoned
+        at(time: TimeOfDay, zone: Zone) -> Zoned
         start(zone: Zone) -> Zoned",
+    ),
+    asked_of(
+        "TimeOfDay",
+        "hour() -> Int
+        minute() -> Int
+        second() -> Int",
     ),
     asked_of(
         "Zoned",
         "time() -> Time
         date() -> Date
+        time_of_day() -> TimeOfDay
         hour() -> Int
         minute() -> Int
         second() -> Int
         weekday() -> Int
         offset() -> Duration
-        zone() -> Text
+        zone() -> Zone
         plus_days(many: Int) -> Zoned
         plus_months(many: Int) -> Zoned
         plus_years(many: Int) -> Zoned",
@@ -273,16 +274,24 @@ static OF_VALUES: [Asked; 14] = [
 ];
 
 // What a kind is asked of itself, by its name.
-static OF_KINDS: [Asked; 8] = [
+static OF_KINDS: [Asked; 10] = [
     asked_of("Text", "of_codes(codes: List[Int]) -> Option[Text]"),
     asked_of("Time", "parse(typed: Text) -> Option[Time]"),
     asked_of("Duration", "parse(typed: Text) -> Option[Duration]"),
     asked_of(
         "Date",
         "of(year: Int, month: Int, day: Int) -> Date
+        of_parts(year: Int, month: Int, day: Int) -> Option[Date]
         parse(typed: Text) -> Option[Date]",
     ),
+    asked_of(
+        "TimeOfDay",
+        "of_parts(hour: Int, minute: Int) -> Option[TimeOfDay]
+        of_parts(hour: Int, minute: Int, second: Int) -> Option[TimeOfDay]
+        parse(typed: Text) -> Option[TimeOfDay]",
+    ),
     asked_of("Zoned", "parse(typed: Text) -> Option[Zoned]"),
+    asked_of("Zone", "parse(typed: Text) -> Option[Zone]"),
     asked_of(
         "Bytes",
         "of(items: List[u8]) -> Bytes
@@ -364,8 +373,6 @@ fn takes(ty: &SType, kinds: &[KindParam]) -> Takes {
     match ty.name.as_str() {
         "Rounding" => Takes::Rounding,
         "Share" => Takes::Share,
-        "Zone" => Takes::Zone,
-        "Clock" => Takes::Clock,
         "Pattern" => Takes::Pattern,
         _ => Takes::Kind(kind_of(ty, kinds)),
     }
@@ -408,7 +415,6 @@ impl Takes {
     pub(super) fn kind(&self) -> Option<Ty> {
         match self {
             Takes::Kind(kind) => Some(kind.clone()),
-            Takes::Zone | Takes::Clock => Some(Ty::of(TyKind::Text)),
             Takes::Rounding | Takes::Share | Takes::Pattern => None,
         }
     }
@@ -419,26 +425,9 @@ impl Takes {
             Takes::Kind(kind) => return shown(kind),
             Takes::Rounding => "rounding",
             Takes::Share => "Int or Decimal",
-            Takes::Zone => "the Text of a zone",
-            Takes::Clock => "the Text of a time of day",
             Takes::Pattern => "a pattern",
         }
         .to_string()
-    }
-
-    /// What is wrong with a value written in the program that is of the kind and is not one it takes, with the help.
-    pub(super) fn written(&self, given: &Expr) -> Option<(String, String)> {
-        let ExprKind::Text(text) = &given.kind else { return None };
-        match self {
-            Takes::Zone if Zone::of(text).is_none() => Some((
-                format!("{text} is not a time zone"),
-                "a name such as Europe/Rome, America/New_York, or UTC, or an offset, +01:00".into(),
-            )),
-            Takes::Clock if parse_clock(text).is_none() => {
-                Some((format!("{text} is not a time of day"), "two digits for each, \"09:30\" or \"09:30:15\"".into()))
-            }
-            _ => None,
-        }
     }
 
     /// Whether a value is how a result is rounded.
@@ -462,6 +451,7 @@ pub(super) fn library(kind: &TyKind) -> Option<&'static Asked> {
             TyKind::Time => "Time",
             TyKind::Duration => "Duration",
             TyKind::Date => "Date",
+            TyKind::TimeOfDay => "TimeOfDay",
             TyKind::Zoned => "Zoned",
             TyKind::Bytes => "Bytes",
             TyKind::Map(..) => "Map",

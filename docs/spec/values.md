@@ -22,6 +22,8 @@ are `int` and `money` here.
 | `duration` | A length of time in milliseconds, before zero or after it, an `int` |
 | `date` | A day of the calendar of ISO 8601, from 0001-01-01 to 9999-12-31 |
 | `zoned` | An instant, as a `time` holds one, and the zone it is read in |
+| `time of day` | What a clock shows, to the millisecond, from 00:00 to 23:59:59.999 |
+| `zone` | A time zone |
 | `text` | A text, of Unicode scalar values |
 | `id` | An `Id`: 16 bytes |
 | `money` | An amount in the smallest unit of its currency, an `int`, and the currency's code, a text of three capital letters, A to Z |
@@ -46,7 +48,7 @@ or `=` of each line, with its capitals, `Europe/Rome`; or an offset from UTC, a 
 and two digits of minutes below 60, `+01:00`. One zone has one form: UTC as an offset is `+00:00`, and never `-00:00`.
 
 A key is a value that is equal to another or not as a whole: a `bool`, an `int`, a `fixed`, a `decimal`, a `float`, a
-`text`, an `id`, a `money`, a `tag`, a `time`, a `duration`, a `date`, `bytes`, or a `tuple` or a `held` of these. A
+`text`, an `id`, a `money`, a `tag`, a `time`, a `duration`, a `date`, a `time of day`, a `zone`, `bytes`, or a `tuple` or a `held` of these. A
 person's value is no key, alone or in one of these two.
 
 ## Its bytes
@@ -88,15 +90,17 @@ at its start is part of it.
 | 28 | `ok` | a value |
 | 29 | `err` | a value |
 | 30 | `held` | a text, its name, a `u32`, how many it holds, one or more, then each value |
+| 31 | `time of day` | a `u32`, its count of milliseconds since the start of the day, below 86400000 |
+| 32 | `zone` | a text, its name |
 
-Bytes 17 to 30 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
+Bytes 17 to 32 are of the log's format 6 ([the formats](log.md#the-formats)); a store holds none before its root says it.
 
 A `bool` written with a byte other than 0 or 1 reads as false. Bytes are read as one value or as values one after
 another, a frame of the log or a message, and what is read must end where the bytes end. A reader refuses, and does not
 guess at, a kind byte it does not know, a length longer than the bytes left, a text that is not UTF-8, a currency that
 is not three capital letters, a width of a `fixed` that is none of those above, a `decimal` that is not in its one
-form, a `float` that is not finite or a zero with a sign, a `date` outside the years 1 to 9999, a zone that is not
-known or not in its one form, a `tuple` of fewer than two values, a `held` of none, a key that is none of the kinds of
+form, a `float` that is not finite or a zero with a sign, a `date` outside the years 1 to 9999, a `time of day` that is
+past the end of the day, a zone that is not known or not in its one form, a `tuple` of fewer than two values, a `held` of none, a key that is none of the kinds of
 one, keys that are not each after the one before it, so one given twice too, and a value nested more than 512 deep,
 each value one level and each value inside a `list`, a `rec`, a `some`, an `ok`, an `err`, a `tuple`, a `held`, a
 `map`, its keys among them, a `set`, a `personal`, or a `locked` one more, so bytes from a window or a file cannot run
@@ -123,6 +127,8 @@ one this says; a map of a program holds keys of one kind.
 | `time` | By their milliseconds |
 | `duration` | By their milliseconds |
 | `date` | By their days |
+| `time of day` | By their milliseconds |
+| `zone` | By their names, as two texts |
 | `bytes` | By the first byte that differs, or the shorter first when it is the start of the other |
 | `tuple` | By the first value that differs, as two keys, or the shorter first when it is the start of the other |
 
@@ -151,6 +157,8 @@ expects in words and with placeholders. This is that text, the same for every bu
 | `duration` | `duration(` its milliseconds, with `-` when below zero `)` |
 | `date` | `date(` its year in four digits, its month and its day in two, `-` between them `)`: `date(2026-12-25)` |
 | `zoned` | `zoned(` the milliseconds of its instant `, ` its zone in quotes `)`: `zoned(1766488320000, "Europe/Rome")` |
+| `time of day` | `time_of_day(` its hour and its minute in two digits, `:` between them, with `:` and its second when it is past the minute, and `.` and three digits when it is past the second `)`: `time_of_day(09:30)`, `time_of_day(09:30:00.250)` |
+| `zone` | `zone(` its name in quotes `)`: `zone("Europe/Rome")` |
 | `text` | in double quotes, with `"`, `\`, and the control characters escaped as JSON escapes them |
 | `id` | `#` and its 32 hex digits, small |
 | `money` | `money(` its amount `, ` its currency in quotes `)` |

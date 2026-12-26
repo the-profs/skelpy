@@ -11,6 +11,8 @@ A program has records, lists, and options, and a `Time` that is a count of milli
 | `Time` | An instant, to the millisecond |
 | `Duration` | A length of time, to the millisecond, before zero or after it |
 | `Date` | A day of the calendar, from the year 1 to the year 9999 |
+| `TimeOfDay` | What a clock on a wall shows, to the millisecond |
+| `Zone` | A time zone |
 | `Zoned` | An instant and the zone it is read in |
 | `Bytes` | Bytes, any number of them |
 | `(A, B)` | A tuple: two values or more, each of its kind, in order |
@@ -38,11 +40,18 @@ The units are `ms`, `s`, `min`, `hour` or `hours`, `day` or `days`, and `year` o
 
 ## The calendar
 
-A `Date` is a day and has no hour and no zone, a birthday, the day a bill is due. `Date.of(2026, 12, 25)` makes one, and does not compile when the three are written and are no day; `Date.parse("2026-12-25")` gives an `Option`. A `Date` moves by an `Int` of days, `due + 30`, and two are that many days apart: a day of the calendar is not 24 hours where a clock is put back. `plus_months(n)` and `plus_years(n)` keep the day of the month, or take the last day of a month that is shorter. `year()`, `month()`, `day()`, and `weekday()`, 1 for Monday to 7, are `Int`s.
+A `Date` is a day and has no hour and no zone, the day a book is due or a comet comes back. `Date.of(2026, 12, 25)` writes one in numbers, and does not compile when they are no day; `Date.of_parts(year, month, day)` makes one of numbers that are worked out, and `Date.parse("2026-12-25")` of a text, each an `Option`. A `Date` moves by an `Int` of days, `due + 30`, and two are that many days apart: a day of the calendar is not 24 hours where a clock is put back. `plus_months(n)` and `plus_years(n)` keep the day of the month, or take the last day of a month that is shorter. `year()`, `month()`, `day()`, and `weekday()`, 1 for Monday to 7, are `Int`s.
 
-**A `Zoned` is a time in a zone.** `now.in_zone("Europe/Rome")` reads an instant there: its `date()`, `hour()`, `minute()`, `second()`, `weekday()`, its `offset()` from UTC, a `Duration`, its `zone()`, a `Text`, and its `time()`. `day.at("09:30", "Europe/Rome")` is that hour of a day there, as `every 1.day at "09:30" in "Europe/Rome"` reads it: an hour a clock skips is the one after the gap, and one it shows twice is the first. `day.start("Europe/Rome")` is the first instant of the day there. A `Zoned` moves by a `Duration` of time that passes, and by `plus_days(n)`, `plus_months(n)`, and `plus_years(n)` of the calendar, at the same hour. Two are ordered by their instant, and equal when their zone is one too. A zone is a name of the time-zone database or an offset, `+01:00`; one that is written and is neither does not compile, and one that is worked out and is neither stops the effect.
+**An hour of any day and a zone are kinds too.** A `TimeOfDay`, `"09:30"`, and a `Zone`, `"Europe/Rome"`, were a `Text` that `day.at(...)` read each time, and one that did not read stopped the effect: when a program kept the hour a shop opens and the zone it is in, what a person had typed wrong was found on the day it was used, by someone else.
 
-**The zones are in the binary**, their names and their offsets from 1970 to 2100, so the same program gives the same hour on every machine and on a replay. A window is given them only when its program reads a zone in it, keeps a `Zoned`, or is sent one.
+- **What is none is found where it comes in.** `Zone.parse(typed)` and `TimeOfDay.parse(typed)` are an `Option`, so are the parameters of an effect, a control of a page, a column of a database, and the answer of a service held to them, and after that there is nothing left to check: `day.at(time, zone)` always has an answer.
+- **One that is written is a text,** as a number that is written takes the kind of its place. `every 1.day at "09:30" in "Europe/Rome"` has always been read so, and `day.at("09:30", "Europe/Rome")` reads the same. The compiler says which text is none.
+- **A time of day does not move.** `"23:30" + 1.hour` would be half past midnight of a day that nobody named, and an hour later is not always the next hour of the clock. On a day in a zone it moves as any instant does, `day.at(time, zone) + 1.hour`. Two are a `Duration` apart, below zero when the right one is later, so a shop that closes past midnight says so.
+- **A zone has one form,** whatever the case it was typed in, so two are equal when they are the same zone, and one is a key of a map. They have no order that means something, and are not sorted; `"{zone}"` is, by its letters.
+
+**A `Zoned` is a time in a zone.** `now.in_zone("Europe/Rome")` reads an instant there: its `date()`, `time_of_day()`, `hour()`, `minute()`, `second()`, `weekday()`, its `offset()` from UTC, a `Duration`, its `zone()`, and its `time()`. `day.at("09:30", "Europe/Rome")` is that hour of a day there, as `every 1.day at "09:30" in "Europe/Rome"` reads it: an hour a clock skips is the one after the gap, and one it shows twice is the first. `day.start("Europe/Rome")` is the first instant of the day there. A `Zoned` moves by a `Duration` of time that passes, and by `plus_days(n)`, `plus_months(n)`, and `plus_years(n)` of the calendar, at the same hour. Two are ordered by their instant, and equal when their zone is one too. A zone is a name of the time-zone database or an offset, `+01:00`.
+
+**The zones are in the binary**, their names and their offsets from 1970 to 2100, so the same program gives the same hour on every machine and on a replay. A window is given them only when its program reads a zone in it, keeps a `Zoned` or a `Zone`, or is sent one.
 
 ## Bytes
 
@@ -68,14 +77,14 @@ A `Date` is a day and has no hour and no zone, a birthday, the day a bill is due
 
 `Set.of([1, 2, 3])` is a `Set[Int]`: `has(x)`, `with(x)`, `without(x)`, `length()`, `list()`, and `|`, `&`, and `-` for what is in either, in both, and in the left one alone; `a.within(b)` whether all of one is in the other.
 
-A key, and what a set holds, is a value that is equal or not to another whole: a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, an amount, `Bytes`, or a tuple or a tag of these. They are kept in their order, a number by its value, a `Text` by its characters, a tag by its name, so a map has one form whatever the order it was made in.
+A key, and what a set holds, is a value that is equal or not to another whole: a number, a `Text`, a `Bool`, an `Id`, a `Time`, a `Duration`, a `Date`, a `TimeOfDay`, a `Zone`, an amount, `Bytes`, or a tuple or a tag of these. They are kept in their order, a number by its value, a `Text` by its characters, a tag by its name, so a map has one form whatever the order it was made in.
 
 **A map is a value, and a collection is where rows are kept.** A `shared` map is one value, held whole by the effect that writes it. What is written is an entry, `prices[tea] <- 300` or `drop prices[tea]`: the map is a tree that shares what a write did not change, so what differs between the one before and the one after is found at the cost of what changed, whatever the program wrote it with, `with`, `+`, or a `fold`, and that is what the log keeps and a window is sent. A table of 50,000 entries is written in the time of one of 500, and never meets the bound of a commit for its size. Rows that many people change are a `List` of records with an `Id`, which is locked, sent, and logged row by row. So a `shared` map does not hold a record, and a screen reads one as any value: `s-for="entry in prices.entries()"`.
 
 ## Where they go
 
-- **The bytes of a value** gain kinds 20 to 27, and with those of the numbers they are of the log's format 6.
-- **JSON.** A `Time` and a `Duration` are their milliseconds, as a `Time` was; a `Date` and a `Zoned` their text; `Bytes` base64; a tuple and a set an array; a map an object, each key named by its own JSON as a text, `"2"` or `"[\"a\",1]"`, so no two are one.
-- **Databases.** A `Date` is read from a `date`, `Bytes` from `bytea`, a `BLOB`, or a `VARBINARY`, a `Duration` from a number of milliseconds as a `Time` may be. A tuple, a map, a set, and a `Zoned` are no column, and neither is a time kept without its zone, which is no instant.
-- **An address of a screen** holds a `Date`, a `Time`, and a `Duration`; a map, a set, a tuple, and bytes are not part of one.
-- **A person's value** forgotten is read as the empty one of its kind: no bytes, an empty map or set, and no time for a `Duration`. A `Time`, a `Date`, a `Zoned`, and a tuple have no empty value, and show as nothing.
+- **The bytes of a value** gain kinds 20 to 27, 31, and 32, and with those of the numbers they are of the log's format 6.
+- **JSON.** A `Time` and a `Duration` are their milliseconds, as a `Time` was; a `Date`, a `TimeOfDay`, a `Zone`, and a `Zoned` their text; `Bytes` base64; a tuple and a set an array; a map an object, each key named by its own JSON as a text, `"2"` or `"[\"a\",1]"`, so no two are one.
+- **Databases.** A `Date` is read from a `date`, a `TimeOfDay` from a `time`, a `Zone` from a text, `Bytes` from `bytea`, a `BLOB`, or a `VARBINARY`, a `Duration` from a number of milliseconds as a `Time` may be. A tuple, a map, a set, and a `Zoned` are no column, and neither is a time kept without its zone, which is no instant.
+- **An address of a screen** holds a `Date`, a `Time`, a `Duration`, a `TimeOfDay`, and a `Zone`; a map, a set, a tuple, and bytes are not part of one.
+- **A person's value** forgotten is read as the empty one of its kind: no bytes, an empty map or set, and no time for a `Duration`. A `Time`, a `Date`, a `TimeOfDay`, a `Zone`, a `Zoned`, and a tuple have no empty value, and show as nothing.

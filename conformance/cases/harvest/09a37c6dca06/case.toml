@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":4,\"col\":13,\"reason\":\"days of the event pick is List[Int], and a widget gives a number, a Text, a Bool, an Id, a Time, a Duration, a Date, or Bytes\",\"kind\":\"wrong-kind\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"Home.skyview\",\"line\":4,\"col\":13,\"reason\":\"days of the event pick is List[Int], and a widget gives a number, a Text, a Bool, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, or Bytes\",\"kind\":\"wrong-kind\"}]}\n"

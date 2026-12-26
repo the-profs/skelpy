@@ -3,4 +3,4 @@ about = "a program the tests of the TypeScript build load: what check says of it
 [[step]]
 run = ["check","app.sky","--json"]
 exit = 1
-stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":13,\"col\":14,\"reason\":\"xs of Bad cannot be a column of a row\",\"help\":\"a row holds a number, a Text, a Bool, an amount, an Id, a Time, a Duration, a Date, Bytes, a tag, or an Option of one\",\"kind\":\"statement\"}]}\n"
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"app.sky\",\"line\":13,\"col\":14,\"reason\":\"xs of Bad cannot be a column of a row\",\"help\":\"a row holds a number, a Text, a Bool, an amount, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, Bytes, a tag, or an Option of one\",\"kind\":\"statement\"}]}\n"

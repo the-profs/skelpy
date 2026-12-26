@@ -1,10 +1,10 @@
-about = "each kind of data is read from the columns of MySQL that keep it, found by its value, and written; a day and a time of zeros are refused with what they are, and check --db says the columns that are of another kind, and what to write instead"
+about = "each kind of data is read from the columns of MySQL that keep it, found by its value, and written; a day and a time of zeros, and a time that is of no day, are refused with what they are, and check --db says the columns that are of another kind, and what to write instead"
 
 [[step]]
 run = ["check", "app.sky", "--db"]
 env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
 exit = 1
-stdout = "app.sky: ok (0 screens, 6 effects)\nshop: 5 statements, 11 mistakes\n"
+stdout = "app.sky: ok (0 screens, 9 effects)\nshop: 8 statements, 11 mistakes\n"
 stderr = "app.sky:32:3: shop: a Date is read from a date, and id is integer\napp.sky:32:3: shop: a Time is read from a TIMESTAMP or from milliseconds, and born is date\napp.sky:32:3: shop: a Text is read from text, and died is date; read it as cast(died as char)\napp.sky:32:3: shop: died may be NULL, and is not an Option of Wrong; make the field an Option, or the column not null\napp.sky:32:3: shop: a Text is read from text, and photo is bytea; read it as cast(photo as char)\napp.sky:32:3: shop: at is a time, and a Date is a day; read it as cast(at as date), its day in UTC\napp.sky:32:3: shop: Bytes are read from a BLOB or a VARBINARY, and made is bigint\napp.sky:32:3: shop: a Date is read from a date, and took is bigint\napp.sky:32:3: shop: length is a TIME; read it as timestampdiff(microsecond, time '00:00', length) div 1000, its milliseconds, or keep them\napp.sky:32:3: shop: length may be NULL, and is not an Option of Wrong; make the field an Option, or the column not null\napp.sky:36:3: shop: took may be NULL, and is not an Option of Visit; make the field an Option, or the column not null\n"
 
 [[step]]
@@ -65,3 +65,40 @@ stdout = "ok\n"
 run = ["call", "app.sky", "visit", "9"]
 env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
 stdout = "ok\nsome({ at: 2026-12-23T11:12:00.000Z, born: 9999-12-31, died: some(2024-02-29), id: 9, made: 2026-12-23T11:12:00.000Z, photo: ff, took: 0s })\n"
+
+[[step]]
+run = ["call", "app.sky", "station", "1"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+stdout = "ok\nsome({ closes: none, id: 1, opens: 06:00:30.250, place: Europe/Rome })\n"
+
+[[step]]
+run = ["call", "app.sky", "station", "2"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+exit = 1
+stderr = "station: shop: opens of row 1 of a query of shop is the time 24:00:00, which is no time of day, where TimeOfDay is asked for (line 55)\nunavailable\n"
+
+[[step]]
+run = ["call", "app.sky", "station", "3"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+exit = 1
+stderr = "station: shop: place of row 1 of a query of shop is \"Atlantis/Centre\", which is no time zone, where Zone is asked for (line 55)\nunavailable\n"
+
+[[step]]
+run = ["call", "app.sky", "open_at", "08:00", "utc"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+stdout = "ok\n[{ closes: some(20:00), id: 9, opens: 08:00, place: UTC }]\n"
+
+[[step]]
+run = ["call", "app.sky", "open_at", "07:59:59.999", "UTC"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+stdout = "ok\n[]\n"
+
+[[step]]
+run = ["call", "app.sky", "move", "9", "09:30:00.007", "23:59:59.999", "+05:45"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+stdout = "ok\n"
+
+[[step]]
+run = ["call", "app.sky", "station", "9"]
+env = { SKELPY_TEST_MYSQL = "mysql://root:skelpy@127.0.0.1:3306/skelpy" }
+stdout = "ok\nsome({ closes: some(23:59:59.999), id: 9, opens: 09:30:00.007, place: +05:45 })\n"

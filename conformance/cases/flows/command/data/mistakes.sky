@@ -19,6 +19,8 @@ pure counted(h: Hold, t: Time) -> Int { t - h.made }
 pure no_day() -> Date { Date.of(2026, 2, 30) }
 pure no_zone(h: Hold) -> Zoned { h.made.in_zone("Mars/Olympus") }
 pure no_hour(h: Hold) -> Zoned { h.day.at("9:30", "UTC") }
+pure spoken(h: Hold, zone: Text) -> Zoned { h.day.start(zone) }
+pure given(year: Int) -> Date { Date.of(year, 1, 1) }
 pure named() -> Int { Date }
 pure kind_of(text: Text) -> Int { Date.today(text) }
 pure priced() -> Int { prices[1] is some(n) and n > 1 }

@@ -1,5 +1,6 @@
 //! What a map is read by and a set holds: a value equal or not to another whole, a number, a text, a truth, an
-//! identity, a time, a length of time, a day, an amount, bytes, or a tuple or a tag of these. Keys are in one order, the
+//! identity, a time, a length of time, a day, a time of day, a zone, an amount, bytes, or a tuple or a tag of these. Keys
+//! are in one order, the
 //! same on every machine, so a map and a set have one form whatever the order they were made in: by their kind, then a
 //! number, a time, and a day by its value, an amount by its currency and then its value, a tag by its name and then by
 //! what it holds, a text by its units (`text::order`), and bytes, a tuple, and what a tag holds by the first that
@@ -29,8 +30,10 @@ fn rank(value: &Value) -> Option<u8> {
         Value::Time(_) => 9,
         Value::Duration(_) => 10,
         Value::Date(_) => 11,
-        Value::Bytes(_) => 12,
-        Value::Tuple(_) => 13,
+        Value::TimeOfDay(_) => 12,
+        Value::Zone(_) => 13,
+        Value::Bytes(_) => 14,
+        Value::Tuple(_) => 15,
         _ => return None,
     })
 }
@@ -94,6 +97,8 @@ fn compare(a: &Value, b: &Value) -> Ordering {
         (Value::Id(x), Value::Id(y)) => x.cmp(y),
         (Value::Bool(x), Value::Bool(y)) => x.cmp(y),
         (Value::Date(x), Value::Date(y)) => x.cmp(y),
+        (Value::TimeOfDay(x), Value::TimeOfDay(y)) => x.cmp(y),
+        (Value::Zone(x), Value::Zone(y)) => x.cmp(y),
         (Value::Fixed(x), Value::Fixed(y)) if x.width() == y.width() => x.cmp(y),
         (Value::Fixed(x), Value::Fixed(y)) => x.width().code().cmp(&y.width().code()),
         (Value::Decimal(x), Value::Decimal(y)) => x.cmp(y),

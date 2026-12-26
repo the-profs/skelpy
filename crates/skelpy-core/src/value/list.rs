@@ -57,6 +57,8 @@ impl RowKey {
             Value::Duration(ms) => hashed(10, &ms.to_le_bytes()),
             Value::Date(day) => hashed(11, &day.days().to_le_bytes()),
             Value::Bytes(bytes) => hashed(12, bytes),
+            Value::TimeOfDay(time) => hashed(15, &time.ms().to_le_bytes()),
+            Value::Zone(zone) => hashed(16, zone.name().as_bytes()),
             Value::Bool(b) => hashed(4, &[u8::from(*b)]),
             Value::Tag(name) => hashed(5, name.as_bytes()),
             Value::Some(held) => hashed(13, &RowKey::of(held.reveal())?.0.to_le_bytes()),

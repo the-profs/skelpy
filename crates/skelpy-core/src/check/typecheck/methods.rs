@@ -112,20 +112,37 @@ impl<'a> Checker<'a> {
                 self.ask(arg, &Ty::any());
                 self.expr(arg, scope);
             }
-            self.err(&e.span, format!("{kind} has {}, and not {name}", listed(&methods.names())), None);
+            let help = match kind {
+                "TimeOfDay" => Some("one that the program writes is a text, \"09:30\"".to_string()),
+                "Zone" => Some("one that the program writes is a text, \"Europe/Rome\"".to_string()),
+                _ => None,
+            };
+            self.err(&e.span, format!("{kind} has {}, and not {name}", listed(&methods.names())), help);
             return Ty::any();
         };
         let made = self.of_library(e, None, (methods, method), args, scope);
-        if let ("Date", [year, month, day]) = (kind, args)
-            && let (ExprKind::Int(y), ExprKind::Int(m), ExprKind::Int(d)) = (&year.kind, &month.kind, &day.kind)
-        {
-            let part = |n: &i128| i64::try_from(*n).ok();
-            let made = part(y).zip(part(m)).zip(part(d)).and_then(|((y, m), d)| Date::of(y, m, d));
-            if made.is_none() {
-                self.err(&e.span, format!("{y}-{m:02}-{d:02} is not a day of the calendar"), None);
-            }
+        if let ("Date", "of", [year, month, day]) = (kind, name.as_str(), args) {
+            self.day_written(e, [year, month, day]);
         }
         made
+    }
+
+    // `Date.of(2026, 12, 25)`, a day of the program, which is known before it runs.
+    fn day_written(&mut self, e: &Expr, parts: [&Expr; 3]) {
+        let [ExprKind::Int(y), ExprKind::Int(m), ExprKind::Int(d)] = parts.map(|part| &part.kind) else {
+            if parts.iter().all(|part| fits(self.types.get(&part.id).unwrap_or(&Ty::any()), &int())) {
+                let [y, m, d] = parts.map(show_expr);
+                let help = format!("Date.of_parts({y}, {m}, {d}) is an Option of the day that they make");
+                self.err(&e.span, "Date.of writes a day in numbers, and one of these is worked out", Some(help));
+            }
+            return;
+        };
+        let part = |n: &i128| i64::try_from(*n).ok();
+        if let Some(day) = part(y).zip(part(m)).zip(part(d)).and_then(|((y, m), d)| Date::of(y, m, d)) {
+            self.found.number.insert(e.id, Value::Date(day));
+        } else {
+            self.err(&e.span, format!("{y}-{m:02}-{d:02} is not a day of the calendar"), None);
+        }
     }
 
     // What a method of the library gives, asked of `recv`, a value of kind `t`, or of a kind itself: what it is given is
@@ -201,12 +218,10 @@ impl<'a> Checker<'a> {
                 Takes::Rounding => Takes::is_rounding(arg),
                 Takes::Pattern => false,
                 Takes::Share => fits(&got, &int()) || got.kind == TyKind::Number(Number::Decimal),
-                _ => fits(&got, &want),
+                Takes::Kind(_) => fits(&got, &want),
             };
             if !fine {
                 self.not_taken(recv.map(|(recv, _)| recv), (method, args), at, (&got, &want), found.as_ref());
-            } else if let Some((message, help)) = takes.written(arg) {
-                self.err(&arg.span, message, Some(help));
             }
         }
         let Some(given) = found else { return gives.clone() };
@@ -729,7 +744,9 @@ impl<'a> Checker<'a> {
             self.err(&e.span, format!("{shown} has no methods"), self.not_had(&t, name, &e.span).or(help));
         } else if near.replace.is_empty() {
             let mut help: Vec<String> = ours.map(str::to_string).into_iter().collect();
-            if !others.is_empty() {
+            if t.kind == TyKind::Time && others.contains(&"Zoned") {
+                help.push(format!("a Time is read in a zone, time.in_zone(\"Europe/Rome\"), which has {name}"));
+            } else if !others.is_empty() {
                 help.push(format!("{name} is a method of {}", others.join(", ")));
             }
             // What is written here for it is all there is to know.

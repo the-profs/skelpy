@@ -19,7 +19,6 @@ use crate::text::own_name;
 use crate::value::func;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
-use crate::zones::Zone;
 use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
@@ -1576,9 +1575,9 @@ impl Builder<'_> {
                 let src = self.src(recv);
                 self.op(Op::Short { dst, src });
             }
-            ("in_zone", [Expr { kind: ExprKind::Text(zone), .. }], _) if let Some(zone) = Zone::of(zone) => {
+            ("in_zone", [Expr { kind: ExprKind::Number(Value::Zone(zone)), .. }], _) => {
                 let src = self.src(recv);
-                self.op(Op::InZone { dst, src, zone });
+                self.op(Op::InZone { dst, src, zone: *zone });
             }
             _ => {
                 if let Some(lib) = Lib::of(name) {

@@ -13,7 +13,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, json_of};
-use skelpy_core::value::time::{Date, Zoned};
+use skelpy_core::value::time::{Date, TimeOfDay, Zoned};
 use skelpy_core::zones::Zone;
 use skelpy_runtime::outside::check::{Column, Description, Dialect, problems_of, statements_of};
 use skelpy_runtime::outside::rows::{Cell, Cells, answer_value, cell_value};
@@ -22,7 +22,7 @@ use skelpy_runtime::outside::{Again, Fault, Link, Written, memory, mysql, postgr
 const KINDS: [&str; 12] = ["Int", "i8", "i16", "i32", "i128", "u8", "u16", "u32", "u64", "u128", "Decimal", "Float"];
 
 /// The kinds of data a column and an answer hold beside the numbers.
-const DATA: [&str; 4] = ["Time", "Duration", "Date", "Bytes"];
+const DATA: [&str; 6] = ["Time", "Duration", "Date", "TimeOfDay", "Zone", "Bytes"];
 
 fn program(source: &str) -> Program {
     let source = skelpy_core::syntax::lexer::read_source(source);
@@ -394,6 +394,14 @@ fn day(text: &str) -> Value {
     Value::Date(Date::parse(text).expect("a day"))
 }
 
+fn clock(text: &str) -> Value {
+    Value::TimeOfDay(TimeOfDay::parse(text).expect("a time of day"))
+}
+
+fn zone(name: &str) -> Value {
+    Value::Zone(Zone::of(name).expect("a zone"))
+}
+
 fn bytes(held: &[u8]) -> Value {
     Value::Bytes(held.into())
 }
@@ -472,6 +480,41 @@ fn a_date_is_read_from_a_day_or_its_text() {
 }
 
 #[test]
+fn a_time_of_day_and_a_zone_are_read_from_what_a_column_of_them_holds() {
+    let prog = kinds();
+    for (cell, shown) in [
+        (text("09:30"), "09:30"),
+        (text("23:59:59.999"), "23:59:59.999"),
+        // As a column of a time writes it, to the millionth of a second.
+        (Cell::time_of_day("09:30:00"), "09:30"),
+        (Cell::time_of_day("09:30:00.25"), "09:30:00.250"),
+        (Cell::time_of_day("09:30:00.000999"), "09:30"),
+    ] {
+        assert_eq!(read(&prog, "TimeOfDay", &cell), Ok(clock(shown)), "{cell:?}");
+    }
+    for (cell, said) in [
+        (text("9:30"), "\"9:30\", which is no time of day"),
+        (text("09:30:00.25"), "\"09:30:00.25\", which is no time of day"),
+        (Cell::time_of_day("24:00:00"), "the time 24:00:00, which is no time of day"),
+        (Cell::time_of_day("-101:02:03.004567"), "the time -101:02:03.004567, which is no time of day"),
+        (Cell::Integer(34_200_000), "a bigint"),
+        (Cell::Time(AT), "a time"),
+    ] {
+        assert_eq!(read(&prog, "TimeOfDay", &cell), Err(format!("x is {said}, where TimeOfDay is asked for")));
+    }
+    for name in ["Europe/Rome", "+05:45"] {
+        assert_eq!(read(&prog, "Zone", &text(name)), Ok(zone(name)));
+    }
+    assert_eq!(read(&prog, "Zone", &text("europe/rome")), Ok(zone("Europe/Rome")));
+    for (cell, said) in [
+        (text("Atlantis/Centre"), "\"Atlantis/Centre\", which is no time zone"),
+        (Cell::time_of_day("09:30:00"), "a time of day"),
+    ] {
+        assert_eq!(read(&prog, "Zone", &cell), Err(format!("x is {said}, where Zone is asked for")));
+    }
+}
+
+#[test]
 fn bytes_are_read_from_bytes_alone() {
     let prog = kinds();
     for held in [&[][..], &[0, 255, 128], &[7; 16]] {
@@ -494,6 +537,8 @@ fn an_option_of_each_kind_of_data_is_null_or_what_it_holds() {
         ("Time", Cell::Time(AT), Value::Time(AT)),
         ("Duration", Cell::Integer(5), Value::Duration(5)),
         ("Date", text("2026-12-25"), day("2026-12-25")),
+        ("TimeOfDay", Cell::time_of_day("09:30:00"), clock("09:30")),
+        ("Zone", text("Europe/Rome"), zone("Europe/Rome")),
         ("Bytes", Cell::Bytes(vec![1, 2]), bytes(&[1, 2])),
     ] {
         let option = kind_of(&prog, &format!("o{}", low(kind)));
@@ -517,6 +562,8 @@ fn an_answer_is_read_as_each_kind_of_data() {
         ("Duration", "-1500", Value::Duration(-1500)),
         ("Duration", "\"9223372036854775807\"", Value::Duration(i64::MAX)),
         ("Date", "\"2026-12-25\"", day("2026-12-25")),
+        ("TimeOfDay", "\"09:30\"", clock("09:30")),
+        ("Zone", "\"Europe/Rome\"", zone("Europe/Rome")),
         ("Bytes", "\"AP+A\"", bytes(&[0, 255, 128])),
         ("Bytes", "\"AP8=\"", bytes(&[0, 255])),
         ("Bytes", "\"\"", bytes(&[])),
@@ -528,6 +575,9 @@ fn an_answer_is_read_as_each_kind_of_data() {
         ("Time", "0.5", "the number 0.5, which is not a whole one"),
         ("Duration", "\"1h\"", "a string"),
         ("Date", "1798024320000", "a number"),
+        ("TimeOfDay", "34200000", "a number"),
+        ("TimeOfDay", "\"half past nine\"", "\"half past nine\", which is no time of day"),
+        ("Zone", "\"CEST\"", "\"CEST\", which is no time zone"),
         ("Date", "\"2026-12-23T11:12:00Z\"", "\"2026-12-23T11:12:00Z\", which is no day"),
         // A text cut short, one without its padding, one with bits past its last byte, and that of addresses.
         ("Bytes", "\"A\"", "a text that is not base64"),
@@ -629,6 +679,13 @@ fn each_database_is_given_a_kind_of_data_as_it_keeps_it() {
             mysql::Param::Date(Date::parse("2026-12-25").expect("a day")),
             "2026-12-25",
         ),
+        (
+            clock("09:30"),
+            Sql::Text("09:30".into()),
+            mysql::Param::TimeOfDay(TimeOfDay::parse("09:30").expect("a time of day")),
+            "09:30",
+        ),
+        (zone("utc"), Sql::Text("UTC".into()), mysql::Param::Text("UTC".into()), "UTC"),
         (bytes(&[0, 255]), Sql::Blob(vec![0, 255]), mysql::Param::Bytes(vec![0, 255]), "\\x00ff"),
         (bytes(&[]), Sql::Blob(vec![]), mysql::Param::Bytes(vec![]), "\\x"),
     ] {
@@ -657,11 +714,18 @@ fn each_database_is_given_a_kind_of_data_as_it_keeps_it() {
 fn the_stand_in_keeps_each_kind_of_data_as_a_database_does() {
     let prog = kinds();
     let mut db = memory::Database::new();
-    let held = [Value::Time(AT), Value::Duration(90_000), day("2026-12-25"), bytes(&[0, 255])];
-    memory::run_query(&mut db, "insert into t (time, duration, date, bytes) values ($1, $2, $3, $4)", &held, true)
-        .expect("it writes");
+    let held = [
+        Value::Time(AT),
+        Value::Duration(90_000),
+        day("2026-12-25"),
+        clock("09:30"),
+        zone("Europe/Rome"),
+        bytes(&[0, 255]),
+    ];
+    let insert = "insert into t (time, duration, date, timeofday, zone, bytes) values ($1, $2, $3, $4, $5, $6)";
+    memory::run_query(&mut db, insert, &held, true).expect("it writes");
     let row = |db: &mut memory::Database, column: &str, value: &Value| {
-        let sql = format!("select time, duration, date, bytes from t where {column} = $1");
+        let sql = format!("select time, duration, date, timeofday, zone, bytes from t where {column} = $1");
         memory::run_query(db, &sql, std::slice::from_ref(value), false)
             .expect("it reads")
             .items()
@@ -697,6 +761,12 @@ fn check_takes_the_columns_a_kind_of_data_is_read_from() {
         ("Date", &["date"], POSTGRES),
         ("Option[Date]", &["date"], MYSQL),
         ("Date", &["date", "text"], SQLITE),
+        ("TimeOfDay", &["time without time zone"], POSTGRES),
+        ("TimeOfDay", &["time"], MYSQL),
+        ("Option[TimeOfDay]", &["time", "text"], SQLITE),
+        ("Zone", &["text"], POSTGRES),
+        ("Zone", &["text"], MYSQL),
+        ("Option[Zone]", &["text"], SQLITE),
         ("Bytes", &["bytea"], POSTGRES),
         ("Bytes", &["bytea"], MYSQL),
         ("Option[Bytes]", &["bytea"], SQLITE),
@@ -733,6 +803,15 @@ fn check_takes_the_columns_a_kind_of_data_is_read_from() {
         ),
         ("Date", "text", MYSQL, "a Date is read from a date, and c is text"),
         ("Date", "bigint", SQLITE, "a Date is read from its text, 2026-12-25, and c is bigint"),
+        (
+            "TimeOfDay",
+            "timestamp with time zone",
+            POSTGRES,
+            "a TimeOfDay is read from a time, and c is timestamp with time zone",
+        ),
+        ("TimeOfDay", "text", MYSQL, "a TimeOfDay is read from a time, and c is text"),
+        ("TimeOfDay", "bigint", SQLITE, "a TimeOfDay is read from its text, 09:30, and c is bigint"),
+        ("Zone", "integer", POSTGRES, "a Zone is read from its name, a text, and c is integer"),
         ("Bytes", "text", POSTGRES, "Bytes are read from a bytea, and c is text"),
         ("Bytes", "bit", MYSQL, "Bytes are read from a BLOB or a VARBINARY, and c is bit"),
         ("Bytes", "text", SQLITE, "Bytes are read from a BLOB, and c is text"),
@@ -818,6 +897,8 @@ fn there_and_back(db: &mut Reached) {
         ("Time", "ms", [Value::Time(AT), Value::Time(-1), Value::Time(i64::MAX)]),
         ("Duration", "ms", [Value::Duration(0), Value::Duration(-1500), Value::Duration(i64::MIN)]),
         ("Date", "born", [day("2026-12-25"), day("1000-01-01"), day("9999-12-31")]),
+        ("TimeOfDay", "opens", [clock("00:00"), clock("09:30:15"), clock("23:59:59.999")]),
+        ("Zone", "place", [zone("UTC"), zone("Europe/Rome"), zone("-03:30")]),
         ("Bytes", "raw", [bytes(&[]), bytes(&[0, 255, 39, 92]), bytes(b"tea")]),
     ] {
         for value in given {
@@ -838,12 +919,13 @@ fn there_and_back(db: &mut Reached) {
 #[test]
 fn sqlite_keeps_each_kind_of_data() {
     let mut db = Reached::new(Link::Sqlite(sqlite::Sqlite::for_test("select 1").expect("a file")), "sqlite");
-    let columns = "ms integer, born date, raw blob, note text, id varbinary(16), stamp timestamp, made datetime";
+    let columns = "ms integer, born date, opens time, place text, raw blob, note text, id varbinary(16), stamp timestamp, made datetime";
     assert_eq!(db.write(&format!("create table T ({columns})"), &[]), Ok(Written::Done));
     there_and_back(&mut db);
     for (column, type_) in [
         ("ms", "bigint"),
         ("born", "date"),
+        ("opens", "time"),
         ("raw", "bytea"),
         ("note", "text"),
         ("id", "bytea"),
@@ -874,7 +956,7 @@ fn sqlite_keeps_each_kind_of_data() {
 fn postgres_keeps_each_kind_of_data() {
     let Some(url) = std::env::var("SKELPY_TEST_POSTGRES").ok().filter(|url| !url.is_empty()) else { return };
     let mut db = Reached::new(Link::Postgres(postgres::Postgres::new(&url).expect("the address reads")), "postgres");
-    let columns = "ms bigint, born date, raw bytea, at timestamptz, took interval, note jsonb";
+    let columns = "ms bigint, born date, opens time, place text, raw bytea, at timestamptz, took interval, note jsonb";
     assert_eq!(db.write(&format!("create table T ({columns})"), &[]), Ok(Written::Done));
     there_and_back(&mut db);
     // The forms a mistake of `check --db` says to write, there and back.
@@ -904,13 +986,22 @@ fn postgres_keeps_each_kind_of_data() {
             assert_eq!(db.read(kind, "born", "1 = 1", &[]), Err(wrong));
         }
     }
+    let there = "cast(timestamptz '2026-12-23 12:00+00' at time zone 'Asia/Kolkata' as time)";
+    assert_eq!(db.read("TimeOfDay", there, "1 = 1", &[]), Ok(clock("17:30")));
+    let past = "x is the time 24:00:00, which is no time of day, where TimeOfDay is asked for";
+    assert_eq!(db.read("TimeOfDay", "time '24:00'", "1 = 1", &[]), Err(past.into()));
     let bare = "x is the time 2026-12-23 11:12:00, which has no zone and is no instant, where Time is asked for";
     assert_eq!(db.read("Time", "timestamp '2026-12-23 11:12:00'", "1 = 1", &[]), Err(bare.into()));
     let endless = "x is the time infinity, which is no instant, where Time is asked for";
     assert_eq!(db.read("Time", "cast('infinity' as timestamptz)", "1 = 1", &[]), Err(endless.into()));
-    for (column, type_) in
-        [("ms", "bigint"), ("born", "date"), ("raw", "bytea"), ("at", "timestamp with time zone"), ("took", "interval")]
-    {
+    for (column, type_) in [
+        ("ms", "bigint"),
+        ("born", "date"),
+        ("opens", "time without time zone"),
+        ("raw", "bytea"),
+        ("at", "timestamp with time zone"),
+        ("took", "interval"),
+    ] {
         assert_eq!(db.type_of(column), type_, "{column}");
     }
     assert_eq!(db.write("drop table T", &[]), Ok(Written::Done));
@@ -923,7 +1014,7 @@ fn postgres_keeps_each_kind_of_data() {
 fn mysql_keeps_each_kind_of_data() {
     let Some(url) = std::env::var("SKELPY_TEST_MYSQL").ok().filter(|url| !url.is_empty()) else { return };
     let mut db = Reached::new(Link::Mysql(mysql::Mysql::new(&url).expect("the address reads")), "mysql");
-    let columns = "ms bigint, born date, raw varbinary(255), at timestamp(3) null, made datetime(3), took time(6), note varchar(20) collate utf8mb4_bin, held blob, flags bit(9), y year";
+    let columns = "ms bigint, born date, opens time(3), place varchar(40), raw varbinary(255), at timestamp(3) null, made datetime(3), took time(6), note varchar(20) collate utf8mb4_bin, held blob, flags bit(9), y year";
     assert_eq!(db.write(&format!("create table T ({columns})"), &[]), Ok(Written::Done));
     there_and_back(&mut db);
     let given = [Value::Time(AT + 7), day("2026-12-25"), bytes(&[7; 300])];
@@ -937,11 +1028,13 @@ fn mysql_keeps_each_kind_of_data() {
     assert_eq!(db.read("Bytes", "held", "held = $1", &given[2..]), Ok(given[2].clone()));
     let took = "timestampdiff(microsecond, time '00:00', took) div 1000";
     assert_eq!(db.read("Duration", took, "1 = 1", &[]), Ok(Value::Duration(-363_723_004)));
-    assert_eq!(db.read("Bytes", "took", "1 = 1", &[]), Err("x is a string, where Bytes is asked for".into()));
-    let held = db.link.read(&format!("select took, cast('00:00:00' as time) as none from {}", db.table), &[], 1);
+    // A TIME of MySQL is a length of time too, and one of those is no time of day.
+    let long = "x is the time -101:02:03.004567, which is no time of day, where TimeOfDay is asked for";
+    assert_eq!(db.read("TimeOfDay", "took", "1 = 1", &[]), Err(long.into()));
+    assert_eq!(db.read("TimeOfDay", "cast('00:00:00' as time)", "1 = 1", &[]), Ok(clock("00:00")));
     assert_eq!(
-        held.map(|rows| format!("{rows:?}")),
-        Ok("[[(\"took\", Text(\"-101:02:03.004567\")), (\"none\", Text(\"00:00:00\"))]]".into())
+        db.read("Bytes", "cast('09:30:00' as time)", "1 = 1", &[]),
+        Err("x is a time of day, where Bytes is asked for".into())
     );
     assert_eq!(db.read("Int", "y", "1 = 1", &[]), Ok(Value::Int(2026)));
     // Days and times MySQL keeps when it is not strict, and the calendar does not have.
@@ -969,6 +1062,7 @@ fn mysql_keeps_each_kind_of_data() {
         ("note", "text"),
         ("at", "timestamp with time zone"),
         ("made", "timestamp without time zone"),
+        ("opens", "time"),
         ("took", "time"),
         ("flags", "bit"),
         ("y", "smallint"),

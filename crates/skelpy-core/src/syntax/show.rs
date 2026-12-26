@@ -268,6 +268,11 @@ fn show(expr: &Expr, written: bool) -> String {
         ExprKind::Literal(n) => n.text.clone(),
         ExprKind::Number(Value::Duration(ms)) => write_duration(*ms),
         ExprKind::Number(Value::Time(0)) => "Time.epoch".to_string(),
+        ExprKind::Number(Value::Date(day)) => {
+            let (year, month, day) = day.parts();
+            format!("Date.of({year}, {month}, {day})")
+        }
+        ExprKind::Number(n @ (Value::TimeOfDay(_) | Value::Zone(_))) => quoted(&n.show()),
         ExprKind::Number(n) => n.show(),
         ExprKind::Text(s) => quoted(s),
         ExprKind::Pattern(written) => quoted_pattern(written),

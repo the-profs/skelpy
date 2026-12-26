@@ -206,7 +206,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Time|Duration|Date|Zoned|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, | is not a module this file imports$",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Text|Time|Duration|Date|TimeOfDay|Zoned|Zone|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, | is not a module this file imports$",
         None,
     ),
     (
@@ -227,12 +227,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "time",
-        r"^cannot \S+ (Time|Duration|Date|Zoned) (and|with) |^cannot \S+ .+ (and|with) (Time|Duration|Date|Zoned)$| (Int|Time|Duration|Date|Zoned), found (Time|Duration|Date|Zoned)$| (Time|Duration|Date|Zoned), found Int$|^a length of time is written here, |^after waits a Duration, |^a time that is worked out is written in parentheses$",
+        r"^cannot \S+ (Time|Duration|Date|TimeOfDay|Zoned) (and|with) |^cannot \S+ .+ (and|with) (Time|Duration|Date|TimeOfDay|Zoned)$| (Int|Time|Duration|Date|TimeOfDay|Zoned), found (Time|Duration|Date|TimeOfDay|Zoned)$| (Time|Duration|Date|TimeOfDay|Zoned), found Int$|^a length of time is written here, |^after waits a Duration, |^a time that is worked out is written in parentheses$",
         None,
     ),
     (
         "calendar",
-        r" is not a day of the calendar$| is not a time zone$| is not a time of day$| is longer than a Duration holds$",
+        r" is not a day of the calendar$| is not a time zone$| is not a time of day$| is longer than a Duration holds$|^Date\.of writes a day in numbers, ",
         None,
     ),
     (
@@ -333,7 +333,7 @@ mod tests {
     }
 
     #[test]
-    fn a_mistake_of_a_kind_of_data_has_its_page() {
+    fn a_mistake_of_a_time_has_its_page() {
         for (reason, kind) in [
             ("cannot + Time and Int", "time"),
             ("cannot order Duration and Int", "time"),
@@ -341,13 +341,25 @@ mod tests {
             ("cannot * Duration and Decimal", "time"),
             ("late returns Int, found Duration", "time"),
             ("at of Visit is Time, found Int", "time"),
-            ("due is Date, found Text", "wrong-kind"),
-            ("cannot * Decimal and Int", "number"),
-            ("cannot compare Text with Int", "wrong-kind"),
             ("2026-02-30 is not a day of the calendar", "calendar"),
             ("Europe/Roma is not a time zone", "calendar"),
             ("9:30 is not a time of day", "calendar"),
             ("9999999999999999.days is longer than a Duration holds", "calendar"),
+            ("a length of time is written here, and not worked out", "time"),
+            ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
+            ("a time that is worked out is written in parentheses", "time"),
+            ("Date.of writes a day in numbers, and one of these is worked out", "calendar"),
+        ] {
+            assert_eq!(kind_of(reason), Some(kind), "{reason}");
+        }
+    }
+
+    #[test]
+    fn a_mistake_of_a_kind_of_data_has_its_page() {
+        for (reason, kind) in [
+            ("due is Date, found Text", "wrong-kind"),
+            ("cannot * Decimal and Int", "number"),
+            ("cannot compare Text with Int", "wrong-kind"),
             ("Option[Int] is not a key", "map-key"),
             ("\"tea\" is a key twice", "map-key"),
             ("the keys of this map are Text, and this is Int", "map-key"),
@@ -369,6 +381,7 @@ mod tests {
             ("after runs an effect or writes to a database, and bank is neither", "crossing"),
             ("a call writes to shop with exec once it commits, and not with shop.query", "crossing"),
             ("Time has parse, and not new", "unknown-name"),
+            ("TimeOfDay has of_parts and parse, and not of", "unknown-name"),
             ("Date is a kind, and is not a value", "unknown-name"),
             ("unknown duration minutes", "unknown-name"),
             ("Date is a kind of the language, and no record takes its name", "keyword"),
@@ -384,11 +397,8 @@ mod tests {
             ("(x, y) is not a shape of Int", "shape"),
             ("(x, y) takes a tuple of 2, and this is (Int, Int, Int)", "shape"),
             ("an entry of prices is one value, and is written whole", "wrong-kind"),
-            ("a length of time is written here, and not worked out", "time"),
-            ("after waits a Duration, or until a Time or a Zoned, found Int", "time"),
-            ("a time that is worked out is written in parentheses", "time"),
             (
-                "q is Time, and a control holds a Text, a number, an amount, a Date, a Duration, a Bool, an Id, a tag that holds nothing, or an Option of one",
+                "q is Time, and a control holds a Text, a number, an amount, a Date, a TimeOfDay, a Duration, a Zone, a Bool, an Id, a tag that holds nothing, or an Option of one",
                 "wrong-kind",
             ),
             ("the choice \"Opne\" of state is not a Status", "wrong-kind"),

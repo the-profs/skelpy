@@ -162,6 +162,11 @@ fn visit_writes(
 
 const INTEGER: [&str; 3] = ["smallint", "integer", "bigint"];
 
+// A time of a day without its zone, as PostgreSQL calls it, and as MySQL and SQLite do.
+fn is_time_of_day(type_: &str) -> bool {
+    type_ == "time without time zone" || type_ == "time"
+}
+
 fn is_text(type_: &str) -> bool {
     type_ == "text" || type_ == "name" || type_ == "citext" || type_.starts_with("character")
 }
@@ -215,6 +220,78 @@ fn number_reads_as(kind: Number, column: &Column, dialect: Dialect) -> Option<St
     }
 }
 
+// The kinds of the database that a kind of time is read from, and what to write instead when it is not one.
+fn time_reads_as(name: &str, column: &Column, dialect: Dialect) -> Option<String> {
+    let t = column.type_.as_str();
+    let c = column.name.as_str();
+    match name {
+        "Duration" => {
+            if INTEGER.contains(&t) {
+                return None;
+            }
+            Some(match (t, dialect) {
+                ("interval", _) => format!(
+                    "{c} is an interval; read it as cast(extract(epoch from {c}) * 1000 as bigint), its milliseconds, or keep them"
+                ),
+                ("time", Dialect::Mysql) => format!(
+                    "{c} is a TIME; read it as timestampdiff(microsecond, time '00:00', {c}) div 1000, its milliseconds, or keep them"
+                ),
+                _ if t.starts_with("numeric") => fraction(c, dialect),
+                _ => format!("a Duration is read from a whole number of milliseconds, and {c} is {t}"),
+            })
+        }
+        "Date" => {
+            // SQLite has no kind for a day: it keeps the text of one.
+            if t == "date" || (dialect == Dialect::Sqlite && is_text(t)) {
+                return None;
+            }
+            Some(if dialect == Dialect::Sqlite {
+                format!("a Date is read from its text, 2026-12-25, and {c} is {t}")
+            } else if t.starts_with("timestamp") {
+                format!("{c} is a time, and a Date is a day; read it as cast({c} as date), its day in UTC")
+            } else {
+                format!("a Date is read from a date, and {c} is {t}")
+            })
+        }
+        "TimeOfDay" => {
+            // SQLite has no kind for one: it keeps its text.
+            if is_time_of_day(t) || (dialect == Dialect::Sqlite && is_text(t)) {
+                return None;
+            }
+            Some(if dialect == Dialect::Sqlite {
+                format!("a TimeOfDay is read from its text, 09:30, and {c} is {t}")
+            } else {
+                format!("a TimeOfDay is read from a time, and {c} is {t}")
+            })
+        }
+        _ => {
+            // SQLite has no kind for an instant: it keeps the milliseconds or the text of one, as the row check finds.
+            if t == "timestamp with time zone"
+                || t == "bigint"
+                || (dialect == Dialect::Sqlite && (t == "timestamp" || is_text(t)))
+            {
+                return None;
+            }
+            Some(if t == "timestamp without time zone" {
+                if dialect == Dialect::Mysql {
+                    format!("{c} is a DATETIME, which has no zone and is no instant; keep a TIMESTAMP, or milliseconds")
+                } else {
+                    format!(
+                        "{c} is a time without a zone, which is no instant; read it as {c} at time zone 'UTC', or keep a timestamptz"
+                    )
+                }
+            } else if t.starts_with("numeric") {
+                fraction(c, dialect)
+            } else if dialect == Dialect::Sqlite {
+                format!("a Time is read from milliseconds or from its text with its zone, and {c} is {t}")
+            } else {
+                let kept = if dialect == Dialect::Mysql { "TIMESTAMP" } else { "timestamptz" };
+                format!("a Time is read from a {kept} or from milliseconds, and {c} is {t}")
+            })
+        }
+    }
+}
+
 // The kinds of the database that a field of a record is read from, and what to write instead when it is not one.
 fn reads_as(prog: &Program, said: Said, column: &Column, dialect: Dialect) -> Option<String> {
     let held = if said.ty.name == "Option" { said.args().next()?.ty } else { said.ty };
@@ -252,60 +329,9 @@ fn reads_as(prog: &Program, said: Said, column: &Column, dialect: Dialect) -> Op
         "Id" => {
             (t != "uuid" && t != "bytea" && !is_text(t)).then(|| format!("an Id is read from a uuid, and {c} is {t}"))
         }
-        "Duration" => {
-            if INTEGER.contains(&t) {
-                return None;
-            }
-            Some(match (t, dialect) {
-                ("interval", _) => format!(
-                    "{c} is an interval; read it as cast(extract(epoch from {c}) * 1000 as bigint), its milliseconds, or keep them"
-                ),
-                ("time", Dialect::Mysql) => format!(
-                    "{c} is a TIME; read it as timestampdiff(microsecond, time '00:00', {c}) div 1000, its milliseconds, or keep them"
-                ),
-                _ if t.starts_with("numeric") => fraction(c, dialect),
-                _ => format!("a Duration is read from a whole number of milliseconds, and {c} is {t}"),
-            })
-        }
-        "Date" => {
-            // SQLite has no kind for a day: it keeps the text of one.
-            if t == "date" || (dialect == Dialect::Sqlite && is_text(t)) {
-                return None;
-            }
-            Some(if dialect == Dialect::Sqlite {
-                format!("a Date is read from its text, 2026-12-25, and {c} is {t}")
-            } else if t.starts_with("timestamp") {
-                format!("{c} is a time, and a Date is a day; read it as cast({c} as date), its day in UTC")
-            } else {
-                format!("a Date is read from a date, and {c} is {t}")
-            })
-        }
+        "Time" | "Duration" | "Date" | "TimeOfDay" => time_reads_as(name, column, dialect),
+        "Zone" => (!is_text(t)).then(|| format!("a Zone is read from its name, a text, and {c} is {t}")),
         "Bytes" => (t != "bytea").then(|| format!("Bytes are read from {}, and {c} is {t}", dialect.bytes())),
-        "Time" => {
-            // SQLite has no kind for an instant: it keeps the milliseconds or the text of one, as the row check finds.
-            if t == "timestamp with time zone"
-                || t == "bigint"
-                || (dialect == Dialect::Sqlite && (t == "timestamp" || is_text(t)))
-            {
-                return None;
-            }
-            Some(if t == "timestamp without time zone" {
-                if dialect == Dialect::Mysql {
-                    format!("{c} is a DATETIME, which has no zone and is no instant; keep a TIMESTAMP, or milliseconds")
-                } else {
-                    format!(
-                        "{c} is a time without a zone, which is no instant; read it as {c} at time zone 'UTC', or keep a timestamptz"
-                    )
-                }
-            } else if t.starts_with("numeric") {
-                fraction(c, dialect)
-            } else if dialect == Dialect::Sqlite {
-                format!("a Time is read from milliseconds or from its text with its zone, and {c} is {t}")
-            } else {
-                let kept = if dialect == Dialect::Mysql { "TIMESTAMP" } else { "timestamptz" };
-                format!("a Time is read from a {kept} or from milliseconds, and {c} is {t}")
-            })
-        }
         other => {
             let found = prog.enum_of(other)?;
             let tags: Vec<&str> = found.names().map(own_name).collect();
@@ -335,7 +361,9 @@ fn kind_word(kind: &TyKind) -> &'static str {
         TyKind::Time => "time",
         TyKind::Duration => "duration",
         TyKind::Date => "date",
+        TyKind::TimeOfDay => "time of day",
         TyKind::Zoned => "zoned",
+        TyKind::Zone => "zone",
         TyKind::Bytes => "bytes",
         TyKind::Tuple(_) => "tuple",
         TyKind::Map(..) => "map",
@@ -386,6 +414,9 @@ fn given_as(kind: &TyKind, type_: &str, labels: bool, n: usize) -> Option<String
                 format!("a Date is given where {type_} is asked for")
             }
         }),
+        TyKind::TimeOfDay => (!is_time_of_day(type_) && !is_text(type_))
+            .then(|| format!("a TimeOfDay is given where {type_} is asked for")),
+        TyKind::Zone => (!is_text(type_)).then(|| format!("a Zone is given as its name, where {type_} is asked for")),
         TyKind::Bytes => (type_ != "bytea").then(|| format!("Bytes are given where {type_} is asked for")),
         // The milliseconds of a time are past what an integer of 32 bits holds.
         TyKind::Time => {

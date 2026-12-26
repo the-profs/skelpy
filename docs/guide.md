@@ -193,7 +193,8 @@ A moment is of the kind that says what is known of it:
 
 - `Time` is an instant: when a row was made, when a message is due. `now`, in an effect, is one.
 - `Duration` is a length of time, `10.min` or `2.days`. Two times are one apart, and a time moves by one.
-- `Date` is a day of the calendar: a birthday, the day a bill is due. It moves by a count of days, `due + 30`, or by `due.plus_months(1)`.
+- `Date` is a day of the calendar: the day a parcel is due, or the first of the month. It moves by a count of days, `due + 30`, or by `due.plus_months(1)`.
+- `TimeOfDay` is an hour of any day, `"09:30"`, when a shop opens, and `Zone` says whose clocks, `"Europe/Rome"`. The compiler reads one that is written, and one that is typed is an `Option`, `TimeOfDay.parse(typed)`.
 - `Zoned` is an instant as the clocks of a place show it. The day and the hour of an instant are not the same everywhere, so a program names the place, `now.in_zone("Europe/Rome").date()`.
 
 A table a program keeps small, a price for each code or a fee for each car park, is a `Map`, and values each kept once are a `Set`. Rows that people add and change stay a `List` of records.
@@ -209,13 +210,15 @@ record Parking {
 shared parked: List[Parking] = []
 shared fees: Map[Text, Money[eur]] = ["centre": 250 eur, "station": 180 eur]
 shared residents: Set[Text] = Set.of(["AB123CD"])
+shared evening: TimeOfDay = "20:00"
 
 pure fee_of(area: Text) -> Money[eur] {
   if fees[area] is some(fee) { fee } else { 100 eur }
 }
-// Each hour begun is paid, and a Sunday in Rome is free.
+// Each hour begun is paid, and a Sunday in Rome and any evening are free.
 pure hours_paid(since: Time, until: Time) -> Int {
-  if since.in_zone("Europe/Rome").weekday() == 7 { 0 } else { (until - since + 1.hour - 1.ms) / 1.hour }
+  let there = since.in_zone("Europe/Rome")
+  if there.weekday() == 7 or there.time_of_day() >= evening { 0 } else { (until - since + 1.hour - 1.ms) / 1.hour }
 }
 
 effect park(plate: Text, area: Text) -> Id {
@@ -235,7 +238,7 @@ effect leave(id: Id) -> Money[eur] {
 test "an hour begun is paid" {
   let monday = Date.of(2026, 12, 21).at("09:30", "Europe/Rome").time()
   expect hours_paid(monday, monday + 60.min + 1.s) == 2 and hours_paid(monday, monday + 2.hours) == 2
-  expect hours_paid(monday - 1.day, monday) == 0
+  expect hours_paid(monday - 1.day, monday) == 0 and hours_paid(monday + 12.hours, monday + 14.hours) == 0
   let resident = park("AB123CD", "centre") as anna
   let owed = leave(resident) as anna
   expect owed == 0 eur and parked.length() == 0

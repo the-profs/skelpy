@@ -55,9 +55,11 @@ The [kinds of data](data.md) are read from the columns that keep them, and a val
 | `Time` | `timestamptz`, or a `bigint` of milliseconds | `TIMESTAMP`, or a `BIGINT` of milliseconds | milliseconds, or its text with its zone | its milliseconds |
 | `Duration` | a whole number of milliseconds | the same | the same | its milliseconds |
 | `Date` | `date` | `DATE` | its text, `2026-12-25` | a day, and to SQLite its text |
+| `TimeOfDay` | `time` | `TIME` | its text, `09:30` | a time, and to SQLite its text |
+| `Zone` | its name, in a `text` | its name, in a `VARCHAR` | its name, a text | its name |
 | `Bytes` | `bytea` | a `BLOB`, a `BINARY`, or a `VARBINARY` | a `BLOB` | its bytes |
 
-- **A day or a time that is none is refused, and said as the database writes it.** PostgreSQL keeps `infinity` and days before the year 1 or after 9999, and MySQL, when it is not strict, `0000-00-00` and `2026-02-00`: none is a `Date`, and none is read as another day, or as one that is missing by an `Option`, which only a `NULL` is.
+- **A day or a time that is none is refused, and said as the database writes it.** PostgreSQL keeps `infinity` and days before the year 1 or after 9999, and MySQL, when it is not strict, `0000-00-00` and `2026-02-00`: none is a `Date`, and none is read as another day, or as one that is missing by an `Option`, which only a `NULL` is. So is the `24:00` that a `time` of PostgreSQL holds, and a `TIME` of MySQL past the day's end or below zero, which is a length of time and no hour of a day.
 - **A `Time` is its milliseconds in a statement**, so one that compares it with a `timestamptz` writes `to_timestamp($1 / 1000.0)`, and with a `TIMESTAMP` of MySQL `from_unixtime($1 / 1000)`. A text that says no zone is of no instant, and is refused.
 - **An `interval` and a `TIME` are not read as a `Duration`**: the month of an `interval` has no length, and the fractions of either are finer than a millisecond. The statement says the milliseconds it takes, `cast(extract(epoch from took) * 1000 as bigint)`, and gives them, `make_interval(secs => $1 / 1000.0)`; `skelpy check --db` says the form for each database.
 - **A tuple, a map, a set, and a `Zoned` are no column and no value of a statement**, which the compiler says.

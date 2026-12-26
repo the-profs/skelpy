@@ -30,6 +30,8 @@ fn text(value: &Value) -> String {
         Value::Duration(ms) => format!("duration({ms})"),
         Value::Date(day) => format!("date({})", day.show()),
         Value::Zoned(at) => format!("zoned({}, {})", at.at, quoted(&at.zone.name())),
+        Value::TimeOfDay(time) => format!("time_of_day({})", time.show()),
+        Value::Zone(zone) => format!("zone({})", quoted(&zone.name())),
         Value::Bytes(_) => format!("bytes({})", value.show()),
         Value::Tuple(items) => format!("tuple({})", list(&mut items.iter().map(text))),
         Value::Map(map) => {

@@ -48,8 +48,8 @@ fn having(ask: Ask) -> &'static str {
             "what is put in order is a number, an amount, a time of any kind, a Text, a Bool, or a tuple of these"
         }
         Ask::Key => {
-            "a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, an amount, Bytes, or a tuple or a \
-             tag of these"
+            "a key is a number, a Text, a Bool, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, an amount, \
+             Bytes, or a tuple or a tag of these"
         }
         Ask::Shown => {
             "a text shows a number, a Text, a Bool, an Id, a time of any kind, an amount, Bytes, and a tag that holds nothing"

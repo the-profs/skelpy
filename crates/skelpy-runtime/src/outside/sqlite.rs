@@ -244,7 +244,7 @@ pub fn param(value: &Value) -> Result<rusqlite::types::Value, String> {
         Value::Money { amount, .. } => Sql::Integer(*amount),
         Value::Id(bytes) => Sql::Blob(bytes.to_vec()),
         Value::Bytes(bytes) => Sql::Blob(bytes.to_vec()),
-        Value::Date(day) => Sql::Text(day.show()),
+        Value::Date(_) | Value::TimeOfDay(_) | Value::Zone(_) => Sql::Text(value.show()),
         Value::Tag(name) => Sql::Text(own_name(name).to_string()),
         Value::None => Sql::Null,
         Value::Some(inner) => param(inner)?,
@@ -535,6 +535,8 @@ fn kind_of(declared: Option<&str>) -> String {
         "timestamp"
     } else if type_.contains("DATE") {
         "date"
+    } else if type_ == "TIME" {
+        "time"
     } else {
         affinity(&type_)
     };

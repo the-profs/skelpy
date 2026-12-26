@@ -1,0 +1,110 @@
+// The programmes of a radio station, each at an hour of the clocks where it is made.
+record Programme {
+  id: Id
+  title: Text
+  starts: TimeOfDay
+  ends: TimeOfDay
+  zone: Zone
+}
+
+shared programmes: List[Programme] = []
+shared breaks: Map[TimeOfDay, Text] = ["12:30": "weather", "06:00:30": "jingle"]
+shared studios: Set[Zone] = Set.of(["Europe/Rome", "utc", "+05:30"])
+shared home: Zone = "Europe/Rome"
+shared doors: (TimeOfDay, TimeOfDay) = ("08:00", "20:00")
+
+// A programme that ends past midnight ends the day after.
+pure airs(starts: TimeOfDay, ends: TimeOfDay) -> Duration {
+  if starts <= ends { ends - starts } else { ends - starts + 24.hours }
+}
+
+pure part(time: TimeOfDay) -> Text {
+  match time {
+    "00:00" -> "midnight"
+    "12:00" -> "noon"
+    _ -> if time < "12:00" { "morning" } else { "afternoon" }
+  }
+}
+
+pure rounded(time: TimeOfDay) -> Option[TimeOfDay] { TimeOfDay.of_parts(time.hour(), time.minute() / 15 * 15) }
+
+// The hour that clocks elsewhere show when a programme starts.
+pure heard(starts: TimeOfDay, here: Zone, day: Date, there: Zone) -> TimeOfDay {
+  day.at(starts, here).time().in_zone(there).time_of_day()
+}
+
+effect plan(title: Text, starts: TimeOfDay, ends: TimeOfDay, zone: Option[Zone]) -> Id {
+  allow anyone
+  let id = Id.new()
+  programmes[id] <- Programme { id: id, title: title, starts: starts, ends: ends, zone: zone.default(home) }
+  id
+}
+
+effect rename(at: TimeOfDay, what: Text) {
+  allow anyone
+  breaks <- breaks.with(at, what)
+}
+
+effect move(to: Zone) {
+  allow anyone
+  home <- to
+}
+
+effect day_of(year: Int, month: Int, day: Int) -> Option[Date] {
+  allow anyone
+  Date.of_parts(year, month, day)
+}
+
+test "a time that is written is one of a clock" {
+  let id = plan("News", "06:30", "07:00", none) as anna
+  expect programmes[id].starts == "06:30"
+  expect programmes[id].zone == home
+  expect programmes[id].starts < "06:30:00.001"
+  expect "{doors.0} {doors.1} {home}" == "08:00 20:00 Europe/Rome"
+  expect ["09:30", "08:15"].min() == "08:15"
+  expect breaks.keys() == ["06:00:30", "12:30"]
+  expect breaks["12:30"] == "weather"
+}
+
+test "a time of day is asked its numbers" {
+  let time: TimeOfDay = "23:59:07.250"
+  expect (time.hour(), time.minute(), time.second()) == (23, 59, 7)
+  expect "{time}" == "23:59:07.250"
+  expect rounded(time) == "23:45"
+  expect (part("00:00"), part("09:00"), part("12:00"), part("12:00:01")) == ("midnight", "morning", "noon", "afternoon")
+}
+
+test "two times of day are apart a length of time" {
+  expect airs("06:30", "07:00") == 30.min
+  expect airs("23:15", "01:00") == 105.min
+  expect airs("10:00", "10:00") == 0.s
+}
+
+test "a time that is worked out may be none" {
+  expect TimeOfDay.of_parts(9, 30) == "09:30"
+  expect TimeOfDay.of_parts(9, 30, 15) == "09:30:15"
+  expect TimeOfDay.of_parts(24, 0) == none
+  expect TimeOfDay.of_parts(-1, 0) == none
+  expect TimeOfDay.of_parts(9, 60) == none
+  expect TimeOfDay.parse("09:30:15.5") == none
+  expect ["9:30", "09:30", "24:00", "0930"].filter_map(|text| TimeOfDay.parse(text)) == ["09:30"]
+  expect Date.of_parts(2026, 2, 29) == none
+  expect Date.of_parts(2024, 2, 29) == Date.of(2024, 2, 29)
+}
+
+test "a zone has one name" {
+  let zone: Zone = "america/new_york"
+  expect "{zone}" == "America/New_York"
+  expect Zone.parse("AMERICA/NEW_YORK") == zone
+  expect Zone.parse("Atlantis/Centre") == none
+  expect Zone.parse("+25:00") == none
+  expect studios.list() == ["+05:30", "Europe/Rome", "UTC"]
+  expect Date.of(2026, 7, 1).start(zone).zone() == zone
+}
+
+test "an hour is heard at another in another place" {
+  expect heard("06:30", home, Date.of(2026, 7, 1), "Asia/Kolkata") == "10:00"
+  expect heard("06:30", home, Date.of(2026, 1, 1), "Asia/Kolkata") == "11:00"
+  move("Asia/Tokyo") as anna
+  expect heard("19:00", home, Date.of(2026, 1, 1), "UTC") == "10:00"
+}

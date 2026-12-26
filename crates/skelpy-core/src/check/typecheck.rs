@@ -82,7 +82,7 @@ fn rec(name: &str) -> Ty {
     Ty::of(TyKind::Rec(Named::plain(name)))
 }
 
-// The kinds whose values are put in order: by `<`, by `min` and `max`, by `sort`, and by a field of a row, `first ... by`.
+// The kinds whose values are put in order: by `<`, by `min` and `max`, by `sort`, and by what a function gives, `min_by`.
 fn ordered(t: &Ty) -> bool {
     match &t.kind {
         TyKind::Tuple(all) => all.iter().all(ordered),
@@ -91,6 +91,7 @@ fn ordered(t: &Ty) -> bool {
         | TyKind::Time
         | TyKind::Duration
         | TyKind::Date
+        | TyKind::TimeOfDay
         | TyKind::Zoned
         | TyKind::Text
         | TyKind::Bool
@@ -106,10 +107,11 @@ fn order(op: &str) -> bool {
 }
 
 /// The kinds a screen's address holds, beside a number and a tag.
-pub const ADDRESS_KINDS: [&str; 7] = ["Id", "Text", "Bool", "Money", "Time", "Duration", "Date"];
+pub const ADDRESS_KINDS: [&str; 9] = ["Id", "Text", "Bool", "Money", "Time", "Duration", "Date", "TimeOfDay", "Zone"];
 
 /// The kinds a column of a database holds, and an answer of a service, beside a number and a tag.
-pub const COLUMN_KINDS: [&str; 8] = ["Text", "Bool", "Money", "Id", "Time", "Duration", "Date", "Bytes"];
+pub const COLUMN_KINDS: [&str; 10] =
+    ["Text", "Bool", "Money", "Id", "Time", "Duration", "Date", "TimeOfDay", "Zone", "Bytes"];
 
 // The empty value of a kind, as an expression: what a forgotten value is read as. A kind with no empty value, an Id, a
 // Time, a Date, a tuple, a tag, or a record, has none, and a forgotten one stays forgotten.
@@ -143,15 +145,15 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
     Some(Expr::new(span.clone(), kind))
 }
 
-// Whether an expression is numbers written in the program, whose kind the place they are in says, or holds some. What a
-// component was given is of the kind its prop said, and no other place says another.
+// Whether an expression is numbers or texts written in the program, whose kind the place they are in says, or holds
+// some. What a component was given is of the kind its prop said, and no other place says another.
 fn is_literal(e: &Expr) -> bool {
     e.said.is_none() && is_written(e)
 }
 
 fn is_written(e: &Expr) -> bool {
     match &e.kind {
-        ExprKind::Int(_) | ExprKind::Literal(_) | ExprKind::None | ExprKind::Unmatched => true,
+        ExprKind::Int(_) | ExprKind::Literal(_) | ExprKind::Text(_) | ExprKind::None | ExprKind::Unmatched => true,
         ExprKind::Unop { op, a } => *op != Unop::Not && is_literal(a),
         ExprKind::Binop { op, a, b } => {
             matches!(op.as_str(), "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>")
@@ -230,7 +232,8 @@ fn any_kind(KindParam { name, asks, .. }: &KindParam) -> String {
 
 // What stands beside a value of a kind that a pure takes, in an operator that is not of the two.
 fn beside_taken(kind: &KindParam, left: &Expr, right: &Expr) -> String {
-    if Ask::Number.is_asked(kind) && (is_literal(left) || is_literal(right)) {
+    let number = |e: &Expr| is_literal(e) && !matches!(e.kind, ExprKind::Text(_));
+    if Ask::Number.is_asked(kind) && (number(left) || number(right)) {
         return format!(
             "a number written where {} is wanted is whole, from 0 to 127, which every Number holds",
             kind.name
@@ -263,6 +266,21 @@ fn time_help(a: &TyKind, b: &TyKind) -> Option<String> {
     }
     if one(&K::Date) && one(&K::Duration) {
         return Some("a Date moves by a count of days, day + 30, and by day.plus_months(1)".into());
+    }
+    if one(&K::TimeOfDay) && one(&K::Duration) {
+        return Some("a time of day moves in a day of a zone: day.at(\"09:30\", \"Europe/Rome\") + 90.min".into());
+    }
+    if one(&K::TimeOfDay) && one(&K::Date) {
+        return Some("a time of day on a day is an instant of a zone: day.at(time, \"Europe/Rome\")".into());
+    }
+    if one(&K::TimeOfDay) && one(&K::Zoned) {
+        return Some("the hour of a Zoned is its time_of_day()".into());
+    }
+    if one(&K::TimeOfDay) && one(&K::Time) {
+        return Some("the hour of a Time is of a zone: time.in_zone(\"Europe/Rome\").time_of_day()".into());
+    }
+    if one(&K::TimeOfDay) && one(&int) {
+        return Some("the numbers of a time of day are its hour(), its minute(), and its second()".into());
     }
     if one(&K::Date) && one(&K::Zoned) {
         return Some("the day of a Zoned is its date()".into());
@@ -429,7 +447,8 @@ struct Notes {
     wrapped: Option<u32>,
     step_rec: HashMap<usize, Option<String>>,
     model_kind: HashMap<usize, ModelKind>,
-    // The value of each number written whose kind is not `Int`, and of a sum without a start the zero it starts from.
+    // The value of each number written whose kind is not `Int`, of each text written that is a time of day or a zone, and
+    // of each day; and of a sum without a start the zero it starts from.
     number: HashMap<u32, Value>,
     // The methods asked of a text.
     of_text: HashSet<u32>,
@@ -1175,11 +1194,34 @@ impl<'a> Checker<'a> {
                 (K::Time, K::Date) => "the day of a Time is of a zone: time.in_zone(\"Europe/Rome\").date()",
                 (K::Zoned, K::Date) => "the day of a Zoned is its date()",
                 (K::Zoned, K::Time) => "the instant of a Zoned is its time()",
+                (K::Time, K::TimeOfDay) => {
+                    "the hour of a Time is of a zone: time.in_zone(\"Europe/Rome\").time_of_day()"
+                }
+                (K::Zoned, K::TimeOfDay) => "the hour of a Zoned is its time_of_day()",
+                (K::Zoned, K::Zone) => "the zone of a Zoned is its zone()",
+                (K::Text, K::Zone) => "Zone.parse(text) is an Option of the zone that a text names",
+                (K::Text, K::TimeOfDay) => "TimeOfDay.parse(text) is an Option of the time that a text writes",
+                (K::Text, K::Date) => {
+                    "a day is written Date.of(2026, 12, 25), and Date.parse(text) is an Option of the one that a text writes"
+                }
                 (K::Time, K::Zoned) => "a Time is read in a zone: time.in_zone(\"Europe/Rome\")",
                 (K::List(_), K::Set(_)) => "a Set is made of a List, Set.of([1, 2]), and an empty one is Set.of([])",
                 (K::List(_), K::Map(..)) => "a Map is made of a List of pairs, Map.of(pairs), and an empty one is [:]",
                 (K::Set(_), K::List(_)) => "the values of a Set are a List: set.list()",
                 (K::Map(..), K::List(_)) => "a Map gives a List of its keys(), its values(), or its entries()",
+                (
+                    K::Bool
+                    | K::Number(_)
+                    | K::Money(_)
+                    | K::Id
+                    | K::Time
+                    | K::Duration
+                    | K::Date
+                    | K::TimeOfDay
+                    | K::Zoned
+                    | K::Zone,
+                    K::Text,
+                ) => "a text shows a value in a hole: \"{x}\"",
                 _ => return self.part_of_row(got, want),
             }
             .into(),
@@ -1290,6 +1332,8 @@ impl<'a> Checker<'a> {
             | TyKind::Time
             | TyKind::Duration
             | TyKind::Date
+            | TyKind::TimeOfDay
+            | TyKind::Zone
             | TyKind::Money(_)
             | TyKind::Bytes
             | TyKind::Tag(None) => true,
@@ -2366,7 +2410,7 @@ impl<'a> Checker<'a> {
 
     // What asks of a value that is no Bool what a program that takes it for one means.
     fn asked_as(&self, e: &Expr, got: &Ty) -> Option<String> {
-        if is_literal(e) || matches!(e.kind, ExprKind::Text(_)) {
+        if is_literal(e) {
             return None;
         }
         let shown = show_written(e);
@@ -2640,6 +2684,8 @@ impl<'a> Checker<'a> {
                 | TyKind::Time
                 | TyKind::Duration
                 | TyKind::Date
+                | TyKind::TimeOfDay
+                | TyKind::Zone
                 | TyKind::Bytes
                 | TyKind::Tag(None) => true,
                 // One that holds values is no one value.
@@ -2655,7 +2701,7 @@ impl<'a> Checker<'a> {
                     &param.span,
                     format!("a {} is not a parameter of a statement", show(&t)),
                     Some(
-                        "a parameter is a number, a Text, a Bool, an amount, an Id, a Time, a Duration, a Date, Bytes, a tag, or an Option of one"
+                        "a parameter is a number, a Text, a Bool, an amount, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, Bytes, a tag, or an Option of one"
                             .into(),
                     ),
                 );
@@ -2888,8 +2934,15 @@ impl<'a> Checker<'a> {
             }
             ExprKind::Number(Value::Duration(_)) => duration(),
             ExprKind::Number(Value::Time(_)) => time(),
+            ExprKind::Number(Value::Date(_)) => Ty::of(TyKind::Date),
+            ExprKind::Number(Value::TimeOfDay(_)) => Ty::of(TyKind::TimeOfDay),
+            ExprKind::Number(Value::Zone(_)) => Ty::of(TyKind::Zone),
             ExprKind::Number(value) => Number::of_value(value).map_or_else(Ty::any, number),
-            ExprKind::Text(_) => text(),
+            ExprKind::Text(_) => {
+                self.found.number.remove(&e.id);
+                self.found.unheld.remove(&e.id);
+                text()
+            }
             // One given to a method that takes it is read there, as one a case asks is.
             ExprKind::Pattern(_) => {
                 self.err(
@@ -3247,7 +3300,11 @@ impl<'a> Checker<'a> {
         if is_asked(n) {
             if let Some(methods) = asked(n) {
                 let names: Vec<String> = methods.names().iter().map(|name| format!("{n}.{name}(...)")).collect();
-                self.err(&e.span, format!("{n} is a kind, and is not a value"), Some(names.join(" or ")));
+                let help = match names.as_slice() {
+                    [first @ .., last] if first.len() > 1 => format!("{}, or {last}", first.join(", ")),
+                    few => few.join(" or "),
+                };
+                self.err(&e.span, format!("{n} is a kind, and is not a value"), Some(help));
             } else {
                 self.err(
                     &e.span,
@@ -3461,6 +3518,14 @@ impl<'a> Checker<'a> {
         } else {
             self.settle_pair((left, &a), (right, &b))
         };
+        // An assertion says what the program gives, `expect first(list) == best`: a value beside an Option is there.
+        let (a, b) = match (&a.kind, &b.kind) {
+            _ if !self.asserting || op != "==" && op != "!=" => (a, b),
+            (TyKind::Opt(_), TyKind::Opt(_)) => (a, b),
+            (TyKind::Opt(_), _) => (a.clone(), self.settle(right, b, &a)),
+            (_, TyKind::Opt(_)) => (self.settle(left, a, &b), b),
+            _ => (a, b),
+        };
         let mixed = if op == "and" || op == "or" || self.at.starts_with("test ") {
             None
         } else {
@@ -3582,9 +3647,11 @@ impl<'a> Checker<'a> {
                 return a;
             }
             // A Time moves by a Duration, and so do the clocks of a zone; two of them are a Duration apart. A day of the
-            // calendar moves by a count of days, and two are that many days apart. How many times one Duration goes in
-            // another is an Int, and what is left of it a Duration.
-            (TyKind::Time, TyKind::Time, "-") | (TyKind::Zoned, TyKind::Zoned, "-") => return duration(),
+            // calendar moves by a count of days, and two are that many days apart; two times of day are a Duration apart.
+            // How many times one Duration goes in another is an Int, and what is left of it a Duration.
+            (TyKind::Time, TyKind::Time, "-")
+            | (TyKind::Zoned, TyKind::Zoned, "-")
+            | (TyKind::TimeOfDay, TyKind::TimeOfDay, "-") => return duration(),
             (TyKind::Duration, TyKind::Duration, "/") | (TyKind::Date, TyKind::Date, "-") => return int(),
             (TyKind::Time | TyKind::Zoned | TyKind::Duration, TyKind::Duration, "+" | "-")
             | (TyKind::Duration, TyKind::Duration, "%")
@@ -3732,9 +3799,27 @@ impl<'a> Checker<'a> {
         number(kind)
     }
 
-    // The kind of a value put where `want` is asked for. Numbers written in the program are of the kind asked for, and a
-    // value put where an Option of it is asked for is put there as `some(value)`, in a branch of an `if` and an item of
-    // a list, a tuple, or a map as well. Any other value is of the kind it is, whatever the place asks for.
+    // A text written where a time of day or a zone is asked for, which is one: noted for the program, or said when it is
+    // none.
+    fn text_as(&mut self, e: &Expr, text: &str, kind: &str) {
+        self.found.number.remove(&e.id);
+        self.found.unheld.remove(&e.id);
+        if let Some(value) = Value::typed(kind, text) {
+            self.found.number.insert(e.id, value);
+            return;
+        }
+        let (what, help) = if kind == "Zone" {
+            ("a time zone", "a name such as Europe/Rome, America/New_York, or UTC, or an offset, +01:00")
+        } else {
+            ("a time of day", "two digits for each, \"09:30\" or \"09:30:15\"")
+        };
+        self.unheld(e, format!("{text} is not {what}"), Some(help.into()));
+    }
+
+    // The kind of a value put where `want` is asked for. Numbers written in the program are of the kind asked for, and so
+    // is a text where a time of day or a zone is. A value put where an Option of it is asked for is put there as
+    // `some(value)`, in a branch of an `if` and an item of a list, a tuple, or a map as well. Any other value is of the
+    // kind it is, whatever the place asks for.
     fn settle(&mut self, e: &'a Expr, got: Ty, want: &Ty) -> Ty {
         self.settle_open(e, got, want, e.said.is_none())
     }
@@ -3860,6 +3945,10 @@ impl<'a> Checker<'a> {
                     return got;
                 }
                 self.literal(e, false, &text, *kind);
+                want.kind.clone()
+            }
+            (ExprKind::Text(text), TyKind::TimeOfDay | TyKind::Zone) => {
+                self.text_as(e, text, &show(want));
                 want.kind.clone()
             }
             // A number that every kind holds, where a pure takes a number of any.
@@ -4429,7 +4518,7 @@ impl<'a> Checker<'a> {
                     &kind.span,
                     format!("{} of {} cannot be a column of a row", field.name, record.name),
                     Some(
-                        "a row holds a number, a Text, a Bool, an amount, an Id, a Time, a Duration, a Date, Bytes, a tag, or an Option of one"
+                        "a row holds a number, a Text, a Bool, an amount, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, Bytes, a tag, or an Option of one"
                             .into(),
                     ),
                 );
@@ -4578,7 +4667,7 @@ impl<'a> Checker<'a> {
             }
             self.err(
                 &param.ty.span,
-                format!("screen {} takes {}: {}, and a screen's address holds only an Id, a number, a Text, a Bool, a Money, a Time, a Duration, a Date, or a tag", screen.name, param.name, show_type(&param.ty)),
+                format!("screen {} takes {}: {}, and a screen's address holds only an Id, a number, a Text, a Bool, a Money, a Time, a Duration, a Date, a TimeOfDay, a Zone, or a tag", screen.name, param.name, show_type(&param.ty)),
                 Some(format!("take the Id of the row, and read the row on the screen: {}: Id", param.name)),
             );
         }
@@ -4679,13 +4768,13 @@ impl<'a> Checker<'a> {
                         let mut inner = scope.inner();
                         for param in &on.params {
                             if Number::of(&param.ty.name).is_none()
-                                && !["Text", "Bool", "Id", "Time", "Duration", "Date", "Bytes"]
+                                && !["Text", "Bool", "Id", "Time", "Duration", "Date", "TimeOfDay", "Zone", "Bytes"]
                                     .contains(&param.ty.name.as_str())
                             {
                                 self.err(
                                     &param.span,
                                     format!(
-                                        "{} of the event {} is {}, and a widget gives a number, a Text, a Bool, an Id, a Time, a Duration, a Date, or Bytes",
+                                        "{} of the event {} is {}, and a widget gives a number, a Text, a Bool, an Id, a Time, a Duration, a Date, a TimeOfDay, a Zone, or Bytes",
                                         param.name,
                                         on.event,
                                         show_type(&param.ty)
@@ -4985,7 +5074,8 @@ fn note(e: &mut Expr, notes: &mut Notes, types: &mut HashMap<u32, Ty>) {
         return;
     }
     if let Some(value) = notes.number.get(&id) {
-        if let ExprKind::Method { args, .. } = &mut e.kind {
+        // The zero a sum starts from is given to it.
+        if let (ExprKind::Method { args, .. }, false) = (&mut e.kind, matches!(value, Value::Date(_))) {
             args.push(Expr::new(e.span.clone(), ExprKind::Number(value.clone())));
         } else {
             e.kind = match value {

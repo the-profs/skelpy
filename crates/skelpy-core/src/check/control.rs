@@ -28,6 +28,8 @@ fn read_as(prog: &Program, kept: &Ty) -> Option<ModelKind> {
     Some(match &kept.kind {
         TyKind::Number(kind) => ModelKind::Of(kind.name()),
         TyKind::Date => ModelKind::Of("Date"),
+        TyKind::TimeOfDay => ModelKind::Of("TimeOfDay"),
+        TyKind::Zone => ModelKind::Of("Zone"),
         TyKind::Duration => ModelKind::Of("Duration"),
         TyKind::Bool => ModelKind::Of("Bool"),
         TyKind::Id => ModelKind::Of("Id"),
@@ -51,8 +53,8 @@ pub fn control_kind(prog: &Program, el: &El, model: &Model, kept: &Ty, shown: &s
     let name = &model.written();
     let input = if el.tag == "input" { written(el, "type").unwrap_or_default().to_lowercase() } else { String::new() };
     let Some(kind) = read_as(prog, kept) else {
-        let what = "a control holds a Text, a number, an amount, a Date, a Duration, a Bool, an Id, a tag that holds \
-                    nothing, or an Option of one";
+        let what = "a control holds a Text, a number, an amount, a Date, a TimeOfDay, a Duration, a Zone, a Bool, an Id, a \
+                    tag that holds nothing, or an Option of one";
         // One of a record holds a field of it.
         let first = if let TyKind::Rec(of) = &kept.kind { prog.record(&of.name) } else { None };
         let first = first.and_then(|record| record.fields.iter().find(|field| field.personal.is_none()));

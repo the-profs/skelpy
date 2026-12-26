@@ -47,3 +47,15 @@ insert into skelpy_cases.data values
   (4, '10000-01-01', null, '', '2026-12-23T11:12:00Z', 0, 0, null),
   (5, '2026-12-25', null, '', '-infinity', 0, 0, null),
   (9, '2026-12-25', null, '', '2026-12-23T11:12:00Z', 0, 0, null);
+
+create table skelpy_cases.stations (
+  id int primary key,
+  opens time not null,
+  closes time,
+  place text not null
+);
+insert into skelpy_cases.stations values
+  (1, '06:00:30.25', null, 'Europe/Rome'),
+  (2, '24:00', null, 'UTC'),
+  (3, '08:00', '20:00', 'Atlantis/Centre'),
+  (9, '08:00', '20:00', 'UTC');

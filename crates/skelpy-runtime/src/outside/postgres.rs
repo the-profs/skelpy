@@ -327,13 +327,19 @@ fn plain(sql: &str) -> &str {
 }
 
 /// A parameter as PostgreSQL takes it, as text: a number, a text, a truth, cents, a time and a length of time as their
-/// milliseconds, a day, an `Id` as a uuid, bytes in hex, a tag by its name, or NULL.
+/// milliseconds, a day, a time of day, a zone by its name, an `Id` as a uuid, bytes in hex, a tag by its name, or NULL.
 ///
 /// # Errors
 /// A value that is no parameter of a query, a list or a record.
 pub fn param(value: &Value) -> Result<Option<String>, String> {
     Ok(match value {
-        Value::Int(_) | Value::Fixed(_) | Value::Decimal(_) | Value::Float(_) | Value::Date(_) => Some(value.show()),
+        Value::Int(_)
+        | Value::Fixed(_)
+        | Value::Decimal(_)
+        | Value::Float(_)
+        | Value::Date(_)
+        | Value::TimeOfDay(_)
+        | Value::Zone(_) => Some(value.show()),
         Value::Time(ms) | Value::Duration(ms) => Some(ms.to_string()),
         Value::Bytes(bytes) => Some(format!("\\x{}", hex(bytes))),
         Value::Text(text) => Some(text.to_string()),
@@ -366,13 +372,14 @@ mod oid {
     pub const FLOAT4: u32 = 700;
     pub const FLOAT8: u32 = 701;
     pub const DATE: u32 = 1082;
+    pub const TIME: u32 = 1083;
     pub const TIMESTAMP: u32 = 1114;
     pub const TIMESTAMPTZ: u32 = 1184;
     pub const JSONB: u32 = 3802;
 }
 
 // What a column's text holds, as the program reads it: a whole number of 64 bits as one, a smaller one as a number, a
-// float, a truth, bytes, a day, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as
+// float, a truth, bytes, a day, a time of day, a time as its milliseconds, and anything else, a numeric, a uuid, a text, an enum, as
 // text. A day or a time no kind holds, `infinity` or one before the year 1, is said and not read.
 fn cell(kind: u32, text: &[u8]) -> Cell {
     let text = String::from_utf8_lossy(text).into_owned();
@@ -388,6 +395,7 @@ fn cell(kind: u32, text: &[u8]) -> Cell {
             .and_then(unhex)
             .map_or_else(|| Cell::Strange("a bytea that is not in hex".into()), Cell::Bytes),
         oid::DATE => Date::parse(&text).map_or_else(|| Cell::no_day(&text), Cell::Date),
+        oid::TIME => Cell::time_of_day(&text),
         oid::TIMESTAMP => Cell::no_zone(&text),
         oid::TIMESTAMPTZ => time_of(&text).map_or_else(|| Cell::no_instant(&text), Cell::Time),
         oid::JSON | oid::JSONB => Cell::Strange("a JSON value".into()),

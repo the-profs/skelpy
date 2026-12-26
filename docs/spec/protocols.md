@@ -54,7 +54,7 @@ address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent 
 `Accept-Encoding` takes, Brotli first, then gzip, compressed once as the server was built; `/runtime.js` is never kept
 by a cache, and the module is kept a year, since its address changes with its bytes.
 
-The module holds no time zones. A page whose program's window may read one, since a `Zoned` is in a record, a shared
+The module holds no time zones. A page whose program's window may read one, since a `Zoned` or a `Zone` is in a record, a shared
 value, or a parameter of an effect, or is worked out outside the effects, says where they are in the `data-zones` of the
 `<script>` of `/runtime.js`: `/zones.<hash>.txt`, with the first 12 hex digits of the SHA-256 of its bytes, a text of a
 line for each zone, its name and when its offset changes from 1970 to 2100, compressed and kept as the module is. The
@@ -184,7 +184,7 @@ drops or places a row or an entry that is not there, takes none of it: it asks f
 | `text` | `parts`: each `{k: "lit", s}` or `{k: "expr", e}` |
 | `if` | `cond`, `then`, `else` |
 | `for` | `item`, `flow`, `by`, `args`, `key`, `source`, `children`: `flow` is the name the rows are held by, and `by`, when it is there, the arguments whose values come after it |
-| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, fields, kind, maybe, tags, cur}`, or none: `fields` the field it is bound to, and the one of the record that holds, when it is not the value itself; `kind` being `Text`, the name of a kind of number, `Date`, `Duration`, `Bool`, or `Id`, by which the window reads what is typed or ticked, `Money`, an amount of `cur`, or `Tag`, one of `tags`; and `maybe` when it is an `Option` of that, none when the control is empty), `scroll` and `scroll_by`, as `flow` and `by` of a `for`, `form`, `live`, `resets` (each `{name, init}`), `children` |
+| `el` | `tag`, `attrs` (each `{name, parts, bound}`), `on` (each `{event, action, when}`), `model` (`{name, fields, kind, maybe, tags, cur}`, or none: `fields` the field it is bound to, and the one of the record that holds, when it is not the value itself; `kind` being `Text`, the name of a kind of number, `Date`, `TimeOfDay`, `Duration`, `Zone`, `Bool`, or `Id`, by which the window reads what is typed or ticked, `Money`, an amount of `cur`, or `Tag`, one of `tags`; and `maybe` when it is an `Option` of that, none when the control is empty), `scroll` and `scroll_by`, as `flow` and `by` of a `for`, `form`, `live`, `resets` (each `{name, init}`), `children` |
 | `given` | `owns` (each `{name, init}`), `children`: a component's own values, which the window keeps for it |
 | `widget` | `name`, `address`, `props` (each `{name, expr}`), `on` (each `{event, params, action}`), `attrs` |
 

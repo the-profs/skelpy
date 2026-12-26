@@ -84,6 +84,11 @@
 {"file":"flows/command/bounds/app.sky","shared":"sent","value":"0300000000"}
 {"file":"flows/command/call/app.sky","shared":"items","value":"0600000000"}
 {"file":"flows/command/call/app.sky","shared":"total","value":"020000000000000000"}
+{"file":"flows/command/clocks/station.sky","shared":"programmes","value":"0600000000"}
+{"file":"flows/command/clocks/station.sky","shared":"breaks","value":"1a020000001f300c4a0103060000006a696e676c651f40a5ae02030700000077656174686572"}
+{"file":"flows/command/clocks/station.sky","shared":"studios","value":"1b0300000020060000002b30353a3330200b0000004575726f70652f526f6d652003000000555443"}
+{"file":"flows/command/clocks/station.sky","shared":"home","value":"200b0000004575726f70652f526f6d65"}
+{"file":"flows/command/clocks/station.sky","shared":"doors","value":"19020000001f0074b7011f00a24a04"}
 {"file":"flows/command/computing/computing.sky","shared":"readings","value":"0600000000"}
 {"file":"flows/command/computing/computing.sky","shared":"people","value":"0600000000"}
 {"file":"flows/command/computing/computing.sky","shared":"hottest","value":"020000000000000000"}

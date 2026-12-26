@@ -154,8 +154,8 @@ fn a_use_says_a_kind_for_each_that_is_taken_and_is_held_to_it() {
         // What is given.
         (
             "pure f() -> List[Int] { two(1, \"a\") }",
-            "a of two is Text, found Int",
-            "a is T, and T is one kind in each call of two",
+            "b of two is Int, found Text",
+            "b is T, and T is one kind in each call of two",
         ),
         (
             "pure f(x: i32, y: Int) -> List[Int] { two(x, y) }",

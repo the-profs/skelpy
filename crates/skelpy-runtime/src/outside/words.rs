@@ -90,19 +90,22 @@ fn word_value(prog: &Program, effect: &str, name: &str, ty: &SType, word: &str) 
             _ => Err(format!("{name} of {effect} is {} cents, which is outside 64 bits", big(word))),
         },
         "Id" => Value::id_of_hex(word).map_or_else(|| bad(format!("\"{word}\" is not 32 hex digits")), Ok),
-        kind @ ("Time" | "Duration" | "Date" | "Zoned" | "Bytes") => Value::typed(kind, word).map_or_else(
-            || {
-                let form = match kind {
-                    "Time" => "a time with its zone, 2026-12-25T09:30:00Z",
-                    "Duration" => "a length of time by its units, 1h 30min",
-                    "Date" => "a day of the calendar, 2026-12-25",
-                    "Zoned" => "a time in a zone, 2026-12-25T09:30:00+01:00 Europe/Rome",
-                    _ => "bytes in hex",
-                };
-                bad(format!("\"{word}\" is not {form}"))
-            },
-            Ok,
-        ),
+        kind @ ("Time" | "Duration" | "Date" | "TimeOfDay" | "Zoned" | "Zone" | "Bytes") => Value::typed(kind, word)
+            .map_or_else(
+                || {
+                    let form = match kind {
+                        "Time" => "a time with its zone, 2026-12-25T09:30:00Z",
+                        "Duration" => "a length of time by its units, 1h 30min",
+                        "Date" => "a day of the calendar, 2026-12-25",
+                        "TimeOfDay" => "a time of day, 09:30",
+                        "Zoned" => "a time in a zone, 2026-12-25T09:30:00+01:00 Europe/Rome",
+                        "Zone" => "a time zone, Europe/Rome",
+                        _ => "bytes in hex",
+                    };
+                    bad(format!("\"{word}\" is not {form}"))
+                },
+                Ok,
+            ),
         kind => match prog.enum_of(kind) {
             // A tag that holds values is JSON, as a service answers one.
             Some(_) if word.starts_with('{') => answer_value(prog, ty, word, name),

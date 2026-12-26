@@ -120,7 +120,7 @@ A number that is no mistake here may still not be held when the program runs, `u
 
 ## time
 
-A time, a length of time, or a day where another of them is asked for, or a whole number in the place of one. A `Time` is an instant, a `Duration` what lies between two, a `Date` a day of the calendar, and a `Zoned` an instant read in a zone. Each is a kind of its own ([the reference](reference.md#time-and-the-calendar)), so `600000` never says whether it is milliseconds, and a day never stands for an instant that is another day elsewhere.
+A time, a length of time, or a day where another of them is asked for, or a whole number in the place of one. A `Time` is an instant, a `Duration` what lies between two, a `Date` a day of the calendar, a `TimeOfDay` an hour of any day, and a `Zoned` an instant read in a zone. Each is a kind of its own ([the reference](reference.md#time-and-the-calendar)), so `600000` never says whether it is milliseconds, and a day never stands for an instant that is another day elsewhere.
 
 - **`cannot + Time and Int`.** A `Time` moves by a `Duration`, which has a unit: `now + 10.min`. An `Int` that counts units is multiplied by one, `now + minutes * 1.min`.
 - **`cannot order Duration and Int`.** Two times are a `Duration` apart: `now - made > 10.min`.
@@ -128,6 +128,8 @@ A time, a length of time, or a day where another of them is asked for, or a whol
 - **`cannot + Date and Duration`.** A `Date` moves by a count of days, `due + 30`, and by `due.plus_months(1)`: a day of the calendar is not always 24 hours.
 - **`cannot compare Date with Time`.** The day of an instant is of a zone, `now.in_zone("Europe/Rome").date()`, and the instant of a day is of one too, `due.start("Europe/Rome").time()`.
 - **`cannot order Zoned and Time`.** The instant of a `Zoned` is its `time()`.
+- **`cannot + TimeOfDay and Duration`.** An hour later is of a day and a zone, where the clocks may change: `day.at(opens, "Europe/Rome") + 90.min`, whose `time_of_day()` is the hour then. Two `TimeOfDay`s are a `Duration` apart, `closes - opens`.
+- **`cannot order TimeOfDay and Time`.** The hour of an instant is of a zone, `now.in_zone("Europe/Rome").time_of_day()`.
 - **`after waits a Duration, or until a Time or a Zoned, found Date`.** A message is due at an instant, `after (day.at("09:00", "Europe/Rome")) open(id)`. A time that is worked out is written in parentheses, `after (wait) open(id)`, and one that is not without them, `after 5.min open(id)`.
 
 ```sky wrong
@@ -186,7 +188,8 @@ effect give_back(id: Id) {
 
 A day, a time zone, a time of day, or a length of time that is none, written in the program. What is written is read when the program compiles, so it never stops an effect later.
 
-- **`2026-02-30 is not a day of the calendar`.** `Date.of(year, month, day)` takes a day the calendar has, from the year 1 to the year 9999. The last day of a month is the day before the first of the next, `Date.of(2026, 3, 1) - 1`.
+- **`2026-02-30 is not a day of the calendar`.** `Date.of(2026, 2, 28)` takes a day the calendar has, from the year 1 to the year 9999. The last day of a month is the day before the first of the next, `Date.of(2026, 3, 1) - 1`.
+- **`Date.of writes a day in numbers, and one of these is worked out`.** `Date.of_parts(year, 1, 1)` makes a day of numbers that are worked out, an `Option`, since they may be no day.
 - **`Europe/Roma is not a time zone`.** A zone is a name of the time-zone database, `Europe/Rome`, `America/New_York`, or `UTC`, or an offset, `+01:00`.
 - **`9:30 is not a time of day`.** A time of day has two digits for each part, `"09:30"` or `"09:30:15"`, from `"00:00"` to `"23:59:59"`.
 - **`9999999999999999.days is longer than a Duration holds`.** A `Duration` is 64 bits of milliseconds, about 292 million years.
@@ -194,14 +197,16 @@ A day, a time zone, a time of day, or a length of time that is none, written in 
 ```sky wrong
 pure closing() -> Date { Date.of(2026, 2, 30) }
 pure opens(day: Date) -> Zoned { day.at("9:30", "Europe/Roma") }
+pure first(year: Int) -> Date { Date.of(year, 1, 1) }
 ```
 
 ```sky
 pure closing() -> Date { Date.of(2026, 3, 1) - 1 }
 pure opens(day: Date) -> Zoned { day.at("09:30", "Europe/Rome") }
+pure first(year: Int) -> Option[Date] { Date.of_parts(year, 1, 1) }
 ```
 
-One that is worked out is known only when the program runs. `Date.parse(text)`, `Time.parse(text)`, and `Duration.parse(text)` give an `Option` of what a person typed. A zone or a time of day held in a `Text`, and `Date.of(y, m, d)` of three values, stop the effect when they are none, and nothing is written.
+One that is worked out is known only when the program runs, and is an `Option`: `Date.of_parts(y, m, d)`, `TimeOfDay.of_parts(hour, minute)`, and, of a text, `Date.parse(text)`, `TimeOfDay.parse(text)`, `Zone.parse(text)`, `Time.parse(text)`, and `Duration.parse(text)`. A `Text` given where a `Zone` or a `TimeOfDay` is asked for is a [wrong-kind](#wrong-kind).
 
 ## endless
 

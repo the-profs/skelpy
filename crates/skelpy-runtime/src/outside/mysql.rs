@@ -12,7 +12,7 @@ use skelpy_core::text::own_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::Json;
 use skelpy_core::value::number::Number;
-use skelpy_core::value::time::Date;
+use skelpy_core::value::time::{Date, TimeOfDay};
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::io::{Read, Write};
@@ -161,6 +161,8 @@ pub enum Param {
     Decimal(String),
     /// A day.
     Date(Date),
+    /// A time of day.
+    TimeOfDay(TimeOfDay),
 }
 
 /// A parameter as MySQL takes it.
@@ -186,6 +188,8 @@ pub fn param(value: &Value) -> Result<Param, String> {
         Value::Id(bytes) => Param::Bytes(bytes.to_vec()),
         Value::Bytes(bytes) => Param::Bytes(bytes.to_vec()),
         Value::Date(day) => Param::Date(*day),
+        Value::TimeOfDay(time) => Param::TimeOfDay(*time),
+        Value::Zone(_) => Param::Text(value.show()),
         Value::Tag(name) => Param::Text(own_name(name).to_string()),
         Value::None => Param::Null,
         Value::Some(inner) => param(inner)?,
@@ -759,6 +763,7 @@ impl Conn {
                     Param::Decimal(_) => [246, 0],
                     Param::Bytes(_) => [252, 0],
                     Param::Date(_) => [10, 0],
+                    Param::TimeOfDay(_) => [11, 0],
                 };
                 body.extend_from_slice(&kind);
             }
@@ -774,6 +779,15 @@ impl Conn {
                         let year = u16::try_from(year).unwrap_or(0).to_le_bytes();
                         let [month, date] = [month, date].map(|part| u8::try_from(part).unwrap_or(0));
                         body.extend_from_slice(&[4, year[0], year[1], month, date]);
+                    }
+                    // How many bytes follow, a sign, the days of a length of time in four of them, the hour, the minute,
+                    // the second, and the millionths of one in four.
+                    Param::TimeOfDay(time) => {
+                        let shown = [time.hour(), time.minute(), time.second()];
+                        let [hour, minute, second] = shown.map(|part| u8::try_from(part).unwrap_or(0));
+                        body.extend_from_slice(&[12, 0, 0, 0, 0, 0, hour, minute, second]);
+                        let micros = u32::try_from(time.ms() % 1000 * 1000).unwrap_or(0);
+                        body.extend_from_slice(&micros.to_le_bytes());
                     }
                     Param::Text(text) | Param::Decimal(text) => {
                         put_lenenc(&mut body, text.len());
@@ -852,7 +866,7 @@ fn fixed<const N: usize>(reader: &mut Reader<'_>) -> Result<[u8; N], Failure> {
 }
 
 // A column of a row, as the program reads it: a BIGINT whole, a smaller whole number as a number, a float,
-// a DECIMAL and a text as text, a binary column as bytes, a day, a time as its milliseconds, and a TIME as text.
+// a DECIMAL and a text as text, a binary column as bytes, a day, a time as its milliseconds, and a TIME as a time of day.
 fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure> {
     let unsigned = column.flags & 32 != 0;
     let number = |n: i64| Cell::Number(Json::Int(n));
@@ -908,7 +922,7 @@ fn binary_cell(reader: &mut Reader<'_>, column: &Column) -> Result<Cell, Failure
             if let micros @ 1.. = u32::from_le_bytes(micros) {
                 let _ = write!(text, ".{micros:06}");
             }
-            Cell::Text(text)
+            Cell::time_of_day(&text)
         }
         _ => {
             let bytes = lenenc_bytes(reader)?.unwrap_or_default();

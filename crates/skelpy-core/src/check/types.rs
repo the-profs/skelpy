@@ -7,9 +7,25 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 /// The kinds of the language besides the numbers, as a program names them.
-pub const KINDS: [&str; 16] = [
-    "Text", "Bool", "Id", "Time", "Duration", "Date", "Zoned", "Bytes", "Money", "List", "Map", "Set", "Option",
-    "Result", "Replica", "Personal",
+pub const KINDS: [&str; 18] = [
+    "Text",
+    "Bool",
+    "Id",
+    "Time",
+    "Duration",
+    "Date",
+    "TimeOfDay",
+    "Zoned",
+    "Zone",
+    "Bytes",
+    "Money",
+    "List",
+    "Map",
+    "Set",
+    "Option",
+    "Result",
+    "Replica",
+    "Personal",
 ];
 
 /// Whether a name is a kind of the language, which no record, enum, view, or message takes.
@@ -28,7 +44,9 @@ pub fn plain(name: &str) -> Option<TyKind> {
         "Time" => TyKind::Time,
         "Duration" => TyKind::Duration,
         "Date" => TyKind::Date,
+        "TimeOfDay" => TyKind::TimeOfDay,
         "Zoned" => TyKind::Zoned,
+        "Zone" => TyKind::Zone,
         "Bytes" => TyKind::Bytes,
         _ => return None,
     })
@@ -152,8 +170,12 @@ pub enum TyKind {
     Duration,
     /// `Date`.
     Date,
+    /// `TimeOfDay`.
+    TimeOfDay,
     /// `Zoned`.
     Zoned,
+    /// `Zone`.
+    Zone,
     /// `Bytes`.
     Bytes,
     /// `Money[cur]`, or of a currency not known.
@@ -352,7 +374,9 @@ pub fn show(t: &Ty) -> String {
         TyKind::Time => "Time".into(),
         TyKind::Duration => "Duration".into(),
         TyKind::Date => "Date".into(),
+        TyKind::TimeOfDay => "TimeOfDay".into(),
         TyKind::Zoned => "Zoned".into(),
+        TyKind::Zone => "Zone".into(),
         TyKind::Bytes => "Bytes".into(),
         TyKind::Tuple(all) => format!("({})", all.iter().map(show).collect::<Vec<_>>().join(", ")),
         TyKind::Map(key, value) if key.is_any() && value.is_any() => "Map".into(),

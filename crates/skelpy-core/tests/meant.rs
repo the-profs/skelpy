@@ -50,6 +50,9 @@ fn gives(text: &str, pure: &str) -> String {
     Machine::new().run(&code, func, [], &mut NoHooks, &NoNames).expect("it runs").show()
 }
 
+// What to write where a Text is asked for and another value is given.
+const IN_A_HOLE: &str = "a text shows a value in a hole: \"{x}\"";
+
 const ROWS: &str = "record Job { id: Id, owner: Id, title: Text, done: Option[Time] }
 shared jobs: List[Job] = []
 view Card(Job) { allow anyone  id  title }
@@ -109,7 +112,11 @@ fn a_list_that_is_not_shared_is_read_by_a_position() {
 fn a_let_may_say_its_kind() {
     compiles(&[("s.sky", "pure f(n: Int) -> Int { let half: Int = n / 2  half }")]);
     assert_eq!(gives("pure f() -> Text { let none_yet: Option[Text] = none  none_yet.default(\"tea\") }", "f"), "tea");
-    refused("pure f(n: Int) -> Int {\n  let half: Text = n\n  n + half.length()\n}", "2: half is Text, found Int", "");
+    refused(
+        "pure f(n: Int) -> Int {\n  let half: Text = n\n  n + half.length()\n}",
+        "2: half is Text, found Int",
+        IN_A_HOLE,
+    );
 }
 
 const TRANSFER: &str = "record Account { id: Id, held: Int }
@@ -404,7 +411,7 @@ effect clear() { allow anyone  n <- 0 }
     )]);
     // An effect that says no result calls it and lets what it gives go.
     compiles(&[("s.sky", &format!("{MADE}effect f() {{ allow anyone  add(1) }}"))]);
-    refused(&format!("{MADE}effect f() -> Text {{ allow anyone  add(1) }}"), "4: f returns Text, found Int", "");
+    refused(&format!("{MADE}effect f() -> Text {{ allow anyone  add(1) }}"), "4: f returns Text, found Int", IN_A_HOLE);
     refused(
         &format!("{MADE}effect f() -> Int {{ allow anyone  clear() }}"),
         "4: f returns Int and gives no result",

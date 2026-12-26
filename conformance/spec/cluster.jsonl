@@ -34,6 +34,42 @@
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":1,"broken":null,"steps":102,"trace":"d4a5202f0ca6a1f09149eeb1"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":2,"broken":null,"steps":93,"trace":"329c765196e7e7fcbe5306a3"}
 {"file":"flows/command/bounds/app.sky","test":"a declassify of ten rows is refused with nine and published with ten","nodes":3,"seed":3,"broken":null,"steps":83,"trace":"5312d2d2dc69df49c3fa42d9"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is written is one of a clock","nodes":2,"seed":1,"broken":null,"steps":15,"trace":"97c5ade1222d7112e3faf04c"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is written is one of a clock","nodes":2,"seed":2,"broken":null,"steps":12,"trace":"255fc2fe6f16c4f584a22353"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is written is one of a clock","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"6aac58751ddd6daaaefd826f"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is written is one of a clock","nodes":3,"seed":1,"broken":null,"steps":19,"trace":"b2e06c12fff11fc73deab0d4"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is written is one of a clock","nodes":3,"seed":2,"broken":null,"steps":18,"trace":"2fde910989ff213db645c41c"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is written is one of a clock","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"8214fad143534a4450ed4d53"}
+{"file":"flows/command/clocks/station.sky","test":"a time of day is asked its numbers","nodes":2,"seed":1,"broken":null,"steps":7,"trace":"d24ce4066f9b81cc40032472"}
+{"file":"flows/command/clocks/station.sky","test":"a time of day is asked its numbers","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"ccd4a25da2db91d35316453a"}
+{"file":"flows/command/clocks/station.sky","test":"a time of day is asked its numbers","nodes":2,"seed":3,"broken":null,"steps":7,"trace":"ccd4a25da2db91d35316453a"}
+{"file":"flows/command/clocks/station.sky","test":"a time of day is asked its numbers","nodes":3,"seed":1,"broken":null,"steps":11,"trace":"d207871250de2c4cc9bbb12b"}
+{"file":"flows/command/clocks/station.sky","test":"a time of day is asked its numbers","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"776d3b3ca0062c0f1f39b407"}
+{"file":"flows/command/clocks/station.sky","test":"a time of day is asked its numbers","nodes":3,"seed":3,"broken":null,"steps":11,"trace":"6b7f1b4712357cf4b47e2953"}
+{"file":"flows/command/clocks/station.sky","test":"two times of day are apart a length of time","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"e1b753762b32d2f17d689841"}
+{"file":"flows/command/clocks/station.sky","test":"two times of day are apart a length of time","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"3f494a663696409adf0823b0"}
+{"file":"flows/command/clocks/station.sky","test":"two times of day are apart a length of time","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"3f494a663696409adf0823b0"}
+{"file":"flows/command/clocks/station.sky","test":"two times of day are apart a length of time","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"aa7f2b63a3bafc3ff70bb1cc"}
+{"file":"flows/command/clocks/station.sky","test":"two times of day are apart a length of time","nodes":3,"seed":2,"broken":null,"steps":9,"trace":"78cee79d12c18a0df251585f"}
+{"file":"flows/command/clocks/station.sky","test":"two times of day are apart a length of time","nodes":3,"seed":3,"broken":null,"steps":9,"trace":"c948ff34072218e8a41ccd76"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is worked out may be none","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"8c28b84da8aa7cc45f1cae30"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is worked out may be none","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"35e3364370e6321ad6e4fc82"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is worked out may be none","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"35e3364370e6321ad6e4fc82"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is worked out may be none","nodes":3,"seed":1,"broken":null,"steps":15,"trace":"99192870ab61c84f964989f4"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is worked out may be none","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"41be21cfdc61f9d7bd3403b8"}
+{"file":"flows/command/clocks/station.sky","test":"a time that is worked out may be none","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"05816ef9b5de2774511a64c9"}
+{"file":"flows/command/clocks/station.sky","test":"a zone has one name","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"ce2410223a02da3f7c6f0e8c"}
+{"file":"flows/command/clocks/station.sky","test":"a zone has one name","nodes":2,"seed":2,"broken":null,"steps":9,"trace":"a5a493c4465d67a9a27cb90a"}
+{"file":"flows/command/clocks/station.sky","test":"a zone has one name","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"a5a493c4465d67a9a27cb90a"}
+{"file":"flows/command/clocks/station.sky","test":"a zone has one name","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"4cadb73afcefdc124816f206"}
+{"file":"flows/command/clocks/station.sky","test":"a zone has one name","nodes":3,"seed":2,"broken":null,"steps":13,"trace":"388602b7c6ffec817ea54187"}
+{"file":"flows/command/clocks/station.sky","test":"a zone has one name","nodes":3,"seed":3,"broken":null,"steps":13,"trace":"9a32d0f18b4d8290e66fd509"}
+{"file":"flows/command/clocks/station.sky","test":"an hour is heard at another in another place","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"3613042f725cbd5c9ade4545"}
+{"file":"flows/command/clocks/station.sky","test":"an hour is heard at another in another place","nodes":2,"seed":2,"broken":null,"steps":10,"trace":"da236b7aef4a17084503c642"}
+{"file":"flows/command/clocks/station.sky","test":"an hour is heard at another in another place","nodes":2,"seed":3,"broken":null,"steps":9,"trace":"6adf806153405868a23da2d3"}
+{"file":"flows/command/clocks/station.sky","test":"an hour is heard at another in another place","nodes":3,"seed":1,"broken":null,"steps":13,"trace":"512f6e7e7b930a3b6493ca70"}
+{"file":"flows/command/clocks/station.sky","test":"an hour is heard at another in another place","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"8d5cc6c570ab4ad2cef4330d"}
+{"file":"flows/command/clocks/station.sky","test":"an hour is heard at another in another place","nodes":3,"seed":3,"broken":null,"steps":15,"trace":"d9a14e427cb1ee3492003aaf"}
 {"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"b47c70dfe086d16155420c69"}
 {"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"ebe459830b09f4e8edefdb71"}
 {"file":"flows/command/computing/computing.sky","test":"a pure works out what a loop, a call of itself, and a function give","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"ebe459830b09f4e8edefdb71"}

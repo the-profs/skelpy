@@ -1,6 +1,6 @@
 # The library
 
-Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list), [of a number](#numbers), and [of a text](#texts), and [patterns](#patterns). Days that give an `Option`, JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
+Status: built in part, on main and not released yet, step D6 of the [foundation roadmap](../foundation-roadmap.md): [what is asked of a list](#what-is-asked-of-a-list), [of a number](#numbers), and [of a text](#texts), [patterns](#patterns), and [times that may be none](data.md#the-calendar). JSON, hashes, and signatures follow, in that order. The [reference](../reference.md#the-library) lists every method.
 
 The library is what the language's own kinds can do. It is closed, as the kinds are: a method that is not in it does not compile, a program adds pures and interfaces of its own beside it, and a package can change what neither means. It does no I/O and reads no clock, so what it gives follows from what it is given, on a server, in a window, and on a replay of the log.
 

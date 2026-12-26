@@ -94,7 +94,9 @@ pub fn said_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
         "Time" => return fits(matches!(value, Value::Time(_))),
         "Duration" => return fits(matches!(value, Value::Duration(_))),
         "Date" => return fits(matches!(value, Value::Date(_))),
+        "TimeOfDay" => return fits(matches!(value, Value::TimeOfDay(_))),
         "Zoned" => return fits(matches!(value, Value::Zoned(_))),
+        "Zone" => return fits(matches!(value, Value::Zone(_))),
         "Bytes" => return fits(matches!(value, Value::Bytes(_))),
         TUPLE => {
             let Value::Tuple(items) = value else { return Some(mismatch(said, value)) };
@@ -196,7 +198,9 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
         TyKind::Time => plain("Time"),
         TyKind::Duration => plain("Duration"),
         TyKind::Date => plain("Date"),
+        TyKind::TimeOfDay => plain("TimeOfDay"),
         TyKind::Zoned => plain("Zoned"),
+        TyKind::Zone => plain("Zone"),
         TyKind::Bytes => plain("Bytes"),
         TyKind::Money(cur) => Some(SType {
             name: "Money".into(),
