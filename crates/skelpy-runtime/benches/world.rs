@@ -874,7 +874,7 @@ fn work(bench: &mut Bench) {
 export shared seen = 0
 pure step(n: Int) -> Int { if n % 2 == 0 { n / 2 } else { n * 3 + 1 } }
 pure kind(n: Int) -> Text { if n % 15 == 0 { \"both\" } else { if n % 5 == 0 { \"five\" } else { if n % 3 == 0 { \"three\" } else { \"none\" } } } }
-effect appended(xs: List[Int]) -> Int { allow anyone  xs.fold([], |all, x| append(all, x * 2)).length() }
+effect appended(xs: List[Int]) -> Int { allow anyone  xs.fold([], |all, x| all + [x * 2]).length() }
 effect joined(xs: List[Int]) -> Int { allow anyone  xs.fold([], |all, x| all + [x, x + 1]).length() }
 effect counted(xs: List[Int]) -> Int {
   allow anyone
