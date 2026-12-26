@@ -338,16 +338,19 @@ fn the_segments_of_the_archive_are_listed_in_linear_time() {
     long_store(&large, 16_000);
     let read = |path: &Path| Archive::read(path).expect("reads").expect("an archive");
     let (a, b) = (read(&small), read(&large));
-    let time = |archive: &Archive| {
+    let time = |archive: &Archive, passes: u32| {
         let started = Instant::now();
-        for _ in 0..3 {
+        for _ in 0..passes {
             assert!(!archive.segments().is_empty());
         }
         started.elapsed().as_secs_f64()
     };
-    let _ = time(&a);
-    let (ta, tb) = (time(&a), time(&b));
-    eprintln!("segments(): 4000 records {ta:.4}s; 16000 records {tb:.4}s; ratio {:.1}", tb / ta);
+    // One pass is shorter than what the clock of some systems tells apart, so as many are timed as take a millisecond.
+    let passes = (0..32).map(|power| 1 << power).find(|passes| time(&a, *passes) >= 0.001).expect("a pass takes time");
+    // The best of several, so what the machine does meanwhile does not count.
+    let best = |archive: &Archive| (0..5).map(|_| time(archive, passes)).fold(f64::INFINITY, f64::min);
+    let (ta, tb) = (best(&a), best(&b));
+    eprintln!("{passes} segments(): 4000 records {ta:.4}s; 16000 records {tb:.4}s; ratio {:.1}", tb / ta);
     assert!(tb < ta * 8.0, "4x the records took {:.1}x the time", tb / ta);
     let _ = std::fs::remove_dir_all(&base);
 }
