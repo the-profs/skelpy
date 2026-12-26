@@ -241,7 +241,7 @@ impl<'p> Earlier<'p> {
 
 // Whether a kind holds a time or an option, or a record that does.
 fn holds(ty: &SType, record: &impl Fn(&str) -> bool) -> bool {
-    ty.name == "Time" || ty.name == "Option" || record(&ty.name) || ty.args.iter().any(|arg| holds(arg, record))
+    ty.find(&|part| part.name == "Time" || part.name == "Option" || record(&part.name)).is_some()
 }
 
 /// A value as the hash of a message's arguments holds it, written as before format 6, so a message an earlier build sent

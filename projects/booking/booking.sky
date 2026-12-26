@@ -159,6 +159,18 @@ test "a full slot declines and leaves the seats alone" {
   }
 }
 
+test "a slot gives the seats it has to whoever they are enough for" for all (seats in 1..20, first in 1..9, then in 1..9) {
+  session anna
+  session luigi
+  let evening = open_slot("19:00", seats) as operator
+  request(evening, first, "Anna", "555 0101") as anna
+  let left = if first <= seats { seats - first } else { seats }
+  expect slots[evening].seats_left == left
+  request(evening, then, "Luigi", "555 0102") as luigi
+  expect bookings[luigi].state == if then <= left { Confirmed } else { Declined }
+  expect slots[evening].seats_left == if then <= left { left - then } else { left }
+}
+
 test "a party is one to eight, and a guest holds one booking" {
   session anna
   let evening = open_slot("19:00", 20) as operator

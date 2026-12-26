@@ -5,7 +5,6 @@
 //! window is given them when its program reads a zone in it (`give`), and has none before.
 
 use crate::map::Map;
-use crate::value::time::Date;
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 use std::sync::OnceLock;
@@ -265,27 +264,69 @@ pub fn days_of(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
+/// A day by its count since 1970, as ISO 8601 writes it, `2026-12-25`: a year before 0 or after 9999 with its sign and at
+/// least six digits, `+010000-01-01`, so that a year is never taken for another.
+#[must_use]
+pub fn show_day(days: i64) -> String {
+    let (year, month, day) = civil(days);
+    let mut out = String::with_capacity(27);
+    let _ = if (0..=9999).contains(&year) { write!(out, "{year:04}") } else { write!(out, "{year:+07}") };
+    let _ = write!(out, "-{month:02}-{day:02}");
+    out
+}
+
+/// The day that a text writes as `show_day` does, as its count since 1970; none for one that no calendar has.
+#[must_use]
+pub fn read_day(text: &str) -> Option<i64> {
+    let (sign, digits) = match text.as_bytes().first()? {
+        b'+' => (1, &text[1..]),
+        b'-' => (-1, &text[1..]),
+        _ => (1, text),
+    };
+    let mut parts = digits.split('-');
+    let mut number = |long: std::ops::RangeInclusive<usize>| -> Option<i64> {
+        let part = parts.next().filter(|part| long.contains(&part.len()))?;
+        part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse().ok()).flatten()
+    };
+    let year = number(if digits.len() == text.len() { 4..=4 } else { 6..=9 })? * sign;
+    let (month, day) = (number(2..=2)?, number(2..=2)?);
+    let days = days_of(year, month, day);
+    // A day past the end of its month is one of another.
+    (parts.next().is_none() && civil(days) == (year, month, day)).then_some(days)
+}
+
 /// An instant as a command reads one, as JavaScript's `Date.parse` reads the same text: a day alone, `2026-12-05`, at
 /// midnight UTC; a day and a time, `2026-12-05T10:00` or with seconds and their fraction, in the zone it says, `Z` or
 /// `+01:00`, and without one in `local`, the zone of the machine. None for a text that is not one.
 #[must_use]
 pub fn read_instant(text: &str, local: Zone) -> Option<i64> {
-    let number = |part: &str| -> Option<i64> {
-        (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten()
-    };
     let (day, time) = text.split_once('T').map_or((text, None), |(day, time)| (day, Some(time)));
     let mut parts = day.split('-');
     let (year, month, date) = (number(parts.next()?)?, number(parts.next()?)?, number(parts.next()?)?);
     if parts.next().is_some() || !(1..=12).contains(&month) || !(1..=31).contains(&date) {
         return None;
     }
-    let midnight = days_of(year, month, date) * DAY;
+    let midnight = days_of(year, month, date).checked_mul(DAY)?;
     let Some(time) = time else { return Some(midnight) };
     let (clock, zone) = match time.find(['Z', '+', '-']) {
         Some(at) => (&time[..at], Some(&time[at..])),
         None => (time, None),
     };
-    let mut fields = clock.split(':');
+    let wall = midnight.checked_add(read_clock(clock)?)?;
+    Some(match zone {
+        Some("Z") => wall,
+        Some(zone) => wall.checked_sub(Zone::of(zone)?.offset_at(0))?,
+        None => instant_of(wall, local),
+    })
+}
+
+fn number(part: &str) -> Option<i64> {
+    (!part.is_empty() && part.bytes().all(|b| b.is_ascii_digit())).then(|| part.parse().ok()).flatten()
+}
+
+// The milliseconds after midnight that a clock shows, `10:00` or `10:00:30.25`.
+fn read_clock(text: &str) -> Option<i64> {
+    let mut fields = text.split(':');
     let (hours, minutes) = (number(fields.next()?)?, number(fields.next()?)?);
     let (seconds, millis) = match fields.next() {
         None => (0, 0),
@@ -296,45 +337,43 @@ pub fn read_instant(text: &str, local: Zone) -> Option<i64> {
             (number(whole)?, if fraction.is_empty() { 0 } else { number(&millis)? })
         }
     };
-    if hours > 24 || minutes > 59 || seconds > 59 {
-        return None;
-    }
-    let wall = midnight + ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis;
-    Some(match zone {
-        Some("Z") => wall,
-        Some(zone) => wall - Zone::of(zone)?.offset_at(0),
-        None => instant_of(wall, local),
-    })
+    (hours <= 24 && minutes <= 59 && seconds <= 59).then(|| ((hours * 60 + minutes) * 60 + seconds) * 1000 + millis)
 }
 
 /// An instant as a program and a service write one, `2026-12-23T11:12:00Z`, with its zone, `Z` or an offset: a time that
 /// says none is of no instant, and not read. Its day is one of the calendar and its hour one of the day.
 #[must_use]
 pub fn read_time(text: &str) -> Option<i64> {
+    let zone = text.find('T').and_then(|clock| Some(clock + text[clock..].find(['Z', '+', '-'])?))?;
+    let (wall, zone) = text.split_at(zone);
+    let zone =
+        if zone == "Z" { Zone::Offset(0) } else { Zone::of(zone).filter(|zone| matches!(zone, Zone::Offset(_)))? };
+    i64::try_from(read_wall(wall)? - i128::from(zone.offset_at(0))).ok()
+}
+
+/// What the calendar and the clock of a zone show, `2026-12-25T09:30:00`, in milliseconds as if it were UTC, which may
+/// be a little before the first instant there is or after the last.
+#[must_use]
+pub fn read_wall(text: &str) -> Option<i128> {
     let (day, clock) = text.split_once('T')?;
     let hour: i64 = clock.get(..2)?.parse().ok()?;
-    if Date::parse(day).is_none() || hour > 23 || !clock.is_ascii() || !clock.contains(['Z', '+', '-']) {
-        return None;
-    }
-    read_instant(text, Zone::UTC)
+    let clock = read_clock(clock).filter(|_| hour <= 23)?;
+    Some(i128::from(read_day(day)?) * i128::from(DAY) + i128::from(clock))
 }
 
 /// An instant as JavaScript's `toISOString` writes it, in UTC to the millisecond: `2026-12-16T09:30:00.000Z`.
 #[must_use]
 pub fn iso_instant(instant: i64) -> String {
-    let days = instant.div_euclid(86_400_000);
-    let ms = instant.rem_euclid(86_400_000);
-    let (y, m, d) = civil(days);
-    let mut out = String::with_capacity(27);
-    let _ = if (0..=9999).contains(&y) { write!(out, "{y:04}") } else { write!(out, "{y:+07}") };
+    let ms = instant.rem_euclid(DAY);
     let (hour, minute, second) = (ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60);
-    let _ = write!(out, "-{m:02}-{d:02}T{hour:02}:{minute:02}:{second:02}.{:03}Z", ms % 1000);
+    let mut out = show_day(instant.div_euclid(DAY));
+    let _ = write!(out, "T{hour:02}:{minute:02}:{second:02}.{:03}Z", ms % 1000);
     out
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Zone, civil, days_of, instant_of, next_at, read_instant, table};
+    use super::{Zone, civil, days_of, instant_of, iso_instant, next_at, read_instant, read_time, table};
 
     fn zone(name: &str) -> Zone {
         Zone::of(name).expect("a zone")
@@ -352,6 +391,36 @@ mod tests {
             let (y, m, d) = civil(days);
             assert_eq!(days_of(y, m, d), days);
         }
+    }
+
+    #[test]
+    fn every_instant_is_read_back_from_what_it_is_written_as() {
+        for (at, text) in [
+            (253_402_300_800_000, "+010000-01-01T00:00:00.000Z"),
+            (253_402_300_799_999, "9999-12-31T23:59:59.999Z"),
+            (-62_167_219_200_001, "-000001-12-31T23:59:59.999Z"),
+            (-62_167_219_200_000, "0000-01-01T00:00:00.000Z"),
+            (i64::MAX, "+292278994-08-17T07:12:55.807Z"),
+            (i64::MIN, "-292275055-05-16T16:47:04.192Z"),
+        ] {
+            assert_eq!((iso_instant(at).as_str(), read_time(text)), (text, Some(at)));
+        }
+        for wrong in [
+            // Past the last instant and before the first, a day no calendar has, and years and zones of no such form.
+            "+292278994-08-17T07:12:55.808Z",
+            "-292275055-05-16T16:47:04.191Z",
+            "+999999999-01-01T00:00:00Z",
+            "2026-02-29T00:00:00Z",
+            "10000-01-01T00:00:00Z",
+            "+2026-01-01T00:00:00Z",
+            "+010000-1-01T00:00:00Z",
+            "2026-01-01T00:00:00Zulu",
+            "2026-01-01T24:00:00Z",
+            "2026-01-01T00:00:00",
+        ] {
+            assert_eq!(read_time(wrong), None, "{wrong}");
+        }
+        assert_eq!(read_instant("99999999999-01-01", zone("UTC")), None);
     }
 
     fn iso(instant: i64) -> String {

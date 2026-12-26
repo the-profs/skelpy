@@ -2293,9 +2293,54 @@ impl Parser {
     fn test(&mut self) -> Result<Item> {
         let span = self.eat_kw("test")?;
         let name = self.eat_str()?;
+        let all = if self.is_kw("for") || self.is_sym("(") { Some(self.for_all()?) } else { None };
         self.lines_of = "a test";
         let body = self.stmts()?;
-        Ok(item(span, ItemKind::Test(ast::Test { name, body })))
+        Ok(item(span, ItemKind::Test(ast::Test { name, all, body })))
+    }
+
+    // What a test is tried with: `for all (seats in 1..20, price: Money[eur]) where price > 0 eur`.
+    fn for_all(&mut self) -> Result<ast::ForAll> {
+        const WRITTEN: &str = "for all (seats: Int, price: Money[eur]) { ... }";
+        let here = self.peek().span.clone();
+        if !self.is_kw("for") || !matches!(&self.peek_at(1).kind, TokKind::Id(word) if word == "all") {
+            return fail_help(&here, "a test of more values than one says for all, and names them", WRITTEN);
+        }
+        self.i += 2;
+        if !self.is_sym("(") || self.sym_at(1, ")") {
+            let found = Parser::desc(self.peek_at(isize::from(self.is_sym("("))));
+            let said = format!("expected the values a test is for in parentheses, found {found}");
+            return fail_help(&self.peek().span, said, WRITTEN);
+        }
+        let values = self.bracketed(|p| {
+            p.eat_sym("(")?;
+            let values = p.listed(")", Parser::tried)?;
+            p.eat_sym(")")?;
+            Ok(values)
+        })?;
+        let where_ = if self.is_id("where") {
+            self.i += 1;
+            Some(self.condition()?)
+        } else {
+            None
+        };
+        Ok(ast::ForAll { values, where_ })
+    }
+
+    fn tried(&mut self) -> Result<ast::Tried> {
+        let span = self.peek().span.clone();
+        let name = self.eat_id()?;
+        let of = if self.is_kw("in") {
+            self.eat_kw("in")?;
+            ast::Among::List(self.expr()?)
+        } else if self.is_sym(":") {
+            self.eat_sym(":")?;
+            ast::Among::Kind(self.ty()?)
+        } else {
+            let said = format!("expected what {name} is one of, found {}", Parser::desc(self.peek()));
+            return fail_help(&self.peek().span, said, format!("its kind, {name}: Int, or a list, {name} in 1..20"));
+        };
+        Ok(ast::Tried { name, span, of })
     }
 
     fn every(&mut self) -> Result<Item> {

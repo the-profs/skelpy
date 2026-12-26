@@ -661,7 +661,13 @@ impl SType {
     /// Whether it is said with a kind that the declaration around it takes, `List[T]`.
     #[must_use]
     pub fn is_open(&self) -> bool {
-        self.taken().is_some() || self.args.iter().any(SType::is_open)
+        self.find(&|part| part.taken().is_some()).is_some()
+    }
+
+    /// The first kind written in it, itself among them, that is as asked.
+    #[must_use]
+    pub fn find(&self, asked: &impl Fn(&SType) -> bool) -> Option<&SType> {
+        if asked(self) { Some(self) } else { self.args.iter().find_map(|arg| arg.find(asked)) }
     }
 }
 
@@ -1805,13 +1811,60 @@ impl Gate {
     }
 }
 
-/// `test "name" { body }`.
+/// `test "name" { body }`, or `test "name" for all (n: Int) { body }`.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Test {
     /// Its name.
     pub name: String,
+    /// The values it is tried with, when it is of more than one run.
+    pub all: Option<ForAll>,
     /// Its body.
     pub body: Vec<Stmt>,
+}
+
+/// What a test is tried with, `for all (seats in 1..20, price: Money[eur]) where price > 0 eur`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ForAll {
+    /// Its values, at least one, each of which may read those before it.
+    pub values: Vec<Tried>,
+    /// What holds of them.
+    pub where_: Option<Expr>,
+}
+
+impl ForAll {
+    /// What it is worked out from, in order: the lists, and what holds of the values.
+    pub fn exprs(&self) -> impl Iterator<Item = &Expr> {
+        let lists =
+            self.values.iter().filter_map(|one| if let Among::List(list) = &one.of { Some(list) } else { None });
+        lists.chain(&self.where_)
+    }
+
+    /// The same, to change.
+    pub fn exprs_mut(&mut self) -> impl Iterator<Item = &mut Expr> {
+        let lists = self.values.iter_mut();
+        let lists = lists.filter_map(|one| if let Among::List(list) = &mut one.of { Some(list) } else { None });
+        lists.chain(&mut self.where_)
+    }
+}
+
+/// A value that a test is tried with.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tried {
+    /// Its name.
+    pub name: String,
+    /// Where it is named.
+    pub span: Span,
+    /// What it is one of.
+    pub of: Among,
+}
+
+/// What a value that a test is tried with is one of.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Among {
+    /// The values of a kind, `price: Money[eur]`.
+    Kind(SType),
+    /// Those of a list, `seats in 1..20`.
+    List(Expr),
 }
 
 /// `invariant expr`.

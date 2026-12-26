@@ -1,0 +1,9 @@
+shared stock = 5
+
+test "a value of the state" for all (n in 0..stock) {
+  expect n < 5
+}
+
+test "a function" for all (next: pure(Int) -> Int) {
+  expect next(1) > 1
+}

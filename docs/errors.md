@@ -1951,6 +1951,34 @@ view PostRow(Post) {
 flow by_title(posts) as PostRow limit 20 sort title
 ```
 
+## test-values
+
+A test for more values than one says so after its name, `for all (...)`, and names each: one of a kind, `boxes: Int`, or one of a list, `size in 1..20`. They are chosen before the test starts, so a list and a `where` are worked out from values and pures: they read no `shared` value, no secret, and nothing that an effect does. A value that a program makes only as it runs, a function or a `Replica`, is chosen for no test: the test takes what it is worked out from, and works it out on a line of its own ([Tests](reference.md#a-test-for-all-the-values-of-a-kind)).
+
+```sky wrong
+shared room = 12
+
+pure needed(items: Int, size: Int) -> Int {
+  (items + size - 1) / size
+}
+
+test "the boxes hold every item" for all (items in 0..room) {
+  expect needed(items, room) * room >= items
+}
+```
+
+```sky
+shared room = 12
+
+pure needed(items: Int, size: Int) -> Int {
+  (items + size - 1) / size
+}
+
+test "the boxes hold every item" for all (items in 0..1000, size in 1..50) {
+  expect needed(items, size) * size >= items
+}
+```
+
 ## test-state
 
 A test says what the state starts from on its first lines, `stock = 0`, before it calls an effect; from then on, only the effects it calls change the state, as on a server. A test does not write the state with `<-`, and a `stock =` after a call is refused, since the log the test is read back from would not hold it.

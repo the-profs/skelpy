@@ -944,18 +944,16 @@ impl<'a> Checker<'a> {
     // A row and a shared value hold what was written into them, which is their own: `Replica[T]` is the kind of what an
     // effect or a pure takes, and a copy kept as state is declared `replica copy of value`.
     fn unmarked(&mut self, ty: &SType, what: &str) -> Ty {
-        fn mentions(item: &SType, name: &str) -> bool {
-            item.name == name || item.args.iter().any(|arg| mentions(arg, name))
-        }
+        let mentions = |name: &str| ty.find(&|part| part.name == name).is_some();
         let t = self.declared(ty);
-        if mentions(ty, "Replica") {
+        if mentions("Replica") {
             self.err(
                 &ty.span,
                 format!("{what} holds what is written into it, and Replica[...] is the kind of a parameter"),
                 Some("declare a copy kept as state as replica copy of value".into()),
             );
         }
-        if mentions(ty, "Personal") {
+        if mentions("Personal") {
             let first = what.split(' ').next().unwrap_or(what);
             let shown = show_type(ty.args.first().unwrap_or(ty));
             self.err(
@@ -1887,9 +1885,43 @@ impl<'a> Checker<'a> {
         }
     }
 
+    // What a test is tried with, each value read by those after it, and by nothing the program has as it runs.
+    fn tried(&mut self, all: &'a ast::ForAll) -> Ordered<Ty> {
+        let mut scope = Scope::default();
+        for one in &all.values {
+            let t = match &one.of {
+                ast::Among::Kind(kind) => {
+                    let said = |wrong: &SType| {
+                        let help = "take values that it is worked out from, and work it out on a line of the test";
+                        (format!("no value of {} is made for a test", show_type(wrong)), Some(help.to_string()))
+                    };
+                    if let Some(function) = kind.find(&|part| part.name == FUNCTION) {
+                        let (message, help) = said(function);
+                        self.err(&function.span, message, help);
+                        Ty::any()
+                    } else {
+                        self.whole_kind(kind, said).0
+                    }
+                }
+                ast::Among::List(list) => {
+                    let listed = self.expr(list, &mut scope);
+                    self.item_of(&listed, &list.span)
+                }
+            };
+            scope.set(one.name.clone(), t);
+        }
+        if let Some(where_) = &all.where_ {
+            self.need(where_, &mut scope, &boolean());
+        }
+        scope.own
+    }
+
     fn test(&mut self, test: &'a ast::Test) {
         // What a test can ask of the run so far, which the runtime puts in scope for it and nowhere else.
         let mut scope = self.globals();
+        if let Some(all) = &test.all {
+            scope.own = self.tried(all);
+        }
         scope.set("presence", rec("Presence"));
         scope.set("history", rec("History"));
         // A test compares the names in the history with the names of effects, each the text of its name.
@@ -4503,6 +4535,23 @@ impl<'a> Checker<'a> {
 
     // A kind and how JSON is read as it; none of one it is not read as, or that is not there, which is a mistake.
     fn json_kind(&mut self, kind: &SType) -> (Ty, Option<Reads>) {
+        self.whole_kind(kind, |wrong| {
+            if let Some(name) = wrong.taken() {
+                let known = "JSON is read as a kind that is known where it is written";
+                let help = format!("take what reads it: read: pure(Text) -> Result[{name}, Text]");
+                return (format!("{known}, and {name} is another in each call"), Some(help));
+            }
+            (format!("JSON is read as a value, a record, an enum, or a list, and {} is not one", wrong.name), None)
+        })
+    }
+
+    // A kind and all that its values hold; none of one that holds what no value of a record is of, `wrong`, which is a
+    // mistake as `said` says it, or that is not there.
+    fn whole_kind(
+        &mut self,
+        kind: &SType,
+        said: impl FnOnce(&SType) -> (String, Option<String>),
+    ) -> (Ty, Option<Reads>) {
         let mistakes = self.errors.len();
         let read = self.declared(kind);
         // A kind that is not there is said already.
@@ -4512,18 +4561,7 @@ impl<'a> Checker<'a> {
         match reads_of(self.prog, Said::new(kind)) {
             Ok(reads) => return (read, Some(reads)),
             Err(wrong) => {
-                let (message, help) = match wrong.taken() {
-                    Some(name) => (
-                        format!(
-                            "JSON is read as a kind that is known where it is written, and {name} is another in each call"
-                        ),
-                        Some(format!("take what reads it: read: pure(Text) -> Result[{name}, Text]")),
-                    ),
-                    None => (
-                        format!("JSON is read as a value, a record, an enum, or a list, and {} is not one", wrong.name),
-                        None,
-                    ),
-                };
+                let (message, help) = said(&wrong);
                 let at = if wrong.span == Span::default() { &kind.span } else { &wrong.span };
                 self.err(at, message, help);
             }

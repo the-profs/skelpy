@@ -1,0 +1,20 @@
+// Two messages have no order between them: the test holds as it is run, and with some numbers a seed finds that it does
+// not as a server runs it.
+shared last = 0
+
+effect say(n: Int) {
+  allow anyone
+  let sent = Id.new()
+  after 0.ms write(n) key sent else nothing
+}
+
+effect write(n: Int) {
+  allow caller == clock
+  last <- n
+}
+
+test "the last number is the one that was said last" for all (first in 0..100, then in 0..100) where first != 0 {
+  say(first)
+  say(then)
+  expect last == then
+}

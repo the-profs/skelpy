@@ -1284,7 +1284,18 @@ impl Resolver<'_> {
                 }
                 e.name = canonical(&module, &e.name);
             }
-            ItemKind::Test(test) => self.stmts(&mut test.body),
+            ItemKind::Test(test) => {
+                if let Some(all) = &mut test.all {
+                    for one in &mut all.values {
+                        match &mut one.of {
+                            ast::Among::Kind(kind) => self.ty(kind),
+                            ast::Among::List(list) => self.expr(list),
+                        }
+                    }
+                    all.where_.iter_mut().for_each(|where_| self.expr(where_));
+                }
+                self.stmts(&mut test.body);
+            }
             ItemKind::Component(component) => {
                 let module = if self.view { self.pkg.clone().unwrap_or_default() } else { module.clone() };
                 component.name = canonical(&module, &component.name);

@@ -350,6 +350,19 @@
 {"file":"flows/command/flow-values/app.sky","pure":"trimmed","args":["03020000002d37"],"value":"03020000002d37"}
 {"file":"flows/command/flow-values/app.sky","pure":"trimmed","args":["030b000000c39c6ec3af63c3b664c3a9"],"value":"030b000000c39c6ec3af63c3b664c3a9"}
 {"file":"flows/command/flow-values/app.sky","pure":"trimmed","args":["0303000000616263"],"value":"0303000000616263"}
+{"file":"flows/command/for-all/app.sky","shared":"shelves","value":"1a00000000"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020000000000000000","020000000000000000"],"error":"division by zero"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020000000000000080","020000000000000080"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["02ffffffffffffffff","020000000000000000"],"error":"division by zero"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020100000000000000","020700000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020000000000000000","0240420f0000000000"],"value":"020000000000000000"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020200000000000000","020200000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020000000000000080","02ffffffffffffffff"],"error":"+ gives a number outside 64 bits"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020a00000000000000","02ffffffffffffffff"],"value":"02f8ffffffffffffff"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020100000000000000","020300000000000000"],"value":"020100000000000000"}
+{"file":"flows/command/for-all/app.sky","pure":"boxes","args":["020000000000000000","020000000000000080"],"error":"- gives a number outside 64 bits"}
+{"file":"flows/command/for-all/app.sky","pure":"circles","args":["0803000000446f74"],"value":"020000000000000000"}
+{"file":"flows/command/for-all/late.sky","shared":"last","value":"020000000000000000"}
 {"file":"flows/command/forget/app.sky","shared":"notes","value":"0600000000"}
 {"file":"flows/command/forms/app.sky","shared":"customers","value":"0600000000"}
 {"file":"flows/command/forms/app.sky","shared":"jobs","value":"0600000000"}

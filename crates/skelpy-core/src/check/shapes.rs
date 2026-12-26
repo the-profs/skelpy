@@ -5,10 +5,11 @@
 use super::expr::reject_of_an_effect;
 use super::lines::foreign_word;
 use super::program::Program;
-use super::walk::{each_stmt, each_ui, free_names, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_own};
+use super::pure::read_by_pures;
+use super::walk::{each_stmt, each_ui, free_names, idents, inner_blocks, stmt_exprs, walk_expr, walk_item, walk_own};
 use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Result, Span, fail, fail_help};
-use crate::syntax::ast::{Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
+use crate::syntax::ast::{Expr, ExprKind, FieldValue, ForAll, Item, ItemKind, Path, Step, Stmt, StmtKind, UiKind};
 use crate::syntax::parser::stmt_kind;
 use crate::syntax::show::{show_expr, show_type};
 use std::collections::{BTreeSet, HashMap};
@@ -109,6 +110,7 @@ pub fn check_shapes(prog: &Program) -> Result<()> {
                 early_ends(prog, &effect.body, &mut Changed::default())?;
             }
             ItemKind::Test(test) => {
+                test.all.iter().try_for_each(|all| tried(prog, all))?;
                 // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects
                 // change it.
                 let mut acted: Option<u32> = None;
@@ -731,6 +733,23 @@ fn drop_path(prog: &Program, path: &Path) -> Result<()> {
         return fail_help(&path.span, "a drop names a row of a collection, or an entry of a map", "drop rows[id]");
     }
     Ok(())
+}
+
+// What a test is tried with is chosen before the test starts, from values and pures.
+fn tried(prog: &Program, all: &ForAll) -> Result<()> {
+    let mut found = Ok(());
+    for e in all.exprs() {
+        walk_expr(e, &mut |e| first(&mut found, || reject_of_an_effect(prog, e)));
+        let read = idents(e).into_iter().find(|name| prog.shared.contains(name) || prog.secret(name).is_some());
+        if let Some(name) = read.or_else(|| read_by_pures(prog, e).first().map(ToString::to_string)) {
+            return fail_help(
+                &e.span,
+                format!("{name} is read here, and what a test is tried with is chosen before it starts"),
+                format!("choose it from values and pures alone, and read {name} on a line of the test"),
+            );
+        }
+    }
+    found
 }
 
 // `allow` says who may, and it reads. An effect that is called from it would run in the middle of the question.

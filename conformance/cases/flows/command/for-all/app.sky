@@ -1,0 +1,64 @@
+// Tests for all the values of their kinds: two that hold, and those that say the smallest values that break them.
+enum Shape { Dot, Circle(Int), Group(List[Shape]) }
+
+shared shelves: Map[Text, Int] = [:]
+
+invariant shelves.values().all(|many| many >= 0)
+
+pure boxes(items: Int, size: Int) -> Int {
+  (items + size - 1) / size
+}
+
+pure circles(shape: Shape) -> Int {
+  match shape {
+    Dot -> 0
+    Circle(_) -> 1
+    Group(all) -> all.map(circles).sum()
+  }
+}
+
+effect put(name: Text, many: Int) {
+  allow anyone
+  if many < 1 {
+    reject "nothing to put"
+  }
+  shelves[name] <- shelves[name].default(0) + many
+}
+
+test "the boxes hold every item, and one fewer would not" for all (items in 0..1000, size in 1..50) {
+  let many = boxes(items, size)
+  expect many * size >= items
+  expect many == 0 or (many - 1) * size < items
+}
+
+test "a shape is read back from its JSON" for all (shape: Shape, label: Option[Text]) {
+  expect Json.read[(Shape, Option[Text])](Json.write((shape, label))) == ok((shape, label))
+}
+
+test "a table and a price" { expect boxes(7, 3) == 3 }
+
+test "words joined by a comma are split into them" for all (words: List[Text]) {
+  expect words.join(",").split(",") == words
+}
+
+test "a drawing has few circles" for all (shape: Shape, price: Money[eur]) {
+  expect circles(shape) < 3
+}
+
+test "a price under the limit" for all (price: Money[eur]) where price > 0 eur {
+  expect price != 1250 eur
+}
+
+test "what is put adds up" for all (name: Text, first in 1..1000, then: Int) where then > first {
+  put(name, first)
+  put(name, then)
+  expect shelves[name] == some(first + then)
+}
+
+test "a call that is refused" for all (many: Int) {
+  put("bolts", many)
+}
+
+test "none is so" for all (low: Int, high: Int) where low < high and high < low {
+  expect low == high
+}

@@ -14,6 +14,7 @@ use crate::cluster::Placed;
 use skelpy_core::errors::Span;
 use skelpy_core::log::event::Crossing;
 use skelpy_core::value::{Value, codec};
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -54,14 +55,33 @@ impl Random {
         Random(if state == 0 { 1 } else { state })
     }
 
-    /// The next number, at least 0 and below 1.
-    pub fn roll(&mut self) -> f64 {
+    /// The generator of the values of a test with a seed, which are apart from what a server meets with it.
+    pub(super) fn of_values(seed: u32) -> Random {
+        Random::new(seed ^ 0x85eb_ca6b)
+    }
+
+    // The next state, a number of 32 bits.
+    fn state(&mut self) -> u32 {
         let mut state = self.0;
         state ^= state << 13;
         state ^= state >> 17;
         state ^= state << 5;
         self.0 = state;
-        f64::from(state) / 4_294_967_296.0
+        state
+    }
+
+    /// The next number, at least 0 and below 1.
+    pub fn roll(&mut self) -> f64 {
+        f64::from(self.state()) / 4_294_967_296.0
+    }
+
+    // A whole number from 0 to `most`: of one number of the seed, or of the four that 128 bits take.
+    pub(super) fn up_to(&mut self, most: u128) -> u128 {
+        if let Ok(most) = u32::try_from(most) {
+            return (u128::from(self.state()) * (u128::from(most) + 1)) >> 32;
+        }
+        let all = (0..4).fold(0, |all, _| all << 32 | u128::from(self.state()));
+        most.checked_add(1).map_or(all, |count| all % count)
     }
 
     // A whole number at least 0 and below `n`.
@@ -197,15 +217,16 @@ impl World {
 impl Tests {
     // A test run with a seed: what broke it, or nothing.
     fn with_seed(&self, test: usize, seed: u32) -> Option<Broken> {
-        // The identities of the seed, so a replay hands out the same ones.
-        let mut world = self.world(Ids::Seeded(seed));
-        world.delivery.auto = false;
-        let code = &self.c.tests[test];
-        let mut frame = vec![Value::None; code.slots];
-        let mut run = Run { world, roll: Random::new(seed), trace: Vec::new(), at: Span::default() };
-        let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
-        let thrown = ran.and_then(|()| run.world.all_said()).and_then(|()| run.settle()).err()?;
-        Some(Broken { seed, stopped: run.world.why_stopped(&run.at, thrown), trace: run.trace })
+        let broke = self.with_values(test, seed, |mut frame| {
+            // The identities of the seed, so a replay hands out the same ones.
+            let mut world = self.world(Ids::Seeded(seed));
+            world.delivery.auto = false;
+            let mut run = Run { world, roll: Random::new(seed), trace: Vec::new(), at: Span::default() };
+            let ran = self.c.tests[test].body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
+            let thrown = ran.and_then(|()| run.world.all_said()).and_then(|()| run.settle()).err()?;
+            Some((run.world.why_stopped(&run.at, thrown), run.trace))
+        });
+        broke.map(|(stopped, trace)| Broken { seed, stopped, trace })
     }
 
     /// Each test `runs` times, from the seed `from`; a test stops at the first seed that breaks it.
@@ -381,15 +402,27 @@ impl Tests {
     pub fn on_nodes(&self, test: usize, seed: u32, nodes: &[Arc<Placed>]) -> ClusterRun {
         // The identities of each node are the seed's, by the node.
         let ids = |node: &str| Ids::Seeded(seed.wrapping_mul(31).wrapping_add(u32::from(node.as_bytes()[0])));
-        let net = SimNetwork::new(&self.prog, &self.c, nodes, Random::new(seed), ids);
-        let code = &self.c.tests[test];
-        let mut frame = vec![Value::None; code.slots];
-        let first = nodes[0].own.clone();
-        let mut run = OnNodes { net, at: first.clone(), ran: first, windows: HashMap::new(), line: Span::default() };
-        let ran = code.body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
-        let ran = ran.and_then(|()| run.net.node(&run.at).all_said()).and_then(|()| run.settle("the last line"));
-        let stopped = ran.err().map(|thrown| run.why_stopped(thrown));
-        ClusterRun { stopped, trace: run.net.trace() }
+        // The steps of a run that held.
+        let held = RefCell::new(Vec::new());
+        let broke = self.with_values(test, seed, |mut frame| {
+            let net = SimNetwork::new(&self.prog, &self.c, nodes, Random::new(seed), ids);
+            let first = nodes[0].own.clone();
+            let mut run =
+                OnNodes { net, at: first.clone(), ran: first, windows: HashMap::new(), line: Span::default() };
+            let ran = self.c.tests[test].body.iter().try_for_each(|stmt| run.line(stmt, &mut frame));
+            let ran = ran.and_then(|()| run.net.node(&run.at).all_said()).and_then(|()| run.settle("the last line"));
+            let stopped = ran.err().map(|thrown| run.why_stopped(thrown));
+            let trace = run.net.trace();
+            if stopped.is_none() {
+                held.replace(trace);
+                return None;
+            }
+            stopped.map(|stopped| (stopped, trace))
+        });
+        match broke {
+            Some((stopped, trace)) => ClusterRun { stopped: Some(stopped), trace },
+            None => ClusterRun { stopped: None, trace: held.into_inner() },
+        }
     }
 
     /// Each test `runs` times, from the seed `from`, on `nodes` nodes of a cluster; a test stops at the first seed that

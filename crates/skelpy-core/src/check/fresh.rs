@@ -21,7 +21,9 @@ use super::walk::{
     children_mut, holds_lines, inner_blocks_mut, inner_uis_mut, item_exprs_mut, renew, stmt_exprs_mut, ui_actions_mut,
     ui_exprs_mut,
 };
-use crate::syntax::ast::{Action, Component, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind};
+use crate::syntax::ast::{
+    Action, Among, Component, Expr, ExprKind, ForAll, Item, ItemKind, Param, Stmt, StmtKind, Ui, UiKind,
+};
 use crate::syntax::show::AGAIN;
 use std::collections::{HashMap, HashSet};
 
@@ -92,6 +94,20 @@ impl<'g> Around<'g> {
         for of in params.iter_mut().filter_map(|param| param.personal.as_mut()) {
             around.rename(of);
         }
+        around
+    }
+
+    // What a test is tried with, each value read by those after it.
+    fn tried(all: Option<&mut ForAll>, declared: Declared<'g>) -> Around<'g> {
+        let mut around = Around::new(declared);
+        let Some(all) = all else { return around };
+        for one in &mut all.values {
+            if let Among::List(list) = &mut one.of {
+                alone(&around, list);
+            }
+            around.bind(&mut one.name);
+        }
+        all.where_.iter_mut().for_each(|where_| alone(&around, where_));
         around
     }
 
@@ -394,7 +410,10 @@ pub(crate) fn declare_again(items: &mut [Item], declared: Declared<'_>) {
                 effect.reads.iter_mut().filter_map(|read| read.key.as_mut()).for_each(|key| alone(&given, key));
                 Locals::new(given, true).block(&mut effect.body);
             }
-            ItemKind::Test(test) => Locals::new(Around::new(declared), true).block(&mut test.body),
+            ItemKind::Test(test) => {
+                let given = Around::tried(test.all.as_mut(), declared);
+                Locals::new(given, true).block(&mut test.body);
+            }
             ItemKind::Pure(pure) => {
                 let given = Around::given(&mut pure.params, declared);
                 alone(&given, &mut pure.body);

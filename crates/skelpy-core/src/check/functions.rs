@@ -11,7 +11,7 @@ use super::walk::{
     children, each_ui_mut, inner_blocks, item_exprs, stmt_exprs, ui_exprs_mut, walk_expr_mut, walk_item_mut,
 };
 use crate::errors::{Found, Result, fail_help};
-use crate::syntax::ast::{Expr, ExprKind, ItemKind, LambdaParam, Param, SType, Stmt, StmtKind};
+use crate::syntax::ast::{Expr, ExprKind, ForAll, ItemKind, LambdaParam, Param, SType, Stmt, StmtKind};
 use std::collections::HashMap;
 
 /// Each pure read as a value, `rows.filter(is_open)`, which the linker wrote as a function that is given nothing: it is
@@ -57,7 +57,10 @@ pub(super) fn check_functions(prog: &Program) -> Result<()> {
         found.attempt(match &item.kind {
             ItemKind::Pure(pure) => places.value(&pure.body, true),
             ItemKind::Effect(effect) => places.lines(&effect.body, false, false),
-            ItemKind::Test(test) => places.lines(&test.body, false, false),
+            ItemKind::Test(test) => {
+                let mut tried = test.all.iter().flat_map(ForAll::exprs);
+                tried.try_for_each(|e| places.value(e, false)).and(places.lines(&test.body, false, false))
+            }
             kind => {
                 let own: &[Stmt] = match kind {
                     ItemKind::Screen(screen) => &screen.own,

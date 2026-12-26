@@ -142,6 +142,11 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("old-nodes", r" is written with the nodes of Skelpy, and a ", None),
     ("screen-reader", r", which a screen reader says|says nothing to a screen reader", None),
     ("keyboard", r"is not reached by the keyboard|changes the order the keyboard goes in", None),
+    (
+        "test-values",
+        r"^a test of more values than one says for all|^expected (the values a test is for|what \S+ is one of)|, and what a test is tried with is chosen before it starts$|^no value of .+ is made for a test$",
+        None,
+    ),
     ("test-state", r"^a test does not write |sets what the test starts from, and line ", None),
     (
         "test-line",
@@ -446,6 +451,11 @@ mod tests {
             ("effect light has no method default", "unknown-name"),
             ("fill waits for shop, and the then of a write does not run it", "effect-in-place"),
             ("an answer of another system cannot be in an effect", "test-line"),
+            ("a test of more values than one says for all, and names them", "test-values"),
+            ("expected the values a test is for in parentheses, found n", "test-values"),
+            ("expected what n is one of, found )", "test-values"),
+            ("stock is read here, and what a test is tried with is chosen before it starts", "test-values"),
+            ("no value of Replica[Int] is made for a test", "test-values"),
             ("bank is not asked get(\"/rate\", 1)", "test-line"),
             ("status is a field of the rows, and a parameter of that name would hide it", "name-taken"),
             ("tax is already a pure, and a parameter of that name would hide it", "name-taken"),

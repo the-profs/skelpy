@@ -32,6 +32,7 @@ mod surface;
 mod tenant;
 mod test;
 mod total;
+mod tried;
 mod upgrade;
 pub mod window;
 

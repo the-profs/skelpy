@@ -5,8 +5,8 @@ use super::each::{Asked, asked, written};
 use crate::errors::Span;
 use crate::syntax::ast;
 use crate::syntax::ast::{
-    Action, After, Else, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, Ui, UiKind,
-    Wait,
+    Action, After, Else, Expr, ExprKind, ForAll, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, Ui,
+    UiKind, Wait,
 };
 use std::collections::BTreeSet;
 
@@ -814,7 +814,11 @@ pub fn item_exprs<'a>(item: &'a Item, visit: &mut impl FnMut(&'a Expr)) {
             reads.iter().filter_map(|read| read.key.as_ref()).for_each(&mut *visit);
             each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Test(ast::Test { body, .. }) | ItemKind::Component(ast::Component { own: body, .. }) => {
+        ItemKind::Test(ast::Test { all, body, .. }) => {
+            all.iter().flat_map(ForAll::exprs).for_each(&mut *visit);
+            each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
+        }
+        ItemKind::Component(ast::Component { own: body, .. }) => {
             each_stmt(body, &mut |stmt| stmt_exprs(stmt).into_iter().for_each(&mut *visit));
         }
         ItemKind::Screen(screen) => {
@@ -870,7 +874,11 @@ pub fn item_exprs_mut(item: &mut Item, visit: &mut impl FnMut(&mut Expr)) {
             reads.iter_mut().filter_map(|read| read.key.as_mut()).for_each(&mut *visit);
             each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
         }
-        ItemKind::Test(ast::Test { body, .. }) | ItemKind::Component(ast::Component { own: body, .. }) => {
+        ItemKind::Test(ast::Test { all, body, .. }) => {
+            all.iter_mut().flat_map(ForAll::exprs_mut).for_each(&mut *visit);
+            each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
+        }
+        ItemKind::Component(ast::Component { own: body, .. }) => {
             each_stmt_mut(body, &mut |stmt| stmt_exprs_mut(stmt).into_iter().for_each(&mut *visit));
         }
         ItemKind::Screen(screen) => {

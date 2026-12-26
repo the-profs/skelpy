@@ -65,6 +65,9 @@ impl Called {
     }
 }
 
+/// How many values a test for all of them is run with when nothing says how many: those of the seeds from 1.
+const VALUES: u32 = 100;
+
 /// The longest a value is shown.
 pub(super) const SHOWN: usize = 200;
 
@@ -88,12 +91,28 @@ impl Tests {
         Tests { prog: prog.clone(), c: Arc::new(Compiled::new(prog)) }
     }
 
-    /// Each test run: those that did not hold, in their order.
+    /// Each test run: those that did not hold, in their order. One for all the values of its kinds is run with those of
+    /// the first seeds, so it finds the same each time.
     #[must_use]
     pub fn run(&self, ids: Ids) -> Vec<Failed> {
-        let ran = side_by_side(self.c.tests.len(), |at| self.world(ids).run_test(at).err());
-        let failed = ran.into_iter().zip(&self.c.tests);
-        failed.filter_map(|(stopped, test)| Some(Failed { test: test.name.clone(), stopped: stopped? })).collect()
+        let tests = &self.c.tests;
+        let once = |at: usize| -> Option<Stopped> {
+            let frame = tests[at].all.is_none().then(|| vec![Value::None; tests[at].slots])?;
+            self.world(ids).run_test(at, frame).err()
+        };
+        let many = |at: usize| -> Option<Stopped> {
+            tests[at].all.as_ref()?;
+            let (_, (stopped, _)) = first_of(VALUES as usize, |nth| {
+                let seed = 1 + u32::try_from(nth).unwrap_or(u32::MAX - 1);
+                let run = |frame| Some((self.world(Ids::Seeded(seed)).run_test(at, frame).err()?, Vec::new()));
+                self.with_values(at, seed, run)
+            })?;
+            Some(stopped)
+        };
+        // Each test of one run on its own, and each of many on every processor.
+        let ran = side_by_side(tests.len(), once).into_iter().enumerate();
+        let ran = ran.map(|(at, stopped)| stopped.or_else(|| many(at))).zip(tests);
+        ran.filter_map(|(stopped, test)| Some(Failed { test: test.name.clone(), stopped: stopped? })).collect()
     }
 
     // A world for a test: it reaches no system of the program, and says nothing on standard error.
@@ -162,11 +181,10 @@ fn on_each_processor<T: Send>(count: usize, work: &(impl Fn() -> T + Sync)) -> V
 }
 
 impl World {
-    // A test, line by line, with every invariant held after each.
-    fn run_test(&mut self, at: usize) -> Result<(), Stopped> {
+    // A test, line by line, with every invariant held after each, from a frame that holds what it is tried with.
+    fn run_test(&mut self, at: usize, mut frame: Vec<Value>) -> Result<(), Stopped> {
         let c = self.c.clone();
         let test = &c.tests[at];
-        let mut frame = vec![Value::None; test.slots];
         for stmt in &test.body {
             self.run_stmt(stmt, &mut frame, "test", &Value::None, Mode::Test)
                 .map_err(|thrown| self.why_stopped(&stmt.span, thrown))?;

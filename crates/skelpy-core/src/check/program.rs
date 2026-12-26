@@ -413,7 +413,7 @@ impl Program {
     #[must_use]
     pub fn window_zones(&self) -> bool {
         fn written(ty: &SType) -> bool {
-            ty.name == "Zoned" || ty.name == "Zone" || ty.args.iter().any(written)
+            ty.find(&|part| part.name == "Zoned" || part.name == "Zone").is_some()
         }
         fn found(ty: &Ty) -> bool {
             matches!(ty.kind, TyKind::Zoned | TyKind::Zone) || ty.holds().into_iter().any(found)

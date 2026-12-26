@@ -2,6 +2,7 @@
 //! `every`, a screen's start values, and a message's `allow` to a function of the evaluator's code, and each statement
 //! to a step whose names are places in a frame, so a call reads its names without looking them up.
 
+use super::tried::{AllCode, Known};
 use skelpy_core::check::effects::Touched;
 use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
@@ -239,6 +240,7 @@ pub(crate) struct EffectCode {
 #[derive(Debug)]
 pub(crate) struct TestCode {
     pub(crate) name: String,
+    pub(crate) all: Option<AllCode>,
     pub(crate) body: Vec<St>,
     pub(crate) slots: usize,
 }
@@ -293,6 +295,7 @@ pub(crate) struct Compiled {
     pub(crate) effects: Vec<EffectCode>,
     pub(crate) effect_at: HashMap<Arc<str>, usize>,
     pub(crate) tests: Vec<TestCode>,
+    known: Option<Arc<Known>>,
     pub(crate) invariants: Vec<InvariantCode>,
     pub(crate) everies: Vec<EveryCode>,
     pub(crate) screens: Vec<ScreenCode>,
@@ -326,6 +329,7 @@ impl Compiled {
             effects: Vec::new(),
             effect_at: HashMap::new(),
             tests: Vec::new(),
+            known: None,
             invariants: Vec::new(),
             everies: Vec::new(),
             screens: Vec::new(),
@@ -348,8 +352,9 @@ impl Compiled {
         for at in &prog.tests {
             if let ItemKind::Test(test) = &prog.item(*at).kind {
                 let mut scope = Scope::default();
+                let all = test.all.as_ref().map(|all| AllCode::new(prog, all, &mut compiled, &mut scope));
                 let body = compiled.block(prog, &test.body, &mut scope, true);
-                compiled.tests.push(TestCode { name: test.name.clone(), body, slots: scope.max });
+                compiled.tests.push(TestCode { name: test.name.clone(), all, body, slots: scope.max });
             }
         }
         for at in &prog.invariants {
@@ -462,8 +467,13 @@ impl Compiled {
         ScreenCode { name: screen.name.as_str().into(), allow, shows_presence: !screen.presence.is_empty() }
     }
 
-    // An expression, given the names of the frame it reads.
-    fn ex(&mut self, expr: &Expr, scope: &Scope) -> Ex {
+    /// What the program names, which the values of its tests are chosen beside, found once.
+    pub(super) fn known(&mut self, prog: &Program) -> Arc<Known> {
+        self.known.get_or_insert_with(|| Arc::new(Known::of(prog))).clone()
+    }
+
+    /// An expression, given the names of the frame it reads.
+    pub(super) fn ex(&mut self, expr: &Expr, scope: &Scope) -> Ex {
         let (params, args) = scope.read_by(expr);
         Ex { func: self.code.add(expr, &params), args }
     }
@@ -844,15 +854,15 @@ fn constant(code: &mut Code, expr: &Expr) -> Ex {
 
 /// The names of a frame while a body is compiled: each with its place, the last of a name the one it reads.
 #[derive(Default)]
-struct Scope {
+pub(super) struct Scope {
     names: Vec<(String, u16)>,
     next: u16,
     max: usize,
 }
 
 impl Scope {
-    // A name bound by `let`, `=`, or `session`: the place it has, or a new one.
-    fn bind(&mut self, name: &str) -> u16 {
+    /// A name bound by `let`, `=`, or `session`: the place it has, or a new one.
+    pub(super) fn bind(&mut self, name: &str) -> u16 {
         if let Some((_, slot)) = self.names.iter().rev().find(|(held, _)| held == name) {
             return *slot;
         }

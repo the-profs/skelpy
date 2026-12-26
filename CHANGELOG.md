@@ -6,6 +6,7 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Added
 
+- `test "..." for all (items in 0..1000, size in 1..50) where items > size { ... }` says what is right of every value ([reference](docs/reference.md#a-test-for-all-the-values-of-a-kind), [design](docs/design/tests.md), [test-values](docs/errors.md#test-values)). A value is one of a list or of a kind, a record or an enum of the program too. `skelpy test` runs it with a hundred values, the same each time: small ones, the ends of the kind, and those the program writes. `--simulate` chooses others for each seed. What breaks it is said by the smallest values that do, `with items = 0`.
 - `return` ends an effect before its last line, with what it gives, `return err(NoShelf)`, or alone when it gives nothing ([reference](docs/reference.md#what-a-line-may-do), [design](docs/design/results.md#results)). A way out in the middle was a `reject`, which undoes the call, or everything after it one brace deeper.
 - A test reads what is there with a `?`, `let shelf = shelves[id]?` and `store(id, 2)?`, and stops at that line where nothing is ([Tests](docs/reference.md#tests)). Each `expect` on a row began with `shelves[id] is some(shelf) and`.
 - `rows[0]?[1]`, a place of what a place holds, as `rows[0]?.name` is a field of it.
@@ -257,6 +258,8 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- A time after the year 9999 or before the year 0 is read back from what is written of it, `+010000-01-01T00:00:00.000Z`. Its JSON was read by nothing, and one in a zone ahead of UTC on the last day of 9999 was written with a year of five digits and no sign.
+- A test that fails writes a set, and bytes that are none, as a program does, `Set.of([1, 2])` and `Bytes.of([])`; it said `{1, 2}`, and nothing.
 - An hour that the clocks show twice, or skip, was that of the day before or after in a zone more than twelve hours ahead of UTC, `Pacific/Auckland`; and `plus_days(0)` of the second of two such hours gave the first.
 - A pure of a program called `append` was never called: a form of the language that no document named took it. There is no such form now, and a list with one more is `list + [item]`.
 - A failed test showed two texts that differ by a character no one sees as the same; it writes that character by its number, `\u{200b}`.

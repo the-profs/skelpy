@@ -48,6 +48,16 @@ test "three in a row turn over, and turn back" {
   expect row(5) == "....###....." and generation == 2
 }
 
+// The cells of a board, moved to the right and down.
+pure moved(all: Set[(Int, Int)], right: Int, down: Int) -> Set[(Int, Int)] {
+  Set.of(all.list().map(|(x, y)| ((x + right) % side(), (y + down) % side())))
+}
+
+test "no place of the board is another than the rest" for all (places: List[(u8, u8)], right in 0..12, down in 0..12) {
+  let all = Set.of(places.map(|(x, y)| (Int.of(x) % side(), Int.of(y) % side())))
+  expect next(moved(all, right, down)) == moved(next(all), right, down)
+}
+
 test "a glider is the same after four generations, one cell further" {
   let first = alive
   step() as anna

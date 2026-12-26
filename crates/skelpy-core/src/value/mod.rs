@@ -707,6 +707,8 @@ impl Value {
             Value::TimeOfDay(time) => out.push_str(&time.show()),
             Value::Zoned(at) => out.push_str(&at.show()),
             Value::Zone(zone) => out.push_str(&zone.name()),
+            // None of them would be a line that says nothing.
+            Value::Bytes(bytes) if quoted && bytes.is_empty() => out.push_str("Bytes.of([])"),
             Value::Bytes(bytes) => out.push_str(&hex(bytes)),
             Value::None => out.push_str("none"),
             Value::Forgotten => out.push_str("forgotten"),
@@ -724,7 +726,8 @@ impl Value {
             Value::Tuple(items) => return within(("(", ")"), items.iter().map(|item| (None, item)), out, most, quoted),
             Value::List(items) => return within(("[", "]"), items.iter().map(|item| (None, item)), out, most, quoted),
             Value::Set(set) => {
-                return within(("{", "}"), set.iter().map(|(key, ())| (None, key.value())), out, most, quoted);
+                let signs = if quoted { ("Set.of([", "])") } else { ("{", "}") };
+                return within(signs, set.iter().map(|(key, ())| (None, key.value())), out, most, quoted);
             }
             Value::Rec(rec) => {
                 return within(("{ ", " }"), rec.iter().map(|(name, item)| (Some(&**name), item)), out, most, quoted);

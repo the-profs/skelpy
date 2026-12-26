@@ -8,7 +8,8 @@ use super::types::{Ask, is_kind};
 use super::walk::{children, holds_lines, inner_blocks, inner_uis, stmt_exprs, ui_exprs};
 use crate::errors::{Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    self, Expr, ExprKind, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Shape, Stmt, StmtKind, Ui, UiKind,
+    self, Among, Expr, ExprKind, ForAll, Implement, Item, ItemKind, KindParam, NO_NAME, Param, SELF, Shape, Stmt,
+    StmtKind, Tried, Ui, UiKind,
 };
 use crate::syntax::parser::item_kind;
 use crate::syntax::show::{is_held, written_name};
@@ -158,7 +159,10 @@ fn check_item(names: &Names, item: &Item, found: &mut Found) -> HashSet<String> 
             screen.allow.iter().for_each(|allow| scope.expr(allow));
             scope.ui(&screen.ui);
         }
-        ItemKind::Test(test) => scope.stmts(&test.body),
+        ItemKind::Test(test) => {
+            test.all.iter().for_each(|all| scope.tried(all));
+            scope.stmts(&test.body);
+        }
         ItemKind::Invariant(invariant) => scope.expr(&invariant.expr),
         // Without lines, what a start or a migration names inside it is read as it always was: a log knows a
         // migration by what it says, and a name declared after it is no reason to change it.
@@ -504,6 +508,17 @@ impl Scoped<'_, '_> {
                 param.secret && self.names.globals.get(&param.name).is_some_and(|global| global.kind == "secret");
             self.make(&param.name, &param.span, "parameter", true, asks);
         }
+    }
+
+    // What a test is tried with, each value read by those after it.
+    fn tried(&mut self, all: &ForAll) {
+        for Tried { name, span, of } in &all.values {
+            if let Among::List(list) = of {
+                self.expr(list);
+            }
+            self.make(name, span, "parameter", true, false);
+        }
+        all.where_.iter().for_each(|where_| self.expr(where_));
     }
 
     fn stmts(&mut self, body: &[Stmt]) {

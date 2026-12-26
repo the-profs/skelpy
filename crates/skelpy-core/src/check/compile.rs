@@ -597,7 +597,7 @@ fn check_was_tags(prog: &mut Program) -> Result<()> {
 fn held_at_once(item: &Item) -> usize {
     match &item.kind {
         ItemKind::Effect(effect) => effect.params.len() + places_of(&effect.body),
-        ItemKind::Test(test) => places_of(&test.body),
+        ItemKind::Test(test) => test.all.as_ref().map_or(0, |all| all.values.len()) + places_of(&test.body),
         _ => {
             let mut most = 0;
             item_exprs(item, &mut |e| most = most.max(places(e)));

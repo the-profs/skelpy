@@ -2,7 +2,7 @@
 //! day, `09:30`; and an instant read in a zone, `2026-12-25T09:30:00+01:00 Europe/Rome`. The calendar is the proleptic
 //! one of ISO 8601, and the zones are those of the binary (`zones`), so each is worked out alike on every machine.
 
-use crate::zones::{Zone, civil, days_of, instant_of, read_time};
+use crate::zones::{Zone, civil, days_of, instant_of, read_day, read_wall, show_day};
 use std::cmp::Ordering;
 use std::fmt::Write as _;
 
@@ -201,19 +201,13 @@ impl Date {
     /// The day `2026-12-25` writes, in ten characters and no others.
     #[must_use]
     pub fn parse(text: &str) -> Option<Date> {
-        let bytes = text.as_bytes();
-        if bytes.len() != 10 || bytes[4] != b'-' || bytes[7] != b'-' || !text.is_ascii() {
-            return None;
-        }
-        let number = |part: &str| part.bytes().all(|b| b.is_ascii_digit()).then(|| part.parse().ok()).flatten();
-        Date::of(number(&text[..4])?, number(&text[5..7])?, number(&text[8..])?)
+        read_day(text).filter(|_| text.len() == 10).and_then(Date::of_days)
     }
 
     /// The day as ISO 8601 writes it, `2026-12-25`.
     #[must_use]
     pub fn show(self) -> String {
-        let (year, month, day) = self.parts();
-        format!("{year:04}-{month:02}-{day:02}")
+        show_day(self.days())
     }
 
     /// The instant the clocks of a zone show a time of this day (`instant_of`).
@@ -321,20 +315,26 @@ pub struct Zoned {
 
 impl Zoned {
     // What its clock shows, in milliseconds, as if it were UTC.
-    fn wall(self) -> i64 {
-        self.at.saturating_add(self.zone.offset_at(self.at))
+    fn wall(self) -> i128 {
+        i128::from(self.at) + i128::from(self.zone.offset_at(self.at))
+    }
+
+    // The day its calendar shows, as its count since 1970.
+    fn day(self) -> i64 {
+        i64::try_from(self.wall().div_euclid(i128::from(DAY))).expect("fewer days than milliseconds")
     }
 
     /// The day its calendar shows, when it is one a `Date` holds.
     #[must_use]
     pub fn date(self) -> Option<Date> {
-        Date::of_days(self.wall().div_euclid(DAY))
+        Date::of_days(self.day())
     }
 
     /// What its clock shows.
     #[must_use]
     pub fn clock(self) -> TimeOfDay {
-        TimeOfDay::of_ms(self.wall().rem_euclid(DAY)).unwrap_or(TimeOfDay::MIDNIGHT)
+        let ms = i64::try_from(self.wall().rem_euclid(i128::from(DAY)));
+        ms.ok().and_then(TimeOfDay::of_ms).unwrap_or(TimeOfDay::MIDNIGHT)
     }
 
     /// The same hour of the day a `Date` moves to, in its zone. An hour that the clocks show twice stays the one of the
@@ -344,7 +344,7 @@ impl Zoned {
         let to = to(self.date()?)?;
         let shown = to.days() * DAY + self.clock().ms();
         let alike = Zoned { at: shown - self.zone.offset_at(self.at), zone: self.zone };
-        Some(if alike.wall() == shown { alike } else { to.at(self.clock(), self.zone) })
+        Some(if alike.wall() == i128::from(shown) { alike } else { to.at(self.clock(), self.zone) })
     }
 
     /// The instant and the zone a text writes, as `show` does, `2026-12-25T09:30:00+01:00 Europe/Rome`, or with an
@@ -363,7 +363,7 @@ impl Zoned {
         let fixed = if offset == "Z" { Zone::Offset(0) } else { Zone::of(minutes)? };
         let seconds: i64 = Some(seconds).filter(|s| s.bytes().all(|b| b.is_ascii_digit()))?.parse().ok()?;
         let ahead = fixed.offset_at(0) + if offset.starts_with('-') { -seconds } else { seconds } * 1000;
-        let at = read_time(&format!("{wall}Z"))?.checked_sub(ahead)?;
+        let at = i64::try_from(read_wall(wall)? - i128::from(ahead)).ok()?;
         Some(Zoned { at, zone: zone.map_or(Some(fixed), Zone::of)? })
     }
 
@@ -371,11 +371,9 @@ impl Zoned {
     /// `2026-12-25T09:30:00+01:00 Europe/Rome`, with the thousandths of a second when there are some.
     #[must_use]
     pub fn show(self) -> String {
-        let wall = self.wall();
-        let (year, month, day) = civil(wall.div_euclid(DAY));
         let clock = self.clock();
-        let mut out =
-            format!("{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}", clock.hour(), clock.minute(), clock.second());
+        let mut out = show_day(self.day());
+        let _ = write!(out, "T{:02}:{:02}:{:02}", clock.hour(), clock.minute(), clock.second());
         if clock.ms() % 1000 != 0 {
             let _ = write!(out, ".{:03}", clock.ms() % 1000);
         }
@@ -521,7 +519,13 @@ mod tests {
         // What it shows is read back, an offset of seconds and an hour shown twice among them.
         let paris = Zoned { at: -2_000_000_000_000, zone: Zone::of("Europe/Paris").expect("a zone") };
         let twice = Zoned { at: at("2026-10-25", "02:30").at + 3_600_000, zone: rome };
-        for one in [next, offset, twice, paris, Zoned { at: 0, zone: Zone::Offset(0) }] {
+        // The last day of UTC is a day of the year 10000 where the clocks are ahead of it, and one is no `Date`.
+        let ahead = Zoned { at: 253_402_300_799_999, zone: Zone::Offset(840) };
+        assert_eq!((ahead.show().as_str(), ahead.date()), ("+010000-01-01T13:59:59.999+14:00", None));
+        let ends =
+            [i64::MIN, i64::MAX].map(|at| [Zone::Offset(-720), Zone::Offset(840)].map(|zone| Zoned { at, zone }));
+        let others = [next, offset, twice, paris, ahead, Zoned { at: 0, zone: Zone::Offset(0) }];
+        for one in ends.into_iter().flatten().chain(others) {
             assert_eq!(Zoned::parse(&one.show()), Some(one), "{}", one.show());
         }
         assert_eq!(Zoned::parse("1970-01-01T00:00:00Z"), Some(Zoned { at: 0, zone: Zone::Offset(0) }));

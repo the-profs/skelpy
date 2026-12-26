@@ -8,8 +8,8 @@ chooses is the simulation's, which the [reference](../reference.md#commands) des
 
 ## The numbers
 
-A seed is a whole number from 0 to 2³² − 1; the command gives them from 1. The generator keeps a state of 32 bits, a whole number from 0 to 2³² − 1, and all
-of its arithmetic is of 32 bits, what is carried past them dropped:
+A seed is a whole number from 0 to 2³² − 1; the command gives them from 1. The generator keeps a state of 32 bits, a
+whole number from 0 to 2³² − 1, and all of its arithmetic is of 32 bits, what is carried past them dropped:
 
 1. The first state is the seed times 2654435761, of 32 bits; a first state of 0 is 1.
 2. Each number is made by three steps of the state, each of 32 bits: the state is the state xor the state shifted left
@@ -18,6 +18,17 @@ of its arithmetic is of 32 bits, what is carried past them dropped:
 
 A choice of one of `n` things takes the number times `n`, rounded down. A chance `p` takes place when the number is
 less than `p`.
+
+## The values of a test
+
+What a test `for all (...)` is tried with ([reference](../reference.md#a-test-for-all-the-values-of-a-kind)) is chosen
+by a generator of its own, which is that of the seed xor 2246822507 (`0x85EBCA6B`), so that what a server meets with a
+seed is the same whatever the values take. `skelpy test` runs such a test with the seeds from 1 to 100.
+
+A whole number from 0 to `m` is one number of the generator times `m` + 1, rounded down, when `m` is below 2³²; a
+greater one takes four states, the first the most significant, as a number of 128 bits, and is what is left of it
+divided by `m` + 1. Which value the numbers make is the build's to choose, and another version may choose better: a
+seed gives the same values on every machine in the version that said it.
 
 ## The identities
 

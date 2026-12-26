@@ -60,7 +60,7 @@ A command of a program takes the program first: its `.sky` file, its folder, whe
 
 ### Running the tests
 
-`test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, each test that does not hold with its line and what was found there ([Tests](#tests)), then how many tests ran in how many programs; a program that does not compile is said, and the others run. It exits 1 when a test fails, when a program does not compile, or when there was no test to run. `--json` prints it as one document.
+`test` runs the tests of one program, or of every `.sky` file under a folder, the current one when none is given, leaving out `packages/`, `dist/`, `release/`, `node_modules/`, and hidden folders. It says each program, each test that does not hold with its line and what was found there ([Tests](#tests)), then how many tests ran in how many programs; a program that does not compile is said, and the others run. A test `for all (...)` runs with a hundred values, the same each time ([Tests](#a-test-for-all-the-values-of-a-kind)). It exits 1 when a test fails, when a program does not compile, or when there was no test to run. `--json` prints it as one document.
 
 `test --simulate` runs each test a thousand times, or `--runs` times, each time with what a server meets between the lines of the test, chosen by a seed ([the generator of a seed](spec/seed.md)): the messages of `after` with a key delayed and delivered in another order, a message delivered a second time by its key, the clock moving on by up to a second, and the server stopping and starting again from its log between two commits. After each step every `invariant` must hold, and a message delivered again must change nothing. Before each `expect` the messages that can be delivered are, in an order the seed chooses, so an `expect` checks what the program ends in; `expect reject` and `expect failure` check the answer of the call before them, as always. A test that breaks is said with its seed, the rule it broke, its last steps, and the command that replays it: `--seed <seed>` runs that seed alone and says each step. Two people who act at once have no order between them, as messages of two intents have none, so a test that needs Anna's booking to be confirmed before Luigi asks says so with an `expect` before Luigi's line; a simulation finds a test that leans on an order the server does not promise. A test that holds a time to the millisecond says it with `at`. With `--nodes 3` each test runs on three nodes of a cluster ([Many nodes](#many-nodes)): a person's window stays on a node the seed chooses, a line of no person runs at any, each call runs on the node of its domain, a gate's message taken there once for its key and a `queue ... full` holding that node's queue, the state a test starts from, `stock = 0`, is put where it is held, each row of a collection on the node of its row, and between two lines a node delivers what it sent itself, by the pass a server makes or one message alone, and the network loses, repeats, and reorders the messages and the copies between the nodes, starts a node again from its log, and leaves a node without answer for a while. Before each `expect` every message and copy arrives, and the check reads the state as the windows of the node the call ran on see it, with `history` that node's log; every invariant holds of what each node's windows see. The nodes reach the same databases.
 
@@ -2064,6 +2064,45 @@ A `test` runs on a world of its own, line after line, and after each line every 
 - **A database** of PostgreSQL, MySQL, or SQLite is the one the test gives: `database shop "create table items (id blob primary key, name text)"` makes a new one by its statements, and `database shop from "shop.sql"` by those of a file, read beside the test's file when the program loads. It is a file of SQLite in a folder of its own, removed when the test ends, whatever the program's database is, so what only PostgreSQL or MySQL reads is checked by `skelpy check --db`. `connect("memory://...")` needs none. A connection given no database fails the call.
 - **A test that does not hold** says its line, what was expected, what each value of the line was, how the call before it ended, and what the server's log would say. Of two long values that are not equal it says where they part, `they differ: at [7].piece, "rook" is not "pawn"`. `skelpy test --json` prints one document, `{ "ok": false, "tests": 9, "programs": 2, "failures": [{ "test", "file", "line", "col", "reason", "found" }], "errors": [] }`, with the `seed` and the `steps` of a failure under `--simulate`, and in `errors` the mistakes of the programs that do not compile.
 - A test file, `orders.test.sky` beside `orders.sky`, holds tests and what they use ([Modules](#modules)). It may repeat what its module brings with `import` or `use`, which is brought once.
+
+### A test for all the values of a kind
+
+```sky
+pure boxes(items: Int, size: Int) -> Int {
+  (items + size - 1) / size
+}
+
+test "the boxes hold every item, and one fewer would not" for all (items in 0..1000, size in 1..50) {
+  let many = boxes(items, size)
+  expect many * size >= items
+  expect many == 0 or (many - 1) * size < items
+}
+
+test "names that JSON writes are read back" for all (names: Map[Text, Option[Text]]) where names.length() > 1 {
+  expect Json.read[Map[Text, Option[Text]]](Json.write(names)) == ok(names)
+}
+```
+
+A test says what is right of one example. One `for all (...)` says what is right of every value, and is run with many ([design](design/tests.md)). With `items / size + 1` in place of the line above, it says:
+
+```
+error: "the boxes hold every item, and one fewer would not": expected many == 0 or (many - 1) * size < items
+ --> boxes.sky:8:3
+  |
+8 |   expect many == 0 or (many - 1) * size < items
+  |   ^^^^^^
+  = with items = 0
+  = with size = 1
+  = many is 1
+  = (many - 1) * size is 0
+```
+
+- **What it is for.** Each value has a name, and is one of a kind, `names: List[Text]`, or one of a list, `size in 1..50`. The kind is any that [JSON](#json) is read as: numbers, texts, amounts, days, lists, maps, and the records and enums of the program, one that holds itself too. A list may read the values before it, `(items in 0..100, taken in 0..items)`, and `where` says what else holds of them. On the lines of the test the names are read as those of parameters are.
+- **They are chosen before the test starts,** so what chooses them reads values and pures, and no `shared` value, no secret, and no `now` ([test-values](errors.md#test-values)).
+- **`skelpy test` runs it a hundred times,** with the same values each time, so a test that held holds until the program changes. A value is a small one most often, and now and then an empty one, one at the end of what its kind holds, the same as another, or one that the program itself writes, or beside it: `if price > 500 eur` is tried at 500 and at 501. A text has letters of more than one byte, ends of lines, and characters that show nothing; a day is often the last of a month. **`--simulate`** gives each of its runs other values, with what a server meets between the lines, on one node or on several.
+- **A kind is tried up to its ends,** so `a + b` of any two `Int`s is found to pass 64 bits. Where a value is never so large, the test says which are meant, `a in 0..1_000_000`.
+- **What breaks it is said by the smallest that was found.** The values that broke it are made smaller, item by item and number by number, for as long as the same line stops for the same reason, and those left are said first, `with items = 0`. `--simulate` says the seed too, and `--seed` replays it with the same values.
+- **A `where` that few values are of** leaves the test with none: when it holds of none in 1000 tries the test stops, and says so. What a value can be is better said by what it is chosen from, `size in 1..50`, and the `where` left to what holds between two.
 
 ## The log
 

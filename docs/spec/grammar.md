@@ -210,7 +210,9 @@ effect_clause = "locks" qname ("[" name "]")? | "reads" qname ("[" value "]")? |
   | "commits" size | "waits" duration | "steps" int
 every = "every" duration ("at" time_of_day ("in" plain)?)? "{" qname arguments(text)? "}"
 time_of_day := "\"" ([01] [0-9] | "2" [0-3]) ":" [0-5] [0-9] "\""
-test = "test" plain statements
+test = "test" plain for_all? statements
+for_all = "for" "all" "(" tried ("," tried)* ","? ")" ("where" condition)?
+tried = name (":" type | "in" value)
 type = qname ("[" type ("," type)* ","? "]")? | "(" type ("," type)+ ","? ")" | "pure" "(" type ("," type)* ","? ")" "->" type
 parameters = "(" (parameter ("," parameter)* ","?)? ")"
 parameter = (name | "personal" name "of" name) ":" ("secret" | type)
