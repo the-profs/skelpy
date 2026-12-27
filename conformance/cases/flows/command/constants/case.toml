@@ -1,0 +1,15 @@
+about = "a pure that takes nothing and reads nothing of the state is a constant, worked out once as the program is compiled: a table read a hundred times in the thousand steps of a call is made once, a constant is made of others, and one that reads the state follows it; one that stops whenever it is called does not compile, and says where it stopped"
+
+[[step]]
+run = ["test", "dice.sky"]
+stdout = "dice.sky: ok\n3 tests in 1 program\n"
+
+[[step]]
+run = ["call", "dice.sky", "odds", "110"]
+stdout = "ok\n360\n"
+stderr = "skelpy: dice.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["check", "mistakes.sky"]
+exit = 1
+stderr = "error: each takes nothing, and stops whenever it is called: division by zero, in each at line 7\n --> mistakes.sky:7:6\n  |\n7 | pure each() -> Int { slices() / (slices() - eaten()) }\n  |      ^^^^\n  = help: a pure that takes nothing gives one value, which is worked out as the program is compiled\n  = see: skelpy explain pure-lines\n\nerror: depth takes nothing, and stops whenever it is called: calls went deeper than 100000, one inside another, in depth at line 11, 500_005 times\n  --> mistakes.sky:10:6\n   |\n10 | pure depth() -> Int {\n   |      ^^^^^\n   = help: a pure that takes nothing gives one value, which is worked out as the program is compiled\n   = see: skelpy explain pure-lines\n\n2 errors\n"

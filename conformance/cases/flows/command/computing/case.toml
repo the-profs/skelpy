@@ -16,7 +16,7 @@ stderr = "skelpy: computing.sky.log is new: this call is the first the program h
 [[step]]
 run = ["call", "computing.sky", "spin", "9780657630"]
 exit = 1
-stderr = "spin took the 1_000 steps a call of it takes at most: a loop of it does not end, or its header says more, `steps 100_000_000` (line 137)\nunavailable\n"
+stderr = "spin took the 1_000 steps a call of it takes at most, in turns at line 26: a loop of it does not end, or its header says more, `steps 100_000_000` (line 137)\nunavailable\n"
 
 [[step]]
 run = ["map", "computing.sky"]

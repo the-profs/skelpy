@@ -7,10 +7,17 @@ use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{NoHooks, NoNames};
 use skelpy_core::syntax::parser::parse;
 
-// What an expression gives, as a program writes it, or why it stops.
+// What an expression gives, as a program writes it, or why it stops. It is the whole of a pure that takes nothing, a
+// constant, so what stops it is said as the program is compiled.
 fn gives(kind: &str, e: &str) -> String {
     let text = format!("pure p() -> {kind} {{ {e} }}");
-    let prog = parse(&text, None).and_then(compile).unwrap_or_else(|why| panic!("{why}\n{text}"));
+    let prog = match parse(&text, None).and_then(compile) {
+        Ok(prog) => prog,
+        Err(why) => match why.reason.strip_prefix("p takes nothing, and stops whenever it is called: ") {
+            Some(stops) => return stops.to_string(),
+            None => panic!("{why}\n{text}"),
+        },
+    };
     let code = Code::new(&prog);
     let func = code.pure("p").expect("a pure p");
     Machine::new()

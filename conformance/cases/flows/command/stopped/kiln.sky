@@ -1,0 +1,42 @@
+// A kiln, the heats read as it fires, and how even they were.
+import figures { spread, steps_down }
+
+shared heats: List[Int] = []
+shared evenness = 0
+shared turns = 0
+
+effect read(heat: Int) locks heats {
+  allow anyone
+  heats <- heats + [heat]
+}
+
+effect judge() locks heats locks evenness {
+  allow anyone
+  evenness <- spread(heats)
+}
+
+effect count(from: Int) locks turns steps 1_000 {
+  allow anyone
+  turns <- steps_down(from)
+}
+
+pure evenness_of(all: List[Int]) -> Int { spread(all) }
+
+test "a kiln that was not fired has no evenness" {
+  judge()
+  expect evenness == 0
+}
+
+test "the evenness of no heats" {
+  expect evenness_of(heats) == 0
+}
+
+test "three heats" {
+  read(900)
+  read(950)
+  read(1000)
+  judge()
+  expect evenness == 2500
+  count(27)
+  expect turns == 111
+}

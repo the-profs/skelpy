@@ -124,6 +124,7 @@ pub(super) fn write_versions(prog: &mut Program, read: &Program) -> Result<Made>
     prog.pures = pures;
     // What was found of the pures as they are written is not of these.
     prog.pure_rounds = OnceLock::new();
+    prog.constants = OnceLock::new();
     prog.pure_reads = OnceLock::new();
     prog.pure_rows = OnceLock::new();
     prog.pure_publishes = OnceLock::new();

@@ -24,6 +24,10 @@ pub struct Machine {
     pub(super) walks: Vec<Cursor<u64, Value>>,
     // Where each pure being run goes back to.
     calls: Vec<Back>,
+    // Where a run that stopped was: the operation it was at, by its function, and that of each call it was run by, the
+    // innermost first (`stopped`); and whether lines a frame ran apart stopped, which say where for the frame.
+    stops: Vec<(usize, usize)>,
+    joined: bool,
     // For each place in the code that reads a field, the shape of the record it was last read of there and its place in
     // it: a loop over rows of one kind finds each field where it found it the row before, without comparing names. They
     // are of the code it ran last, by its serial, as are the shapes of the records it makes.
@@ -105,6 +109,8 @@ impl Machine {
         self.gathered.clear();
         self.walks.clear();
         self.calls.clear();
+        self.stops.clear();
+        self.joined = false;
         self.frames.shrink_to(KEPT);
         self.calls.shrink_to(KEPT);
         if self.serial != code.serial {
@@ -131,7 +137,42 @@ impl Machine {
         let ran = step(&mut self.left, u64::from(f.enters))
             .and_then(|()| self.exec(&mut run, At { func, base: 0, walk: 0 }, 0));
         self.spend(run.hooks);
-        ran
+        ran.map_err(|stop| self.said_where(code, stop))
+    }
+
+    // A mistake, with where the run was when it met it, when that was in a pure.
+    #[cold]
+    fn said_where(&self, code: &Code, stop: Stop) -> Stop {
+        match stop {
+            Stop::Said(why) => Stop::Said(why + &code.said_at(&self.stops)),
+            Stop::Spent(_) => Stop::Spent(code.said_at(&self.stops)),
+            stop => stop,
+        }
+    }
+
+    // A run stops in a function, at the operation before `pc`: where it was is kept for the mistake to say, with the
+    // call of each pure it was run by since `outer`, which nothing goes back to.
+    #[cold]
+    #[inline(never)]
+    fn stopped(&mut self, stop: Stop, at: At, pc: usize, outer: usize) -> Stop {
+        // Lines this frame ran apart that stopped said where, which is more than the operation that asked for them does.
+        let said = std::mem::take(&mut self.joined);
+        if matches!(stop, Stop::Said(_) | Stop::Spent(_)) {
+            if !said {
+                self.stops.push((at.func, pc.saturating_sub(1)));
+            }
+            let calls = self.calls.drain(outer..).rev();
+            self.stops.extend(calls.map(|back| (back.func, back.pc.saturating_sub(1))));
+        }
+        stop
+    }
+
+    // The lines of the function being run from one of its operations to their end, run apart for an operation that
+    // asks for them: where they stop is where the function does.
+    pub(super) fn run_from(&mut self, run: &mut Run, at: At, start: usize) -> Result<(), Stop> {
+        let ran = self.exec(run, at, start);
+        self.joined = ran.is_err();
+        ran.map(drop)
     }
 
     // The hooks are told of the steps taken since they gave some.
@@ -186,15 +227,24 @@ impl Machine {
         // How many pures were being run when this began, which are not this one's to go back to.
         let outer = self.calls.len();
         let mut frame = &mut self.frames[at.base..at.base + f.slots];
+        // What an operation gives, or the end of the run, which keeps where it stopped.
+        macro_rules! tri {
+            ($done:expr) => {
+                match $done {
+                    Ok(done) => done,
+                    Err(stop) => return Err(self.stopped(stop.into(), at, pc, outer)),
+                }
+            };
+        }
         macro_rules! get {
             ($src:expr) => {
-                read(frame, &self.walks, &mut self.places, code, at, $src)?
+                tri!(read(frame, &self.walks, &mut self.places, code, at, $src))
             };
         }
         // Apart: the frame is looked for again after, since the frames may be elsewhere.
         macro_rules! apart {
             ($done:expr) => {{
-                let done = $done;
+                let done = tri!($done);
                 frame = &mut self.frames[at.base..at.base + f.slots];
                 done
             }};
@@ -210,7 +260,7 @@ impl Machine {
         }
         macro_rules! step {
             ($n:expr) => {
-                step(&mut self.left, $n)?
+                tri!(step(&mut self.left, $n))
             };
         }
         // An operator of two whole numbers of 64 bits, or of two `Float`s, that gives a number of its kind or a truth: the
@@ -281,14 +331,15 @@ impl Machine {
                 let callee = &code.funcs[$func];
                 step!(u64::from(callee.enters));
                 if self.calls.len() >= CALLS_DEEP {
-                    return Err(Stop::said(format!("calls went deeper than {CALLS_DEEP}, one inside another")));
+                    let deep = Stop::said(format!("calls went deeper than {CALLS_DEEP}, one inside another"));
+                    return Err(self.stopped(deep, at, pc, outer));
                 }
                 self.calls.push(Back { func: at.func, pc, base: at.base, walk: at.walk, dst: $dst });
                 at = At { func: $func, base: at.base + usize::from($first), walk: self.walks.len() };
                 f = callee;
                 pc = 0;
                 let whole = at.base + f.slots;
-                self.hold(whole)?;
+                tri!(self.hold(whole));
                 frame = &mut self.frames[at.base..whole];
                 // A parameter not given is none.
                 for missing in usize::from($n)..f.params {
@@ -306,29 +357,29 @@ impl Machine {
                 Op::MathOf { dst, op, a, b, taken } => {
                     math!(op, dst, &frame[usize::from(a)], &frame[usize::from(b)]);
                     let a = if taken { Src::Take(a) } else { Src::Slot(a) };
-                    apart!(self.worked_out(code, at, dst, op, a, Src::Slot(b)))?;
+                    apart!(self.worked_out(code, at, dst, op, a, Src::Slot(b)));
                 }
                 Op::MathBy { dst, op, a, by, taken } => {
                     math!(op, dst, &frame[usize::from(a)], &code.consts[by as usize]);
                     let a = if taken { Src::Take(a) } else { Src::Slot(a) };
-                    apart!(self.worked_out(code, at, dst, op, a, Src::Const(by)))?;
+                    apart!(self.worked_out(code, at, dst, op, a, Src::Const(by)));
                 }
                 Op::Bin { dst, op, a, b } => {
                     math!(op, dst, get!(a), get!(b));
-                    apart!(self.worked_out(code, at, dst, op, a, b))?;
+                    apart!(self.worked_out(code, at, dst, op, a, b));
                 }
                 Op::UnlessOf { op, a, b, to } => {
-                    if !stands(op, &frame[usize::from(a)], &frame[usize::from(b)], &mut self.left)? {
+                    if !tri!(stands(op, &frame[usize::from(a)], &frame[usize::from(b)], &mut self.left)) {
                         pc = to as usize;
                     }
                 }
                 Op::UnlessBy { op, a, by, to } => {
-                    if !stands(op, &frame[usize::from(a)], &code.consts[by as usize], &mut self.left)? {
+                    if !tri!(stands(op, &frame[usize::from(a)], &code.consts[by as usize], &mut self.left)) {
                         pc = to as usize;
                     }
                 }
                 Op::UnlessBin { op, a, b, to } => {
-                    if !stands(op, get!(a), get!(b), &mut self.left)? {
+                    if !tri!(stands(op, get!(a), get!(b), &mut self.left)) {
                         pc = to as usize;
                     }
                 }
@@ -351,7 +402,7 @@ impl Machine {
                 }
                 Op::FieldOf { dst, src, field } => {
                     let held = get!(src);
-                    let value = field_ref(&mut self.places, held, code, field)?.clone();
+                    let value = tri!(field_ref(&mut self.places, held, code, field)).clone();
                     put(&mut frame[usize::from(dst)], value);
                 }
                 Op::Jump(to) => pc = to as usize,
@@ -385,7 +436,7 @@ impl Machine {
                     let sum = match (&frame[usize::from(total)], value) {
                         // A forgotten value adds nothing.
                         (_, Value::Forgotten) => continue,
-                        (held, value) => bin(Bin::Add, held, value, &mut self.left)?,
+                        (held, value) => tri!(bin(Bin::Add, held, value, &mut self.left)),
                     };
                     frame[usize::from(total)] = sum;
                 }
@@ -422,7 +473,7 @@ impl Machine {
                 Op::Call { dst, func, first, n } => enter!(dst, func as usize, first, n),
                 Op::Apply { dst, func, first, n } => {
                     let Value::Func(function) = get!(func) else {
-                        return Err(Stop::said("what is called is no function"));
+                        return Err(self.stopped(Stop::said("what is called is no function"), at, pc, outer));
                     };
                     let (called, holds, from) = (function.at as usize, !function.held.is_empty(), at.base);
                     enter!(dst, called, first, n);
@@ -478,17 +529,17 @@ impl Machine {
                     each.push(value);
                 }
                 Op::BindSome { dst, src, to } => {
-                    if !apart!(self.bind_some(code, at, dst, src))? {
+                    if !apart!(self.bind_some(code, at, dst, src)) {
                         pc = to as usize;
                     }
                 }
                 Op::BindHeld { src, at: held, first, to } => {
-                    if !apart!(self.bind_held(code, at, src, held, first))? {
+                    if !apart!(self.bind_held(code, at, src, held, first)) {
                         pc = to as usize;
                     }
                 }
                 Op::BindAt { dst, held, key, to } => {
-                    if !apart!(self.bind_at(code, at, dst, held, key))? {
+                    if !apart!(self.bind_at(code, at, dst, held, key)) {
                         pc = to as usize;
                     }
                 }
@@ -504,20 +555,20 @@ impl Machine {
                     {
                         continue;
                     }
-                    apart!(self.best(code, at, kept, (value, key), last))?;
+                    apart!(self.best(code, at, kept, (value, key), last));
                 }
                 Op::Library { dst, recv, lib, first, n, name } => {
-                    apart!(self.library(code, at, dst, recv, (lib, name), (first, n)))?;
+                    apart!(self.library(code, at, dst, recv, (lib, name), (first, n)));
                 }
                 Op::InZone { dst, src, zone } => {
-                    let value = in_zone(get!(src), zone).ok_or_else(|| Stop::said("in_zone is asked of a Time"))?;
+                    let value = tri!(in_zone(get!(src), zone).ok_or_else(|| Stop::said("in_zone is asked of a Time")));
                     put(&mut frame[usize::from(dst)], value);
                 }
-                Op::Append { dst, list, item } => apart!(self.append(code, at, dst, list, item))?,
-                Op::Record { dst, at: record, first } => apart!(self.record(run, at, dst, record, first))?,
-                Op::Copy { dst, of, at: copy, first } => apart!(self.copy(run, at, dst, of, copy, first))?,
-                Op::Interp { dst, onto, at: text } => apart!(self.interp(code, at, dst, onto, text))?,
-                _ => pc = apart!(self.rest(run, at, op, pc))?,
+                Op::Append { dst, list, item } => apart!(self.append(code, at, dst, list, item)),
+                Op::Record { dst, at: record, first } => apart!(self.record(run, at, dst, record, first)),
+                Op::Copy { dst, of, at: copy, first } => apart!(self.copy(run, at, dst, of, copy, first)),
+                Op::Interp { dst, onto, at: text } => apart!(self.interp(code, at, dst, onto, text)),
+                _ => pc = apart!(self.rest(run, at, op, pc)),
             }
         }
     }

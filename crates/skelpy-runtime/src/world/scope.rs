@@ -904,8 +904,8 @@ impl World {
     // Why an evaluation stopped: one of a call that took all the steps its effect gives it says so in the server's log.
     fn stopped(&self, stop: Stop) -> Thrown {
         match (&stop, &self.turn.steps) {
-            (Stop::Spent, Some(steps)) => unavailable(format!(
-                "{} took the {} steps a call of it takes at most: a loop of it does not end, or its header says more, `steps {}`",
+            (Stop::Spent(at), Some(steps)) => unavailable(format!(
+                "{} took the {} steps a call of it takes at most{at}: a loop of it does not end, or its header says more, `steps {}`",
                 steps.of,
                 written_count(steps.given.cast_signed()),
                 written_count(skelpy_core::bounds::STEPS_MOST)

@@ -1,0 +1,17 @@
+about = "a mistake met as a program runs says the pure it was met in, with its file and line, and each pure that called it, to a test, to skelpy call, and in the server's log; a pure that calls itself is said once, and a call that takes all its steps says where it took the last"
+
+[[step]]
+run = ["test", "kiln.sky"]
+exit = 1
+stdout = "3 tests in 1 program, 2 failed\n"
+stderr = "error: \"a kiln that was not fired has no evenness\": judge failed: unavailable\n  --> kiln.sky:26:3\n   |\n26 |   judge()\n   |   ^^^^^\n   = judge: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10 (line 15)\n   = help: if it should, say so on the next line: expect failure unavailable\n\nerror: \"the evenness of no heats\": expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23\n  --> kiln.sky:31:3\n   |\n31 |   expect evenness_of(heats) == 0\n   |   ^^^^^^\n"
+
+[[step]]
+run = ["call", "kiln.sky", "judge"]
+exit = 1
+stderr = "skelpy: kiln.sky.log is new: this call is the first the program has\njudge: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10 (line 15)\nunavailable\n"
+
+[[step]]
+run = ["call", "kiln.sky", "count", "0"]
+exit = 1
+stderr = "count took the 1_000 steps a call of it takes at most, in figures.steps_down at figures.sky:20, 999 times: a loop of it does not end, or its header says more, `steps 100_000_000` (line 20)\nunavailable\n"

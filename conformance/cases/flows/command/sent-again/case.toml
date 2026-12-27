@@ -1,0 +1,12 @@
+about = "a message with a key goes once for its key: one a for sends with a key of its item goes once for the item, and one with an Id made in the for each time the for runs, as what a job of every sends each row; a test whose expect does not hold says what was not sent again; and an Id made outside the for is no key of its messages"
+
+[[step]]
+run = ["test", "garden.sky"]
+exit = 1
+stdout = "2 tests in 1 program, 1 failed\n"
+stderr = "error: \"a bell rung twice has rung twice\": expected rings == 2\n  --> garden.sky:71:3\n   |\n71 |   expect rings == 2\n   |   ^^^^^^\n   = rings is 1\n   = ring was called again with what it was given before, and what it sends hush with the key \"bell\" was sent then: the call is answered as it was, and writes nothing\n"
+
+[[step]]
+run = ["check", "outside.sky"]
+exit = 1
+stderr = "error: a message sent in a for has a key made from bed, or an Id made in the for, so each is its own intention\n  --> outside.sky:12:34\n   |\n12 |     after 0.ms water(bed.id) key hour else nothing\n   |                                  ^^^^\n   = help: key bed.id goes once for each bed, however often the for runs; let sent = Id.new() in the for, and key sent, goes each time it runs\n   = see: skelpy explain bounded-for\n"

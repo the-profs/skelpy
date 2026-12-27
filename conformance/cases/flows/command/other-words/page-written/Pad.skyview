@@ -1,0 +1,6 @@
+<skelpy setup>
+  props(size: Int, on_pick: Action)
+</skelpy>
+<template>
+<button @click="on_pick">{size}</button>
+</template>

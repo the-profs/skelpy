@@ -1,0 +1,25 @@
+// What Skelpy says of the words of other languages, each with what it writes for them: written.sky is this program as
+// Skelpy writes it.
+enum Shade { Light, Dark, Deep }
+record Tile { column: Int, row: Int, shade: Shade }
+
+shared seen: Map[Tile, Int] = [:]
+
+pure double(n: Int) -> Int {
+  print(n)
+  n * 2
+}
+
+
+pure checked(n: Int) -> Int {
+  assert(n > 0)
+  n
+}
+
+pure thrown() -> Int { Int.random(1, 6) }
+
+pure mixed(all: List[Int]) -> List[Int] { all.shuffle() }
+
+pure darker(a: Shade, b: Shade) -> Bool { a > b }
+
+pure in_order(all: List[Tile]) -> List[Tile] { all.sort() }

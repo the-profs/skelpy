@@ -146,9 +146,13 @@ impl<'a> Checker<'a> {
                 };
                 let (given, wrong) = (show(with), show(&lacks));
                 let inside = if lacks == *with { String::new() } else { format!(", for {wrong} in it") };
-                let help = match (other, self.how(&lacks, &what, span)) {
-                    (Some(other), how) => format!("{other}; {how}"),
-                    (None, how) => how,
+                let help = match other {
+                    // What the place says to write goes by a field of a record, and no more is said of one.
+                    Some(other) if matches!(lacks.kind, TyKind::Rec(_)) => {
+                        format!("{other}; {}", self.how(&lacks, &what, span))
+                    }
+                    Some(other) => format!("{other}; {}", self.how_or_instead(&lacks, &what, span)),
+                    None => self.how_or_instead(&lacks, &what, span),
                 };
                 let asked = if kind.name == SELF {
                     format!("{of} is of a value that has {}", ask.name)
@@ -158,6 +162,25 @@ impl<'a> Checker<'a> {
                 self.err(span, format!("{asked}, and {given} has none{inside}"), Some(help));
             }
         }
+    }
+
+    /// How a kind comes to have an interface, and what a program writes of a record or an enum where the interface is
+    /// one of the language's, which neither has: said where nothing else says what to write.
+    pub(super) fn how_or_instead(&self, kind: &Ty, ask: &str, at: &Span) -> String {
+        let how = self.how(kind, ask, at);
+        let instead = match (Ask::of(ask), &kind.kind) {
+            (Some(Ask::Key), TyKind::Rec(_)) => {
+                "a record is found by a tuple of the fields that tell it from another, (spot.x, spot.y)"
+            }
+            (Some(Ask::Ordered), TyKind::Rec(_)) => {
+                "a record is put in order by one of its fields, a.size < b.size, and a list of them by sort_by(|x| x.size)"
+            }
+            (Some(Ask::Ordered), TyKind::Tag(_)) => {
+                "an enum is put in order by a number that a match gives each tag, match shade { Light -> 0, Dark -> 1 }"
+            }
+            _ => return how,
+        };
+        format!("{how}; {instead}")
     }
 
     /// How a kind comes to have an interface where the file of this place says it, or which kinds do.

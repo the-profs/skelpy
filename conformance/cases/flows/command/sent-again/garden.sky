@@ -1,0 +1,72 @@
+// A garden: each bed is sown once, and watered each hour. Both are messages a job of the clock sends each bed, since
+// each bed is a row of its own: what goes once has the bed for its key, and what goes each hour a key of that hour.
+record Bed {
+  id: Id
+  sown: Int
+  watered: Int
+}
+
+shared beds: List[Bed] = []
+shared rings = 0
+shared quiet = true
+
+effect dig(bed: Id) {
+  allow anyone
+  beds[bed] <- Bed { id: bed, sown: 0, watered: 0 }
+}
+
+every 1.hour { tend() }
+
+effect tend() locks beds {
+  allow caller == clock
+  for bed in beds limit 50 {
+    after 0.ms sow(bed.id) key bed.id else nothing
+    let hour = Id.new()
+    after 0.ms water(bed.id) key hour else nothing
+  }
+}
+
+effect sow(bed: Id) {
+  allow caller == clock
+  let some(found) = beds[bed] else { return }
+  beds[bed].sown <- found.sown + 1
+}
+
+effect water(bed: Id) {
+  allow caller == clock
+  let some(found) = beds[bed] else { return }
+  beds[bed].watered <- found.watered + 1
+}
+
+// A bell, hushed five minutes after it is rung. The key is a literal, so the message goes once, and so does the call
+// that sends it: the second test says what a test is told of that.
+effect ring() locks rings locks quiet {
+  allow anyone
+  rings <- rings + 1
+  quiet <- false
+  after 5.min hush() key "bell" else nothing
+}
+
+effect hush() locks quiet {
+  allow caller == clock
+  quiet <- true
+}
+
+test "a bed is sown once, and watered each hour" {
+  let herbs = Id.new()
+  dig(herbs)
+  at 61.min {
+    expect beds[herbs]?.sown == 1
+    expect beds[herbs]?.watered == 1
+  }
+  at 2.hours {
+    expect beds[herbs]?.sown == 1
+    expect beds[herbs]?.watered == 3
+  }
+}
+
+test "a bell rung twice has rung twice" {
+  ring()
+  ring()
+  expect rings == 2
+}

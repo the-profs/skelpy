@@ -1,0 +1,6 @@
+shared count: Int = 0
+
+export effect add(n: Int) locks count {
+  allow anyone
+  count <- count + n
+}

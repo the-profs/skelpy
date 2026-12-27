@@ -1,0 +1,7 @@
+<skelpy setup screen home>
+  import app { add }
+  import Pad
+</skelpy>
+<template>
+<main><Pad :sizes="[1, 2, 3]" @pick="add" /></main>
+</template>

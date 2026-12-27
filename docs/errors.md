@@ -28,7 +28,7 @@ effect buy() {
 }
 ```
 
-A name of another module is reached through it, `orders.place`, and must be exported there: see `private`. What `locks` names is a `shared`, and so is what a flow or a relation is of.
+A name of another module is reached through it, `orders.place`, and must be exported there: see `private`. What `locks` names is a `shared`, and so is what a flow or a relation is of. A component reads what it is given and what the whole program declares, and no name of the screen it is put in: what it reads of one is given to it, in the `props` of its setup.
 
 A kind has the methods of [the library](reference.md#forms) and no others: the mistake lists them, or writes what is said here for a name of another language, and says the kind that has the one asked for: a `Time` has no `hour()`, since an hour is of a zone, `now.in_zone("Europe/Rome").hour()`. A kind is asked only what it has, `Date.of(...)` and `Date.parse(...)`, and its name alone is not a value. `now` is the time of the call of an effect: a pure takes the time as a parameter, `at: Time`, and a page reads one that the program keeps. The units of a length of time are `ms`, `s`, `min`, `hour`, `hours`, `day`, `days`, `year`, and `years`.
 
@@ -901,6 +901,7 @@ The braces of a pure, of a function, of a branch, and of a case hold lines that 
 - a name that is not a `var` changed, a parameter or a `let`, or a part of one: a `var` is given another value, `order = Order { ..order, total: 3 }`, `pairs = pairs.with(key, value)`;
 - a `var` changed inside a value, in what a function gives, or in an `if` that is a part of an expression: those give a value, and the line that takes it changes the `var`;
 - a `while` that never ends, `while true` without a `break` or a `return`;
+- a pure that takes nothing whose lines stop, at a division by zero or at a call of itself that nothing ends: it is a constant, worked out as the program is compiled, and what stops it then would stop it wherever it is called. The mistake says where it stopped, `rate takes nothing, and stops whenever it is called: division by zero, in rate at line 1`;
 - a line of an effect in a pure, a write, a `reject`, an `after`, or `limit` on a `for`, whose turns are counted in a pure; and a line of a pure in an effect, `var` or `while`: an effect changes the state, and calls a pure for what it has to work out. A `return` ends either, and says what it gives when the header does.
 
 ```sky wrong
@@ -1571,7 +1572,7 @@ export flow all_orders(orders) as Card limit 20
 
 ## bounded-for
 
-A `for` in an effect walks a list the effect holds, at most as many items as its `limit`, from 1 to 100. For each item it sends a message, refuses, makes a name, asks, or writes the row the effect writes anyway. A row that belongs to the item is another row: a message writes it, with a key made from the item, so each item is one intention that runs once.
+A `for` in an effect walks a list the effect holds, at most as many items as its `limit`, from 1 to 100. For each item it sends a message, refuses, makes a name, asks, or writes the row the effect writes anyway. A row that belongs to the item is another row: a message writes it, with a key made from the item, so each item is one intention that runs once. That is once for the item, however often the `for` runs: what goes each time, as what a job of `every` sends each row, has for its key an `Id` made in the `for`, `let sent = Id.new()`, or no key.
 
 ```sky wrong
 record Line {
@@ -2163,6 +2164,8 @@ effect find(shop: secret, name: Text) -> List[Product] {
 ## arguments
 
 A call gives as many values as the effect, the pure, the flow, or the screen takes, in the order of its parameters, and the mistake shows them with their kinds, `add(a: Int, b: Int)`; a record names every field it has.
+
+An action that a component is given takes no value: it is called alone, `@click="on_pick"`, and the page that uses the component writes what is done and with what, `<Pad :size="2" @pick="add(2)" />`.
 
 What is asked of a list takes a function or none, and has a name for each: `sort()` puts the values in their own order, and `sort_by(|card| card.rank)` in that of what the function gives of one of them, not of how two compare; so do `min` and `min_by`, `unique` and `unique_by`, and `length()` says how many there are where `count(f)` says of how many `f` is true ([Lists](reference.md#lists)).
 

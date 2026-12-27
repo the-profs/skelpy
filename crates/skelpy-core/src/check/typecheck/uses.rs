@@ -387,7 +387,7 @@ impl<'a> Checker<'a> {
                 .or_else(|| as_a_method(name, args, &kinds))
                 .or_else(|| {
                     let own = kinds.first().and_then(|kind| said_of(&kind.kind, name));
-                    own.or_else(|| foreign::method(name)).map(str::to_string)
+                    own.or_else(|| foreign::method(name)).or_else(|| foreign::shown(name)).map(str::to_string)
                 });
             if let Some(help) = help {
                 self.err(span, format!("unknown pure {name}"), Some(help));

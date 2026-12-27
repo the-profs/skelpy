@@ -5,9 +5,11 @@
 //! server or the window gives, it reads by their names (`Names`).
 
 use super::build::{Builder, Whole, small};
+use super::constants::{Constants, With};
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
 use super::lists::Keyed;
+use super::stopped::{Line, Within};
 use super::texts::Matching;
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
@@ -286,6 +288,8 @@ pub(crate) struct Func {
     pub(crate) enters: u32,
     /// The names a condition binds, for what it guards.
     pub(crate) binds: Vec<(String, u16)>,
+    /// The line each operation was written on, said when a run stops (`stopped`).
+    pub(crate) lines: Vec<Line>,
 }
 
 /// A part of a text with holes: what it writes, or a value it shows.
@@ -367,6 +371,10 @@ pub struct Code {
     // The small pures, each by its function.
     small: HashMap<usize, Arc<Small>>,
     pures: HashMap<String, usize>,
+    // The constants, each by its function: where its value is among `consts`. And what each pure that takes nothing came
+    // to when it was run with nothing outside it (`constants`).
+    constants: HashMap<usize, u32>,
+    pub(super) alone: Arc<Constants>,
     pub(crate) consts: Vec<Value>,
     // Where each whole number and each truth of `consts` is.
     const_at: HashMap<(u8, i64), u32>,
@@ -402,6 +410,9 @@ pub struct Code {
     // The functions of the expressions that are worked out once, and where that of each number is.
     pub(crate) once: Vec<u32>,
     once_at: HashMap<u32, u32>,
+    // What the lines of the code are written in, each once (`stopped`).
+    pub(super) withins: Vec<Within>,
+    pub(super) within_at: HashMap<Within, u32>,
     /// What tells this code from every other made in the process, by which a machine knows the code it ran last.
     pub(crate) serial: u64,
 }
@@ -414,14 +425,18 @@ impl Code {
     #[must_use]
     pub fn new(prog: &Program) -> Code {
         let pures: Vec<&crate::syntax::ast::Pure> = prog.pures.keys().filter_map(|name| prog.pure(name)).collect();
-        Code::made(
+        let code = Code::made(
             pures
                 .iter()
                 .map(|pure| (pure.name.as_str(), pure.params.iter().map(|p| p.name.as_str()).collect(), &pure.body)),
             prog.messages.keys().map(str::to_string).collect(),
             prog.tags.keys().map(str::to_string).collect(),
             Some(nesting(prog)),
-        )
+            With { versions: Some(&prog.version), known: prog.constants.get().cloned() },
+        );
+        // What the constants are is the same for every code of the program, so the next one made works none out.
+        prog.constants.get_or_init(|| code.alone.clone());
+        code
     }
 
     /// The code of pures given by their names, their parameters, and their bodies, as a window is sent those it
@@ -431,7 +446,7 @@ impl Code {
         pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>,
         messages: HashSet<String>,
     ) -> Code {
-        Code::made(pures, messages, HashSet::new(), None)
+        Code::made(pures, messages, HashSet::new(), None, With::default())
     }
 
     fn made<'p>(
@@ -439,12 +454,15 @@ impl Code {
         messages: HashSet<String>,
         tags: HashSet<String>,
         nests: Option<HashSet<String>>,
+        with: With<'_>,
     ) -> Code {
         let mut code = Code {
             serial: SERIALS.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             funcs: Vec::new(),
             small: HashMap::new(),
             pures: HashMap::new(),
+            constants: HashMap::new(),
+            alone: Arc::default(),
             consts: Vec::new(),
             const_at: HashMap::new(),
             strs: Vec::new(),
@@ -470,21 +488,53 @@ impl Code {
             reads: Vec::new(),
             once: Vec::new(),
             once_at: HashMap::new(),
+            withins: Vec::new(),
+            within_at: HashMap::new(),
         };
         // Each pure has its place before any is compiled, so a pure calls itself, and one declared after it.
         let pures: Vec<(&str, Vec<&str>, &Expr)> = pures.into_iter().collect();
         for (at, (name, params, body)) in pures.iter().enumerate() {
             code.pures.insert((*name).to_string(), at);
-            code.funcs.push(Func { ops: Vec::new(), params: 0, slots: 0, enters: 0, binds: Vec::new() });
+            code.funcs.push(Func {
+                ops: Vec::new(),
+                params: 0,
+                slots: 0,
+                enters: 0,
+                binds: Vec::new(),
+                lines: Vec::new(),
+            });
             if small(body) {
                 let params = params.iter().map(|param| (*param).to_string()).collect();
                 code.small.insert(at, Arc::new(Small { params, body: (*body).clone() }));
             }
         }
-        for (at, (_, params, body)) in pures.iter().enumerate() {
-            code.funcs[at] = Builder::compile(&mut code, params, Vec::new(), body, Whole::Pure, 0);
-        }
+        code.compile_pures(&pures, with);
         code
+    }
+
+    /// What each pure that takes nothing came to when it was run with nothing outside it, by its name: its value, when it
+    /// is a constant, or why it stops whenever it is called.
+    #[must_use]
+    pub fn alone(&self) -> &Constants {
+        &self.alone
+    }
+
+    // A pure is a constant of this value, which each call of it compiled from now on reads.
+    pub(super) fn keep_constant(&mut self, func: usize, value: Value) {
+        let at = self.constant(value);
+        self.constants.insert(func, at);
+    }
+
+    // Where the value of a constant is kept, of a pure that is one and is called with nothing. A message of the name is
+    // the program's to say, and is asked first.
+    pub(super) fn constant_of(&self, name: &str) -> Option<u32> {
+        let func = self.pures.get(name).filter(|_| !self.messages.contains(name))?;
+        self.constant_at(*func)
+    }
+
+    // The same, of a pure by its function.
+    pub(super) fn constant_at(&self, func: usize) -> Option<u32> {
+        self.constants.get(&func).copied()
     }
 
     /// The names the code reads and does not make, the shared state and what a server or a window gives, in the order
@@ -513,14 +563,16 @@ impl Code {
 
     /// An expression as a function of the names given, in their order: its value.
     pub fn add(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, params, Vec::new(), expr, Whole::Value, 0);
+        let within = self.within(None, &expr.span, None);
+        let func = Builder::compile(self, params, Vec::new(), expr, Whole::Value, (0, within));
         self.func(func)
     }
 
     /// A condition as a function of the names given: its value, and the names it binds when it holds, `rows[id] is
     /// some(row) and row.n > 3` binds `row`, for the block it guards.
     pub fn add_bound(&mut self, expr: &Expr, params: &[&str]) -> usize {
-        let func = Builder::compile(self, params, Vec::new(), expr, Whole::Bound, 0);
+        let within = self.within(None, &expr.span, None);
+        let func = Builder::compile(self, params, Vec::new(), expr, Whole::Bound, (0, within));
         self.func(func)
     }
 

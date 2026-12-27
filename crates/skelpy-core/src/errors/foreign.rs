@@ -254,6 +254,26 @@ pub fn method(name: &str) -> Option<&'static str> {
         "endsWith" => "text.ends_with(\"a\")",
         "includes" => "text.contains(\"a\"), and xs.has(x) of a list",
         "plus_days" | "add_days" | "addDays" => "a Date moves by a number of days, day + 1",
+        "random" | "rand" | "randint" | "shuffle" | "shuffled" | "sample" | "choice" => {
+            "nothing gives a number by chance yet: who calls an effect gives it one, effect throw(first: Int, second: Int)"
+        }
+        _ => return None,
+    })
+}
+
+/// What a program does where another language prints a value as it runs, or stops when something does not hold, by the
+/// name that language calls. None when the name is of no other language.
+#[must_use]
+pub fn shown(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "print" | "println" | "printf" | "puts" | "echo" | "eprintln" | "dbg" | "debug" | "trace" | "log"
+        | "console.log" | "console.error" | "console.info" | "console.debug" | "console.warn"
+        | "System.out.println" | "fmt.Println" | "fmt.Printf" | "logger.info" | "log.info" | "log.debug" => {
+            "nothing is printed as a program runs: a test says what a value is, expect double(2) == 4, and shows each value of its line when it does not hold"
+        }
+        "assert" | "assert_eq" | "assertEquals" | "assertTrue" | "require" | "ensure" => {
+            "what holds is said in a test, expect total(items) == 4, and an effect refuses what does not: if total < 0 { reject \"why\" }"
+        }
         _ => return None,
     })
 }
@@ -274,6 +294,10 @@ pub fn sign(before: &str, here: &str, after: &str) -> Option<&'static str> {
         (_, "=", ">") | (_, "->", _) => "a function names what it takes between bars, |x| x + 1",
         ("(" | "," | "=", "/", _) => "a pattern is written r\"\\d+\"",
         (_, "#", _) => "a comment starts with //",
+        // A map of another language, where a value is read: `{}`, `{"tea": 3}`.
+        ("=" | "<-" | "(" | "," | ":" | "{" | "->" | "return", "{", "}" | "\"") => {
+            "a map is written between brackets, [\"tea\": 3], and one with nothing in it [:]"
+        }
         // What a page or a word processor writes in place of a sign of the keyboard.
         (_, "–" | "—" | "−", _) => "a minus is written with the sign of the keyboard, -",
         (_, "“" | "”" | "„" | "«" | "»" | "‘" | "’", _) => {
@@ -437,6 +461,28 @@ mod tests {
             ("pure f(a: Int) -> Text { \"{a:02}\" }", "pad_start(2, \"0\")"),
             ("enum S { A, B }\npure f(a: S) -> Bool { a is not A }", "not a is A"),
             ("pure f() -> Int { var (a, b) = (1, 2)\n a }", "let (a, b) = pair"),
+        ] {
+            assert!(help(program).contains(says), "{program}: {}", help(program));
+        }
+    }
+
+    #[test]
+    fn what_the_language_has_no_word_for_is_said_with_what_a_program_writes() {
+        for (program, says) in [
+            ("shared n = 0\neffect f() locks n {\n  allow anyone\n  n <- Int.random(1, 6)\n}", "by chance yet"),
+            ("pure f(xs: List[Int]) -> List[Int] { xs.shuffled() }", "by chance yet"),
+            ("record P { x: Int }\nshared seen: Map[P, Int] = [:]", "(spot.x, spot.y)"),
+            ("enum S { A, B }\npure f(a: S, b: S) -> Bool { a < b }", "match shade { Light -> 0, Dark -> 1 }"),
+            ("enum S { A, B }\npure f(xs: List[S]) -> List[S] { xs.sort() }", "match shade { Light -> 0, Dark -> 1 }"),
+            ("pure f(xs: List[Int]) -> Int { match xs { [] -> 0, _ -> 1 } }", "xs.skip(1) is the rest"),
+            ("shared stock: Map[Text, Int] = {}", "one with nothing in it [:]"),
+            ("shared prices: Map[Text, Int] = {\"tea\": 3}", "[\"tea\": 3]"),
+            ("pure f() -> Map[Text, Int] { {} }", "one with nothing in it [:]"),
+            ("pure f(n: Int) -> Int {\n  print(n)\n  n * 2\n}", "nothing is printed as a program runs"),
+            ("pure f(n: Int) -> Int {\n  let seen = dbg(n)\n  n * 2\n}", "nothing is printed as a program runs"),
+            ("shared n = 0\neffect f() {\n  allow anyone\n  console.log(n)\n  n <- 1\n}", "nothing is printed"),
+            ("shared n = 0\neffect f() {\n  allow anyone\n  println(n)\n  n <- 1\n}", "nothing is printed"),
+            ("shared n = 0\neffect f(a: Int) {\n  allow anyone\n  assert(a > 0)\n  n <- a\n}", "reject \"why\""),
         ] {
             assert!(help(program).contains(says), "{program}: {}", help(program));
         }

@@ -19,6 +19,7 @@ use crate::syntax::show::{is_shape, names_a_place, show_written, written_name};
 // may change; and the expression of the declaration they are all in, with the names it is given.
 #[derive(Clone)]
 struct Around<'p> {
+    prog: &'p Program,
     of_effect: bool,
     loops: bool,
     vars: Vec<String>,
@@ -45,7 +46,8 @@ pub fn check_lines(prog: &Program) -> Result<()> {
         };
         item_exprs(item, &mut |e| {
             if first.is_ok() {
-                first = value(e, &Around { of_effect, loops: false, vars: Vec::new(), own: 0, whole: (e, given) });
+                let around = Around { prog, of_effect, loops: false, vars: Vec::new(), own: 0, whole: (e, given) };
+                first = value(e, &around);
             }
         });
         found.attempt(first);
@@ -133,6 +135,9 @@ fn read_by_none(line: &Stmt, around: &Around) -> Result<()> {
 fn one(line: &Stmt, last: bool, around: &mut Around) -> Result<()> {
     stmt_exprs(line).into_iter().try_for_each(|e| value(e, around))?;
     match &line.kind {
+        // A call of what the program does not declare is first of all that, which the kinds say.
+        StmtKind::Result(Expr { kind: ExprKind::Call { name, .. }, .. })
+            if !last && !around.prog.pures.contains(name) && !around.prog.effects.contains(name) => {}
         StmtKind::Result(value) if !last => {
             foreign_word(line)?;
             let help = changes_nothing(value).unwrap_or_else(|| {
@@ -251,12 +256,21 @@ fn read_as_amount(line: &Stmt, around: &Around) -> Result<()> {
 ///
 /// When it is one.
 pub(super) fn foreign_word(line: &Stmt) -> Result<()> {
-    if let StmtKind::Result(Expr { kind: ExprKind::Name(word), span, .. }) = &line.kind
-        && let Some(help) = foreign::sign("", word, "")
-    {
-        return fail_help(span, format!("{word} is no word of the language"), help);
+    let StmtKind::Result(Expr { kind, span, .. }) = &line.kind else { return Ok(()) };
+    let (word, help) = match kind {
+        ExprKind::Name(word) => (word.clone(), foreign::sign("", word, "")),
+        // What prints in another language, `console.log(total)`.
+        ExprKind::Method { recv, name, .. } => {
+            let word = format!("{}.{name}", show_written(recv));
+            let help = foreign::shown(&word);
+            (word, help)
+        }
+        _ => return Ok(()),
+    };
+    match help {
+        Some(help) => fail_help(span, format!("{word} is no word of the language"), help),
+        None => Ok(()),
     }
-    Ok(())
 }
 
 // Whether a line may change a name.

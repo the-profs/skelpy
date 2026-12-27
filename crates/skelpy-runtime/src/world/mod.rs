@@ -150,7 +150,7 @@ impl From<Stop> for Thrown {
             Stop::Halt { failure, detail } => Thrown::Halt { failure, detail },
             Stop::Wait => Thrown::Wait,
             Stop::Gave(value) => Thrown::Gave(value),
-            Stop::Spent => Thrown::Error(Stop::spent()),
+            Stop::Spent(at) => Thrown::Error(Stop::spent(&at)),
         }
     }
 }

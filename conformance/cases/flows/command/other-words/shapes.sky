@@ -1,0 +1,10 @@
+// What is written as another language writes it, and is no line of Skelpy: a map between braces, and a list taken apart
+// in a match.
+shared stock: Map[Text, Int] = {}
+
+pure total(all: List[Int]) -> Int {
+  match all {
+    [first, ..rest] -> first + total(rest)
+    [] -> 0
+  }
+}

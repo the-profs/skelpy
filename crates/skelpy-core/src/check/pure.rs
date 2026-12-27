@@ -265,53 +265,11 @@ pub fn comes_back(prog: &Program, round: &[String]) -> bool {
     }
 }
 
-// The pures that call one another together, each round after the ones it calls: as Tarjan finds them, with the walk kept
-// apart from the stack, as a chain of pures is as long as a program makes it.
+// The pures that call one another together, each round after the ones it calls.
 fn called_first(prog: &Program) -> Vec<Vec<String>> {
-    struct Walk<'p> {
-        name: &'p str,
-        left: Vec<&'p str>,
-        // The first met of the pures that this one comes back to.
-        back: usize,
-    }
-    let mut order = Vec::new();
-    // When each was met, and none once its round is known.
-    let mut met: HashMap<&str, Option<usize>> = HashMap::with_capacity(prog.pures.len());
-    let mut open: Vec<&str> = Vec::new();
-    let mut path: Vec<Walk<'_>> = Vec::new();
-    for start in prog.pures.keys() {
-        let mut next = (!met.contains_key(start)).then_some(start);
-        loop {
-            if let Some(name) = next.take() {
-                let at = met.len();
-                met.insert(name, Some(at));
-                open.push(name);
-                let mut left: Vec<&str> = calls(prog, prog.pure(name).expect("a pure")).collect();
-                left.reverse();
-                path.push(Walk { name, left, back: at });
-            }
-            let Some(walk) = path.last_mut() else { break };
-            if let Some(called) = walk.left.pop() {
-                match met.get(called) {
-                    None => next = Some(called),
-                    Some(Some(at)) => walk.back = walk.back.min(*at),
-                    Some(None) => {}
-                }
-                continue;
-            }
-            let Walk { name, back, .. } = path.pop().expect("the one walked");
-            if let Some(caller) = path.last_mut() {
-                caller.back = caller.back.min(back);
-            }
-            if met[name] == Some(back) {
-                let from = open.iter().rposition(|one| *one == name).expect("met and open");
-                let round = open.split_off(from);
-                for one in &round {
-                    met.insert(one, None);
-                }
-                order.push(round.into_iter().map(str::to_string).collect());
-            }
-        }
-    }
-    order
+    let names: Vec<&str> = prog.pures.keys().collect();
+    let places: HashMap<&str, usize> = names.iter().enumerate().map(|(at, name)| (*name, at)).collect();
+    let called = |at: usize| calls(prog, prog.pure(names[at]).expect("a pure")).map(|name| places[name]).collect();
+    let rounds = crate::rounds::called_first(names.len(), called);
+    rounds.into_iter().map(|round| round.into_iter().map(|at| names[at].to_string()).collect()).collect()
 }

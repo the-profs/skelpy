@@ -40,7 +40,7 @@ fn written(result: Result<Value, Stop>) -> String {
         Err(Stop::Halt { failure, .. }) => format!("error {failure}"),
         Err(Stop::Wait) => "error waiting".to_string(),
         Err(Stop::Gave(value)) => format!("gave {}", value.show()),
-        Err(Stop::Spent) => format!("error {}", Stop::spent()),
+        Err(Stop::Spent(at)) => format!("error {}", Stop::spent(&at)),
     }
 }
 

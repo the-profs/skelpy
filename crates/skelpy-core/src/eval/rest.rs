@@ -469,7 +469,7 @@ impl Machine {
                         };
                         let mut form = "other";
                         if let (Some(start), Some(Value::Text(language))) = (by, counted.get("language")) {
-                            self.exec(run, at, *start)?;
+                            self.run_from(run, at, *start)?;
                             let mut number = String::new();
                             shown += show_after(&mut number, &self.frames[at.base + usize::from(phrase.arg)])?;
                             form = crate::plural::form(language, &number);
@@ -484,7 +484,7 @@ impl Machine {
                             // An argument the text names and the call does not give shows nothing.
                             Value::Int(n) => {
                                 if let Some(start) = usize::try_from(*n).ok().and_then(|n| phrase.args.get(n)) {
-                                    self.exec(run, at, *start)?;
+                                    self.run_from(run, at, *start)?;
                                     shown += show_after(&mut out, &self.frames[at.base + usize::from(phrase.arg)])?;
                                 }
                             }
@@ -821,7 +821,7 @@ fn related(relation: &super::code::RelationCode, rows: &Value, who: &Value, give
 fn line_of(value: &Value, left: u64) -> Result<String, Stop> {
     let most = usize::try_from(left.saturating_mul(16)).unwrap_or(usize::MAX);
     write_json(value, most.min(TEXT_BYTES_MOST), &mut |_| Private::Open)
-        .ok_or_else(|| if most < TEXT_BYTES_MOST { Stop::Spent } else { Stop::said(Stop::too_long()) })
+        .ok_or_else(|| if most < TEXT_BYTES_MOST { Stop::out_of_steps() } else { Stop::said(Stop::too_long()) })
 }
 
 // A message or a signature that `verify` is given: what was forgotten is read as no bytes.

@@ -430,7 +430,7 @@ pub(crate) fn step(left: &mut u64, n: u64) -> Result<(), Stop> {
         Ok(())
     } else {
         *left = 0;
-        Err(Stop::Spent)
+        Err(Stop::out_of_steps())
     }
 }
 
@@ -557,7 +557,7 @@ fn read<T>(left: &mut u64, walk: impl FnOnce(&mut usize) -> Option<T>) -> Result
     let mut values = most;
     let found = walk(&mut values);
     *left = left.saturating_sub((most - values) as u64 / FEW);
-    found.ok_or(Stop::Spent)
+    found.ok_or_else(Stop::out_of_steps)
 }
 
 /// How many levels a value nests.

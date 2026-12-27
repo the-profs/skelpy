@@ -823,8 +823,9 @@ impl<'a> Checker<'a> {
         }
         let prog = self.prog;
         for (name, at) in prog.shared.iter() {
-            let Some(t) = self.shared.get(name).filter(|t| matches!(t.kind, TyKind::Map(..))) else { continue };
-            let Some(row) = holds_row(t).map(show) else { continue };
+            // What a map holds, and not its key, which is no record.
+            let Some(TyKind::Map(_, held)) = self.shared.get(name).map(|t| &t.kind) else { continue };
+            let Some(row) = holds_row(held).map(show) else { continue };
             self.err(
                 prog.span(*at),
                 format!("{name} is a map, which is one value, and {row} is a row: rows are kept in a List"),
@@ -911,6 +912,10 @@ impl<'a> Checker<'a> {
             return;
         }
         let message = message.into();
+        // What another language prints with, or stops with, is no slip of a name of the program.
+        if let Some(help) = foreign::shown(word).filter(|_| message.starts_with("unknown effect")) {
+            return self.err(span, message, Some(help.to_string()));
+        }
         let ours = if message.starts_with("unknown type") { foreign::kind(word) } else { foreign::value(word) };
         let is_root = message.starts_with("unknown name");
         // What stands before a dot may be a module that the file imports.
@@ -920,7 +925,7 @@ impl<'a> Checker<'a> {
         }
         let near = || self.prog.near(span, word, names);
         let mut found = ours.map_or_else(near, |ours| foreign::written(span, word, ours));
-        if let Some(module) = self.prog.import_of(word).filter(|_| is_root) {
+        if let Some(module) = self.prog.import_of(span, word).filter(|_| is_root) {
             (found.help, found.replace) = (Some(module), Vec::new());
         }
         self.err_edit(span, message, found.help, found.replace);
@@ -1298,7 +1303,7 @@ impl<'a> Checker<'a> {
     // A key of a map, and what a set holds, is a value equal or not to another whole.
     fn key_kind(&mut self, of: &Ty, span: &Span) {
         if !self.is_key(of, &mut HashSet::new()) {
-            let help = self.how(of, Ask::Key.name(), span);
+            let help = self.how_or_instead(of, Ask::Key.name(), span);
             self.err(span, format!("{} is not a key", show(of)), Some(help));
         }
     }
@@ -3801,6 +3806,9 @@ impl<'a> Checker<'a> {
                 (TyKind::Number(kind), TyKind::Number(other)) => Some(into_one(*kind, *other)),
                 (TyKind::Taken(_), TyKind::Taken(_)) if a == b => Some(self.how(&a, Ask::Ordered.name(), &e.span)),
                 (TyKind::Taken(kind), _) | (_, TyKind::Taken(kind)) => Some(beside_taken(kind, left, right)),
+                (TyKind::Rec(_) | TyKind::Tag(_), _) if a == b => {
+                    Some(self.how_or_instead(&a, Ask::Ordered.name(), &e.span))
+                }
                 _ => time_help(ka, kb),
             };
             self.err(&e.span, format!("cannot order {} and {}", show(&a), show(&b)), help);

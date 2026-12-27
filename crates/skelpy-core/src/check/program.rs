@@ -9,13 +9,14 @@ use super::types::{Named, Ty, TyKind};
 use super::whose::Gives;
 use crate::errors::suggest::{Slip, slip};
 use crate::errors::{CompileError, Span};
+use crate::eval::constants::Constants;
 use crate::log::rename::Renames;
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, Expr, ExprKind, Item, ItemKind, KindParam, SType, TextTable};
 use crate::value::Value;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::fmt;
-use std::sync::OnceLock;
+use std::sync::{Arc, OnceLock};
 
 /// How an effect holds what it needs while it runs: alone, or beside others that hold rows of it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -280,6 +281,9 @@ pub struct Program {
     pub pure_rounds: OnceLock<Vec<Vec<String>>>,
     /// How each pure reads each collection it reads (`pure::pure_rows`), once it is asked for.
     pub pure_rows: OnceLock<HashMap<String, BTreeMap<String, Rows>>>,
+    /// What each pure that takes nothing came to when it was run with nothing outside it (`eval::constants`), once a
+    /// code of the program is made.
+    pub constants: OnceLock<Arc<Constants>>,
     /// The shared names each pure reads (`pure::pure_reads`), once they are asked for.
     pub pure_reads: OnceLock<HashMap<String, BTreeSet<String>>>,
     /// Which pures publish through each (`pure::pure_publishes`), once they are asked for.
@@ -399,15 +403,36 @@ impl Program {
         near.told(span, format!("{name} is not a field of {}", record.name))
     }
 
-    /// What to write where a file names a module of the program that it does not import, by the last part of its name.
+    /// What to write where a file names a module of the program that it does not import, by the last part of its name:
+    /// what it imports of the module by name is read by its name alone, and the module is reached when it is imported.
     #[must_use]
-    pub fn import_of(&self, name: &str) -> Option<String> {
+    pub fn import_of(&self, span: &Span, name: &str) -> Option<String> {
+        if let Some(by_name) = self.imported_by_name(span, name) {
+            return Some(by_name);
+        }
         let declared = [&self.effects, &self.pures, &self.shared, &self.records, &self.enums];
         let module = declared.iter().flat_map(|names| names.keys()).find_map(|full| {
             let (module, _) = full.rsplit_once('.')?;
             (module.rsplit('.').next() == Some(name)).then_some(module)
         })?;
         Some(format!("{name} is a module, which this file reaches when it imports it: import {module}"))
+    }
+
+    // What to write where a file names a module of which it imports something by its name, `import shades { darker }`
+    // and `shades.darker(x)` or `shades.lighter(x)`: what it imports so is read by its name alone, and what else the
+    // module has after the file imports the module. None when it imports nothing of the module so.
+    fn imported_by_name(&self, span: &Span, module: &str) -> Option<String> {
+        let of_module = |full: &str| full.rsplit_once('.').is_some_and(|(of, _)| of.rsplit('.').next() == Some(module));
+        let brought = self.brought_to(span)?;
+        let mut names: Vec<&str> =
+            brought.names.iter().filter(|(full, _)| of_module(full)).map(|(_, name)| name.as_str()).collect();
+        names.sort_unstable();
+        let first = names.first()?;
+        let all = names.join(", ");
+        Some(format!(
+            "this file imports {all} of {module} by name, and reads it by its name alone, {first}; what else {module} \
+             has it reaches when it imports the module: import {module}"
+        ))
     }
 
     /// Whether a window may read a time zone: a `Zoned` or a `Zone` is in what the program keeps or an effect takes,

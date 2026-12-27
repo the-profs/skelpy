@@ -956,6 +956,8 @@ impl Parser {
         let text = |at: usize| match self.toks.get(at).map(|tok| &tok.kind) {
             Some(TokKind::Sym(s) | TokKind::Kw(s) | TokKind::Id(s)) => s.clone(),
             Some(TokKind::Num(n)) => n.to_string(),
+            // A text, by the quote it starts with.
+            Some(TokKind::Str { .. }) => "\"".to_string(),
             _ => String::new(),
         };
         let before = place.checked_sub(1).map_or_else(String::new, text);
@@ -4700,11 +4702,13 @@ impl Parser {
                         return fail_help(&self.peek().span, not_a_name(word), OTHER_NAME);
                     }
                     let found = Parser::desc(self.peek());
-                    return fail_help(
-                        &self.peek().span,
-                        format!("expected a shape, found {found}"),
-                        "Paid, some(found), ok((id, total)), Order { state: Paid, total }, 3, or _ for anything",
-                    );
+                    // A list has no shape yet, and its first and the rest are asked of it.
+                    let help = if self.is_sym("[") {
+                        "a list is taken apart by what it is asked: match xs.first() { some(first) -> ..., none -> ... }, and xs.skip(1) is the rest"
+                    } else {
+                        "Paid, some(found), ok((id, total)), Order { state: Paid, total }, 3, or _ for anything"
+                    };
+                    return fail_help(&self.peek().span, format!("expected a shape, found {found}"), help);
                 }
                 let mut value = self.primary()?;
                 if let ExprKind::Interp(_) = value.kind {

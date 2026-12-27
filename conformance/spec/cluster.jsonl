@@ -100,6 +100,24 @@
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"449acf745353e65f7dc271e8"}
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"4eabdcd27be45c4214264a31"}
 {"file":"flows/command/computing/computing.sky","test":"a call takes its steps, and no more","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"35cf89425c0a8ad8d4b35bf7"}
+{"file":"flows/command/constants/dice.sky","test":"the table is what the dice give","nodes":2,"seed":1,"broken":null,"steps":8,"trace":"7181df01a71721149c373f8b"}
+{"file":"flows/command/constants/dice.sky","test":"the table is what the dice give","nodes":2,"seed":2,"broken":null,"steps":8,"trace":"fcec59c08bd9babf9610bf53"}
+{"file":"flows/command/constants/dice.sky","test":"the table is what the dice give","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"fcec59c08bd9babf9610bf53"}
+{"file":"flows/command/constants/dice.sky","test":"the table is what the dice give","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"7e72a390d90aa50054652dc4"}
+{"file":"flows/command/constants/dice.sky","test":"the table is what the dice give","nodes":3,"seed":2,"broken":null,"steps":12,"trace":"3fca624855d59c6053b808e7"}
+{"file":"flows/command/constants/dice.sky","test":"the table is what the dice give","nodes":3,"seed":3,"broken":null,"steps":12,"trace":"8ea34befb974f341c7b9b8f3"}
+{"file":"flows/command/constants/dice.sky","test":"a table read a hundred times is made once","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"244f90ad5aaf6af9a291a20f"}
+{"file":"flows/command/constants/dice.sky","test":"a table read a hundred times is made once","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"ca96e7412608bef7cda1455a"}
+{"file":"flows/command/constants/dice.sky","test":"a table read a hundred times is made once","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"8dfeb91e9df0d4577dcecae9"}
+{"file":"flows/command/constants/dice.sky","test":"a table read a hundred times is made once","nodes":3,"seed":1,"broken":null,"steps":9,"trace":"4a051e0e332ecaee6f12c2a6"}
+{"file":"flows/command/constants/dice.sky","test":"a table read a hundred times is made once","nodes":3,"seed":2,"broken":null,"steps":10,"trace":"901377c08150b11c19666c00"}
+{"file":"flows/command/constants/dice.sky","test":"a table read a hundred times is made once","nodes":3,"seed":3,"broken":null,"steps":12,"trace":"07eb086c93b51a1ca6c83064"}
+{"file":"flows/command/constants/dice.sky","test":"what reads the state follows it","nodes":2,"seed":1,"broken":null,"steps":9,"trace":"cf1b4e3f7a2b6d4d0959386e"}
+{"file":"flows/command/constants/dice.sky","test":"what reads the state follows it","nodes":2,"seed":2,"broken":null,"steps":6,"trace":"e8889af88a43a33aab3da1b2"}
+{"file":"flows/command/constants/dice.sky","test":"what reads the state follows it","nodes":2,"seed":3,"broken":null,"steps":8,"trace":"ad501c71fe1641a5a3787591"}
+{"file":"flows/command/constants/dice.sky","test":"what reads the state follows it","nodes":3,"seed":1,"broken":null,"steps":12,"trace":"b848807a7b3115af90e65d87"}
+{"file":"flows/command/constants/dice.sky","test":"what reads the state follows it","nodes":3,"seed":2,"broken":null,"steps":11,"trace":"d19e4d5effb88d76ec6aa762"}
+{"file":"flows/command/constants/dice.sky","test":"what reads the state follows it","nodes":3,"seed":3,"broken":null,"steps":14,"trace":"d9cede3a162777210e59a20e"}
 {"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":1,"broken":null,"steps":24,"trace":"879b22b6e8b9e0d0c012efd7"}
 {"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":2,"broken":null,"steps":23,"trace":"1e7eba8dd48e98d6dfd26394"}
 {"file":"flows/command/copies/app.sky","test":"copies","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"cf813c50597d284e38348fc1"}
@@ -820,6 +838,12 @@
 {"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":1,"broken":null,"steps":7,"trace":"f74d58e806cec9529e1fcc94"}
 {"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":2,"broken":null,"steps":7,"trace":"549d0d7b387e5701b0d3d59a"}
 {"file":"flows/command/options/options.sky","test":"an amount has the digits of its currency","nodes":3,"seed":3,"broken":null,"steps":7,"trace":"d38a5901959090e5f9a99049"}
+{"file":"flows/command/other-words/written.sky","test":"what is written in their place","nodes":2,"seed":1,"broken":null,"steps":36,"trace":"b617a16d8f5c091abbde4599"}
+{"file":"flows/command/other-words/written.sky","test":"what is written in their place","nodes":2,"seed":2,"broken":null,"steps":28,"trace":"bd7f906b06bf21328aa113d9"}
+{"file":"flows/command/other-words/written.sky","test":"what is written in their place","nodes":2,"seed":3,"broken":null,"steps":32,"trace":"84e917b6acab3caf93798248"}
+{"file":"flows/command/other-words/written.sky","test":"what is written in their place","nodes":3,"seed":1,"broken":null,"steps":41,"trace":"d7c0f886ebc3425878f7eef8"}
+{"file":"flows/command/other-words/written.sky","test":"what is written in their place","nodes":3,"seed":2,"broken":null,"steps":42,"trace":"9790f6775a794375546ef0a1"}
+{"file":"flows/command/other-words/written.sky","test":"what is written in their place","nodes":3,"seed":3,"broken":null,"steps":44,"trace":"5c4a5307052c6b98bdee6b10"}
 {"file":"flows/command/outside-again/app.sky","test":"a message asks a service, and its else is for what its effect refuses","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"8d244adf7956dcc67ccc8746"}
 {"file":"flows/command/outside-again/app.sky","test":"a message asks a service, and its else is for what its effect refuses","nodes":2,"seed":2,"broken":null,"steps":17,"trace":"f45a1ce6b7a4412e4f811c2c"}
 {"file":"flows/command/outside-again/app.sky","test":"a message asks a service, and its else is for what its effect refuses","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"498b7db71f42df7afc4ee325"}
@@ -886,6 +910,18 @@
 {"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":3,"seed":1,"broken":null,"steps":64,"trace":"4a856b0403999f94b9c1dae8"}
 {"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":3,"seed":2,"broken":null,"steps":60,"trace":"c635553eca3ef2fef7bc24df"}
 {"file":"flows/command/rows-in-place/teams.sky","test":"the rows of an organisation keep the order it wrote them in","nodes":3,"seed":3,"broken":null,"steps":64,"trace":"f9ffb21fbe99325985aac3dd"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bed is sown once, and watered each hour","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"78a4a6059dd6e318d752f5d3"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bed is sown once, and watered each hour","nodes":2,"seed":2,"broken":null,"steps":20,"trace":"e7178acdddba36d5874e59bb"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bed is sown once, and watered each hour","nodes":2,"seed":3,"broken":null,"steps":20,"trace":"acff828d10835659a4dbea4f"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bed is sown once, and watered each hour","nodes":3,"seed":1,"broken":null,"steps":29,"trace":"8532cb00d1c2304ccbe8d72d"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bed is sown once, and watered each hour","nodes":3,"seed":2,"broken":null,"steps":24,"trace":"4ef49bade864c8a10f865aa0"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bed is sown once, and watered each hour","nodes":3,"seed":3,"broken":null,"steps":33,"trace":"35b237ddee64411299471247"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bell rung twice has rung twice","nodes":2,"seed":1,"broken":"expected rings == 2","steps":8,"trace":"6c87966fd0fba72e64243efe"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bell rung twice has rung twice","nodes":2,"seed":2,"broken":"expected rings == 2","steps":6,"trace":"1263ecf0f6376dbfa9e682c6"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bell rung twice has rung twice","nodes":2,"seed":3,"broken":"expected rings == 2","steps":9,"trace":"167d16d258247591ec273f11"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bell rung twice has rung twice","nodes":3,"seed":1,"broken":"expected rings == 2","steps":12,"trace":"4fe7cea12aadf7893686ffd3"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bell rung twice has rung twice","nodes":3,"seed":2,"broken":"expected rings == 2","steps":14,"trace":"8921e0b5b1ae24655a133f12"}
+{"file":"flows/command/sent-again/garden.sky","test":"a bell rung twice has rung twice","nodes":3,"seed":3,"broken":"expected rings == 2","steps":16,"trace":"6ed13c6e8055be0106840683"}
 {"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"3f29cccd4cccf6196594638e"}
 {"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":2,"broken":null,"steps":5,"trace":"c601a9e19e3a4ed1dcc90a60"}
 {"file":"flows/command/shapes/app.sky","test":"what an is asks","nodes":2,"seed":3,"broken":null,"steps":5,"trace":"c601a9e19e3a4ed1dcc90a60"}
@@ -1000,6 +1036,24 @@
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":1,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":27,"trace":"64ab07a305fe2e760fbaa729"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":2,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":21,"trace":"b8e225ef3bb3baf03bab9b85"}
 {"file":"flows/command/simulate/app.sky","test":"a person claims and releases","nodes":3,"seed":3,"broken":"invariant pools.count(|s| s.left < 0 or s.left > s.size) == 0 does not hold","steps":23,"trace":"d3bbe09b6e2d294c109f1ef8"}
+{"file":"flows/command/stopped/kiln.sky","test":"a kiln that was not fired has no evenness","nodes":2,"seed":1,"broken":"judge failed: unavailable","steps":3,"trace":"9252f3822ed21ac9d82b572e"}
+{"file":"flows/command/stopped/kiln.sky","test":"a kiln that was not fired has no evenness","nodes":2,"seed":2,"broken":"judge failed: unavailable","steps":3,"trace":"7c1d8abe823bd48b60066030"}
+{"file":"flows/command/stopped/kiln.sky","test":"a kiln that was not fired has no evenness","nodes":2,"seed":3,"broken":"judge failed: unavailable","steps":6,"trace":"e6844de0b034fb20339e1043"}
+{"file":"flows/command/stopped/kiln.sky","test":"a kiln that was not fired has no evenness","nodes":3,"seed":1,"broken":"judge failed: unavailable","steps":3,"trace":"69eed5e6fe063f8dc15eb0ce"}
+{"file":"flows/command/stopped/kiln.sky","test":"a kiln that was not fired has no evenness","nodes":3,"seed":2,"broken":"judge failed: unavailable","steps":5,"trace":"e12ffff0e47edd78c7dc8ae0"}
+{"file":"flows/command/stopped/kiln.sky","test":"a kiln that was not fired has no evenness","nodes":3,"seed":3,"broken":"judge failed: unavailable","steps":7,"trace":"220adb0c4f1d0cd8e73b8b0b"}
+{"file":"flows/command/stopped/kiln.sky","test":"the evenness of no heats","nodes":2,"seed":1,"broken":"expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23","steps":3,"trace":"df93d1957abe04568fafbefa"}
+{"file":"flows/command/stopped/kiln.sky","test":"the evenness of no heats","nodes":2,"seed":2,"broken":"expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23","steps":3,"trace":"53350d1e5dcdaa8f5cf7aae6"}
+{"file":"flows/command/stopped/kiln.sky","test":"the evenness of no heats","nodes":2,"seed":3,"broken":"expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23","steps":3,"trace":"53350d1e5dcdaa8f5cf7aae6"}
+{"file":"flows/command/stopped/kiln.sky","test":"the evenness of no heats","nodes":3,"seed":1,"broken":"expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23","steps":7,"trace":"ba434e27a9396b3bfe78a561"}
+{"file":"flows/command/stopped/kiln.sky","test":"the evenness of no heats","nodes":3,"seed":2,"broken":"expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23","steps":7,"trace":"3c98abed0e5dcbe8aa5136bc"}
+{"file":"flows/command/stopped/kiln.sky","test":"the evenness of no heats","nodes":3,"seed":3,"broken":"expected evenness_of(heats) == 0: division by zero, in figures.mean at figures.sky:4, called by figures.spread at figures.sky:10, called by evenness_of at line 23","steps":7,"trace":"6518ef65c5ad9bb8e15c7566"}
+{"file":"flows/command/stopped/kiln.sky","test":"three heats","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"293797d654419772e7fc8910"}
+{"file":"flows/command/stopped/kiln.sky","test":"three heats","nodes":2,"seed":2,"broken":null,"steps":21,"trace":"3438077d3b669e6e37064d10"}
+{"file":"flows/command/stopped/kiln.sky","test":"three heats","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"6f249153812649a54a95321a"}
+{"file":"flows/command/stopped/kiln.sky","test":"three heats","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"a85a50053f62abfe61fed0c0"}
+{"file":"flows/command/stopped/kiln.sky","test":"three heats","nodes":3,"seed":2,"broken":null,"steps":30,"trace":"0792da7dfd594731f54b2e25"}
+{"file":"flows/command/stopped/kiln.sky","test":"three heats","nodes":3,"seed":3,"broken":null,"steps":29,"trace":"a75868c285d57ba859493018"}
 {"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":1,"broken":null,"steps":27,"trace":"2b0d15fd751765a578d61644"}
 {"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"7b2f380c5e9fc73ae48e517e"}
 {"file":"flows/command/table/table.sky","test":"an entry is written and taken away","nodes":2,"seed":3,"broken":null,"steps":18,"trace":"cab05ab0ad9e7946a1ff6ec8"}

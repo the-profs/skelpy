@@ -2,7 +2,7 @@
 //! that it does, and a line outside it used to be skipped without a word: a write to a field of a shared record, a
 //! `drop` of something that is not a row, a `local` inside an effect. This is that list.
 
-use super::expr::reject_of_an_effect;
+use super::expr::{makes_id, reject_of_an_effect};
 use super::lines::foreign_word;
 use super::program::Program;
 use super::pure::read_by_pures;
@@ -344,7 +344,7 @@ fn item_shapes(prog: &Program, item: &Item, window_names: &[String]) -> Result<(
                     if let StmtKind::Result(value) = &stmt.kind {
                         if let ExprKind::Method { recv, .. } = &value.kind
                             && let ExprKind::Name(name) = &recv.kind
-                            && let Some(help) = prog.import_of(name)
+                            && let Some(help) = prog.import_of(&recv.span, name)
                         {
                             return fail_help(&recv.span, format!("unknown name {name}"), help);
                         }
@@ -560,10 +560,12 @@ fn effect_cycles(prog: &Program) -> Result<()> {
 
 // What a `for` in an effect may do with each item: send a message, refuse, make a name, ask, and write the row the
 // effect writes anyway. A row of each item is another row, written by a message to the effect that holds it, with a
-// key made from the item, so each of them is one intention.
+// key made from the item, which goes once for the item however often the `for` runs, or with an `Id` made in the
+// `for`, which is a new one at each turn: either way each of them is one intention.
 fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
-    // The item, and each name made from it in the body.
+    // The item, and each name made from it in the body; and each `Id` made in the body.
     let mut row: BTreeSet<String> = BTreeSet::from([item.to_string()]);
+    let mut made: BTreeSet<String> = BTreeSet::new();
     let mut found = Ok(());
     each_stmt(body, &mut |stmt| {
         first(&mut found, || {
@@ -598,10 +600,12 @@ fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
                     "a for sends a message for each item, after 0.ms ... key item.id, and writes only the row the effect writes anyway",
                 );
             }
-            if let StmtKind::Let { name, expr, .. } = &stmt.kind
-                && from_row(&row, expr)
-            {
-                row.insert(name.clone());
+            if let StmtKind::Let { name, expr, .. } = &stmt.kind {
+                if from_row(&row, expr) {
+                    row.insert(name.clone());
+                } else if makes_id(expr) {
+                    made.insert(name.clone());
+                }
             }
             if let StmtKind::Write { path, .. } = &stmt.kind
                 && let Some(Step::Index(index)) = path.steps.iter().find(|step| matches!(step, Step::Index(_)))
@@ -616,11 +620,18 @@ fn for_body(item: &str, body: &[Stmt]) -> Result<()> {
             if let StmtKind::After(after) = &stmt.kind
                 && let Some(key) = &after.key
                 && !from_row(&row, key)
+                && !from_row(&made, key)
             {
                 return fail_help(
                     &key.span,
-                    format!("a message sent in a for has a key made from {item}, so each is its own intention"),
-                    format!("key {item}.id"),
+                    format!(
+                        "a message sent in a for has a key made from {item}, or an Id made in the for, so each is its \
+                         own intention"
+                    ),
+                    format!(
+                        "key {item}.id goes once for each {item}, however often the for runs; let sent = Id.new() in \
+                         the for, and key sent, goes each time it runs"
+                    ),
                 );
             }
             Ok(())

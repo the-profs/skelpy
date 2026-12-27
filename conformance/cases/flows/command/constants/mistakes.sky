@@ -1,0 +1,13 @@
+pure slices() -> Int { 12 }
+
+pure eaten() -> Int { slices() }
+
+// Nothing is left to share, so this stops whenever it is called: it is worked out as the program is compiled, and
+// the mistake is found then.
+pure each() -> Int { slices() / (slices() - eaten()) }
+
+// A call of itself that nothing ends.
+pure depth() -> Int {
+  let below = depth()
+  below + 1
+}

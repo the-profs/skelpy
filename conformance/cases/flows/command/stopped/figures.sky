@@ -1,0 +1,21 @@
+// The mean of some whole numbers, toward zero.
+export pure mean(all: List[Int]) -> Int {
+  let sum = all.fold(0, |total, one| total + one)
+  sum / all.length()
+}
+
+// How far the numbers are from their mean, squared and summed. It is longer than a pure the compiler writes where it is
+// called, and `mean` is not.
+export pure spread(all: List[Int]) -> Int {
+  let middle = mean(all)
+  let apart = all.map(|one| one - middle)
+  let squares = apart.map(|far| far * far)
+  let sum = squares.fold(0, |total, square| total + square)
+  let count = all.length()
+  if count > 1 { sum / (count - 1) } else { sum }
+}
+
+// The steps from a number down to one, halving what is even and tripling what is odd: it never ends from zero.
+export pure steps_down(from: Int) -> Int {
+  if from == 1 { 0 } else if from % 2 == 0 { 1 + steps_down(from / 2) } else { 1 + steps_down(from * 3 + 1) }
+}

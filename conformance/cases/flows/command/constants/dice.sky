@@ -1,0 +1,80 @@
+// The ways two dice give each sum. It takes nothing and reads nothing, so it is a constant: the table is made once, as
+// the program is compiled, and each `ways()` is that table.
+pure ways() -> Map[Int, Int] {
+  var count: Map[Int, Int] = [:]
+  for a in 1..7 {
+    for b in 1..7 {
+      count = count.with(a + b, count[a + b].default(0) + 1)
+    }
+  }
+  count
+}
+
+pure faces() -> Int { 6 }
+
+// A constant made of another.
+pure throws() -> Int { faces() * faces() }
+
+pure ways_of(sum: Int) -> Int { ways()[sum].default(0) }
+
+// The sum that most throws give: a constant too, as all it reads are.
+pure likeliest() -> Int {
+  var best = 2
+  for sum in 2..13 {
+    if ways_of(sum) > ways_of(best) { best = sum }
+  }
+  best
+}
+
+// How many throws give one of the sums from `low` on, read from the table once for each.
+pure from(low: Int) -> Int {
+  var all = 0
+  for sum in low..13 {
+    all = all + ways_of(sum)
+  }
+  all
+}
+
+shared rolled: Int = 0
+
+// A pure that reads the state is worked out where it is called.
+pure rolled_twice() -> Int { rolled * 2 }
+
+// The table is read some hundred times in the thousand steps of a call: made each time, it would take them all.
+effect odds(times: Int) -> Int steps 1_000 {
+  allow anyone
+  tally(times)
+}
+
+pure tally(times: Int) -> Int {
+  var all = 0
+  for turn in 0..times {
+    all = all + ways_of(2 + turn % 11)
+  }
+  all
+}
+
+effect roll(sum: Int) locks rolled {
+  allow anyone
+  rolled <- sum
+}
+
+test "the table is what the dice give" {
+  expect ways().length() == 11
+  expect ways_of(7) == 6
+  expect throws() == 36
+  expect likeliest() == 7
+  expect from(2) == throws()
+  expect from(10) == 6
+}
+
+test "a table read a hundred times is made once" {
+  let all = odds(110)
+  expect all == 360
+}
+
+test "what reads the state follows it" {
+  expect rolled_twice() == 0
+  roll(4)
+  expect rolled_twice() == 8
+}

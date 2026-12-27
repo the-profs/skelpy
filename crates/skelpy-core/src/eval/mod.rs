@@ -6,6 +6,7 @@
 
 mod build;
 pub mod code;
+pub mod constants;
 mod cost;
 mod data;
 mod direct;
@@ -16,6 +17,7 @@ pub mod machine;
 mod once;
 mod read;
 mod rest;
+mod stopped;
 mod texts;
 
 pub(crate) use build::{places, places_of};
@@ -31,7 +33,8 @@ use std::hash::BuildHasher;
 /// Why an evaluation stopped.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Stop {
-    /// A mistake met as the program runs, said: `* gives a number outside 64 bits`, `division by zero`.
+    /// A mistake met as the program runs, said: `* gives a number outside 64 bits`, `division by zero`. One met in a
+    /// pure says after it where the run was (`stopped`), `division by zero, in mean at math.sky:3`.
     Said(String),
     /// A hook ended the call with an outcome, `forbidden` or `too_few`, and what the server's log says of it.
     Halt {
@@ -46,8 +49,9 @@ pub enum Stop {
     /// A `?` of an expression of an effect found nothing to go on with, and the effect ends with what it gives back:
     /// `none`, or `err` of a mistake. One of a pure ends the pure, and stops nothing.
     Gave(Value),
-    /// It took all the steps it had (`Hooks::steps`).
-    Spent,
+    /// It took all the steps it had (`Hooks::steps`), and where the run was when it took the last, as a mistake says
+    /// it, when that is in a pure: `, in walk at maze.sky:12`.
+    Spent(String),
 }
 
 // What reads a value gives a mistake by its address, so what it gives when there is none, as most do, is small.
@@ -58,10 +62,17 @@ impl From<Box<Stop>> for Stop {
 }
 
 impl Stop {
-    /// What is said of a reading that took every step it may (`bounds::READ_STEPS`).
+    /// What is said of a reading that took every step it may (`bounds::READ_STEPS`), with where it was, as
+    /// `Stop::Spent` holds it.
     #[must_use]
-    pub fn spent() -> String {
-        format!("it takes more than {} steps", crate::bounds::written_count(crate::bounds::STEPS))
+    pub fn spent(at: &str) -> String {
+        format!("it takes more than {} steps{at}", crate::bounds::written_count(crate::bounds::STEPS))
+    }
+
+    /// All the steps taken, by what does not know where the run is.
+    #[must_use]
+    pub fn out_of_steps() -> Stop {
+        Stop::Spent(String::new())
     }
 
     /// What is said of a text, or of bytes, too long to be made (`bounds::TEXT_BYTES_MOST`).

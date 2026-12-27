@@ -6,6 +6,7 @@ use super::code::{
 };
 use super::data::Make;
 use super::library::{Asks, Bin, Lib};
+use super::stopped::Line;
 use super::texts::Matching;
 use super::{Read, Site, Stop};
 use super::{cost, direct, live};
@@ -68,6 +69,11 @@ pub(super) struct Builder<'c> {
     outs: Vec<(usize, usize)>,
     // What each `?` does when it finds nothing, written after the rest, so the way most often gone is a straight one.
     leaves: Vec<Leave>,
+    // The line what is compiled is written on, and what that line is written in, which a run that stops says
+    // (`stopped`); and of each operation so far, the one it was written on.
+    written_on: u32,
+    within: u32,
+    lines: Vec<Line>,
 }
 
 /// What an expression is compiled as.
@@ -249,14 +255,15 @@ fn compares(op: Bin) -> bool {
 
 impl Builder<'_> {
     /// The function of an expression, given the names of its parameters, and those that are constants of the code; one
-    /// written inside pures that are themselves written where they are called is `inside` as many.
+    /// written inside pures that are themselves written where they are called is `inside` as many, and its lines are
+    /// written in `within` (`Code::within`).
     pub(super) fn compile(
         code: &mut Code,
         params: &[&str],
         known: Vec<(String, Src)>,
         expr: &Expr,
         whole: Whole,
-        inside: usize,
+        (inside, within): (usize, u32),
     ) -> Func {
         let mut builder = Builder {
             code,
@@ -274,6 +281,9 @@ impl Builder<'_> {
             ends: Vec::new(),
             outs: Vec::new(),
             leaves: Vec::new(),
+            written_on: expr.span.line,
+            within,
+            lines: Vec::new(),
         };
         for param in params {
             let slot = builder.slot();
@@ -294,15 +304,19 @@ impl Builder<'_> {
             builder.op(Op::Return(value));
         }
         builder.leave_all();
-        let Builder { mut ops, slots, .. } = builder;
+        let Builder { mut ops, slots, lines, .. } = builder;
         let read: Vec<u16> = binds.iter().map(|(_, slot)| *slot).collect();
         live::settle(code, &mut ops, slots, &read);
         let enters = cost::settle(code, &mut ops);
         direct::settle(code, &mut ops);
-        Func { ops, params: params.len(), slots: usize::from(slots), enters, binds }
+        Func { ops, params: params.len(), slots: usize::from(slots), enters, binds, lines }
     }
 
     fn op(&mut self, op: Op) -> usize {
+        let written = (self.written_on, self.within);
+        if self.lines.last().is_none_or(|last| (last.number, last.within) != written) {
+            self.lines.push(Line { from: self.here(), number: written.0, within: written.1 });
+        }
         self.ops.push(op);
         self.ops.len() - 1
     }
@@ -403,6 +417,10 @@ impl Builder<'_> {
             ExprKind::Name(name) if self.code.tags.contains(name) && self.named(name).is_none() => {
                 Value::Tag(self.code.shared(name.as_str()))
             }
+            // A constant is its value, where the code keeps it.
+            ExprKind::Call { name, args, .. } | ExprKind::Preview { name, args } if args.is_empty() => {
+                return self.code.constant_of(name).map(Src::Const);
+            }
             _ => return None,
         };
         Some(self.constant(value))
@@ -495,6 +513,7 @@ impl Builder<'_> {
     // `is some(found)` names what it finds for the rest of an `and` and for what the condition guards: the names stay
     // in the scope, and their places are held, until the caller takes both back.
     fn when(&mut self, e: &Expr, unless: &mut Vec<usize>) {
+        let around = std::mem::replace(&mut self.written_on, e.span.line);
         match &e.kind {
             _ if e.once.is_some() => self.unless(e, unless),
             ExprKind::Bool(true) => {}
@@ -528,17 +547,18 @@ impl Builder<'_> {
             // Every value is of the shape of a name, which names it: where it was worked out to, or a copy of what a name
             // holds, which a line may change after. What the conditions after this one read by its own name is there.
             ExprKind::Is { a, pattern: pattern @ (Pattern::Held(_) | Pattern::Shape(_)) } => {
-                let Some(name) = pattern.named().next() else { return };
-                let held = match self.src(a) {
-                    Src::Take(slot) => Src::Slot(slot),
-                    row @ Src::Row(_) => row,
-                    src => {
-                        let dst = self.slot();
-                        self.op(Op::Move { dst, src });
-                        Src::Slot(dst)
-                    }
-                };
-                self.scope.push((name.clone(), Held::At(held)));
+                if let Some(name) = pattern.named().next() {
+                    let held = match self.src(a) {
+                        Src::Take(slot) => Src::Slot(slot),
+                        row @ Src::Row(_) => row,
+                        src => {
+                            let dst = self.slot();
+                            self.op(Op::Move { dst, src });
+                            Src::Slot(dst)
+                        }
+                    };
+                    self.scope.push((name.clone(), Held::At(held)));
+                }
             }
             ExprKind::Is { a, pattern: pattern @ Pattern::Tag(..) } if missing(a) || self.maybe(a).is_some() => {
                 let held = self.slot();
@@ -590,6 +610,7 @@ impl Builder<'_> {
             }
             _ => self.unless(e, unless),
         }
+        self.written_on = around;
     }
 
     // On when a value is true.
@@ -743,10 +764,12 @@ impl Builder<'_> {
 
     // The lines of a block, whose last gives a value to a place, when they give one.
     fn lines(&mut self, lines: &[Stmt], gives: Option<u16>) {
-        let (before, names) = (self.next, self.scope.len());
+        let (before, names, around) = (self.next, self.scope.len(), self.written_on);
         for (n, line) in lines.iter().enumerate() {
+            self.written_on = line.span.line;
             self.line(line, gives.filter(|_| n + 1 == lines.len()));
         }
+        self.written_on = around;
         self.next = before;
         self.scope.truncate(names);
     }
@@ -911,7 +934,7 @@ impl Builder<'_> {
                 None => {}
             }
         }
-        let func = Builder::compile(self.code, &names, known, &it.body, Whole::Pure, self.inside);
+        let func = Builder::compile(self.code, &names, known, &it.body, Whole::Pure, (self.inside, self.within));
         let func = place(self.code.func(func));
         if held.is_empty() {
             let src = self.constant(Value::Func(Arc::new(func::Func::new(func, Vec::new()))));
@@ -994,8 +1017,15 @@ impl Builder<'_> {
         self.scope.truncate(names);
     }
 
-    #[allow(clippy::too_many_lines)]
+    // The value of an expression to a place, by operations of the line it is written on.
     fn value(&mut self, e: &Expr, dst: u16) {
+        let around = std::mem::replace(&mut self.written_on, e.span.line);
+        self.worked_out(e, dst);
+        self.written_on = around;
+    }
+
+    #[allow(clippy::too_many_lines)]
+    fn worked_out(&mut self, e: &Expr, dst: u16) {
         if let Some(src) = self.fixed(e) {
             self.op(Op::Move { dst, src });
             return;
@@ -1449,6 +1479,13 @@ impl Builder<'_> {
     // a pure of the name.
     fn pure(&mut self, name: &str, args: &[Expr], dst: u16) -> bool {
         let Some(func) = self.code.pure(name) else { return false };
+        // A constant, where no message of its name is said in its place.
+        if args.is_empty()
+            && let Some(at) = self.code.constant_at(func)
+        {
+            self.op(Op::Move { dst, src: Src::Const(at) });
+            return true;
+        }
         let small = self.code.small(func).filter(|small| {
             small.params.len() == args.len()
                 && self.inside < INSIDE
@@ -1479,7 +1516,12 @@ impl Builder<'_> {
         self.scope.extend(given);
         self.own = names;
         self.inside += 1;
+        // Its lines are of the pure, called from this line.
+        let called = (self.within, self.written_on);
+        let within = self.code.within(Some(name), &small.body.span, Some(called));
+        let around = std::mem::replace(&mut self.within, within);
         self.written(&small.body, dst);
+        self.within = around;
         self.inside -= 1;
         self.own = own;
         self.scope.truncate(names);

@@ -84,7 +84,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "bound",
-        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ (waits|takes) from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys (a day at least|a year at most)|it takes more than [\d_]+ steps$|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits|many steps a call of it takes)",
+        r"^limit -?\d+ of a flow is from 1 to |^effect \S+ commits from |^a call of effect \S+ (waits|takes) from |^secret \S+ waits for its (model|service) from |^a declassify counts \d+ rows at least|^gate \S+ keeps its keys (a day at least|a year at most)|it takes more than [\d_]+ steps(, in .+)?$|^a log keeps its events thirty days at least|^a program says once how long its log is kept|^an effect says once how (much it commits|long a call of it waits|many steps a call of it takes)",
         None,
     ),
     (
@@ -214,12 +214,12 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "arguments",
-        r" takes \d+ arguments?, found |^count says which it counts, |^(length|first) (says|gives) .+, and (count|find) |^(sort|min|max|unique)(_by)? (puts|gives|keeps|goes) | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$",
+        r" takes \d+ arguments?, found |^count says which it counts, |^(length|first) (says|gives) .+, and (count|find) |^(sort|min|max|unique)(_by)? (puts|gives|keeps|goes) | needs [a-z_, ]+$|^\S+ is given twice$|^\S+ of \S+ is (not )?an action$|^\S+ is an action that \S+ is given, and it takes no value$",
         Some(r"^if expression needs else$"),
     ),
     (
         "unknown-name",
-        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Text|Time|Duration|Date|TimeOfDay|Zoned|Zone|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, | is not a module this file imports$",
+        r"^unknown (duration|name|effect|pure|record|type|screen|tag|view|flow|component|shared) |^no screen has an input named | has no method | has no methods$| has no tag | is not in scope for this flow$| is not a local or (a presence|an own value) of (any )?screen|^(Text|Time|Duration|Date|TimeOfDay|Zoned|Zone|Bytes|Map|Set) (has .+, and not |is a kind, and is not a value$)|^history is read in a test, |^presence is read on a screen, |^_ stands where a name is not wanted, | is not a module this file imports$|^component \S+ reads \S+, which it is not given$",
         None,
     ),
     (
@@ -250,7 +250,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ),
     (
         "pure-lines",
-        r"^this line is never reached$|^nothing reads this (let|var), as these lines end with it$|^these lines give no value$|^a value on a line of its own does nothing here$|^a return (ends the pure, |says what it gives)|^(break|continue) is of a loop, |^the last line gives the value, and |^this while never ends$| is changed inside a value, and a value changes nothing$|, and only a var is changed$|^only an effect writes, and these lines give a value$|^a line changes a var, whole$|^a for says how many it walks at most in an effect, | is a line of an effect, and these lines give a value$|^(an effect|a test) has no \S+, and a pure( or an effect)? does$| starts a line, and a value goes here$",
+        r"^this line is never reached$|^\S+ takes nothing, and stops whenever it is called: |^nothing reads this (let|var), as these lines end with it$|^these lines give no value$|^a value on a line of its own does nothing here$|^a return (ends the pure, |says what it gives)|^(break|continue) is of a loop, |^the last line gives the value, and |^this while never ends$| is changed inside a value, and a value changes nothing$|, and only a var is changed$|^only an effect writes, and these lines give a value$|^a line changes a var, whole$|^a for says how many it walks at most in an effect, | is a line of an effect, and these lines give a value$|^(an effect|a test) has no \S+, and a pure( or an effect)? does$| starts a line, and a value goes here$",
         None,
     ),
     (
@@ -422,6 +422,8 @@ mod tests {
             ("the choice \"Opne\" of state is not a Status", "wrong-kind"),
             ("total starts as Int and goes on with Text", "wrong-kind"),
             ("a fold starts from Int and goes on with Text", "wrong-kind"),
+            ("on_pick is an action that Pad is given, and it takes no value", "arguments"),
+            ("component Pad reads step, which it is not given", "unknown-name"),
             ("count says which it counts, and length how many there are", "arguments"),
             ("first gives the first of all, and find the first that its function says yes of", "arguments"),
             ("sort puts values in their own order, and sort_by in that of what its function gives", "arguments"),
@@ -435,6 +437,8 @@ mod tests {
             ("nothing here says the kind of line", "kind-unknown"),
             ("the start of seats stops: it takes more than 10_000_000 steps", "bound"),
             ("the start of seats stops: a division by zero", "number"),
+            ("the start of seats stops: it takes more than 10_000_000 steps, in walk at maze.sky:12", "bound"),
+            ("rate takes nothing, and stops whenever it is called: division by zero, in rate at line 1", "pure-lines"),
             ("total is not a var, and only a var is changed", "pure-lines"),
             ("an effect has no while, and a pure does", "pure-lines"),
             ("a function is not kept, and is not sent", "function-value"),

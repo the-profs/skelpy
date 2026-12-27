@@ -259,12 +259,23 @@ fn a_file_does_not_import_itself() {
 
 #[test]
 fn a_file_that_names_a_module_it_does_not_import_is_told_to() {
-    let help = "seats is a module, which this file reaches when it imports it: import seats".to_string();
+    // What it imports of the module by name is read by its name alone, and the mistake says both ways.
+    let help = "this file imports free of seats by name, and reads it by its name alone, free; what else seats has it \
+                reaches when it imports the module: import seats"
+        .to_string();
     let named = "import seats { free }\npure two() -> Int { free(seats.free(4)) }";
     let found = said(&[("s.sky", named), ("seats.sky", SEATS)]);
     assert_eq!(found, [("s.sky:2: unknown name seats".to_string(), help.clone())]);
     let test = "import seats { free }\ntest \"it is taken\" {\n  expect free(1) == 0\n  seats.take(caller)\n}";
     assert_eq!(said(&[("s.sky", test), ("seats.sky", SEATS)]), [("s.sky:4: unknown name seats".to_string(), help)]);
+    // A module that another file imports, and this one does not, is reached when this one imports it.
+    let hall = ("hall.sky", "import seats\nexport pure left() -> Int { seats.free(9) }");
+    let unnamed = "import hall\npure two() -> Int { hall.left() + seats.free(4) }";
+    let help = "seats is a module, which this file reaches when it imports it: import seats".to_string();
+    assert_eq!(
+        said(&[("s.sky", unnamed), hall, ("seats.sky", SEATS)]),
+        [("s.sky:2: unknown name seats".to_string(), help)]
+    );
 }
 
 #[test]

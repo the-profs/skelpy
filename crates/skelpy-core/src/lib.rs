@@ -13,6 +13,7 @@ pub mod ordered;
 pub mod package;
 pub mod pattern;
 pub mod plural;
+pub mod rounds;
 pub mod sentences;
 pub mod signature;
 pub mod syntax;

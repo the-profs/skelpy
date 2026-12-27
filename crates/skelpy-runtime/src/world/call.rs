@@ -974,6 +974,35 @@ impl World {
         Ok(answer)
     }
 
+    // A test is told of a message that was not sent again, at its next `expect` that does not hold (`Testing::unsent`):
+    // of a call that sent it before with what it was given, which is the call it was and writes nothing, or of one that
+    // writes what it writes beside it. A server says nothing, since a call made again is what a key is for.
+    fn tell_unsent(&mut self, effect: &str, message: &Value, whole: bool) {
+        if self.wall().is_some() {
+            return;
+        }
+        let (to, key) = text_of(message, "key").split_once('|').unwrap_or_default();
+        let key = match key.split_once(':') {
+            Some(("t", text)) => format!("{text:?}"),
+            Some(("i", number)) => number.to_string(),
+            _ => "of an Id".to_string(),
+        };
+        let told = if whole {
+            format!(
+                "{effect} was called again with what it was given before, and what it sends {to} with the key {key} \
+                 was sent then: the call is answered as it was, and writes nothing"
+            )
+        } else {
+            format!(
+                "what {effect} sends {to} with the key {key} was sent before with the same values: a message goes \
+                 once for its key, and is not sent again"
+            )
+        };
+        if !self.test.unsent.contains(&told) {
+            self.test.unsent.push(told);
+        }
+    }
+
     // What the server's log says of a call that stopped: why, and at which line of the program.
     pub(crate) fn said_of(&mut self, effect: &str, why: &str) {
         let place = match self.turn.stopped_at.take() {
@@ -1477,7 +1506,11 @@ impl World {
                 again = false;
             }
         }
-        if again && !duplicates.is_empty() {
+        again &= !duplicates.is_empty();
+        for place in &duplicates {
+            self.tell_unsent(&code.name, &schedule[*place], again);
+        }
+        if again {
             self.turn.tells.clear();
             return self.remember_filed(Outcome::Done(result), &filed);
         }

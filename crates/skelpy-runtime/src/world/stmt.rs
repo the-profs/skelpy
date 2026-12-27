@@ -268,7 +268,10 @@ impl World {
             }
             Sk::Expect { value, shown, looked, sides } => {
                 let why = match self.eval(value, frame, Mode::Expect, caller) {
-                    Ok(held) if held.is_truthy() => return Ok(()),
+                    Ok(held) if held.is_truthy() => {
+                        self.test.unsent.clear();
+                        return Ok(());
+                    }
                     Ok(_) => format!("expected {shown}"),
                     // One that stopped says what it met: a row that is not there, a division by zero.
                     Err(Thrown::Error(met)) => format!("expected {shown}: {met}"),
@@ -278,6 +281,7 @@ impl World {
                 if let Some((a, b)) = sides.as_deref() {
                     found.extend(self.come_apart(a, b, frame, caller));
                 }
+                found.append(&mut self.test.unsent);
                 return Err(Thrown::stopped(&stmt.span, why, found));
             }
             Sk::ExpectEnd(ends) => {

@@ -196,6 +196,6 @@ fn stopped(stop: &Stop) -> String {
         Stop::Halt { failure, .. } => failure.clone(),
         Stop::Wait => "an expression of a screen waits for another system, which only the server reaches".into(),
         Stop::Gave(_) => "an expression of a screen has nothing a ? or a return ends".into(),
-        Stop::Spent => Stop::spent(),
+        Stop::Spent(at) => Stop::spent(at),
     }
 }

@@ -114,7 +114,8 @@ impl<'a> Checker<'a> {
             "wrap" if kind.is_whole() => (is_whole, "one whole number", number(kind)),
             _ => {
                 let has = if kind.is_whole() { "of, holds, parse, and wrap" } else { "of, holds, and parse" };
-                self.err(&e.span, format!("{shown} has {has}, and not {name}"), Some(format!("{shown}.parse(text)")));
+                let help = foreign::method(name).map_or_else(|| format!("{shown}.parse(text)"), str::to_string);
+                self.err(&e.span, format!("{shown} has {has}, and not {name}"), Some(help));
                 return Ty::any();
             }
         };

@@ -665,7 +665,7 @@ effect many(n: Int) steps 20_000_000 {{
 #[test]
 fn a_test_and_the_start_of_a_shared_say_that_they_take_more_steps_than_they_may() {
     let said = refused(&format!("{WORK}shared start = work(20_000_000)\n"));
-    assert_eq!(said.reason, "the start of start stops: it takes more than 10_000_000 steps");
+    assert_eq!(said.reason, "the start of start stops: it takes more than 10_000_000 steps, in work at line 4");
 }
 
 // What a call leaves of its steps is nothing to the windows it tells: each flow has its own, which its rows share. And a
@@ -719,7 +719,7 @@ effect add(n: Int) steps 1_000 {{
     assert_eq!(sent(&snapshot, "again"), vec![3_000_000, 4_000_000]);
     assert!(world.call("add", "anna", vec![Value::Int(3_500_000)], None).ok());
     let why = world.snapshot("anna", true).expect_err("ten million steps are not enough for the four");
-    assert_eq!(why.said(), "it takes more than 10_000_000 steps");
+    assert_eq!(why.said(), "it takes more than 10_000_000 steps, in work at line 4");
 }
 
 // What a program works out may hold one value many times over, and be larger than any machine: it is refused by what it

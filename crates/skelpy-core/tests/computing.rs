@@ -222,7 +222,7 @@ pure turns(n: Int) -> Int { var i = 0  for j in 0..n { i = i + j }  i }",
         let gave = machine.run(&code, code.pure(name).expect("a pure"), [Value::Int(n)], &mut hooks, &NoNames);
         (gave, hooks.0)
     };
-    assert_eq!(run("forever", 0, 10_000), (Err(Stop::Spent), 0));
+    assert_eq!(run("forever", 0, 10_000), (Err(Stop::Spent(", in forever at line 1".into())), 0));
     assert_eq!(run("turns", 100, 1000).0, Ok(Value::Int(4950)));
     // The call, and each turn after the first.
     assert_eq!(run("turns", 100, 1000).1, 900);
@@ -296,7 +296,7 @@ fn what_holds_more_at_one_time_than_a_frame_does_is_refused_wherever_it_is_writt
 
 #[test]
 fn a_text_is_at_most_as_long_as_what_a_program_gives_however_it_is_made() {
-    let too_long = "Said(\"a Text or a Bytes is at most 16.mib\")";
+    let too_long = "Said(\"a Text or a Bytes is at most 16.mib, in p at line 1\")";
     for twice in ["t + t", "\"{t}{t}\"", "[t, t].fold(\"\", |all, one| all + one)"] {
         let text = format!(
             "pure p(n: Int) -> Int {{ var t = \"0123456789abcdef\"  for i in 0..n {{ t = {twice} }}  t.length() }}"
@@ -306,7 +306,9 @@ fn a_text_is_at_most_as_long_as_what_a_program_gives_however_it_is_made() {
     }
     let bytes =
         "pure p(n: Int) -> Int { var t = \"0123456789abcdef\".bytes()\n  for i in 0..n { t = t + t }  t.length() }";
-    assert_eq!((takes(bytes, 20).0, takes(bytes, 21).0), ((16 << 20).to_string(), too_long.to_string()));
+    // The line of the loop, the second.
+    let too_long = too_long.replace("line 1", "line 2");
+    assert_eq!((takes(bytes, 20).0, takes(bytes, 21).0), ((16 << 20).to_string(), too_long));
 }
 
 #[test]

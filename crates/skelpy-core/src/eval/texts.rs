@@ -55,7 +55,7 @@ impl Matching {
 
 impl From<Spent> for Stop {
     fn from(_: Spent) -> Stop {
-        Stop::Spent
+        Stop::out_of_steps()
     }
 }
 

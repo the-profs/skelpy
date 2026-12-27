@@ -139,12 +139,15 @@ pub(crate) struct Testing {
     pub(crate) measured: bool,
     /// The line of an effect that the last call which was not done stopped at, or that refused it.
     pub(crate) stopped_at: Option<Span>,
+    /// The messages that were not sent again since an `expect` last held, each as the next one that does not hold says
+    /// it: what a program sends twice under one key goes once, and a test that waits for the second is told why.
+    pub(crate) unsent: Vec<String>,
 }
 
 impl Testing {
     /// What a server that started again keeps of it, which is what the test knows and not what the server held.
     pub(crate) fn again(&self) -> Testing {
-        let Testing { called, posed, line, kept: _, at_once, measured, stopped_at } = self;
+        let Testing { called, posed, line, kept: _, at_once, measured, stopped_at, unsent } = self;
         Testing {
             called: called.clone(),
             posed: posed.clone(),
@@ -153,6 +156,7 @@ impl Testing {
             at_once: *at_once,
             measured: *measured,
             stopped_at: stopped_at.clone(),
+            unsent: unsent.clone(),
         }
     }
 }

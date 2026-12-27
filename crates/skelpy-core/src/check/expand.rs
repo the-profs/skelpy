@@ -629,7 +629,11 @@ pub fn check_components(prog: &Program) -> Result<()> {
                 given.push(name.clone());
             }
         }
-        let check_one = Checker { component: &component.name, given: &given, declared: &declared };
+        let actions: Vec<&str> = (component.params.iter())
+            .filter(|param| param.ty.name == "Action")
+            .map(|param| param.name.as_str())
+            .collect();
+        let check_one = Checker { component: &component.name, given: &given, actions: &actions, declared: &declared };
         check_one.visit(&component.ui, &BTreeSet::new())?;
     }
     Ok(())
@@ -638,6 +642,8 @@ pub fn check_components(prog: &Program) -> Result<()> {
 struct Checker<'a> {
     component: &'a str,
     given: &'a [String],
+    // The actions it is given, each of which does what the one that uses the component wrote.
+    actions: &'a [&'a str],
     declared: &'a HashSet<&'a str>,
 }
 
@@ -646,12 +652,29 @@ impl Checker<'_> {
         let reads = free_places(e, bound);
         let known = |n: &str| self.given.iter().any(|one| one == n) || self.declared.contains(n);
         let Some((n, at)) = reads.into_iter().find(|(n, _)| !known(n)) else { return Ok(()) };
-        let mut all = self.given.to_vec();
-        all.push(n.to_string());
+        let others = if self.given.is_empty() { "" } else { "..., " };
         fail_help(
             at,
             format!("component {} reads {n}, which it is not given", self.component),
-            format!("give it: component {}({}: ...)", self.component, all.join(", ")),
+            format!("add it to the props of its setup, with its kind: props({others}{n}: ...)"),
+        )
+    }
+
+    // An action that the component is given is called alone: what it does, and with what, is written where the
+    // component is used, with the names of that page.
+    fn given_nothing(&self, action: &Action) -> Result<()> {
+        let Action::Call { name, args, span } = action else { return Ok(()) };
+        if args.is_empty() || !self.actions.contains(&name.as_str()) {
+            return Ok(());
+        }
+        let event = name.strip_prefix("on_").unwrap_or(name);
+        fail_help(
+            span,
+            format!("{name} is an action that {} is given, and it takes no value", self.component),
+            format!(
+                "call it alone, {name}: the page that uses {} says what is done and with what, @{event}=\"choose(3)\"",
+                self.component
+            ),
         )
     }
 
@@ -676,6 +699,9 @@ impl Checker<'_> {
                     others.into_iter().try_for_each(|e| self.check(e, bound))?;
                 }
                 _ => ui_exprs(node).into_iter().try_for_each(|e| self.check(e, bound))?,
+            }
+            for action in ui_actions(node) {
+                self.given_nothing(action)?;
             }
             for inner in inner_uis(node) {
                 self.visit(inner, &inside)?;

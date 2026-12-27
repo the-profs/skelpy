@@ -1,0 +1,67 @@
+// The program of words.sky and shapes.sky as Skelpy writes it.
+enum Shade { Light, Dark, Deep }
+record Tile { column: Int, row: Int, shade: Shade }
+
+shared seen: Map[(Int, Int), Int] = [:]
+shared stock: Map[Text, Int] = [:]
+shared last: Int = 7
+
+pure double(n: Int) -> Int { n * 2 }
+
+pure halved(n: Int) -> Int { n / 2 }
+
+// What holds of what a pure is given is said by who calls it, and an effect refuses what does not.
+effect keep(name: Text, count: Int) locks stock {
+  allow anyone
+  if count <= 0 { reject "nothing to keep" }
+  stock[name] <- stock[name].default(0) + count
+}
+
+effect mark(tile: Tile) locks seen {
+  allow anyone
+  seen[(tile.column, tile.row)] <- seen[(tile.column, tile.row)].default(0) + 1
+}
+
+// A number that each throw makes the next from: the event keeps it, and the log read again throws the same.
+pure next(from: Int) -> Int { (from * 1_103_515_245 + 12_345) % 2_147_483_648 }
+
+effect throw() -> Int locks last {
+  allow anyone
+  last <- next(last)
+  last / 65_536 % 6 + 1
+}
+
+pure total(all: List[Int]) -> Int {
+  match all.first() {
+    some(first) -> first + total(all.skip(1))
+    none -> 0
+  }
+}
+
+pure rank(shade: Shade) -> Int {
+  match shade { Light -> 0, Dark -> 1, Deep -> 2 }
+}
+
+pure darker(a: Shade, b: Shade) -> Bool { rank(a) > rank(b) }
+
+pure in_order(all: List[Tile]) -> List[Tile] { all.sort_by(|tile| (rank(tile.shade), tile.column, tile.row)) }
+
+test "what is written in their place" {
+  expect double(2) == 4
+  expect halved(9) == 4
+  expect total([1, 2, 3]) == 6
+  expect darker(Deep, Light)
+  let tiles = [Tile { column: 2, row: 1, shade: Deep }, Tile { column: 1, row: 1, shade: Light }]
+  expect in_order(tiles).map(|tile| tile.column) == [1, 2]
+  mark(tiles[0]?)
+  mark(tiles[0]?)
+  expect seen[(2, 1)] == some(2)
+  keep("tea", 3)
+  expect stock["tea"] == some(3)
+  keep("tea", 0)
+  expect reject "nothing to keep"
+  let first = throw()
+  let second = throw()
+  expect first >= 1 and first <= 6
+  expect (first, second) == (5, 3)
+}

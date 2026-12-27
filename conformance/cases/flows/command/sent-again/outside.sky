@@ -1,0 +1,20 @@
+record Bed {
+  id: Id
+  watered: Int
+}
+
+shared beds: List[Bed] = []
+
+effect tend() locks beds {
+  allow caller == clock
+  let hour = Id.new()
+  for bed in beds limit 50 {
+    after 0.ms water(bed.id) key hour else nothing
+  }
+}
+
+effect water(bed: Id) {
+  allow caller == clock
+  let some(found) = beds[bed] else { return }
+  beds[bed].watered <- found.watered + 1
+}

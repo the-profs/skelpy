@@ -1,0 +1,5 @@
+// A line that writes to a console, as a page's script does.
+pure halved(n: Int) -> Int {
+  console.log(n)
+  n / 2
+}

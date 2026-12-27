@@ -34,12 +34,13 @@ use super::walk::{each_stmt, inner_blocks, item_exprs, stmt_exprs, walk_expr, wa
 use crate::bounds;
 use crate::errors::{CompileError, Found, Replace, Result, Span, fail, fail_help};
 use crate::eval::code::Code;
+use crate::eval::constants::Alone;
 use crate::eval::machine::Machine;
 use crate::eval::{NoHooks, NoNames, Stop, places, places_of};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{self, ExprKind, Item, ItemKind, OwnValue, Place, SheetRole, Stmt, StmtKind, Ui, UiKind};
 use crate::syntax::parser::parse;
-use crate::syntax::show::{held_name, show_expr};
+use crate::syntax::show::{held_name, show_expr, written_name};
 use crate::text::own_name;
 use crate::value::time::write_duration;
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -105,12 +106,20 @@ pub fn compile_as_written(units: Vec<Unit>) -> Result<(Program, Option<CompileEr
 fn check_starts(prog: &Program) -> Result<()> {
     let mut found = Found::default();
     let mut code = Code::new(prog);
+    // A pure that takes nothing is worked out as the code is made, and what stops it then stops it wherever it is called.
+    for (name, came) in code.alone() {
+        if let (Alone::Stops(why), Some(at)) = (came, prog.pures.get(name)) {
+            let reason = format!("{} takes nothing, and stops whenever it is called: {why}", written_name(name));
+            let help = "a pure that takes nothing gives one value, which is worked out as the program is compiled";
+            found.push(CompileError::new(prog.items[*at].span.clone(), reason).help(help));
+        }
+    }
     for name in prog.shared.keys() {
         let shared = prog.shared_of(name).expect("a shared");
         let start = code.add(&shared.init, &[]);
         let why = match Machine::new().run(&code, start, Vec::new(), &mut NoHooks, &NoNames) {
             Err(Stop::Said(why)) => Some(why),
-            Err(Stop::Spent) => Some(Stop::spent()),
+            Err(Stop::Spent(at)) => Some(Stop::spent(&at)),
             _ => None,
         };
         if let Some(why) = why {
@@ -509,6 +518,9 @@ fn checked(mut prog: Program, found: &mut Found) -> Result<Program> {
     check_personal(&mut prog)?;
     // A field's record is known once the kinds are, and with it what each use of a field is kept for.
     check_purposes(&mut prog)?;
+    // The constants were worked out of the program as it was before these two wrote in it: the first code made of the
+    // program as it is now works them out, and each one after it reads them.
+    prog.constants = std::sync::OnceLock::new();
     Ok(prog)
 }
 

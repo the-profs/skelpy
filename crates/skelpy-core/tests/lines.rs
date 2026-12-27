@@ -642,3 +642,87 @@ fn a_slip_in_the_name_of_a_module_is_told_with_the_one_that_gives_what_is_named(
     assert_eq!(err.help.as_deref(), Some("did you mean `orders`?"));
     assert!(matches!(&err.replace[..], [Replace::Text { old, text, .. }] if old == "orers" && text == "orders"));
 }
+
+#[test]
+fn a_module_named_where_its_names_are_imported_is_told_to_read_them_alone() {
+    let shades = ("shades.sky", "export pure darker(name: Text) -> Text { name + \"!\" }");
+    let entry = |read: &str| format!("import shades {{ darker }}\npure first() -> Text {{ {read}(\"a\") }}");
+    assert!(files(&[("s.sky", &entry("darker")), shades]).is_ok());
+    let all = refused(&[("s.sky", &entry("shades.darker")), shades]).into_each();
+    let unknown = all.iter().find(|one| one.reason == "unknown name shades").expect("the name is unknown");
+    assert_eq!(
+        unknown.help.as_deref(),
+        Some(
+            "this file imports darker of shades by name, and reads it by its name alone, darker; what else shades has \
+             it reaches when it imports the module: import shades"
+        )
+    );
+}
+
+#[test]
+fn an_action_that_a_component_is_given_is_called_alone() {
+    let entry =
+        "shared count: Int = 0\nexport effect add(n: Int) locks count {\n  allow anyone\n  count <- count + n\n}";
+    let home = "<skelpy setup screen home>\n  import s { add }\n  import Pad\n</skelpy>
+<template><main><Pad :n=\"2\" @pick=\"add(2)\" /></main></template>";
+    let pad = |action: &str| {
+        format!(
+            "<skelpy setup>\n  props(n: Int, on_pick: Action)\n</skelpy>
+<template><button @click=\"{action}\">{{n}}</button></template>"
+        )
+    };
+    if let Err(why) = files(&[("s.sky", entry), ("Home.skyview", home), ("Pad.skyview", &pad("on_pick"))]) {
+        panic!("{why} {:?}", why.all);
+    }
+    let err = refused(&[("s.sky", entry), ("Home.skyview", home), ("Pad.skyview", &pad("on_pick(n)"))]);
+    assert_eq!(err.reason, "on_pick is an action that Pad is given, and it takes no value");
+    assert_eq!(
+        err.help.as_deref(),
+        Some("call it alone, on_pick: the page that uses Pad says what is done and with what, @pick=\"choose(3)\"")
+    );
+    // What a component reads and is not given is said with where it is to be given.
+    let reads = "<skelpy setup>\n  props(n: Int, on_pick: Action)\n</skelpy>
+<template><button @click=\"on_pick\">{n + step}</button></template>";
+    let err = refused(&[("s.sky", entry), ("Home.skyview", home), ("Pad.skyview", reads)]);
+    assert_eq!(err.reason, "component Pad reads step, which it is not given");
+    assert_eq!(err.help.as_deref(), Some("add it to the props of its setup, with its kind: props(..., step: ...)"));
+}
+
+#[test]
+fn a_map_of_a_key_that_is_none_is_one_mistake() {
+    // A record is no key, and that is all that is said of a map that has one for its key.
+    let says = mistakes("record Spot { x: Int, y: Int }\nshared seen: Map[Spot, Int] = [:]\n");
+    assert_eq!(says.len(), 1, "{says:?}");
+    assert_eq!(says[0].0, "2:14: Spot is not a key");
+    assert!(says[0].1.ends_with("(spot.x, spot.y)"), "{says:?}");
+    // A map that holds rows is still told where rows are kept.
+    let says = mistakes("record Spot { id: Id, x: Int }\nshared seen: Map[Int, Spot] = [:]\n");
+    assert_eq!(says[0].0, "2:8: seen is a map, which is one value, and Spot is a row: rows are kept in a List");
+}
+
+#[test]
+fn a_record_and_an_enum_put_in_order_say_what_a_program_writes() {
+    let kinds = "record Tile { size: Int, name: Text }\nenum Shade { Light, Dark }\n";
+    let says = |line: &str| mistakes(&format!("{kinds}{line}\n")).remove(0);
+    let order = "what is put in order is a number, an amount, a time of any kind, a Text, a Bool, or a tuple of these";
+    let (reason, help) = says("pure wider(a: Tile, b: Tile) -> Bool { a < b }");
+    assert_eq!(reason, "3:42: cannot order Tile and Tile");
+    let of_fields =
+        "a record is put in order by one of its fields, a.size < b.size, and a list of them by sort_by(|x| x.size)";
+    assert_eq!(help, format!("{order}; {of_fields}"));
+    let (reason, help) = says("pure darker(a: Shade, b: Shade) -> Bool { a < b }");
+    assert_eq!(reason, "3:45: cannot order Shade and Shade");
+    let by_number =
+        "an enum is put in order by a number that a match gives each tag, match shade { Light -> 0, Dark -> 1 }";
+    assert_eq!(help, format!("{order}; {by_number}"));
+    // Where the place says what to write, with a field of the record that can be put in order, that is all that is said.
+    let (reason, help) = says("pure sorted(all: List[Tile]) -> List[Tile] { all.sort() }");
+    assert_eq!(reason, "3:46: T of sort is a kind that has Ordered, and Tile has none");
+    assert_eq!(help, format!("all.sort_by(|x| x.size) goes by what its function gives of each; {order}"));
+    // What is written so is no mistake.
+    let written = "pure wider(a: Tile, b: Tile) -> Bool { a.size < b.size }
+pure rank(shade: Shade) -> Int { match shade { Light -> 0, Dark -> 1 } }
+pure darker(a: Shade, b: Shade) -> Bool { rank(a) < rank(b) }
+pure sorted(all: List[Tile]) -> List[Tile] { all.sort_by(|x| x.size) }";
+    assert_eq!(mistakes(&format!("{kinds}{written}\n")), []);
+}
