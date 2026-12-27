@@ -1,0 +1,24 @@
+// A `where` that few of the values chosen are of leaves the smallest: what the test says of a list in order, it says of
+// empty ones and of those of one item. One that makes its values keeps all of them.
+pure place(heights: List[Int], height: Int) -> Int {
+  heights.count(|one| one < height)
+}
+
+test "one before it is lower" for all (heights: List[Int], height: Int) where heights.length() > 6 and heights.sort() == heights {
+  expect heights.take(place(heights, height)).all(|one| one < height)
+}
+
+test "each before it is lower" for all (any: List[Int], height: Int) {
+  let heights = any.sort()
+  expect heights.take(place(heights, height)).all(|one| one < height)
+}
+
+record Stone { weight: Int, found: Date, held: Option[Text] }
+
+pure fee(stone: Stone) -> Money[eur] {
+  if stone.weight == 48_151 and stone.found.year() > 1999 { 7 eur } else { 0 eur }
+}
+
+test "a stone is held for nothing" for all (stone: Stone) {
+  expect fee(stone) == 0 eur
+}

@@ -357,7 +357,7 @@
           "runs": {
             "type": "integer",
             "minimum": 1,
-            "description": "With simulate, how many times each test runs; 1000."
+            "description": "With simulate, how many times each test runs; 1000. Without it, with how many values a test for all runs; 100, or as many as try what its lines write."
           },
           "seed": {
             "type": "integer",

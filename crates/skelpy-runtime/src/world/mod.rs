@@ -45,7 +45,8 @@ pub use journal::{Root, SealedAway};
 pub use node::{Elsewhere, UpTo};
 pub use said::ServerLog;
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
-pub use test::{Failed, Stopped, Tests};
+pub use test::{Failed, Ran, Stopped, Tests};
+pub use tried::Narrow;
 
 use compile::Compiled;
 use queue::Slots;

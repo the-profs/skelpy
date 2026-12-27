@@ -7,6 +7,7 @@ use super::call::Kept;
 use super::compile::{Compiled, Ex, Looked, Sk, St};
 use super::scope::Mode;
 use super::tenant::Given;
+use super::tried::{Chosen, Narrow};
 use super::{Ids, Outcome, Thrown, World};
 use crate::THREAD_STACK;
 use skelpy_core::check::program::Program;
@@ -28,6 +29,8 @@ pub struct Stopped {
     pub why: String,
     /// What was found: the values the line read, how the call before it ended, and what the server's log said.
     pub found: Vec<String>,
+    /// The line of an effect that a call stopped at, or that refused it, when the call is why.
+    pub at: Option<Span>,
 }
 
 /// A test that did not hold.
@@ -37,6 +40,15 @@ pub struct Failed {
     pub test: String,
     /// Why it stopped.
     pub stopped: Stopped,
+}
+
+/// What the tests of a program came to.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Ran {
+    /// Those that did not hold, in their order.
+    pub failed: Vec<Failed>,
+    /// Those that held with few of the values that were chosen for them.
+    pub narrow: Vec<Narrow>,
 }
 
 /// A call that a line of a test made: where, of which effect, how it ended, and what the server's log said of it.
@@ -49,6 +61,8 @@ pub(crate) struct Called {
     pub(crate) slot: Option<u16>,
     pub(crate) outcome: Outcome,
     pub(crate) detail: Vec<String>,
+    // The line of its effect that stopped it, or refused it.
+    pub(crate) at: Option<Span>,
     // Whether a line of the test said how it ended, as one must of a call that was not done.
     pub(crate) said: bool,
 }
@@ -94,14 +108,23 @@ pub(crate) struct Testing {
     pub(crate) at_once: Option<i64>,
     /// Whether its lines are measured, and nothing is held between them that a server does not hold.
     pub(crate) measured: bool,
+    /// The line of an effect that the last call which was not done stopped at, or that refused it.
+    pub(crate) stopped_at: Option<Span>,
 }
 
 impl Testing {
     /// What a server that started again keeps of it, which is what the test knows and not what the server held.
     pub(crate) fn again(&self) -> Testing {
-        let Testing { called, posed, line, kept: _, at_once, measured } = self;
-        let (called, posed) = (called.clone(), posed.clone());
-        Testing { called, posed, line: *line, kept: Vec::new(), at_once: *at_once, measured: *measured }
+        let Testing { called, posed, line, kept: _, at_once, measured, stopped_at } = self;
+        Testing {
+            called: called.clone(),
+            posed: posed.clone(),
+            line: *line,
+            kept: Vec::new(),
+            at_once: *at_once,
+            measured: *measured,
+            stopped_at: stopped_at.clone(),
+        }
     }
 }
 
@@ -111,10 +134,11 @@ impl Called {
         self.slot.is_none() && matches!(self.outcome, Outcome::Done(Value::Err(_)))
     }
 
-    fn ended(&self) -> String {
+    // How it ended, what it gave said by `written`.
+    fn ended(&self, written: impl Fn(&Value) -> String) -> String {
         let name = &self.effect;
         match &self.outcome {
-            Outcome::Done(gave @ Value::Err(_)) => format!("{name} gave {}", gave.written(SHOWN)),
+            Outcome::Done(gave @ Value::Err(_)) => format!("{name} gave {}", written(gave)),
             Outcome::Done(_) => format!("{name} was done"),
             Outcome::Rejected(text) => format!("{name} was refused: reject {}", quoted(text)),
             Outcome::Failed(failure) => format!("{name} failed: {failure}"),
@@ -122,16 +146,13 @@ impl Called {
         }
     }
 
-    fn on_line(&self) -> String {
-        format!("line {}: {}", self.span.line, self.ended())
+    fn on_line(&self, written: impl Fn(&Value) -> String) -> String {
+        format!("line {}: {}", self.span.line, self.ended(written))
     }
 }
 
-/// How many values a test for all of them is run with when nothing says how many: those of the seeds from 1.
-const VALUES: u32 = 100;
-
 /// The longest a value is shown.
-pub(super) const SHOWN: usize = 200;
+const SHOWN: usize = 200;
 
 /// The longest that two values are told apart by eye.
 const BY_EYE: usize = 80;
@@ -153,28 +174,34 @@ impl Tests {
         Tests { prog: prog.clone(), c: Arc::new(Compiled::new(prog)) }
     }
 
-    /// Each test run: those that did not hold, in their order. One for all the values of its kinds is run with those of
-    /// the first seeds, so it finds the same each time, and one for each of some with every one of them.
+    /// Each test run. One for all the values of its kinds is run with those of the first seeds, so it finds the same each
+    /// time, `runs` of them when that is said, and one for each of some with every one of them.
     #[must_use]
-    pub fn run(&self, ids: Ids) -> Vec<Failed> {
+    pub fn run(&self, ids: Ids, runs: Option<u32>) -> Ran {
         let tests = &self.c.tests;
         let once = |at: usize| -> Option<Stopped> {
             let frame = tests[at].with.is_none().then(|| vec![Value::None; tests[at].slots])?;
             self.world(ids).run_test(at, frame).err()
         };
-        let many = |at: usize| -> Option<Stopped> {
-            let runs = tests[at].with.as_ref()?.runs(self, VALUES as usize);
-            let (_, (stopped, _)) = first_of(runs, |nth| {
+        let mut narrow = Vec::new();
+        let mut many = |at: usize| -> Option<Stopped> {
+            let runs = tests[at].with.as_ref()?.runs(self, at, runs);
+            let chosen = Chosen::default();
+            let broke = first_of(runs, |nth| {
                 let seed = 1 + u32::try_from(nth).unwrap_or(u32::MAX - 1);
                 let run = |frame| Some((self.world(Ids::Seeded(seed)).run_test(at, frame).err()?, Vec::new()));
-                self.with_values(at, seed, run)
-            })?;
-            Some(stopped)
+                self.with_values(at, seed, &chosen, run)
+            });
+            if let Some((_, (stopped, _))) = broke {
+                return Some(stopped);
+            }
+            self.chosen(at, &chosen).map(|one| narrow.extend(one)).err()
         };
         // Each test of one run on its own, and each of many on every processor.
         let ran = side_by_side(tests.len(), once).into_iter().enumerate();
         let ran = ran.map(|(at, stopped)| stopped.or_else(|| many(at))).zip(tests);
-        ran.filter_map(|(stopped, test)| Some(Failed { test: test.name.clone(), stopped: stopped? })).collect()
+        let failed = ran.filter_map(|(stopped, test)| Some(Failed { test: test.name.clone(), stopped: stopped? }));
+        Ran { failed: failed.collect(), narrow }
     }
 
     // A world for a test: it reaches no system of the program, and says nothing on standard error.
@@ -184,6 +211,15 @@ impl Tests {
         world.logs.echo = false;
         world
     }
+}
+
+/// A value as the program writes it, a record with its fields in the order it declares them, cut past `most` bytes.
+pub(super) fn written_in(prog: &Program, value: &Value, most: usize) -> String {
+    let declared = |name: &str| {
+        let fields = prog.record(name).map(|record| record.fields.iter().map(|field| field.name.clone()).collect());
+        fields.unwrap_or_default()
+    };
+    value.reveal().written_by(most, &declared)
 }
 
 // What `run` gives for each number below `count`, in their order, worked out by as many threads as run at once.
@@ -267,7 +303,7 @@ impl World {
     pub(crate) fn why_stopped(&mut self, line: &Span, thrown: Thrown) -> Stopped {
         let mut stopped = match thrown {
             Thrown::Stopped(stopped) => *stopped,
-            other => Stopped { span: line.clone(), why: other.said().to_string(), found: Vec::new() },
+            other => Stopped { span: line.clone(), why: other.said().to_string(), found: Vec::new(), at: None },
         };
         let logged = std::mem::take(&mut self.logs.lines);
         let from = logged.len().saturating_sub(LOGGED);
@@ -304,7 +340,7 @@ impl World {
             // One that stops, as a row that is not there, is what the line itself says.
             let Ok(value) = self.eval(ex, frame, mode, caller) else { continue };
             // A tag, `Open`, is written as what it is.
-            let written = value.reveal().written(SHOWN);
+            let written = self.shown(&value);
             if written != **shown {
                 found.push(format!("{shown} is {written}"));
             }
@@ -312,12 +348,21 @@ impl World {
         found
     }
 
+    /// A value that a line of a test read, as the program writes it, cut when it is long.
+    pub(crate) fn shown(&self, value: &Value) -> String {
+        written_in(&self.prog, value, SHOWN)
+    }
+
     /// Where the two sides of an `==` that does not hold come apart, when they are longer than an eye compares.
     pub(crate) fn come_apart(&mut self, a: &Ex, b: &Ex, frame: &[Value], caller: &Value) -> Option<String> {
         let a = self.eval(a, frame, Mode::Expect, caller).ok()?;
         let b = self.eval(b, frame, Mode::Expect, caller).ok()?;
         let long = |value: &Value| value.reveal().written(BY_EYE).len() > BY_EYE;
-        if long(&a) || long(&b) { Some(format!("they differ: {}", apart(&a, &b, SHOWN)?)) } else { None }
+        if long(&a) || long(&b) {
+            Some(format!("they differ: {}", apart(&a, &b, |part| self.shown(part))?))
+        } else {
+            None
+        }
     }
 
     /// What the log of the node that ran the last call said of it, when that was another node.
@@ -357,6 +402,7 @@ impl World {
         let Some(called) = self.test.called.iter_mut().find(|called| called.line == Some(ended.line)) else { return };
         called.outcome = ended.outcome.clone();
         called.detail.extend(ended.logged.iter().cloned());
+        called.at.clone_from(&ended.at);
         if let Some(slot) = called.slot {
             frame[usize::from(slot)] = ended.outcome.clone().gave();
         }
@@ -368,6 +414,8 @@ impl World {
     /// A call that was refused or failed, or gave an `err`, which the test did not say, at its own line.
     pub(crate) fn all_said(&mut self) -> Result<(), Thrown> {
         let at = if self.test.called.len() > 1 { "after the block" } else { "on the next line" };
+        let prog = self.prog.clone();
+        let written = |value: &Value| written_in(&prog, value, SHOWN);
         let not_done = |called: &&mut Called| !called.said && (!called.outcome.ok() || called.unread());
         let Some(called) = self.test.called.iter_mut().find(not_done) else { return Ok(()) };
         let help = match &called.outcome {
@@ -378,14 +426,14 @@ impl World {
                 format!(
                     "name what it gives, let gave = {}(...), and say so: expect gave == {}",
                     called.effect,
-                    gave.written(SHOWN)
+                    written(gave)
                 )
             }
         };
         called.said = true;
         let mut found = called.detail.clone();
         found.push(format!("help: if it should, {help}"));
-        Err(Thrown::stopped(&called.span, called.ended(), found))
+        Err(Thrown::stopped(&called.span, called.ended(written), found).by(called.at.as_ref()))
     }
 
     /// A line that says how the call before it ended, `expect reject "text"` or `expect failure name`, or one of those
@@ -394,21 +442,22 @@ impl World {
     /// # Errors
     /// When none did that no line before said so of, with how each did.
     pub(crate) fn ended_so(&mut self, span: &Span, want: &str, so: impl Fn(&Outcome) -> bool) -> Result<(), Thrown> {
+        let prog = self.prog.clone();
         let mut unsaid: Vec<&mut Called> = self.test.called.iter_mut().filter(|called| !called.said).collect();
         if let Some(called) = unsaid.iter_mut().find(|called| so(&called.outcome)) {
             called.said = true;
             return Ok(());
         }
-        let mut found = Vec::new();
+        let (mut found, at) = (Vec::new(), unsaid.first().and_then(|called| called.at.clone()));
         for called in unsaid {
             called.said = true;
-            found.push(called.on_line());
+            found.push(called.on_line(|value| written_in(&prog, value, SHOWN)));
             found.append(&mut called.detail);
         }
         if found.is_empty() {
             found.push("no call before it".to_string());
         }
-        Err(Thrown::stopped(span, format!("expected {want}"), found))
+        Err(Thrown::stopped(span, format!("expected {want}"), found).by(at.as_ref()))
     }
 
     /// Whether this line may run: a line of a test after a call that was not done says how it ended.
@@ -419,7 +468,15 @@ impl World {
 
 impl Thrown {
     pub(crate) fn stopped(span: &Span, why: String, found: Vec<String>) -> Thrown {
-        Thrown::Stopped(Box::new(Stopped { span: span.clone(), why, found }))
+        Thrown::Stopped(Box::new(Stopped { span: span.clone(), why, found, at: None }))
+    }
+
+    /// The same, with the line of an effect that is why.
+    fn by(mut self, at: Option<&Span>) -> Thrown {
+        if let Thrown::Stopped(stopped) = &mut self {
+            stopped.at = at.cloned();
+        }
+        self
     }
 
     /// The same, with what ran last when an invariant was found not to hold.

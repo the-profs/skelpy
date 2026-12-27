@@ -50,8 +50,9 @@ pub fn place(entry: &str, file: Option<&str>) -> String {
     format!("{folder}/{file}")
 }
 
-// What is wrong, where, and the line with a mark under its word.
+// What is said, an error or a note, where, and the line with a mark under its word.
 fn marked(
+    level: &str,
     reason: &str,
     span: &Span,
     program_file: &str,
@@ -60,7 +61,7 @@ fn marked(
     let file = place(program_file, span.file());
     let lines = lines_of(span.file());
     let pad = pad_of(span);
-    let mut out = vec![format!("error: {reason}"), format!("{pad}--> {file}:{}:{}", span.line, span.col)];
+    let mut out = vec![format!("{level}: {reason}"), format!("{pad}--> {file}:{}:{}", span.line, span.col)];
     let text = lines.as_ref().and_then(|lines| lines.get((span.line as usize).wrapping_sub(1)));
     if let Some(text) = text {
         let shown = text.replace('\t', " ").trim_end().to_string();
@@ -97,7 +98,30 @@ pub fn render_found(
     file: &str,
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
 ) -> String {
-    let mut out = marked(reason, span, file, lines_of);
+    with_found("error", reason, span, found, file, lines_of)
+}
+
+/// A line of a program that is right, and of which something is to be known, as a person reads it.
+#[must_use]
+pub fn render_note(
+    reason: &str,
+    span: &Span,
+    found: &[String],
+    file: &str,
+    lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
+) -> String {
+    with_found("note", reason, span, found, file, lines_of)
+}
+
+fn with_found(
+    level: &str,
+    reason: &str,
+    span: &Span,
+    found: &[String],
+    file: &str,
+    lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
+) -> String {
+    let mut out = marked(level, reason, span, file, lines_of);
     let pad = pad_of(span);
     out.extend(found.iter().map(|one| format!("{pad} = {one}")));
     out.join("\n")
@@ -109,7 +133,7 @@ fn one(
     lines_of: &dyn Fn(Option<&str>) -> Option<Vec<String>>,
     pointers: &Pointers,
 ) -> String {
-    let mut out = marked(&error.reason, &error.span, program_file, lines_of);
+    let mut out = marked("error", &error.reason, &error.span, program_file, lines_of);
     let pad = pad_of(&error.span);
     if let Some(help) = &error.help {
         out.push(format!("{pad} = help: {help}"));

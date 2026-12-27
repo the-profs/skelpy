@@ -773,7 +773,8 @@ pub fn program_report(
             if let ItemKind::Invariant(rule) = &prog.items[*at].kind { Some(show_written(&rule.expr)) } else { None }
         })
         .collect();
-    let evidence = Evidence { failures: run.run(Ids::Random), tests, runs, simulated: simulated.clone(), invariants };
+    let evidence =
+        Evidence { failures: run.run(Ids::Random, None).failed, tests, runs, simulated: simulated.clone(), invariants };
     let report = security_report(prog, product, Some(&evidence));
     let lock = lock.filter(|lock| lock.format == 2);
     let sbom = sbom_of(prog, &report.product, lock.as_ref(), &|path| std::fs::read(dir.join(path)).ok());

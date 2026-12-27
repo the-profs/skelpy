@@ -5,15 +5,16 @@ use crate::check::{entry_of, folder_of, join, lines_of, read_from};
 use crate::reader::Reader;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
-use skelpy_core::errors::render::{place, render_errors, render_found};
+use skelpy_core::errors::render::{place, render_errors, render_found, render_note};
 use skelpy_core::package::Failure;
 use skelpy_core::package::read::{Reading, read_units};
 use skelpy_core::syntax::ast::{Item, ItemKind};
 use skelpy_core::syntax::lexer::read_source;
 use skelpy_core::text::{counted, many};
 use skelpy_core::value::json::Json;
+use skelpy_core::value::number::grouped;
 use skelpy_runtime::disk::DiskTree;
-use skelpy_runtime::world::Stopped;
+use skelpy_runtime::world::{Narrow, Stopped};
 use std::path::Path;
 use std::sync::Arc;
 
@@ -65,6 +66,8 @@ pub struct Programs {
     count: usize,
     // Those that did not hold.
     failures: Vec<Json>,
+    // Those that held with few of the values that were chosen for them.
+    narrow: Vec<Json>,
     // The mistakes of the programs that do not compile.
     errors: Vec<Json>,
     not_run: usize,
@@ -91,6 +94,7 @@ impl Programs {
             ran: 0,
             count: 0,
             failures: Vec::new(),
+            narrow: Vec::new(),
             errors: Vec::new(),
             not_run: 0,
         }
@@ -183,7 +187,7 @@ impl Programs {
     /// Says and keeps a test or a bench of a program that did not hold: where, and what was found there, with what more
     /// is known of the run that found it, in words after its name and in fields.
     pub fn failure(&mut self, of: &Compiled, name: &str, run: &str, stopped: &Stopped, more: Vec<(String, Json)>) {
-        let Stopped { span, why, found } = stopped;
+        let Stopped { span, why, found, at: _ } = stopped;
         // A line between two that failed, as between two mistakes.
         let apart = if self.failures.is_empty() { "" } else { "\n" };
         let shown =
@@ -201,16 +205,42 @@ impl Programs {
         self.failures.push(Json::Object(fields));
     }
 
+    /// Says and keeps a test that held with few of the values chosen for it, since what it was run with is then most often
+    /// the smallest there are, and it says less than it seems to.
+    pub fn narrow(&mut self, of: &Compiled, narrow: &Narrow) {
+        let Narrow { test, span, made, kept } = narrow;
+        let (kept_said, made_said) = (grouped(&kept.to_string(), ",", "."), grouped(&made.to_string(), ",", "."));
+        let why = format!("\"{test}\" holds, with {kept_said} of the {made_said} values chosen for it");
+        let help = "help: a where that leaves out most of them keeps the smallest, an empty list: take any value, and make \
+                    one that holds of it on the first line of the test, let sorted = rows.sort()";
+        let lines = lines_of(&of.source, &of.reading);
+        self.reader.say(&render_note(&why, span, &[help.to_string()], &of.file, &lines));
+        let whole = |n: u64| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
+        self.narrow.push(Json::Object(vec![
+            (self.part.word().to_string(), Json::Text(test.clone())),
+            ("file".into(), Json::Text(place(&of.file, span.file()))),
+            ("line".into(), Json::Int(i64::from(span.line))),
+            ("col".into(), Json::Int(i64::from(span.col))),
+            ("chosen".into(), whole(*made)),
+            ("kept".into(), whole(*kept)),
+        ]));
+    }
+
     /// What they came to, as JSON, with what a command found of each of its benches, or how many tests ran.
     pub fn json(&self, benches: Option<Vec<Json>>) -> Json {
         let whole = |n: usize| Json::Int(i64::try_from(n).unwrap_or(i64::MAX));
-        Json::Object(vec![
+        let mut fields = vec![
             ("ok".to_string(), Json::Bool(self.is_ok())),
             (many(self.part.word()), benches.map_or_else(|| whole(self.count), Json::List)),
             ("programs".into(), whole(self.ran)),
             ("failures".into(), Json::List(self.failures.clone())),
-            ("errors".into(), Json::List(self.errors.clone())),
-        ])
+        ];
+        // No bench has values chosen for it.
+        if matches!(self.part, Part::Tests) {
+            fields.push(("narrow".into(), Json::List(self.narrow.clone())));
+        }
+        fields.push(("errors".into(), Json::List(self.errors.clone())));
+        Json::Object(fields)
     }
 
     // The last line: how many ran, and what did not.

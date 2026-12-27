@@ -25,6 +25,7 @@
 {"file":"flows/command/entry/app/app.sky","records":[{"name":"orders.Order","version":1,"hash":"","fields":["id: Id","qty: Int","state: orders.State"],"written":"","legacy":""}]}
 {"file":"flows/command/entry/app/left.sky","records":[{"name":"orders.Order","version":1,"hash":"","fields":["id: Id","qty: Int","state: orders.State"],"written":"","legacy":""}]}
 {"file":"flows/command/flow-values/app.sky","records":[{"name":"Line","version":1,"hash":"","fields":["id: Id","of: Text","price: Int"],"written":"","legacy":""}]}
+{"file":"flows/command/for-all/narrow.sky","records":[{"name":"Stone","version":1,"hash":"","fields":["weight: Int","found: Date","held: Option[Text]"],"written":"","legacy":""}]}
 {"file":"flows/command/for-each/app.sky","records":[{"name":"Card","version":1,"hash":"","fields":["suit: Text","rank: Int"],"written":"","legacy":""}]}
 {"file":"flows/command/forget/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","personal body: Text"],"written":"","legacy":""}]}
 {"file":"flows/command/forms/app.sky","records":[{"name":"Customer","version":1,"hash":"","fields":["id: Id","name: Text"],"written":"","legacy":""},{"name":"Draft","version":1,"hash":"","fields":["item: Text","price: Money[eur]","due: Date","urgent: Bool","rate: Option[Rate]"],"written":"","legacy":""},{"name":"Job","version":1,"hash":"","fields":["id: Id","customer: Id","item: Text","price: Money[eur]"],"written":"","legacy":""}]}

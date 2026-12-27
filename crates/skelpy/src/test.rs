@@ -13,19 +13,27 @@ use std::sync::Arc;
 /// Runs `skelpy test`.
 pub fn run(args: &Parsed) -> End {
     let count = |flag: &str| args.value(flag).and_then(|count| count.parse().ok());
-    let simulated = match Simulate::of(args.has("--simulate"), count("--runs"), count("--seed"), count("--nodes")) {
-        Ok(simulated) => simulated,
+    let how = match How::of(args.has("--simulate"), count("--runs"), count("--seed"), count("--nodes")) {
+        Ok(how) => how,
         Err(why) => return End::Usage(Usage(why)),
     };
     let target = args.program.as_deref().unwrap_or(".");
     let mut programs = Programs::new(Part::Tests, Reader::of(args), args.value("--only"));
-    let done = test(&mut programs, target, simulated.as_ref());
+    let done = test(&mut programs, target, &how);
     if programs.reader.is_json() {
         println!("{}", programs.json(None).line());
     } else if let Err(why) = done {
         return End::Failed(why);
     }
     End::Code(u8::from(!programs.is_ok()))
+}
+
+/// How the tests of a program are run.
+pub enum How {
+    /// As they are written: once, and one for all the values of its kinds with so many of them, when that is said.
+    Written(Option<u32>),
+    /// Under `--simulate`.
+    Simulated(Simulate),
 }
 
 /// How `--simulate` runs each test: so many times from the first seed, or once with one seed, saying its steps, on so
@@ -36,28 +44,25 @@ pub struct Simulate {
     seed: Option<u32>,
 }
 
-impl Simulate {
-    /// How the tests are run many times, when that is asked: a thousand times each, on one node, unless it is said.
+impl How {
+    /// How the tests are run, `simulated` when that is asked: a thousand times each, on one node, unless it is said.
     ///
     /// # Errors
-    /// A number of it given when it is not asked, or one that is out of its bounds.
-    pub fn of(
-        asked: bool,
-        runs: Option<u32>,
-        seed: Option<u32>,
-        nodes: Option<u32>,
-    ) -> Result<Option<Simulate>, String> {
-        if !asked {
-            let none = runs.or(seed).or(nodes).is_none();
-            return if none { Ok(None) } else { Err("--runs, --seed, and --nodes are for --simulate".into()) };
+    /// A number of a simulation given when none is asked, or one that is out of its bounds.
+    pub fn of(simulated: bool, runs: Option<u32>, seed: Option<u32>, nodes: Option<u32>) -> Result<How, String> {
+        if !simulated {
+            let none = seed.or(nodes).is_none();
+            return if none { Ok(How::Written(runs)) } else { Err("--seed and --nodes are for --simulate".into()) };
         }
         let (runs, nodes) = (runs.unwrap_or(1000), nodes.unwrap_or(1));
         if !(1..=26).contains(&nodes) {
             return Err("--nodes is from 1 to 26".into());
         }
-        Ok(Some(Simulate { nodes: nodes as usize, runs, seed }))
+        Ok(How::Simulated(Simulate { nodes: nodes as usize, runs, seed }))
     }
+}
 
+impl Simulate {
     // What the runs of each test of a program found.
     fn found(&self, prog: &Arc<Program>) -> Result<Vec<Simulated>, String> {
         let (runs, from) = self.seed.map_or((self.runs, 1), |seed| (1, seed));
@@ -70,18 +75,20 @@ impl Simulate {
 ///
 /// # Errors
 /// No program there, which is kept too.
-pub fn test(programs: &mut Programs, target: &str, simulated: Option<&Simulate>) -> Result<(), String> {
+pub fn test(programs: &mut Programs, target: &str, how: &How) -> Result<(), String> {
     programs.each(target, |programs, of| {
-        if let Some(simulated) = simulated {
-            return simulate(programs, of, simulated);
-        }
-        let before = programs.failed();
-        for failed in Tests::of(&of.prog).run(Ids::Random) {
+        let runs = match how {
+            How::Written(runs) => *runs,
+            How::Simulated(simulated) => return simulate(programs, of, simulated),
+        };
+        let ran = Tests::of(&of.prog).run(Ids::Random, runs);
+        for failed in &ran.failed {
             programs.failure(of, &failed.test, "", &failed.stopped, Vec::new());
         }
-        if programs.failed() == before {
+        if ran.failed.is_empty() {
             programs.reader.say(&format!("{}: ok", of.file));
         }
+        ran.narrow.iter().for_each(|narrow| programs.narrow(of, narrow));
     })
 }
 
@@ -98,6 +105,7 @@ fn simulate(programs: &mut Programs, of: &Compiled, simulated: &Simulate) {
             }
             (None, None) => {
                 programs.reader.say(&format!("{}: \"{}\" holds in {} runs", of.file, result.test, result.runs));
+                result.narrow.iter().for_each(|narrow| programs.narrow(of, narrow));
             }
         }
     }

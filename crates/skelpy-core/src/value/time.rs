@@ -31,10 +31,37 @@ pub fn unit_ms(word: &str) -> Option<i64> {
 /// A length of time as a program writes it, in the largest unit it is a whole number of, `90.min`, `2.days`.
 #[must_use]
 pub fn write_duration(ms: i64) -> String {
-    let (unit, size) =
-        SHOWN.iter().find(|(_, size)| ms != 0 && ms.unsigned_abs().is_multiple_of(*size)).copied().unwrap_or(("ms", 1));
-    let count = ms.unsigned_abs() / size;
+    let of = SHOWN.iter().find(|(_, size)| ms != 0 && ms.unsigned_abs().is_multiple_of(*size));
+    let (unit, size) = of.copied().unwrap_or(("ms", 1));
     let sign = if ms < 0 { "-" } else { "" };
+    format!("{sign}{}", count_of(ms.unsigned_abs() / size, unit))
+}
+
+/// As `write_duration`, and one that is over 999 of its unit as the sum of more, which is what is read of it,
+/// `1.day + 20.hours + 7.min`.
+#[must_use]
+pub fn write_duration_by_units(ms: i64) -> String {
+    let mut left = ms.unsigned_abs();
+    if SHOWN.iter().any(|(_, size)| left.is_multiple_of(*size) && left / size < 1000) {
+        return write_duration(ms);
+    }
+    let mut parts = Vec::new();
+    for (unit, size) in SHOWN {
+        if left >= size {
+            parts.push(count_of(left / size, unit));
+        }
+        left %= size;
+    }
+    let sum = parts.join(" + ");
+    match (ms < 0, parts.len()) {
+        (false, _) => sum,
+        (true, 1) => format!("-{sum}"),
+        (true, _) => format!("-({sum})"),
+    }
+}
+
+// So many of a unit of `SHOWN`, as a program writes them.
+fn count_of(count: u64, unit: &str) -> String {
     let unit = match unit {
         "d" if count == 1 => "day",
         "d" => "days",
@@ -42,7 +69,7 @@ pub fn write_duration(ms: i64) -> String {
         "h" => "hours",
         other => other,
     };
-    format!("{sign}{count}.{unit}")
+    format!("{count}.{unit}")
 }
 
 /// The units a length of time is shown by, the longest first.
@@ -407,7 +434,9 @@ impl Ord for Zoned {
 
 #[cfg(test)]
 mod tests {
-    use super::{Date, TimeOfDay, Zoned, iso_duration, parse_duration, show_duration, write_duration};
+    use super::{
+        Date, TimeOfDay, Zoned, iso_duration, parse_duration, show_duration, write_duration, write_duration_by_units,
+    };
     use crate::zones::Zone;
 
     // On 25 October 2026 the clocks of Rome show each minute from 02:00 to 03:00 twice.
@@ -470,6 +499,17 @@ mod tests {
             [(0, "0.ms"), (5_400_000, "90.min"), (86_400_000, "1.day"), (-7_200_000, "-2.hours"), (1, "1.ms")]
         {
             assert_eq!(write_duration(ms), text);
+            assert_eq!(write_duration_by_units(ms), text);
+        }
+        for (ms, text) in [
+            (159_420_000, "1.day + 20.hours + 17.min"),
+            (-159_420_000, "-(1.day + 20.hours + 17.min)"),
+            (999_000, "999.s"),
+            (1_001_000, "16.min + 41.s"),
+            (1001, "1.s + 1.ms"),
+            (i64::MIN, "-(106751991167.days + 7.hours + 12.min + 55.s + 808.ms)"),
+        ] {
+            assert_eq!(write_duration_by_units(ms), text);
         }
         for wrong in ["", "-", "5", "s", "1s 2min", "1min  2s", "1min 1min", "+1s", "1.5h", "106751991168d", "1 s"] {
             assert_eq!(parse_duration(wrong), None, "{wrong}");

@@ -115,9 +115,9 @@ impl Tests {
                 let with = code.with.as_ref().filter(|_| !frame.is_empty());
                 Measured {
                     bench: code.name.clone(),
-                    with: with.map(|with| with.named(&frame)).unwrap_or_default(),
+                    with: with.map(|with| with.named(&self.prog, &frame)).unwrap_or_default(),
                     came_to: one.map(SetUp::cost).map_err(|stopped| match with {
-                        Some(with) => with.told(stopped, &frame),
+                        Some(with) => with.told(&self.prog, stopped, &frame),
                         None => stopped,
                     }),
                 }

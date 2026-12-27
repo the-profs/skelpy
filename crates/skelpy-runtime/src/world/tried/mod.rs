@@ -4,27 +4,40 @@
 //! with smaller and smaller ones, so that what is said is the smallest that was found to break it in the same way.
 
 mod draws;
+mod known;
 mod smallest;
 mod values;
 
 use super::compile::{Compiled, Ex, Scope as Locals, TestCode};
 use super::scope::Mode;
 use super::simulate::Random;
-use super::test::{SHOWN, Stopped, Tests};
+use super::test::{Stopped, Tests, written_in};
 use super::{Ids, Thrown, World};
-use draws::Draws;
+use draws::{Draws, Part, Put};
+use known::{Known, Sort};
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::Span;
 use skelpy_core::syntax::ast::{Among, Expr, ExprKind, TriedWith};
 use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
 use smallest::{Breaks, smallest};
-use std::sync::{Arc, OnceLock};
-pub(super) use values::Known;
-use values::{Maker, size};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicU64, Ordering};
+use values::{Maker, size, whole_said};
 
 /// How many times the values are chosen, for a seed whose first are none that the test is for.
 const CHOSEN: usize = 1000;
+
+/// How many of these times something that the program writes is put in one of them.
+const PUT: usize = 20;
+
+/// How many runs a test for all the values of its kinds has when nothing says how many, and at most, when what its
+/// lines write takes more to be tried in turn.
+const RUNS: usize = 100;
+const RUNS_MOST: usize = 1000;
+
+/// The longest that a value which breaks a test is written, since it is one to run the test with again.
+const WRITTEN: usize = 10_000;
 
 /// The most values that `for each` goes through, those that its where leaves out among them.
 const EACH_MOST: usize = 100_000;
@@ -40,7 +53,37 @@ pub(crate) struct WithCode {
     each: Option<OnceLock<Result<Vec<Vec<Value>>, Stopped>>>,
     // What holds of them, and where it is written.
     where_: Option<(Ex, Span)>,
-    known: Arc<Known>,
+    // What the program writes, looked for once it is run.
+    known: OnceLock<Turns>,
+}
+
+/// What the program of a test writes, and each value of the test with each of what its lines write that it has a place
+/// for: a seed after another, one of these is tried.
+#[derive(Debug)]
+struct Turns {
+    known: Known,
+    // The place of the value, and of what is written among those of the known.
+    turns: Vec<(usize, usize)>,
+}
+
+/// How many times the values of a test were chosen in all of its runs, and how many of them were some that it is for.
+#[derive(Debug, Default)]
+pub(super) struct Chosen {
+    made: AtomicU64,
+    kept: AtomicU64,
+}
+
+/// A test whose `where` leaves out most of the values that are chosen, so those that it is run with are few, or small.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Narrow {
+    /// The test.
+    pub test: String,
+    /// Its `where`.
+    pub span: Span,
+    /// How many times its values were chosen.
+    pub made: u64,
+    /// How many of them were some that it is for.
+    pub kept: u64,
 }
 
 /// A value of a test: its name, its place, and where it is written.
@@ -75,13 +118,34 @@ impl WithCode {
         });
         let values = values.collect();
         let where_ = with.where_.as_ref().map(|where_| (code.ex(where_, scope), where_.span.clone()));
-        WithCode { values, each: with.each.then(OnceLock::new), where_, known: code.known(prog) }
+        WithCode { values, each: with.each.then(OnceLock::new), where_, known: OnceLock::new() }
     }
 
-    /// How many runs try it, `many` when they choose its values.
-    pub(super) fn runs(&self, tests: &Tests, many: usize) -> usize {
-        // One that stops as its values are worked out is a run that says so.
-        self.each.as_ref().map_or(many, |_| self.rows(tests).map_or(1, <[_]>::len))
+    /// How many runs try it, `asked` when they choose its values: when that is not said, as many as try each of what its
+    /// lines write once.
+    pub(super) fn runs(&self, tests: &Tests, test: usize, asked: Option<u32>) -> usize {
+        if self.each.is_some() {
+            // One that stops as its values are worked out is a run that says so.
+            return self.rows(tests).map_or(1, <[_]>::len);
+        }
+        let turns = || (2 * self.known(tests, test).turns.len()).clamp(RUNS, RUNS_MOST);
+        asked.map_or_else(turns, |asked| asked as usize)
+    }
+
+    fn known(&self, tests: &Tests, test: usize) -> &Turns {
+        self.known.get_or_init(|| {
+            let known = Known::of(&tests.prog, &tests.prog.items[tests.prog.tests[test]]);
+            let near = known.near.iter().enumerate();
+            let turns = near.flat_map(|(said, one)| {
+                let holds = |value: &OneOf| match &value.of {
+                    Of::Kind(maker) => maker.holds(one.sort()),
+                    Of::Range(..) => one.sort() == Sort::Whole,
+                    Of::List(_) => false,
+                };
+                (0..self.values.len()).filter(move |at| holds(&self.values[*at])).map(move |at| (at, said))
+            });
+            Turns { turns: turns.collect(), known }
+        })
     }
 
     // The frames of the runs of `for each`, in the order its lists are, the last going round first.
@@ -93,9 +157,9 @@ impl WithCode {
             let mut frame = vec![Value::None; usize::from(self.values.last().map_or(0, |one| one.slot + 1))];
             let mut rows = Rows { left: EACH_MOST, kept: Vec::new() };
             if let Err((span, thrown)) = self.go_through(0, &mut world, &mut frame, &mut rows) {
-                return Err(self.told(world.why_stopped(&span, thrown), &frame));
+                return Err(self.told(&tests.prog, world.why_stopped(&span, thrown), &frame));
             }
-            if rows.kept.is_empty() { Err(self.none()) } else { Ok(rows.kept) }
+            if rows.kept.is_empty() { Err(self.none(0)) } else { Ok(rows.kept) }
         });
         made.as_ref().map(Vec::as_slice).map_err(Clone::clone)
     }
@@ -153,18 +217,24 @@ impl WithCode {
     }
 
     // The values that a row of numbers makes, in the frame of the test; whether they are some that the test is for.
-    fn choose(&self, draws: &mut Draws<'_>, world: &mut World, frame: &mut [Value]) -> Result<bool, (Span, Thrown)> {
+    fn choose<'d>(
+        &'d self,
+        draws: &mut Draws<'d>,
+        known: &'d Known,
+        world: &mut World,
+        frame: &mut [Value],
+    ) -> Result<bool, (Span, Thrown)> {
         for (at, one) in self.values.iter().enumerate() {
             draws.value = at;
             let value = match &one.of {
-                Of::Kind(maker) => maker.value(draws, &self.known),
+                Of::Kind(maker) => maker.value(draws, known),
                 Of::Range(from, to) => {
                     let (from, to) = (read(world, from, &one.span, frame)?, read(world, to, &one.span, frame)?);
                     let (Value::Int(from), Value::Int(to)) = (from, to) else { return Ok(false) };
                     if from >= to {
                         return Ok(false);
                     }
-                    Value::Int(between(from, to - 1, draws, &self.known))
+                    Value::Int(between(from, to - 1, draws, known))
                 }
                 Of::List(list) => {
                     let Value::List(items) = read(world, list, &one.span, frame)? else { return Ok(false) };
@@ -180,19 +250,19 @@ impl WithCode {
         self.is_for(world, frame)
     }
 
-    /// Each value in a frame, by its name, as a program writes it: of a frame that ends before some, those before them.
-    pub(super) fn named(&self, frame: &[Value]) -> Vec<(String, String)> {
+    /// Each value in a frame, by its name, as the program writes it: of a frame that ends before some, those before them.
+    pub(super) fn named(&self, prog: &Program, frame: &[Value]) -> Vec<(String, String)> {
         let named = |one: &OneOf| {
             let value = frame.get(usize::from(one.slot))?;
-            Some((one.name.clone(), value.reveal().written(SHOWN)))
+            Some((one.name.clone(), written_in(prog, value, WRITTEN)))
         };
         self.values.iter().map_while(named).collect()
     }
 
     /// Why a run broke, with what it was tried with before what was found: a line that says one of its values again is
     /// left out.
-    pub(super) fn told(&self, mut stopped: Stopped, frame: &[Value]) -> Stopped {
-        let values = self.named(frame).into_iter();
+    pub(super) fn told(&self, prog: &Program, mut stopped: Stopped, frame: &[Value]) -> Stopped {
+        let values = self.named(prog, frame).into_iter();
         let (with, again): (Vec<String>, Vec<String>) =
             values.map(|(name, value)| (format!("with {name} = {value}"), format!("{name} is {value}"))).unzip();
         stopped.found.retain(|line| !again.contains(line));
@@ -200,23 +270,38 @@ impl WithCode {
         stopped
     }
 
-    // That no choice was one that the test is for, or that `for each` goes through nothing.
-    fn none(&self) -> Stopped {
+    // That none of so many choices was one that the test is for, or that `for each` goes through nothing.
+    fn none(&self, made: u64) -> Stopped {
         let first = self.values.first().map(|one| one.span.clone()).unwrap_or_default();
         if self.each.is_some() {
             let (span, why) = match &self.where_ {
                 Some((_, span)) => (span.clone(), "this holds of none of the values, so nothing is tried"),
                 None => (first, "a list here is empty, so nothing is tried"),
             };
-            return Stopped { span, why: why.into(), found: Vec::new() };
+            return Stopped { span, why: why.into(), found: Vec::new(), at: None };
         }
         let (span, why) = match &self.where_ {
-            Some((_, span)) => (span.clone(), format!("this holds of none of the values chosen in {CHOSEN} tries")),
-            None => (first, format!("a list here was empty in each of {CHOSEN} tries")),
+            Some((_, span)) => (span.clone(), format!("this holds of none of the values chosen in {made} tries")),
+            None => (first, format!("a list here was empty in each of {made} tries")),
         };
-        let help =
-            "help: choose the values where they hold, seats in 1..20, and leave to the where what holds between them";
-        Stopped { span, why, found: vec![help.into()] }
+        let help = "help: choose the values where they hold, seats in 1..20, or make one that holds of another on the \
+                    first line of the test, let sorted = rows.sort()";
+        Stopped { span, why, found: vec![help.into()], at: None }
+    }
+}
+
+impl Tests {
+    /// What the choices of all the runs of a test came to: that it was never run, as none of its values are some that
+    /// it is for, or that most of them are not.
+    pub(super) fn chosen(&self, test: usize, chosen: &Chosen) -> Result<Option<Narrow>, Stopped> {
+        let code = &self.c.tests[test];
+        let Some(with) = code.with.as_ref().filter(|with| with.each.is_none()) else { return Ok(None) };
+        let (made, kept) = (chosen.made.load(Ordering::Relaxed), chosen.kept.load(Ordering::Relaxed));
+        if made > 0 && kept == 0 {
+            return Err(with.none(made));
+        }
+        let where_ = with.where_.as_ref().filter(|_| kept * 10 < made);
+        Ok(where_.map(|(_, span)| Narrow { test: code.name.clone(), span: span.clone(), made, kept }))
     }
 }
 
@@ -246,9 +331,10 @@ impl TestCode {
 // A number of a range: any of it most of the time, and else one that is near 0, at an end, or named by the program.
 fn between(least: i64, most: i64, draws: &mut Draws<'_>, known: &Known) -> i64 {
     let (least, most) = (i128::from(least), i128::from(most));
-    let value = draws.whole(least, most, |random| match random.below(4) {
+    let said = whole_said(draws).filter(|n| (least..=most).contains(n));
+    let value = draws.whole(least, most, said, |random| match random.below(4) {
         0 => {
-            let size = i128::try_from(size(random, least.unsigned_abs().max(most.unsigned_abs()), known.wholes()));
+            let size = i128::try_from(size(random, least.unsigned_abs().max(most.unsigned_abs()), &known.wholes));
             let size = size.unwrap_or(i128::MAX);
             if least < 0 && random.below(2) == 0 { -size } else { size }
         }
@@ -257,24 +343,28 @@ fn between(least: i64, most: i64, draws: &mut Draws<'_>, known: &Known) -> i64 {
     i64::try_from(value).unwrap_or_default()
 }
 
-// Whether two runs broke in the same way: at the same line, for a reason of the same words, whatever values it names.
-// So a smaller value that breaks the test in another way is not taken for the one that is looked for.
+// Whether two runs broke in the same way: at the same line, of the test and of the call that was not done, for a reason
+// of the same words, whatever values it names. So a smaller value that breaks the test in another way is not taken for
+// the one that is looked for.
 fn is_alike(one: &Stopped, other: &Stopped) -> bool {
+    // Where the line of the program is known, what a text says is as that line makes it, of whatever values.
+    let is_known = one.at.is_some();
     let words = |why: &str| -> String {
-        let unquoted = why.split('"').step_by(2).flat_map(str::chars);
-        unquoted.filter(|c| c.is_alphabetic() || c.is_whitespace()).collect()
+        let read = why.split('"').step_by(if is_known { 2 } else { 1 }).flat_map(str::chars);
+        read.filter(|c| c.is_alphabetic() || c.is_whitespace()).collect()
     };
-    one.span == other.span && words(&one.why) == words(&other.why)
+    one.span == other.span && one.at == other.at && words(&one.why) == words(&other.why)
 }
 
 impl Tests {
     /// What breaks a test with a seed: `run` goes through its lines, from the frame it is given. A test for all the
-    /// values of its kinds is run with those the seed chooses, and one that breaks is run again with smaller ones. One
-    /// for each of some is run with those whose turn it is, the first with the seed 1.
+    /// values of its kinds is run with those the seed chooses, counted in `chosen`, and one that breaks is run again with
+    /// smaller ones. One for each of some is run with those whose turn it is, the first with the seed 1.
     pub(super) fn with_values(
         &self,
         test: usize,
         seed: u32,
+        chosen: &Chosen,
         run: impl Fn(Vec<Value>) -> Option<Broke>,
     ) -> Option<Broke> {
         let code = &self.c.tests[test];
@@ -288,32 +378,21 @@ impl Tests {
             let row = &rows[(seed as usize + rows.len() - 1) % rows.len()];
             frame[..row.len()].clone_from_slice(row);
             let (stopped, trace) = run(frame.clone())?;
-            return Some((all.told(stopped, &frame), trace));
+            return Some((all.told(&self.prog, stopped, &frame), trace));
         }
         // The values are worked out in a world that no line of the test runs in.
         let mut world = self.world(Ids::Seeded(seed));
-        let mut random = Random::of_values(seed);
-        let mut chosen = None;
-        for _ in 0..CHOSEN {
-            let mut draws = Draws::of_seed(&mut random);
-            match all.choose(&mut draws, &mut world, &mut frame) {
-                Ok(false) => {}
-                Ok(true) => {
-                    chosen = Some((draws.row, draws.parts));
-                    break;
-                }
-                Err((span, thrown)) => {
-                    let chosen = all.values.get(draws.value).map_or(frame.len(), |one| usize::from(one.slot));
-                    return Some((all.told(world.why_stopped(&span, thrown), &frame[..chosen]), Vec::new()));
-                }
-            }
-        }
-        let Some((row, parts)) = chosen else { return Some((all.none(), Vec::new())) };
+        let known = all.known(self, test);
+        let draws = match all.draw(seed, known, chosen, &mut world, &mut frame) {
+            // A seed whose values are none that the test is for tries nothing, as others may.
+            Ok(draws) => draws?,
+            Err((stopped, before)) => return Some((all.told(&self.prog, stopped, &frame[..before]), Vec::new())),
+        };
         let broke = (run(frame.clone())?, frame.clone());
         let first = broke.0.0.clone();
-        let found = smallest(Breaks { row, parts, broke }, |row| {
+        let found = smallest(Breaks { row: draws.0, parts: draws.1, broke }, |row| {
             let mut draws = Draws::of_row(row);
-            let is_for = all.choose(&mut draws, &mut world, &mut frame).unwrap_or(false);
+            let is_for = all.choose(&mut draws, &known.known, &mut world, &mut frame).unwrap_or(false);
             let broke = if is_for { run(frame.clone()) } else { None }?;
             is_alike(&first, &broke.0).then(|| Breaks {
                 row: draws.row,
@@ -322,6 +401,57 @@ impl Tests {
             })
         });
         let ((stopped, trace), frame) = found.broke;
-        Some((all.told(stopped, &frame), trace))
+        Some((all.told(&self.prog, stopped, &frame), trace))
+    }
+}
+
+// The numbers that a seed chose, with their parts.
+type Drawn = (Vec<u128>, Vec<Part>);
+
+impl WithCode {
+    // The values of a seed, in the frame: none when no choice of it was one that the test is for. When one cannot be
+    // worked out, why, and how much of the frame is before it.
+    fn draw(
+        &self,
+        seed: u32,
+        known: &Turns,
+        chosen: &Chosen,
+        world: &mut World,
+        frame: &mut [Value],
+    ) -> Result<Option<Drawn>, (Stopped, usize)> {
+        // Every other seed has one of its values hold something that the program writes, each in its turn.
+        let turn = (seed as usize / 2).checked_sub(1).filter(|_| seed.is_multiple_of(2) && !known.turns.is_empty());
+        let put = turn.map(|turn| {
+            let (value, said) = known.turns[turn % known.turns.len()];
+            Put { value, said: &known.known.near[said], at: None }
+        });
+        let mut random = Random::of_values(seed);
+        for nth in 0..CHOSEN {
+            let mut put = put.filter(|_| nth < PUT);
+            let mut choose = |random: &mut Random, put: Option<Put<'_>>, frame: &mut [Value]| {
+                let mut draws = Draws::of_seed(random, put);
+                let is_for = self.choose(&mut draws, &known.known, world, frame);
+                match is_for {
+                    Ok(is_for) => Ok((is_for, draws.places, (draws.row, draws.parts))),
+                    Err((span, thrown)) => {
+                        let before = self.values.get(draws.value).map_or(frame.len(), |one| usize::from(one.slot));
+                        Err((world.why_stopped(&span, thrown), before))
+                    }
+                }
+            };
+            // The places that can hold it are counted first, and the same numbers are then taken again up to one of them.
+            if let Some(put) = &mut put {
+                let mut again = random.clone();
+                let places = choose(&mut again, Some(*put), frame)?.1;
+                put.at = Some(random.clone().below(places));
+            }
+            let (is_for, _, drawn) = choose(&mut random, put, frame)?;
+            chosen.made.fetch_add(1, Ordering::Relaxed);
+            if is_for {
+                chosen.kept.fetch_add(1, Ordering::Relaxed);
+                return Ok(Some(drawn));
+            }
+        }
+        Ok(None)
     }
 }

@@ -12,9 +12,9 @@ const BEFORE: usize = 20;
 const AFTER: usize = 60;
 
 /// The first part of two values that differs, as a failed test says it: `at [3].name, "rook" is not "rock"`; none when they
-/// are equal. `most` is the longest a part is written.
+/// are equal. `written` writes a part of them.
 #[must_use]
-pub fn apart(a: &Value, b: &Value, most: usize) -> Option<String> {
+pub fn apart(a: &Value, b: &Value, written: impl Fn(&Value) -> String) -> Option<String> {
     let (mut way, mut parts) = (String::new(), (a, b));
     loop {
         let (a, b) = (parts.0.reveal(), parts.1.reveal());
@@ -25,7 +25,7 @@ pub fn apart(a: &Value, b: &Value, most: usize) -> Option<String> {
             Step::To(a, b) => parts = (a, b),
             Step::Only(what, of_first) => {
                 let (has, not) = if of_first { ("first", "second") } else { ("second", "first") };
-                return Some(format!("{}the {has} has {}, and the {not} has not", at(&way), what.written(most)));
+                return Some(format!("{}the {has} has {}, and the {not} has not", at(&way), written(what)));
             }
             Step::Here => {
                 if let (Value::Text(a), Value::Text(b)) = (a, b)
@@ -33,7 +33,7 @@ pub fn apart(a: &Value, b: &Value, most: usize) -> Option<String> {
                 {
                     return Some(texts(a, b, &way));
                 }
-                return Some(format!("{}{} is not {}", at(&way), a.written(most), b.written(most)));
+                return Some(format!("{}{} is not {}", at(&way), written(a), written(b)));
             }
         }
     }
@@ -198,8 +198,8 @@ mod tests {
                 ),
             ),
         ] {
-            assert_eq!(apart(&a, &b, 200).as_deref(), Some(says));
-            assert_eq!(apart(&a, &a, 200), None);
+            assert_eq!(apart(&a, &b, |v| v.written(200)).as_deref(), Some(says));
+            assert_eq!(apart(&a, &a, |v| v.written(200)), None);
         }
     }
 }

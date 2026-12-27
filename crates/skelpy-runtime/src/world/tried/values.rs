@@ -1,19 +1,19 @@
 //! The values of a kind that a test is tried with, each made from a row of numbers (`draws`): one that is small or
-//! empty most of the time, now and then one at the end of what its kind holds or beside one that the program names, so
-//! that what a program does at its own bounds is tried too.
+//! empty most of the time, now and then one at the end of what its kind holds, one that was made before, or one that the
+//! program writes, so that what a program does at its own bounds is tried too.
 
 use super::super::START;
 use super::super::simulate::Random;
 use super::draws::Draws;
-use skelpy_core::check::given::Said;
+use super::known::{Known, Said, Sort};
+use skelpy_core::check::given;
 use skelpy_core::check::json::reads_of;
 use skelpy_core::check::program::Program;
-use skelpy_core::check::walk::walk_item;
-use skelpy_core::syntax::ast::{ExprKind, SType};
+use skelpy_core::syntax::ast::SType;
 use skelpy_core::value::held::Held;
 use skelpy_core::value::json::{Kind, Parts};
 use skelpy_core::value::key::{Key, map_of, set_of};
-use skelpy_core::value::number::{Decimal, Fixed, Float, Number, Whole};
+use skelpy_core::value::number::{DIGITS, Decimal, Fixed, Float, Number, Whole};
 use skelpy_core::value::rec::{Rec, Shape};
 use skelpy_core::value::time::{Date, TimeOfDay, Zoned};
 use skelpy_core::value::{Value, json::JSON};
@@ -24,59 +24,7 @@ use std::sync::Arc;
 const DEEP: usize = 5;
 const NUMBERS: usize = 1000;
 
-/// How many of each kind of what a program names are kept.
-const KEPT: usize = 100;
-
 const DAY: i64 = 86_400_000;
-
-/// What the program names, which a value is of or beside now and then.
-#[derive(Debug, Default)]
-pub(crate) struct Known {
-    wholes: Vec<u128>,
-    amounts: Vec<u128>,
-    lengths: Vec<u128>,
-    texts: Vec<Arc<str>>,
-}
-
-impl Known {
-    /// What is named anywhere in the program, its tests included.
-    pub(crate) fn of(prog: &Program) -> Known {
-        fn keep<T: PartialEq>(kept: &mut Vec<T>, one: T) {
-            if kept.len() < KEPT && !kept.contains(&one) {
-                kept.push(one);
-            }
-        }
-        let mut known = Known::default();
-        for item in &prog.items {
-            walk_item(item, &mut |e| match &e.kind {
-                ExprKind::Int(n) => keep(&mut known.wholes, n.unsigned_abs()),
-                ExprKind::Number(Value::Duration(ms)) => keep(&mut known.lengths, u128::from(ms.unsigned_abs())),
-                ExprKind::Number(value) => {
-                    if let Some(n) = Whole::of_value(value) {
-                        keep(&mut known.wholes, n.size);
-                    }
-                }
-                ExprKind::Money { cents, .. } => keep(&mut known.amounts, u128::from(cents.unsigned_abs())),
-                // An amount before a brace, `if price > 500 eur {`, is read as a number and its currency.
-                ExprKind::Currency { a, .. } => {
-                    if let ExprKind::Int(n) = &a.kind {
-                        keep(&mut known.amounts, n.unsigned_abs());
-                    }
-                }
-                ExprKind::Text(text) if text.len() <= 100 => keep(&mut known.texts, text.as_str().into()),
-                _ => {}
-            });
-        }
-        known
-    }
-}
-
-impl Known {
-    /// The whole numbers, without their signs.
-    pub(super) fn wholes(&self) -> &[u128] {
-        &self.wholes
-    }
-}
 
 /// What makes the values of a kind.
 #[derive(Debug)]
@@ -86,6 +34,14 @@ pub(super) struct Maker {
     // How deep the least value of each of `named` nests.
     least: Vec<usize>,
 }
+
+/// The most that the digits of a `Decimal` come to, and those of a `Float` that are written.
+const DECIMAL_MOST: i128 = 10_i128.pow(DIGITS) - 1;
+const FLOAT_MOST: i128 = 10_i128.pow(17) - 1;
+
+/// How many places the point of a `Float` is moved by, to the left and to the right.
+const FLOAT_LEFT: u128 = 340;
+const FLOAT_RIGHT: u128 = 308;
 
 /// The place of a kind that has forms among those of a value, beside the records and the enums that it names.
 const OPTION: usize = usize::MAX;
@@ -103,7 +59,7 @@ enum Made {
 impl Maker {
     /// What makes the values of a kind that the checker read.
     pub(super) fn new(prog: &Program, kind: &SType) -> Maker {
-        let reads = reads_of(prog, Said::new(kind)).expect("a kind whose values are made, as the checker found");
+        let reads = reads_of(prog, given::Said::new(kind)).expect("a kind whose values are made, as the checker found");
         let mut least = vec![usize::MAX; reads.named.len()];
         // Each round finds the least of what holds only what the rounds before it found.
         loop {
@@ -128,8 +84,41 @@ impl Maker {
     }
 
     /// A value of the kind, made of the numbers that come next.
-    pub(super) fn value(&self, draws: &mut Draws<'_>, known: &Known) -> Value {
+    pub(super) fn value<'m>(&'m self, draws: &mut Draws<'m>, known: &'m Known) -> Value {
         Making { maker: self, known }.value(&self.kind, draws, 0)
+    }
+
+    /// Whether some value of the kind has a place for what is written of a sort.
+    pub(super) fn holds(&self, sort: Sort) -> bool {
+        let named = self.named.iter().flat_map(|made| match made {
+            Made::Record(_, fields) => fields.iter().collect::<Vec<_>>(),
+            Made::Enum(tags) => tags.iter().flat_map(|(_, held)| held).collect(),
+        });
+        std::iter::once(&self.kind).chain(named).any(|kind| has_place(kind, sort))
+    }
+}
+
+// Whether a value of a kind has a place for what is written of a sort, but for one in a record or an enum that it names.
+fn has_place(kind: &Kind, sort: Sort) -> bool {
+    match kind {
+        Kind::Number(Number::Decimal) => sort == Sort::Decimal,
+        Kind::Number(Number::Float) => sort == Sort::Float,
+        Kind::Number(_) => sort == Sort::Whole,
+        Kind::Money(_) => sort == Sort::Amount,
+        Kind::Text => matches!(sort, Sort::Text | Sort::Size),
+        Kind::Bytes => sort == Sort::Size,
+        Kind::Json => matches!(sort, Sort::Decimal | Sort::Text | Sort::Size),
+        Kind::Written(name) => match &**name {
+            "Date" => sort == Sort::Day,
+            "TimeOfDay" => sort == Sort::Clock,
+            "Zone" => false,
+            _ => sort == Sort::Length,
+        },
+        Kind::List(of) => sort == Sort::Size || has_place(of, sort),
+        Kind::Option(of) | Kind::Set(of) => has_place(of, sort),
+        Kind::Result(of) | Kind::Map(of) => of.iter().any(|of| has_place(of, sort)),
+        Kind::Tuple(of) => of.iter().any(|of| has_place(of, sort)),
+        Kind::Bool | Kind::Id | Kind::Named(_) => false,
     }
 }
 
@@ -160,19 +149,34 @@ fn ends(draws: &Draws<'_>, deep: usize) -> bool {
     deep > DEEP || draws.row.len() > NUMBERS
 }
 
+// Any JSON, for what is made of it again.
+static JSON_KIND: Kind = Kind::Json;
+
 struct Making<'m> {
     maker: &'m Maker,
     known: &'m Known,
 }
 
-impl Making<'_> {
+impl<'m> Making<'m> {
     // A value of a kind, in `deep` others.
-    fn value(&self, kind: &Kind, draws: &mut Draws<'_>, deep: usize) -> Value {
+    fn value(&self, kind: &'m Kind, draws: &mut Draws<'m>, deep: usize) -> Value {
+        match kind {
+            // What is one number is chosen again by itself.
+            Kind::Bool | Kind::Number(_) | Kind::Money(_) | Kind::Text | Kind::Id | Kind::Written(_) => {
+                self.made(kind, draws, deep)
+            }
+            _ => draws.with_again(kind, |draws| self.made(kind, draws, deep)),
+        }
+    }
+
+    fn made(&self, kind: &'m Kind, draws: &mut Draws<'m>, deep: usize) -> Value {
         match kind {
             Kind::Bool => Value::Bool(draws.second(50)),
             Kind::Number(kind) => self.number(*kind, draws),
             Kind::Money(currency) => {
-                let amount = whole(i64::MIN, i64::MAX, &self.known.amounts, draws);
+                let said = draws.put(Sort::Amount);
+                let said = said.and_then(|said| if let Said::Amount(cents) = said { Some(*cents) } else { None });
+                let amount = whole(i64::MIN, i64::MAX, said, &self.known.amounts, draws);
                 Value::Money { amount, currency: *currency }
             }
             Kind::Text => self.text(draws, deep),
@@ -180,7 +184,9 @@ impl Making<'_> {
             Kind::Written(name) => self.written(name, draws),
             Kind::Bytes => {
                 let byte = |random: &mut Random| random.up_to(255);
-                let bytes = draws.items(|random| many(random, deep), |draws, _| draws.number(255, byte));
+                let size = size_said(draws);
+                let count = |random: &mut Random| size.unwrap_or_else(|| many(random, deep));
+                let bytes = draws.items(count, |draws, _| draws.number(255, byte));
                 Value::Bytes(bytes.into_iter().filter_map(|byte| u8::try_from(byte).ok()).collect())
             }
             Kind::Json => draws.forms(ANY_JSON, |draws| self.json(draws, deep)),
@@ -203,11 +209,16 @@ impl Making<'_> {
                     }
                 })
             }
-            Kind::List(of) => Value::List(self.list(of, draws, deep).into()),
-            Kind::Set(of) => Value::Set(set_of(self.list(of, draws, deep).into_iter().filter_map(Key::of).collect())),
+            Kind::List(of) => {
+                let size = size_said(draws);
+                Value::List(self.list(of, size, draws, deep).into())
+            }
+            Kind::Set(of) => {
+                Value::Set(set_of(self.list(of, None, draws, deep).into_iter().filter_map(Key::of).collect()))
+            }
             Kind::Map(of) => {
                 let [key, value] = &**of;
-                let entry = |draws: &mut Draws<'_>, _| {
+                let entry = |draws: &mut Draws<'m>, _| {
                     let key = Key::of(self.value(key, draws, deep + 1))?;
                     Some((key, self.value(value, draws, deep + 1)))
                 };
@@ -218,12 +229,14 @@ impl Making<'_> {
         }
     }
 
-    fn list(&self, of: &Kind, draws: &mut Draws<'_>, deep: usize) -> Vec<Value> {
+    // The items of a list, as many as is said when something is.
+    fn list(&self, of: &'m Kind, size: Option<usize>, draws: &mut Draws<'m>, deep: usize) -> Vec<Value> {
         let ends = ends(draws, deep);
-        draws.items(|random| if ends { 0 } else { many(random, deep) }, |draws, _| self.value(of, draws, deep + 1))
+        let count = |random: &mut Random| size.unwrap_or_else(|| if ends { 0 } else { many(random, deep) });
+        draws.items(count, |draws, _| self.value(of, draws, deep + 1))
     }
 
-    fn named(&self, at: usize, draws: &mut Draws<'_>, deep: usize) -> Value {
+    fn named(&self, at: usize, draws: &mut Draws<'m>, deep: usize) -> Value {
         match &self.maker.named[at] {
             Made::Record(shape, fields) => {
                 let values: Vec<Value> = fields.iter().map(|kind| self.value(kind, draws, deep + 1)).collect();
@@ -246,84 +259,158 @@ impl Making<'_> {
         }
     }
 
-    fn number(&self, kind: Number, draws: &mut Draws<'_>) -> Value {
+    fn number(&self, kind: Number, draws: &mut Draws<'m>) -> Value {
         let known = &self.known.wholes;
         match kind {
-            Number::Int => Value::Int(whole(i64::MIN, i64::MAX, known, draws)),
+            Number::Decimal => self.decimal(draws),
+            Number::Float => self.float(draws),
+            Number::Int => {
+                let said = whole_said(draws).and_then(|n| i64::try_from(n).ok());
+                Value::Int(whole(i64::MIN, i64::MAX, said, known, draws))
+            }
             Number::Fixed(width) => {
+                let said = match draws.put(Sort::Whole) {
+                    Some(Said::Whole(n)) if Fixed::of(width, *n).is_some() => Some(*n),
+                    _ => None,
+                };
                 // The size and the sign of what the kind holds at its ends.
                 let bits = 8 * u32::try_from(width.bytes()).unwrap_or(16);
-                let minus = width.is_signed() && draws.second(33);
+                let minus = width.is_signed()
+                    && draws.number(1, |random| {
+                        let made = random.below(100) < 33;
+                        u128::from(said.map_or(made, |n| n.minus))
+                    }) == 1;
                 let most = match (width.is_signed(), minus) {
                     (true, true) => 1 << (bits - 1),
                     (true, false) => (1 << (bits - 1)) - 1,
                     (false, _) => u128::MAX >> (128 - bits),
                 };
-                let size = draws.number(most, |random| size(random, most, known));
+                let size = draws.number(most, |random| {
+                    let made = size(random, most, known);
+                    said.map_or(made, |n| n.size)
+                });
                 let whole = Whole { minus: minus && size > 0, size };
                 Fixed::of(width, whole).map_or_else(|| kind.zero(), Value::Fixed)
             }
-            Number::Decimal => {
-                let places = draws.number(12, |random| {
-                    let most = if random.below(4) == 0 { 12 } else { 3 };
-                    random.up_to(most)
-                });
-                let units = whole(i64::MIN, i64::MAX, known, draws);
-                let sign = if units < 0 { "-" } else { "" };
-                let places = usize::try_from(places).unwrap_or(0);
-                let digits = format!("{:0>width$}", units.unsigned_abs(), width = places + 1);
-                let (whole, part) = digits.split_at(digits.len() - places);
-                let point = if part.is_empty() { "" } else { "." };
-                let read = Decimal::parse(&format!("{sign}{whole}{point}{part}"));
-                Value::Decimal(read.unwrap_or(Decimal::ZERO))
-            }
-            Number::Float => Value::Float(self.float(draws)),
         }
     }
 
-    // A whole number, one of a few places, or any there is.
-    #[allow(clippy::cast_precision_loss)]
-    fn float(&self, draws: &mut Draws<'_>) -> Float {
-        const WHOLE: i64 = 1 << 53;
-        const ENDS: [f64; 6] = [f64::MAX, f64::MIN, f64::MIN_POSITIVE, f64::EPSILON, 0.1, 1.0 / 3.0];
-        let form = draws.number(2, |random| random.up_to(2));
-        let made = match form {
-            0 => whole(-WHOLE, WHOLE, &self.known.wholes, draws) as f64,
-            1 => whole(-WHOLE, WHOLE, &self.known.wholes, draws) as f64 / 100.0,
-            _ => {
-                let any = |random: &mut Random| {
-                    let end = ENDS.get(random.below(2 * ENDS.len())).map(|end| u128::from(end.to_bits()));
-                    end.unwrap_or_else(|| random.up_to(u128::from(u64::MAX)))
-                };
-                f64::from_bits(u64::try_from(draws.number(u128::from(u64::MAX), any)).unwrap_or(0))
-            }
-        };
-        Float::of(made).unwrap_or(Float::ZERO)
+    fn decimal(&self, draws: &mut Draws<'m>) -> Value {
+        let said = draws.put(Sort::Decimal);
+        let said = said.and_then(|said| if let Said::Decimal(n) = said { Some(n.parts()) } else { None });
+        let (from, most) = (draws.row.len(), u128::from(DIGITS));
+        let places = draws.number(most, |random| {
+            let most = if random.below(4) == 0 { 12 } else { 3 };
+            let made = random.up_to(most);
+            said.map_or(made, |(_, places)| u128::from(places))
+        });
+        let known = &self.known.wholes;
+        let units = draws.whole(-DECIMAL_MOST, DECIMAL_MOST, said.map(|(units, _)| units), |random| {
+            near_zero(random, -DECIMAL_MOST, DECIMAL_MOST, known)
+        });
+        let sign = if units < 0 { "-" } else { "" };
+        let places = usize::try_from(places).unwrap_or(0);
+        let digits = format!("{:0>width$}", units.unsigned_abs(), width = places + 1);
+        let (whole, part) = digits.split_at(digits.len() - places);
+        let point = if part.is_empty() { "" } else { "." };
+        let read = Decimal::parse(&format!("{sign}{whole}{point}{part}")).unwrap_or(Decimal::ZERO);
+        let (units, places) = read.parts();
+        draws.places(from, u128::from(places), units);
+        Value::Decimal(read)
     }
 
-    fn text(&self, draws: &mut Draws<'_>, deep: usize) -> Value {
+    // Digits, and how many places their point is moved by: a whole number, one of a few places, or any there is, by the
+    // fewest digits that say it. So one that is made smaller is one that is shorter to write.
+    fn float(&self, draws: &mut Draws<'m>) -> Value {
+        const ENDS: [f64; 6] = [f64::MAX, f64::MIN, f64::MIN_POSITIVE, f64::EPSILON, 0.1, 1.0 / 3.0];
+        const WHOLE: i128 = 1 << 53;
+        let said = draws.put(Sort::Float);
+        let said = said.and_then(|said| if let Said::Float(n) = said { Some(n.get()) } else { None });
+        let known = &self.known.wholes;
+        let made = draws.chosen(|random| {
+            let any = match random.below(3) {
+                0 => return said.map_or_else(|| (0, near_zero(random, -WHOLE, WHOLE, known)), of_float),
+                1 => return said.map_or_else(|| (2, near_zero(random, -WHOLE, WHOLE, known)), of_float),
+                _ => match ENDS.get(random.below(2 * ENDS.len())) {
+                    Some(end) => *end,
+                    None => f64::from_bits(u64::try_from(random.up_to(u128::from(u64::MAX))).unwrap_or(0)),
+                },
+            };
+            of_float(said.unwrap_or(any))
+        });
+        let from = draws.row.len();
+        let moved = draws.next(FLOAT_LEFT + FLOAT_RIGHT, made.map(|(moved, _)| moved));
+        let digits = draws.whole(-FLOAT_MOST, FLOAT_MOST, None, |_| made.map_or(0, |(_, digits)| digits));
+        let (minus, right) = if moved > FLOAT_LEFT { ("", moved - FLOAT_LEFT) } else { ("-", moved) };
+        let read: f64 = format!("{digits}e{minus}{right}").parse().unwrap_or(0.0);
+        let read = Float::of(read.clamp(f64::MIN, f64::MAX)).unwrap_or(Float::ZERO);
+        let (moved, digits) = of_float(read.get());
+        draws.places(from, moved, digits);
+        Value::Float(read)
+    }
+
+    fn text(&self, draws: &mut Draws<'m>, deep: usize) -> Value {
+        let (said, size, again) = (draws.put(Sort::Text), size_said(draws), draws.text_again());
+        let places = |text: &str| text.chars().map(place_of).collect::<Vec<u128>>();
         let chosen: Option<Vec<u128>> = draws.chosen(|random| {
-            if !self.known.texts.is_empty() && random.below(8) == 0 {
-                return self.known.texts[random.below(self.known.texts.len())].chars().map(place_of).collect();
+            let texts = &self.known.texts;
+            let made = |many: usize, random: &mut Random| -> Vec<u128> {
+                (0..many).map(|_| place_of(character(random))).collect()
+            };
+            match (said, size, again) {
+                (Some(Said::Text(text)), ..) => places(text),
+                (Some(Said::Around(text)), ..) => {
+                    let mut all = made(random.below(4), random);
+                    all.extend(places(text));
+                    all.extend(made(random.below(4), random));
+                    all
+                }
+                (_, Some(size), _) => made(size, random),
+                // The same as one before, or as it begins, or as it is and more.
+                (_, _, Some(mut before)) => {
+                    match random.below(4) {
+                        0 => before.truncate(random.below(before.len())),
+                        1 => before.extend(made(1 + random.below(3), random)),
+                        _ => {}
+                    }
+                    before
+                }
+                _ if !texts.is_empty() && random.below(8) == 0 => places(&texts[random.below(texts.len())]),
+                _ => {
+                    let many = many(random, deep);
+                    made(many + random.below(many + 1), random)
+                }
             }
-            (0..2 * many(random, deep)).map(|_| place_of(character(random))).collect()
         });
         let many = chosen.as_ref().map_or(0, Vec::len);
-        let place = |draws: &mut Draws<'_>, at: usize| {
+        let place = |draws: &mut Draws<'m>, at: usize| {
             draws.next(PLACES, chosen.as_ref().and_then(|chosen| chosen.get(at).copied()))
         };
-        Value::text(draws.items(|_| many, place).into_iter().map(at_place).collect::<String>())
+        let made = draws.items(|_| many, place);
+        draws.keep_text(&made);
+        Value::text(made.into_iter().map(at_place).collect::<String>())
     }
 
     // A value that a text writes: a time, near the one a test starts at, a day, near its day, and the like.
-    fn written(&self, name: &str, draws: &mut Draws<'_>) -> Value {
+    fn written(&self, name: &str, draws: &mut Draws<'m>) -> Value {
         match name {
-            "Duration" => Value::Duration(whole(i64::MIN, i64::MAX, &self.known.lengths, draws)),
+            "Duration" => {
+                let said = length_said(draws);
+                Value::Duration(whole(i64::MIN, i64::MAX, said, &self.known.lengths, draws))
+            }
             "Date" => Value::Date(day(draws)),
             "TimeOfDay" => {
-                let minute = draws.number(1439, |random| random.up_to(1439));
-                let second = draws.number(59, |random| if random.below(3) == 0 { random.up_to(59) } else { 0 });
-                let ms = i64::try_from((minute * 60 + second) * 1000).unwrap_or(0);
+                let said = draws.put(Sort::Clock);
+                let said = said.and_then(|said| if let Said::Clock(time) = said { Some(time.ms()) } else { None });
+                let said = said.and_then(|ms| u128::try_from(ms).ok());
+                let mut of = |unit: u128, most: u128, one_in: usize| {
+                    draws.number(most, |random| {
+                        let made = if random.below(one_in) == 0 { random.up_to(most) } else { 0 };
+                        said.map_or(made, |ms| ms / unit % (most + 1))
+                    })
+                };
+                let ms = of(60_000, 1439, 1) * 60_000 + of(1000, 59, 3) * 1000 + of(1, 999, 9);
+                let ms = i64::try_from(ms).unwrap_or(0);
                 Value::TimeOfDay(TimeOfDay::of_ms(ms).unwrap_or(TimeOfDay::MIDNIGHT))
             }
             "Zone" => Value::Zone(zone(draws)),
@@ -335,22 +422,36 @@ impl Making<'_> {
         }
     }
 
-    fn time(&self, draws: &mut Draws<'_>) -> i64 {
+    fn time(&self, draws: &mut Draws<'m>) -> i64 {
         let least = Date::FIRST.days() * DAY - START;
         let most = (Date::LAST.days() + 1) * DAY - 1 - START;
-        START + whole(least, most, &self.known.lengths, draws)
+        // A length that is written is before the time a test starts at, or after it.
+        let said = length_said(draws);
+        let is_before = draws.chosen(|random| random.below(2) == 0) == Some(true);
+        let said = if is_before { said.and_then(i64::checked_neg) } else { said };
+        START + whole(least, most, said, &self.known.lengths, draws)
     }
 
     // Any JSON, which is a value of the enum `Json`.
-    fn json(&self, draws: &mut Draws<'_>, deep: usize) -> Value {
+    fn json(&self, draws: &mut Draws<'m>, deep: usize) -> Value {
         let form = draws.number(5, |random| random.up_to(if deep > 2 { 3 } else { 5 }));
         let (tag, held) = match form {
             0 => ("Null", None),
-            1 => ("Bool", Some(self.value(&Kind::Bool, draws, deep + 1))),
-            2 => ("Number", Some(self.value(&Kind::Number(Number::Decimal), draws, deep + 1))),
-            3 => ("Text", Some(self.value(&Kind::Text, draws, deep + 1))),
-            4 => ("List", Some(self.value(&Kind::List(Box::new(Kind::Json)), draws, deep + 1))),
-            _ => ("Object", Some(self.value(&Kind::Map(Box::new([Kind::Text, Kind::Json])), draws, deep + 1))),
+            1 => ("Bool", Some(Value::Bool(draws.second(50)))),
+            2 => ("Number", Some(self.decimal(draws))),
+            3 => ("Text", Some(self.text(draws, deep + 1))),
+            4 => {
+                let size = size_said(draws);
+                ("List", Some(Value::List(self.list(&JSON_KIND, size, draws, deep + 1).into())))
+            }
+            _ => {
+                let count = |random: &mut Random| many(random, deep + 1);
+                let entry = |draws: &mut Draws<'m>, _| {
+                    let key = Key::of(self.text(draws, deep + 2))?;
+                    Some((key, self.value(&JSON_KIND, draws, deep + 2)))
+                };
+                ("Object", Some(Value::Map(map_of(draws.items(count, entry).into_iter().flatten().collect()))))
+            }
         };
         let name: Arc<str> = format!("{JSON}.{tag}").into();
         held.map_or_else(
@@ -360,16 +461,53 @@ impl Making<'_> {
     }
 }
 
-// A whole number of 64 bits, near 0 most of the time.
-fn whole(least: i64, most: i64, known: &[u128], draws: &mut Draws<'_>) -> i64 {
+// The whole number that is to be here, when one is.
+pub(super) fn whole_said(draws: &mut Draws<'_>) -> Option<i128> {
+    let Some(Said::Whole(n)) = draws.put(Sort::Whole) else { return None };
+    i128::try_from(n.size).ok().map(|size| if n.minus { -size } else { size })
+}
+
+// How many items the list that is here is to have, when that is said.
+fn size_said(draws: &mut Draws<'_>) -> Option<usize> {
+    if let Some(Said::Size(size)) = draws.put(Sort::Size) { Some(*size) } else { None }
+}
+
+fn length_said(draws: &mut Draws<'_>) -> Option<i64> {
+    if let Some(Said::Length(ms)) = draws.put(Sort::Length) { Some(*ms) } else { None }
+}
+
+// A whole number of 64 bits, near 0 most of the time, or the one that is said.
+fn whole(least: i64, most: i64, said: Option<i64>, known: &[u128], draws: &mut Draws<'_>) -> i64 {
     let (least, most) = (i128::from(least), i128::from(most));
-    let made = draws.whole(least, most, |random| {
-        let is_below = least < 0 && random.below(3) == 0;
-        let size = size(random, if is_below { least } else { most }.unsigned_abs(), known);
-        let size = i128::try_from(size).unwrap_or(i128::MAX);
-        if is_below { -size } else { size }
-    });
+    let made = draws.whole(least, most, said.map(i128::from), |random| near_zero(random, least, most, known));
     i64::try_from(made).unwrap_or_default()
+}
+
+fn near_zero(random: &mut Random, least: i128, most: i128, known: &[u128]) -> i128 {
+    let is_below = least < 0 && random.below(3) == 0;
+    let size = size(random, if is_below { least } else { most }.unsigned_abs(), known);
+    let size = i128::try_from(size).unwrap_or(i128::MAX);
+    if is_below { -size } else { size }
+}
+
+// The digits that say a `Float`, and how many places their point is moved by, so many to the left, and one to the right
+// after those: none for a whole number that they hold, and the fewest digits for one that is not whole.
+fn of_float(n: f64) -> (u128, i128) {
+    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
+    if n.abs() <= FLOAT_MOST as f64 && n.fract() == 0.0 {
+        return (0, n as i128);
+    }
+    let written = format!("{n:e}");
+    let (digits, right) = written.split_once('e').unwrap_or((&written, "0"));
+    let after = digits.split_once('.').map_or(0, |(_, after)| after.len());
+    let mut digits: i128 = digits.replace('.', "").parse().unwrap_or(0);
+    let mut right = right.parse::<i64>().unwrap_or(0) - i64::try_from(after).unwrap_or(0);
+    // A larger one is of all the digits there are, so that of two the smaller is the one of smaller digits.
+    while right > 0 && digits.abs() <= FLOAT_MOST / 10 {
+        (digits, right) = (digits * 10, right - 1);
+    }
+    let moved = u128::from(right.unsigned_abs());
+    (if right > 0 { FLOAT_LEFT + moved } else { moved }, digits)
 }
 
 // How many items a list has: a few, none now and then, and many less often, the fewer the deeper it is.
@@ -430,7 +568,9 @@ fn day(draws: &mut Draws<'_>) -> Date {
         };
         i128::from(day.unwrap_or(start) - start)
     };
-    let after = draws.whole(i128::from(least), i128::from(most), chosen);
+    let said = draws.put(Sort::Day);
+    let said = said.and_then(|said| if let Said::Day(day) = said { Some(i128::from(*day - start)) } else { None });
+    let after = draws.whole(i128::from(least), i128::from(most), said, chosen);
     Date::of_days(start + i64::try_from(after).unwrap_or(0)).unwrap_or(Date::FIRST)
 }
 

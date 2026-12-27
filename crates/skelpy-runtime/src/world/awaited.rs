@@ -6,6 +6,7 @@
 use super::simulate::Random;
 use super::{Outcome, Thrown, Woken, World};
 use crate::outside::{Answer, Ask, Fault};
+use skelpy_core::errors::Span;
 
 /// What a server asked and was not answered yet.
 #[derive(Default)]
@@ -32,6 +33,8 @@ pub(crate) struct Ended {
     pub(crate) line: u64,
     pub(crate) outcome: Outcome,
     pub(crate) logged: Vec<String>,
+    // The line of its effect that stopped it, or refused it.
+    pub(crate) at: Option<Span>,
 }
 
 // Whether the system did what it was asked, and its answer is on the way back.
@@ -151,8 +154,10 @@ impl Awaited {
         }
         let logged = world.logs.lines.split_off(self.logged.min(world.logs.lines.len()));
         self.logged = world.logs.lines.len();
+        let stopped_at = world.test.stopped_at.take();
         let of_line = |woken: Woken| {
-            Some(Ended { line: *woken.replies.first()?, outcome: woken.outcome, logged: logged.clone() })
+            let at = stopped_at.clone().filter(|_| !woken.outcome.ok());
+            Some(Ended { line: *woken.replies.first()?, outcome: woken.outcome, logged: logged.clone(), at })
         };
         woken.into_iter().filter_map(of_line).collect()
     }

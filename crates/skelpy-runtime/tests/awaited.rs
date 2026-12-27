@@ -18,7 +18,7 @@ fn compiled(text: &str) -> Arc<Program> {
 // The runs of each test, on one server and on three nodes.
 fn runs(prog: &Arc<Program>, runs: u32) -> [Vec<Simulated>; 2] {
     let tests = Tests::of(prog);
-    assert_eq!(tests.run(Ids::Seeded(1)), [], "as they are run");
+    assert_eq!(tests.run(Ids::Seeded(1), None).failed, [], "as they are run");
     [tests.simulate(runs, 1), tests.simulate_cluster(runs, 1, 3).expect("it is placed")]
 }
 
@@ -472,7 +472,7 @@ test \"each test begins with none\" {{
 }}
 "
     ));
-    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1)), []);
+    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1), None).failed, []);
 }
 
 // A server that stops between what it asks and its answer asks again. A service that is told by a key does it once, and

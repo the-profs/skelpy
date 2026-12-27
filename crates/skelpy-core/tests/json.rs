@@ -226,7 +226,7 @@ pure p(json: Text) -> Result[Move, Text] {
   Json.read[Move](sent.data)
 }";
     for (given, gives) in [
-        (r#"{"kind": "move", "data": {"to": [3, 4], "piece": "rook"}}"#, "ok({ piece: \"rook\", to: (3, 4) })"),
+        (r#"{"kind": "move", "data": {"to": [3, 4], "piece": "rook"}}"#, "ok(Move { piece: \"rook\", to: (3, 4) })"),
         (
             r#"{"kind": "move", "data": {"to": [3]}}"#,
             "err(\"to of the JSON is a list of 1, where (Int, Int) is asked for\")",

@@ -24,7 +24,7 @@ fn runs(prog: &Arc<Program>, runs: u32) -> [Vec<Simulated>; 2] {
 // Each test holds, as it is run and with what a server and a cluster meet.
 fn holds(text: &str, seeds: u32) {
     let prog = compiled(text);
-    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1)), [], "as it is run");
+    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1), None).failed, [], "as it is run");
     for run in runs(&prog, seeds).into_iter().flatten() {
         if let Some(Broken { seed, stopped, trace }) = run.broken {
             panic!("{}, seed {seed}: {}, {:?}\n{}", run.test, stopped.why, stopped.found, trace.join("\n"));
@@ -34,7 +34,7 @@ fn holds(text: &str, seeds: u32) {
 
 // Why the one test of a program stops, with what was found, as it is run.
 fn stops(text: &str) -> (String, Vec<String>) {
-    let mut failed = Tests::of(&compiled(text)).run(Ids::Seeded(1));
+    let mut failed = Tests::of(&compiled(text)).run(Ids::Seeded(1), None).failed;
     assert_eq!(failed.len(), 1, "{failed:?}");
     let Failed { stopped, .. } = failed.remove(0);
     (stopped.why, stopped.found)
@@ -96,7 +96,7 @@ test \"the wheel was first\" {{
 }}
 "
     ));
-    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1)), []);
+    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1), None).failed, []);
     for run in runs(&prog, 50).into_iter().flatten() {
         assert_eq!(run.broken.expect("the wheel is always first").stopped.found[0], "wheel is 2");
     }
@@ -199,7 +199,7 @@ test \"the last copy is sold once\" {{
 fn a_call_goes_on_while_another_waits() {
     holds(&last_copy("take"), 300);
     let prog = compiled(&last_copy("buy"));
-    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1)), []);
+    assert_eq!(Tests::of(&prog).run(Ids::Seeded(1), None).failed, []);
     for run in runs(&prog, 100).into_iter().flatten() {
         let broken = run.broken.expect("no seed pays twice");
         assert_eq!(broken.stopped.why, "expected history.of(bank.post(\"/charges\", _)) == 1");

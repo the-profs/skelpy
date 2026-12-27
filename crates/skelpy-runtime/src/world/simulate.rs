@@ -10,6 +10,7 @@ use super::compile::{Sk, St};
 use super::network::SimNetwork;
 use super::scope::Mode;
 use super::test::{Posed, Ready, Stopped, Tests, first_of};
+use super::tried::{Chosen, Narrow};
 use super::{Ids, Thrown, World};
 use crate::cluster::Placed;
 use skelpy_core::errors::Span;
@@ -42,10 +43,13 @@ pub struct Simulated {
     pub runs: u32,
     /// The run that broke it.
     pub broken: Option<Broken>,
+    /// When it held with few of the values that were chosen for it, how few.
+    pub narrow: Option<Narrow>,
 }
 
 /// A generator of numbers from a seed, the same on every machine and in every build: the steps of a seed are the steps
 /// of its replay. Its arithmetic is of 32 bits.
+#[derive(Clone, Debug)]
 pub struct Random(u32);
 
 impl Random {
@@ -474,8 +478,8 @@ impl World {
 
 impl Tests {
     // A test run with a seed: what broke it, or nothing.
-    fn with_seed(&self, test: usize, seed: u32) -> Option<Broken> {
-        let broke = self.with_values(test, seed, |mut frame| {
+    fn with_seed(&self, test: usize, seed: u32, chosen: &Chosen) -> Option<Broken> {
+        let broke = self.with_values(test, seed, chosen, |mut frame| {
             // The identities of the seed, so a replay hands out the same ones.
             let mut world = self.world(Ids::Seeded(seed));
             world.delivery.auto = false;
@@ -492,16 +496,22 @@ impl Tests {
     /// Each test `runs` times, from the seed `from`; a test stops at the first seed that breaks it.
     #[must_use]
     pub fn simulate(&self, runs: u32, from: u32) -> Vec<Simulated> {
-        self.each(runs, from, |test, seed| self.with_seed(test, seed))
+        self.each(runs, from, |test, seed, chosen| self.with_seed(test, seed, chosen))
     }
 
     // What the runs of each test found, one after another.
-    fn each(&self, runs: u32, from: u32, run: impl Fn(usize, u32) -> Option<Broken> + Sync) -> Vec<Simulated> {
+    fn each(&self, runs: u32, from: u32, run: impl Fn(usize, u32, &Chosen) -> Option<Broken> + Sync) -> Vec<Simulated> {
         let tests = self.c.tests.iter().enumerate().map(|(at, test)| {
-            let seed = |i: usize| from + u32::try_from(i).unwrap_or(u32::MAX);
-            let broken = first_of(runs as usize, |i| run(at, seed(i))).map(|(_, broken)| broken);
+            let seed = |i: usize| from.saturating_add(u32::try_from(i).unwrap_or(u32::MAX));
+            let chosen = Chosen::default();
+            let broken = first_of(runs as usize, |i| run(at, seed(i), &chosen)).map(|(_, broken)| broken);
+            // A test that no seed has a value for was not run by any.
+            let (broken, narrow) = match (broken, self.chosen(at, &chosen)) {
+                (None, Err(stopped)) => (Some(Broken { seed: from, stopped, trace: Vec::new() }), None),
+                (broken, narrow) => (broken, narrow.ok().flatten()),
+            };
             let ran = broken.as_ref().map_or(runs, |broken| broken.seed - from + 1);
-            Simulated { test: test.name.clone(), runs: ran, broken }
+            Simulated { test: test.name.clone(), runs: ran, broken, narrow }
         });
         tests.collect()
     }
@@ -729,11 +739,15 @@ impl Tests {
     /// invariant holds of what each node's windows see.
     #[must_use]
     pub fn on_nodes(&self, test: usize, seed: u32, nodes: &[Arc<Placed>]) -> ClusterRun {
+        self.on_nodes_with(test, seed, nodes, &Chosen::default())
+    }
+
+    fn on_nodes_with(&self, test: usize, seed: u32, nodes: &[Arc<Placed>], chosen: &Chosen) -> ClusterRun {
         // The identities of each node are the seed's, by the node.
         let ids = |node: &str| Ids::Seeded(seed.wrapping_mul(31).wrapping_add(u32::from(node.as_bytes()[0])));
         // The steps of a run that held.
         let held = RefCell::new(Vec::new());
-        let broke = self.with_values(test, seed, |mut frame| {
+        let broke = self.with_values(test, seed, chosen, |mut frame| {
             let net = SimNetwork::new(&self.prog, &self.c, nodes, Random::new(seed), ids);
             let first = nodes[0].own.clone();
             let (at, ran, windows) = (first.clone(), first, HashMap::new());
@@ -761,8 +775,8 @@ impl Tests {
     /// A program that cannot be placed on many nodes, with why.
     pub fn simulate_cluster(&self, runs: u32, from: u32, nodes: usize) -> Result<Vec<Simulated>, String> {
         let nodes = self.nodes(nodes)?;
-        Ok(self.each(runs, from, |test, seed| {
-            let ClusterRun { stopped, trace } = self.on_nodes(test, seed, &nodes);
+        Ok(self.each(runs, from, |test, seed, chosen| {
+            let ClusterRun { stopped, trace } = self.on_nodes_with(test, seed, &nodes, chosen);
             stopped.map(|stopped| Broken { seed, stopped, trace })
         }))
     }

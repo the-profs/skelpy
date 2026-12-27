@@ -550,7 +550,7 @@ A test reaches no model, no service, and no database of yours. It says what each
 
 `skelpy test file.sky` runs these blocks. In a test, `open_slot("19:00", 4) as operator` calls an effect as the operator, and `expect failure forbidden` and `expect reject "text"` follow the call they check. A row that may be missing is `none` or `some`. `orders[id] is some` asks whether it is there, `orders[id] is none` asks whether it is not, and `if orders[id] is some(found) { ... }` names what is in it. In an `expect`, a field of the row compares directly, `expect orders[id].total == 2`, and `expect orders[id].state is Paid` is the same for a tag. If the row is not there the line fails, which is what it says. Anywhere else a field of a row that may be missing is an Option, and the compiler asks for `is some` first. In an `allow` or an `if`, `orders[id] is some(held) and held.owner == caller` names the row and reads `held` only when the row is there. A test may call any `pure`, and the pure reads the state at that line.
 
-A test of one example misses what no one thought of. One that says `for all` is run with a hundred values, the empty, the largest, and those the program itself names among them:
+A test of one example misses what no one thought of. One that says `for all` is run with a hundred values and more, the empty, the largest, and those the program itself writes among them:
 
 ```sky
 pure share(cents: Int, parts: Int, nth: Int) -> Int {

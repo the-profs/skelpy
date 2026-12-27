@@ -6,7 +6,7 @@ use super::compile::{After, Cond, Invoke, Looked, Replied, Shape, Sk, St, Wait, 
 use super::node::Routed;
 use super::scope::{Mode, text_sent};
 use super::tenant::Given;
-use super::test::{Called, Posed, Ready, SHOWN};
+use super::test::{Called, Posed, Ready};
 use super::{Outcome, Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
@@ -88,6 +88,9 @@ impl World {
                 // The place the server's log says is the innermost statement's, which ends first.
                 self.turn.stopped_at.get_or_insert_with(|| stmt.span.clone());
             }
+            if !matches!(thrown, Thrown::Gave(_) | Thrown::Wait) {
+                self.test.stopped_at.get_or_insert_with(|| stmt.span.clone());
+            }
             thrown
         })
     }
@@ -107,8 +110,7 @@ impl World {
     fn held_nothing(&mut self, stmt: &St, frame: &[Value], caller: &Value) -> Thrown {
         let found = stmt.asked.iter().find_map(|Looked { ex, shown }| {
             let value = self.eval(ex, frame, Mode::Test, caller).ok()?;
-            matches!(value, Value::None | Value::Err(_))
-                .then(|| format!("{shown} is {}", value.reveal().written(SHOWN)))
+            matches!(value, Value::None | Value::Err(_)).then(|| format!("{shown} is {}", self.shown(&value)))
         });
         let found = found.unwrap_or_else(|| "a value is missing".into());
         Thrown::stopped(&stmt.span, format!("{found}, and a ? goes on with what it holds"), Vec::new())
@@ -444,6 +446,7 @@ impl World {
         let Ready { span, effect, as_, args, caller, given, gate, slot } = call;
         let outer = std::mem::replace(&mut self.given_tenant, given);
         let logged = self.logs.lines.len();
+        self.test.stopped_at = None;
         // On a node of a cluster, a call of a domain another node holds is routed there.
         let outcome = match self.route_of(&effect, &as_, &args, caller.clone()) {
             Some(away) => {
@@ -463,7 +466,8 @@ impl World {
         if mode == Mode::Test {
             let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
             let (effect, line, outcome) = (effect.to_string(), self.test.line, outcome.clone());
-            self.test.called.push(Called { span, effect, line, slot, outcome, detail, said: false });
+            let at = self.test.stopped_at.take();
+            self.test.called.push(Called { span, effect, line, slot, outcome, detail, at, said: false });
         }
         if let Some(slot) = slot {
             frame[usize::from(slot)] = outcome.gave();

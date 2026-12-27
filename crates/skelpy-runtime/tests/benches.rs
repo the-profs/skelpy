@@ -18,7 +18,7 @@ fn compiled(text: &str) -> Arc<Program> {
 
 // Why the one test of a program stops, with what was found, as it is run.
 fn stops(text: &str) -> (String, Vec<String>) {
-    let mut failed = Tests::of(&compiled(text)).run(Ids::Seeded(1));
+    let mut failed = Tests::of(&compiled(text)).run(Ids::Seeded(1), None).failed;
     assert_eq!(failed.len(), 1, "{failed:?}");
     let Failed { stopped, .. } = failed.remove(0);
     (stopped.why, stopped.found)
@@ -72,7 +72,7 @@ effect take(heap: Int, stones: Int) -> Int locks taken {
 #[test]
 fn a_test_is_run_with_each_of_the_values() {
     let of = |header: &str, line: &str| format!("{HEAPS}\ntest \"it\" for each {header} {{ {line} }}");
-    let holds = |text: &str| assert_eq!(Tests::of(&compiled(text)).run(Ids::Seeded(1)), [], "{text}");
+    let holds = |text: &str| assert_eq!(Tests::of(&compiled(text)).run(Ids::Seeded(1), None).failed, [], "{text}");
     holds(&of("(n in [1, 4, 9], m in [n, n * 2]) where m > 1", "expect m > 1 and (m == n or m == 2 * n)"));
     // Each is a run of its own, from the start of the program.
     holds(&of("(stones in 1..6)", "heaps = start(3)  let left = take(1, stones) as anna  expect left == 5 - stones"));

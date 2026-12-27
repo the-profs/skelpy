@@ -23,7 +23,8 @@ less than `p`.
 
 What a test `for all (...)` is tried with ([reference](../reference.md#a-test-for-all-the-values-of-a-kind)) is chosen
 by a generator of its own, which is that of the seed xor 2246822507 (`0x85EBCA6B`), so that what a server meets with a
-seed is the same whatever the values take. `skelpy test` runs such a test with the seeds from 1 to 100.
+seed is the same whatever the values take. `skelpy test` runs such a test with the seeds from 1 to as many as `--runs`
+says, or as try once each number and text that its lines write, at least 100 and at most 1000.
 
 A whole number from 0 to `m` is one number of the generator times `m` + 1, rounded down, when `m` is below 2³²; a
 greater one takes four states, the first the most significant, as a number of 128 bits, and is what is left of it

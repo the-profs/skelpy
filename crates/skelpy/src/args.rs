@@ -364,7 +364,7 @@ pub const COMMANDS: &[Command<'static>] = &[
                 name: "--runs",
                 kind: Kind::Count,
                 value: Some("<n>"),
-                help: "how many times each test runs under --simulate; 1000",
+                help: "how many times each test runs under --simulate, 1000; without it, with how many values a test for all runs, 100 or as many as try what its lines write",
             },
             Flag {
                 name: "--seed",

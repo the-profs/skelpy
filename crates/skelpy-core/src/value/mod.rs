@@ -28,10 +28,42 @@ pub use text::Text;
 use time::{Date, TimeOfDay, Zoned};
 use tree::Tree;
 
+use crate::syntax::show::quoted;
 use crate::text::own_name;
 use crate::zones::{Zone, iso_instant, read_time};
 use std::fmt::Write;
 use std::sync::Arc;
+
+// The values of a list, or of what else holds some, put after a text between its signs: whether they are within `most`.
+fn within<'v>(
+    (open, close): (&str, &str),
+    items: impl Iterator<Item = (Option<&'v str>, &'v Value)>,
+    out: &mut String,
+    most: usize,
+    written: Option<Declared<'_>>,
+) -> bool {
+    out.push_str(open);
+    for (n, (name, item)) in items.enumerate() {
+        if n > 0 {
+            out.push_str(", ");
+        }
+        if let Some(name) = name {
+            out.push_str(name);
+            out.push_str(": ");
+        }
+        if !item.put(out, most, written) {
+            return false;
+        }
+    }
+    out.push_str(close);
+    out.len() <= most
+}
+
+// The most bytes written one by one.
+const FEW_BYTES: usize = 16;
+
+/// The fields of a record, by its name, in the order that a program declares them.
+pub type Declared<'d> = &'d dyn Fn(&str) -> Vec<String>;
 
 /// A value. Its kinds are those of the specification; `Int` and `Money` of a program are `Int` and `Money` here.
 ///
@@ -633,14 +665,21 @@ impl Value {
     /// The value as a program shows it, put after a text that is to hold no more bytes than `most`: whether it does. What
     /// would go past it is not worked out, so a value that holds one many times over costs what is shown.
     pub fn show_to(&self, out: &mut String, most: usize) -> bool {
-        self.put(out, most, false)
+        self.put(out, most, None)
     }
 
-    /// The value as a line of a program reads it, a text between its quotes, cut once it is longer than `most` bytes.
+    /// The value as a line of a program writes it, a text between its quotes and a record after its name, cut once it is
+    /// longer than `most` bytes.
     #[must_use]
     pub fn written(&self, most: usize) -> String {
+        self.written_by(most, &|_| Vec::new())
+    }
+
+    /// As `written`, the fields of each record in the order that its kind declares them.
+    #[must_use]
+    pub fn written_by(&self, most: usize, declared: Declared<'_>) -> String {
         let mut out = String::new();
-        if !self.put(&mut out, most, true) {
+        if !self.put(&mut out, most, Some(declared)) {
             let cut = (0..=most.min(out.len())).rev().find(|at| out.is_char_boundary(*at)).unwrap_or(0);
             out.truncate(cut);
             out.push_str("...");
@@ -648,31 +687,43 @@ impl Value {
         out
     }
 
-    // The value put after a text, each text it holds as it is, or `quoted`: whether it is within `most`.
-    fn put(&self, out: &mut String, most: usize, quoted: bool) -> bool {
-        // The values of a list, or of what else holds some, between its signs.
-        fn within<'v>(
-            (open, close): (&str, &str),
-            items: impl Iterator<Item = (Option<&'v str>, &'v Value)>,
-            out: &mut String,
-            most: usize,
-            quoted: bool,
-        ) -> bool {
-            out.push_str(open);
-            for (n, (name, item)) in items.enumerate() {
-                if n > 0 {
-                    out.push_str(", ");
-                }
-                if let Some(name) = name {
-                    out.push_str(name);
-                    out.push_str(": ");
-                }
-                if !item.put(out, most, quoted) {
-                    return false;
-                }
+    // The value put after a text as a program writes it, when that is not how it is shown: whether it was.
+    fn put_as_literal(&self, out: &mut String) -> bool {
+        match self {
+            // One that is whole is written with its point, which says that it is no `Int`.
+            Value::Float(n) => {
+                let shown = n.show();
+                let whole = shown.bytes().all(|b| b.is_ascii_digit() || b == b'-');
+                out.push_str(&shown);
+                out.push_str(if whole { ".0" } else { "" });
             }
-            out.push_str(close);
-            out.len() <= most
+            Value::Text(text) => out.push_str(&quoted(text)),
+            // An amount is written in the smallest part of its currency.
+            Value::Money { amount, currency } => {
+                let _ = write!(out, "{amount} {}", currency.to_string().to_lowercase());
+            }
+            Value::Duration(ms) => out.push_str(&time::write_duration_by_units(*ms)),
+            Value::Date(day) => {
+                let (year, month, day) = day.parts();
+                let _ = write!(out, "Date.of({year}, {month}, {day})");
+            }
+            Value::TimeOfDay(time) => out.push_str(&quoted(&time.show())),
+            Value::Zone(zone) => out.push_str(&quoted(&zone.name())),
+            // A long one, as a hash, is read and compared in hex.
+            Value::Bytes(bytes) if bytes.len() <= FEW_BYTES => {
+                let each: Vec<String> = bytes.iter().map(|byte| format!("0x{byte:02x}")).collect();
+                let _ = write!(out, "Bytes.of([{}])", each.join(", "));
+            }
+            _ => return false,
+        }
+        true
+    }
+
+    // The value put after a text, as it is shown, or as a program writes it, when it is given the fields that a kind
+    // declares: whether it is within `most`.
+    fn put(&self, out: &mut String, most: usize, written: Option<Declared<'_>>) -> bool {
+        if written.is_some() && self.put_as_literal(out) {
+            return out.len() <= most;
         }
         match self {
             Value::Int(n) => {
@@ -680,21 +731,9 @@ impl Value {
             }
             Value::Fixed(n) => out.push_str(&n.show()),
             Value::Decimal(n) => out.push_str(&n.show()),
-            Value::Float(n) => {
-                let from = out.len();
-                out.push_str(&n.show());
-                // One that is whole is written with its point, which says that it is no `Int`.
-                if quoted && out[from..].bytes().all(|b| b.is_ascii_digit() || b == b'-') {
-                    out.push_str(".0");
-                }
-            }
-            Value::Text(text) if quoted => out.push_str(&crate::syntax::show::quoted(text)),
+            Value::Float(n) => out.push_str(&n.show()),
             Value::Text(text) => out.push_str(text),
             Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-            // A program writes an amount in the smallest part of its currency.
-            Value::Money { amount, currency } if quoted => {
-                let _ = write!(out, "{amount} {}", currency.to_string().to_lowercase());
-            }
             Value::Money { amount, currency } => {
                 let shown = currency.write(*amount);
                 let (sign, size) = shown.strip_prefix('-').map_or(("", &*shown), |size| ("-", size));
@@ -707,8 +746,6 @@ impl Value {
             Value::TimeOfDay(time) => out.push_str(&time.show()),
             Value::Zoned(at) => out.push_str(&at.show()),
             Value::Zone(zone) => out.push_str(&zone.name()),
-            // None of them would be a line that says nothing.
-            Value::Bytes(bytes) if quoted && bytes.is_empty() => out.push_str("Bytes.of([])"),
             Value::Bytes(bytes) => out.push_str(&hex(bytes)),
             Value::None => out.push_str("none"),
             Value::Forgotten => out.push_str("forgotten"),
@@ -717,20 +754,31 @@ impl Value {
             Value::Tag(name) => out.push_str(own_name(name)),
             Value::Held(held) => {
                 out.push_str(own_name(held.tag()));
-                return within(("(", ")"), held.values().iter().map(|item| (None, item)), out, most, quoted);
+                return within(("(", ")"), held.values().iter().map(|item| (None, item)), out, most, written);
             }
-            Value::Personal(personal) => return personal.value.put(out, most, quoted),
-            Value::Some(inner) => return within(("some(", ")"), std::iter::once((None, &**inner)), out, most, quoted),
-            Value::Ok(inner) => return within(("ok(", ")"), std::iter::once((None, &**inner)), out, most, quoted),
-            Value::Err(inner) => return within(("err(", ")"), std::iter::once((None, &**inner)), out, most, quoted),
-            Value::Tuple(items) => return within(("(", ")"), items.iter().map(|item| (None, item)), out, most, quoted),
-            Value::List(items) => return within(("[", "]"), items.iter().map(|item| (None, item)), out, most, quoted),
+            Value::Personal(personal) => return personal.value.put(out, most, written),
+            Value::Some(inner) => return within(("some(", ")"), std::iter::once((None, &**inner)), out, most, written),
+            Value::Ok(inner) => return within(("ok(", ")"), std::iter::once((None, &**inner)), out, most, written),
+            Value::Err(inner) => return within(("err(", ")"), std::iter::once((None, &**inner)), out, most, written),
+            Value::Tuple(items) => {
+                return within(("(", ")"), items.iter().map(|item| (None, item)), out, most, written);
+            }
+            Value::List(items) => return within(("[", "]"), items.iter().map(|item| (None, item)), out, most, written),
             Value::Set(set) => {
-                let signs = if quoted { ("Set.of([", "])") } else { ("{", "}") };
-                return within(signs, set.iter().map(|(key, ())| (None, key.value())), out, most, quoted);
+                let signs = if written.is_some() { ("Set.of([", "])") } else { ("{", "}") };
+                return within(signs, set.iter().map(|(key, ())| (None, key.value())), out, most, written);
+            }
+            Value::Rec(rec) if let (Some(declared), Some((name, _))) = (written, rec.ty()) => {
+                let order = declared(name);
+                let place = |field: &str| order.iter().position(|one| one == field).unwrap_or(usize::MAX);
+                let mut fields: Vec<_> = rec.iter().map(|(name, item)| (Some(&**name), item)).collect();
+                fields.sort_by_key(|(field, _)| place(field.unwrap_or_default()));
+                out.push_str(own_name(name));
+                out.push(' ');
+                return within(("{ ", " }"), fields.into_iter(), out, most, written);
             }
             Value::Rec(rec) => {
-                return within(("{ ", " }"), rec.iter().map(|(name, item)| (Some(&**name), item)), out, most, quoted);
+                return within(("{ ", " }"), rec.iter().map(|(name, item)| (Some(&**name), item)), out, most, written);
             }
             Value::Map(map) if map.is_empty() => out.push_str("[:]"),
             Value::Map(map) => {
@@ -739,11 +787,11 @@ impl Value {
                     if n > 0 {
                         out.push_str(", ");
                     }
-                    if !key.value().put(out, most, quoted) {
+                    if !key.value().put(out, most, written) {
                         return false;
                     }
                     out.push_str(": ");
-                    if !item.put(out, most, quoted) {
+                    if !item.put(out, most, written) {
                         return false;
                     }
                 }

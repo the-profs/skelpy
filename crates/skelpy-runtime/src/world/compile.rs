@@ -2,7 +2,7 @@
 //! `every`, a screen's start values, and a message's `allow` to a function of the evaluator's code, and each statement
 //! to a step whose names are places in a frame, so a call reads its names without looking them up.
 
-use super::tried::{Known, WithCode};
+use super::tried::WithCode;
 use skelpy_core::check::effects::Touched;
 use skelpy_core::check::personal::{personal_locks, shortest_keep};
 use skelpy_core::check::program::{Program, QueueNeed};
@@ -300,7 +300,6 @@ pub(crate) struct Compiled {
     pub(crate) effect_at: HashMap<Arc<str>, usize>,
     pub(crate) tests: Vec<TestCode>,
     pub(crate) benches: Vec<TestCode>,
-    known: Option<Arc<Known>>,
     pub(crate) invariants: Vec<InvariantCode>,
     pub(crate) everies: Vec<EveryCode>,
     pub(crate) screens: Vec<ScreenCode>,
@@ -335,7 +334,6 @@ impl Compiled {
             effect_at: HashMap::new(),
             tests: Vec::new(),
             benches: Vec::new(),
-            known: None,
             invariants: Vec::new(),
             everies: Vec::new(),
             screens: Vec::new(),
@@ -478,11 +476,6 @@ impl Compiled {
             .map(|allow| Ex { func: self.code.add(allow, &params), args: (0..params.len()).map(slot_of).collect() });
         // A `presence` shows something of who else is there, and so does `presence.count`, which its nodes may read.
         ScreenCode { name: screen.name.as_str().into(), allow, shows_presence: !screen.presence.is_empty() }
-    }
-
-    /// What the program names, which the values of its tests are chosen beside, found once.
-    pub(super) fn known(&mut self, prog: &Program) -> Arc<Known> {
-        self.known.get_or_insert_with(|| Arc::new(Known::of(prog))).clone()
     }
 
     /// An expression, given the names of the frame it reads.
