@@ -72,6 +72,7 @@
 {"file":"check/personal-totals/to_each/app.sky","pure":"days_of","args":["045e000000000000000000000000000001"],"value":"020000000000000000"}
 {"file":"check/personal-totals/to_each/app.sky","pure":"days_of","args":["045e000000000000000000000000000001"],"value":"020000000000000000"}
 {"file":"check/personal-totals/to_each/app.sky","pure":"days_of","args":["045e000000000000000000000000000003"],"value":"020000000000000000"}
+{"file":"check/tests-beside/lamp.sky","shared":"oil","value":"020300000000000000"}
 {"file":"databases/sqlite/data/app.sky","shared":"done","value":"020000000000000000"}
 {"file":"databases/sqlite/data/app.sky","shared":"refused","value":"020000000000000000"}
 {"file":"flows/command/again/app.sky","shared":"lines","value":"0600000000"}

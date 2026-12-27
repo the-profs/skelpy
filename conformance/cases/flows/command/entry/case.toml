@@ -44,12 +44,12 @@ stderr = "error: expected an expression, found the end\n --> broken/app.sky:4:1\
 [[step]]
 run = ["check","own/orders.sky"]
 exit = 1
-stderr = "error: this file is lib itself, and has its names without an import\n --> own/lib.sky:2:1\n  |\n2 | import lib\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n"
+stderr = "error: this file is part of orders, and has its names without an import\n --> own/orders.test.sky:1:1\n  |\n1 | import orders\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n\nerror: this file is lib itself, and has its names without an import\n --> own/lib.sky:2:1\n  |\n2 | import lib\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n\n2 errors\n"
 
 [[step]]
 run = ["check","own/lib.sky"]
 exit = 1
-stderr = "error: this file is lib itself, and has its names without an import\n --> own/lib.sky:2:1\n  |\n2 | import lib\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n"
+stderr = "error: this file is part of orders, and has its names without an import\n --> own/orders.test.sky:1:1\n  |\n1 | import orders\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n\nerror: this file is lib itself, and has its names without an import\n --> own/lib.sky:2:1\n  |\n2 | import lib\n  | ^^^^^^\n  = help: remove the import\n  = see: skelpy explain import-cycle\n\n2 errors\n"
 
 [[step]]
 run = ["check","nothing.sky"]

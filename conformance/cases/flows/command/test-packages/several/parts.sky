@@ -1,0 +1,1 @@
+export pure third(n: Int) -> Int { n / 3 }

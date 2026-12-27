@@ -1,4 +1,4 @@
-about = "a test file uses a package, one its module uses too or one that only its tests use, also from inside the folder of the program, and declares nothing of the program"
+about = "a test file uses a package, one its module uses too or one that only its tests use, also from inside the folder of the program, and declares nothing of the program; a package is checked and tested whole by its folder, its one file being its front whatever it is called"
 
 [[step]]
 run = ["test", "app"]
@@ -35,3 +35,20 @@ stdout = "published 2 exports\nset SKELPY_REGISTRY to a folder and publish puts 
 run = ["check", "listed"]
 exit = 1
 stderr = "skelpy: sky.json lists gone.sky, which is not there\n"
+
+[[step]]
+run = ["check", "one"]
+stdout = "one/parts.sky: ok (0 screens, 0 effects)\n"
+
+[[step]]
+run = ["test", "one"]
+stdout = "one/parts.sky: ok\n1 test in 1 program\n"
+
+[[step]]
+run = ["doc", "one", "--check"]
+stdout = "one/parts.sky: each thing it exports has a comment, and each name they say is there\n"
+
+[[step]]
+run = ["check", "several"]
+exit = 1
+stderr = "skelpy: several/sky.json names no main, and its folder has no lib.sky: a program says \"main\": \"app.sky\", and the front of a package of several files is lib.sky\n"

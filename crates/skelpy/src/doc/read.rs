@@ -11,8 +11,8 @@ use crate::written::{all_lines, comment, own_lines};
 use skelpy_core::check::modules::{Unit, canonical, tags_alone};
 use skelpy_core::check::names::declared_name;
 use skelpy_core::check::program::Program;
-use skelpy_core::package::manifest::{FRONT, Manifest, check_manifest};
-use skelpy_core::package::read::{Reading, json_in, manifest_in, read_all_units, resolve_as_written};
+use skelpy_core::package::manifest::{Manifest, check_manifest};
+use skelpy_core::package::read::{Reading, json_in, manifest_in, package_fronted, read_all_units, resolve_as_written};
 use skelpy_core::package::{Failure, Tree};
 use skelpy_core::syntax::ast::{Item, ItemKind, Param};
 use skelpy_core::syntax::parser::item_kind;
@@ -38,8 +38,7 @@ pub fn read_book(file: &str) -> Result<(String, Result<Book, Failure>, Reading),
     let book = read.and_then(|(prog, _)| {
         let units = read_all_units(&source, &tree, &entry, true)?;
         let manifest = manifest_in(&tree)?;
-        // The front of a package is the file of its folder that no program is.
-        let package = manifest.as_ref().is_some_and(|manifest| manifest.main.is_none() && entry == FRONT);
+        let package = package_fronted(&tree, &entry)?.is_some();
         let reader = Reader { prog: &prog, source: &source, entry: &entry, reading: &reading, package, tree: &tree };
         Ok(reader.book(manifest.as_ref(), &units))
     });

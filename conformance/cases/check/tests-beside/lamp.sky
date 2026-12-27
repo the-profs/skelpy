@@ -1,0 +1,7 @@
+shared oil = 3
+
+effect burn() {
+  allow anyone
+  if oil < 1 { reject "the lamp is dry" }
+  oil <- oil - 1
+}

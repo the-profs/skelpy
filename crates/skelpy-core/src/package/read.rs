@@ -487,6 +487,29 @@ fn package_files(tree: &dyn Tree, dir: &str, manifest: &Manifest) -> Vec<String>
     names
 }
 
+// The front of a package among its files, the module that is named as the package: `lib.sky`, or its one `.sky` file.
+fn front_of<'f>(files: impl IntoIterator<Item = &'f str>) -> Option<&'f str> {
+    let code: Vec<&str> = files.into_iter().filter(|name| name.ends_with(".sky")).collect();
+    match code[..] {
+        [one] => Some(one),
+        _ => code.into_iter().find(|name| *name == FRONT),
+    }
+}
+
+/// The front of the package that a folder holds, by its manifest.
+pub fn front_in(tree: &dyn Tree, package: &Manifest) -> Option<String> {
+    front_of(package_files(tree, "", package).iter().map(String::as_str)).map(str::to_string)
+}
+
+/// The package that a file of a folder is the front of: the one of its `sky.json`, which names no `main`.
+///
+/// # Errors
+/// A manifest that is not one.
+pub fn package_fronted(tree: &dyn Tree, entry: &str) -> Out<Option<Manifest>> {
+    let package = manifest_in(tree)?.filter(|manifest| manifest.main.is_none());
+    Ok(package.filter(|package| front_in(tree, package).as_deref() == Some(entry)))
+}
+
 /// A package as its folder holds it: the manifest, the `.sky` files it lists or every one beside it, and its style.
 /// The `.sky` files are read as the compiler reads them, so the hash is the same on every system.
 ///
@@ -777,13 +800,7 @@ pub fn package_units(
     }
     found.settle()?;
     let has = |stems: &[(String, String, Vec<Item>)], stem: &str| stems.iter().any(|(one, _, _)| one == stem);
-    let front: Option<String> = if has(&stems, "lib") {
-        Some("lib".into())
-    } else if stems.len() <= 1 {
-        stems.first().map(|(stem, _, _)| stem.clone())
-    } else {
-        None
-    };
+    let front = front_of(files.iter().map(|file| &*file.name)).map(|front| front[..front.len() - 4].to_string());
     if front.is_none() && !stems.is_empty() {
         return fail(span, format!("{name} has several files and no lib.sky, which is the front of a package"));
     }
@@ -893,11 +910,9 @@ fn program_units(source: &str, tree: &dyn Tree, entry: &str, tests: bool, readin
     modules.parsed.push((String::new(), items));
     modules.visit("", &[String::new()])?;
     // Any file of a package may be used, one that its front does not import too: read by itself, it is all of them.
-    if entry == FRONT
-        && let Some(package) = manifest_in(tree)?.filter(|manifest| manifest.main.is_none())
-    {
+    if let Some(package) = package_fronted(tree, entry)? {
         for file in package_files(tree, "", &package) {
-            let Some(module) = file.strip_suffix(".sky").filter(|_| file != FRONT) else { continue };
+            let Some(module) = file.strip_suffix(".sky").filter(|_| file != entry) else { continue };
             if modules.state.contains_key(module) {
                 continue;
             }

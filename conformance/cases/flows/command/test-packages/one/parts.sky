@@ -1,0 +1,2 @@
+// A half of a whole number, the smaller one when it is odd.
+export pure half(n: Int) -> Int { n / 2 }

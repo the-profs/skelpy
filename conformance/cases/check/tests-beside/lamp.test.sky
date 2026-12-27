@@ -1,0 +1,6 @@
+test "a lamp burns its oil" {
+  burn()
+  expect oli == 2
+  let hours: List<Int> = [1, 2]
+  expect hours.count() == 2
+}

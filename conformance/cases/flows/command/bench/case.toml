@@ -10,7 +10,11 @@ stdout = "{\"ok\":true,\"benches\":[{\"file\":\"heaps.sky\",\"bench\":\"three mo
 
 [[step]]
 run = ["bench", "heaps.sky", "--time", "1ms", "--only", "in order", "--against", "before.json"]
-stdout = "heaps.sky\n  numbers are put in order\n    order = \"rising\", count = 5{{text}} to {{text}} 9 steps   {{text}} times as long, 2.00 ns before, 12 steps before\n    order = \"rising\", count = 40{{text}} to {{text}} 101 steps   as before\n    order = \"falling\", count = 40{{text}} to {{text}} 101 steps   {{text}} times as fast, 8000 s before, 40 bytes logged before\n1 bench in 1 program\n"
+stdout = "heaps.sky\n  numbers are put in order\n    order = \"rising\", count = 5{{text}} to {{text}} 9 steps   {{text}} times as long, 2.00 ns before, 12 steps before\n    order = \"rising\", count = 40{{text}} to {{text}} 101 steps   as before\n    order = \"falling\", count = 40{{text}} to {{text}} 101 steps   {{text}} times as fast, 8000 s before, the same steps, 40 bytes logged before\n1 bench in 1 program\n"
+
+[[step]]
+run = ["bench", "./heaps.sky", "--time", "1ms", "--only", "in order", "--against", "before.json"]
+stdout = "./heaps.sky\n  numbers are put in order\n    order = \"rising\", count = 5{{text}} to {{text}} 9 steps   {{text}} times as long, 2.00 ns before, 12 steps before\n    order = \"rising\", count = 40{{text}} to {{text}} 101 steps   as before\n    order = \"falling\", count = 40{{text}} to {{text}} 101 steps   {{text}} times as fast, 8000 s before, the same steps, 40 bytes logged before\n1 bench in 1 program\n"
 
 [[step]]
 run = ["test", "heaps.sky"]

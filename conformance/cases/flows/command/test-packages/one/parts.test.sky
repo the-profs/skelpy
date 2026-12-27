@@ -1,0 +1,3 @@
+test "seven halves to three" {
+  expect half(7) == 3
+}

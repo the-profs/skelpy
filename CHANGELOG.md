@@ -267,6 +267,9 @@ Versions follow `major.minor.patch`. The number in `Cargo.toml` is the latest re
 
 ### Fixed
 
+- `skelpy check`, with `--json` and `--fix` too, reads the tests in the file beside a module, `orders.test.sky`: a mistake there was first said by `skelpy test`, and `--fix` did not mend it.
+- A package of one file that is not `lib.sky` is checked, tested, and documented by its folder, as a program uses it: `skelpy check halves` said to write a `main`, which a package does not have. The rule of a package's front is in one place.
+- `skelpy bench --against` says a time changed only when it did by a twentieth or more, and never `1.00 times as long`; says `the same steps` when a time changed and the steps did not; knows a file measured from another folder, or written another way, `./board.sky`; and compares two rows whose long values are written the same each with its own.
 - Two declarations on one line are refused, `shared stock = 0 shared sold = 0`, as [the grammar](docs/spec/grammar.md) says and the published grammars hold: the compiler read them, and what goes by the lines of a declaration did not, so `check --fix` took both imports of `import a  import b` away for one that was unused, and a comment above the line was said of each. The same holds in the setup of a view.
 - `skelpy check` and `skelpy test` of a package read every file of it, and not only those its front imports: a mistake in another was first said by `skelpy publish`, its tests did not run, and it was said to be no part of the program.
 - A package may have its tests in a file beside a module, `rounding.test.sky`. It was taken for a file of the package, so the package did not compile where it was published or added.

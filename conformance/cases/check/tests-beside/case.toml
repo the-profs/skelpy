@@ -1,0 +1,16 @@
+about = "skelpy check reads the tests in the file beside a module as it reads the module: a mistake in one is said, as JSON too, and mended by --fix when the compiler is sure"
+
+[[step]]
+run = ["check", "lamp.sky"]
+exit = 1
+stderr = "error: a kind takes what it holds in brackets, not in < >\n --> lamp.test.sky:4:18\n  |\n4 |   let hours: List<Int> = [1, 2]\n  |                  ^\n  = help: List[Int]\n  = fix: `<` to `[`, `>` to `]`; skelpy check --fix makes it\n  = see: skelpy explain syntax\n"
+
+[[step]]
+run = ["check", "lamp.sky", "--json"]
+exit = 1
+stdout = "{\"ok\":false,\"errors\":[{\"file\":\"lamp.test.sky\",\"line\":4,\"col\":18,\"reason\":\"a kind takes what it holds in brackets, not in < >\",\"help\":\"List[Int]\",\"kind\":\"syntax\",\"fix\":{\"title\":\"`<` to `[`, `>` to `]`\",\"edits\":[{\"line\":4,\"col\":18,\"endLine\":4,\"endCol\":19,\"text\":\"[\"},{\"line\":4,\"col\":22,\"endLine\":4,\"endCol\":23,\"text\":\"]\"}]}}]}\n"
+
+[[step]]
+run = ["check", "lamp.sky", "--fix"]
+files = { "lamp.test.sky" = "test \"a lamp burns its oil\" {\n  burn()\n  expect oil == 2\n  let hours: List[Int] = [1, 2]\n  expect hours.length() == 2\n}\n" }
+stdout = "lamp.test.sky:4:18: `<` to `[`, `>` to `]`\nlamp.test.sky:4:22: `<` to `[`, `>` to `]`\nlamp.test.sky:3:10: `oli` to `oil`\nlamp.test.sky:5:16: `count` to `length`\nlamp.sky: ok (0 screens, 1 effect)\n"

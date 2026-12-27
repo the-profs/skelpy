@@ -1,0 +1,1 @@
+export pure rest(n: Int) -> Int { n % 3 }

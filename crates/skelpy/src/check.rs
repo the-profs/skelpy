@@ -8,8 +8,9 @@ use crate::site::{Site, refused};
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::diagnostics::diagnostics;
 use skelpy_core::errors::render::{COMMAND, render_errors};
-use skelpy_core::package::manifest::FRONT;
-use skelpy_core::package::read::{Reading, files_of, manifest_in, read_units, resolve_as_written, resolve_program};
+use skelpy_core::package::read::{
+    Reading, files_of, front_in, manifest_in, read_units, resolve_as_written, resolve_program,
+};
 use skelpy_core::package::{Failure, Tree};
 use skelpy_core::syntax::ast::{Secret, Source};
 use skelpy_core::syntax::lexer::read_source;
@@ -44,9 +45,11 @@ pub fn entry_of(path: &str) -> Result<String, String> {
     }
     match main_in(at)? {
         Some(main) => Ok(join(path, &main)),
-        None if at.join("sky.json").exists() => {
-            Err(format!("{} has no main: write \"main\": \"app.sky\", the program's file", join(path, "sky.json")))
-        }
+        None if at.join("sky.json").exists() => Err(format!(
+            "{} names no main, and its folder has no lib.sky: a program says \"main\": \"app.sky\", and the front \
+             of a package of several files is lib.sky",
+            join(path, "sky.json")
+        )),
         None => Err(format!(
             "{path} is a folder without sky.json: give the program's .sky file, or write \"main\" in its sky.json"
         )),
@@ -81,13 +84,13 @@ pub fn entry_given(args: &Parsed) -> Result<String, String> {
 
 // The file of the program in a folder: the main its sky.json names, or the front of a package, which names none.
 fn main_in(dir: &Path) -> Result<Option<String>, String> {
-    let manifest = match manifest_in(&DiskTree::new(dir)) {
+    let tree = DiskTree::new(dir);
+    let manifest = match manifest_in(&tree) {
         Ok(manifest) => manifest,
         Err(Failure::Said(why)) => return Err(why),
         Err(Failure::Mistake(err)) => return Err(err.reason.clone()),
     };
-    let front = || dir.join(FRONT).is_file().then(|| FRONT.to_string());
-    Ok(manifest.and_then(|manifest| manifest.main.or_else(front)))
+    Ok(manifest.and_then(|manifest| manifest.main.clone().or_else(|| front_in(&tree, &manifest))))
 }
 
 // The folder of the program that a file is in, its own or the nearest one above with a sky.json, as the file is given: by
@@ -417,7 +420,8 @@ pub fn fix(file: &str, report: &mut Report) -> Result<(), String> {
 pub fn check(asked: &Asked<'_>, report: &mut Report) -> Result<(), String> {
     let file = asked.file;
     let named = report.reader.name(file);
-    let (source, result, reading) = read_from(asked.tree, file, false)?;
+    // With its tests, those of the files beside its modules too: a mistake in one is a mistake of the program.
+    let (source, result, reading) = read_from(asked.tree, file, true)?;
     let prog = match result {
         Ok(prog) => prog,
         Err(Failure::Said(why)) => return Err(why),

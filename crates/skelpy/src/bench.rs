@@ -45,13 +45,15 @@ fn measure(programs: &mut Programs, of: &Compiled, time: Duration, before: Optio
     } else {
         programs.reader.say(&of.file);
     }
-    for bench in tests.measure(time).chunk_by(|a, b| a.bench == b.bench) {
+    let before = before.map(|before| before.of_file(&of.file));
+    let measured = tests.measure(time);
+    for bench in measured.chunk_by(|a, b| a.bench == b.bench) {
         let name = &bench[0].bench;
         programs.reader.say(&format!("  {name}"));
         let mut rows = Vec::new();
         // The first of its values that it stopped with, as of a test.
         let mut stopped = None;
-        for measured in bench {
+        for (at, measured) in bench.iter().enumerate() {
             let cost = match &measured.came_to {
                 Ok(cost) => cost,
                 Err(why) => {
@@ -59,7 +61,9 @@ fn measure(programs: &mut Programs, of: &Compiled, time: Duration, before: Optio
                     continue;
                 }
             };
-            let was = before.map(|before| before.cost(&of.file, name, &measured.with));
+            // A long value is written short, so two rows may say the same: the first is the first of them before too.
+            let nth = bench[..at].iter().filter(|one| one.with == measured.with).count();
+            let was = before.as_ref().map(|before| before.cost(name, &measured.with, nth));
             let with: Vec<String> = measured.with.iter().map(|(name, value)| format!("{name} = {value}")).collect();
             rows.push(row(with.join(", "), cost, was.as_ref().map(|was| changed(was.as_ref(), cost))));
             let mut one = vec![
@@ -107,6 +111,9 @@ fn fields(cost: &Cost) -> Vec<(String, Json)> {
 /// What an earlier `skelpy bench --json` printed.
 struct Before(Vec<Json>);
 
+/// What it printed of the benches of one file.
+struct BeforeOf<'b>(Vec<&'b Json>);
+
 impl Before {
     fn read(file: &str) -> Result<Before, String> {
         let text = std::fs::read_to_string(file).map_err(|err| format!("cannot read {file}: {err}"))?;
@@ -117,15 +124,52 @@ impl Before {
         }
     }
 
-    // What a bench of a file cost then with these values; none when it was not measured.
-    fn cost(&self, file: &str, bench: &str, with: &[(String, String)]) -> Option<Cost> {
-        let is = |one: &&Json| {
-            field(one, "file") == Some(&Json::Text(file.into()))
-                && field(one, "bench") == Some(&Json::Text(bench.into()))
-                && field(one, "with") == Some(&values(with))
+    // The benches of a file. It was named then as it was given, from the folder the command ran in, and is the same
+    // file when one of the two paths ends with the other: `games/board.sky` measured from the folder above is
+    // `board.sky` measured in its own. When two files of the earlier measure end so, none is known to be it.
+    fn of_file(&self, file: &str) -> BeforeOf<'_> {
+        let now = parts(file);
+        let then = |one: &Json| match field(one, "file") {
+            Some(Json::Text(file)) => parts(file),
+            _ => Vec::new(),
         };
-        cost_of(self.0.iter().find(is)?)
+        let ends = |long: &[String], short: &[String]| !short.is_empty() && long.ends_with(short);
+        let mut same: Vec<Vec<String>> = self.0.iter().map(then).filter(|then| *then == now).collect();
+        if same.is_empty() {
+            same = self.0.iter().map(then).filter(|then| ends(then, &now) || ends(&now, then)).collect();
+            same.dedup();
+            if same.iter().any(|one| *one != same[0]) {
+                same.clear();
+            }
+        }
+        BeforeOf(self.0.iter().filter(|one| same.first() == Some(&then(one))).collect())
     }
+}
+
+impl BeforeOf<'_> {
+    // What a bench cost then with these values, the one of so many rows before it that are written the same; none when
+    // it was not measured.
+    fn cost(&self, bench: &str, with: &[(String, String)], nth: usize) -> Option<Cost> {
+        let is = |one: &&&Json| {
+            field(one, "bench") == Some(&Json::Text(bench.into())) && field(one, "with") == Some(&values(with))
+        };
+        cost_of(self.0.iter().filter(is).nth(nth)?)
+    }
+}
+
+// The parts of a path, however it is written: `./games/../games/board.sky` is `games`, `board.sky`.
+fn parts(path: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for part in path.split(['/', '\\']) {
+        match part {
+            "" | "." => {}
+            ".." => {
+                out.pop();
+            }
+            _ => out.push(part.to_string()),
+        }
+    }
+    out
 }
 
 fn field<'a>(json: &'a Json, name: &str) -> Option<&'a Json> {
@@ -149,7 +193,13 @@ fn cost_of(json: &Json) -> Option<Cost> {
     Some(Cost { median, range, steps: whole("steps")?, logged, turns: whole("turns")? })
 }
 
-/// How the time of a bench changed: it did when no round of the one measure took as long as a round of the other.
+/// The least that a time changes by to be said to: a twentieth. Two measures of the same lines on one machine come out
+/// further apart than their own rounds do, as where the system put the program differs.
+const LEAST: f64 = 1.05;
+
+/// How the time of a bench changed: it did when no round of the one measure took as long as a round of the other, and
+/// the two are a twentieth apart or more.
+#[derive(PartialEq)]
 enum Change {
     Slower,
     Faster,
@@ -158,9 +208,9 @@ enum Change {
 
 impl Change {
     fn between(was: &Cost, now: &Cost) -> Change {
-        if now.range.0 > was.range.1 {
+        if now.range.0 > was.range.1 && now.median >= was.median * LEAST {
             Change::Slower
-        } else if now.range.1 < was.range.0 {
+        } else if now.range.1 < was.range.0 && was.median >= now.median * LEAST {
             Change::Faster
         } else {
             Change::None
@@ -200,13 +250,17 @@ fn changed(was: Option<&Cost>, now: &Cost) -> String {
     let (unit, size) = unit_of(was.median);
     let median = was.median / size;
     let then = format!("{median:.0$} {unit} before", digits_of(median));
-    let mut said = vec![match Change::between(was, now) {
+    let change = Change::between(was, now);
+    let mut said = vec![match change {
         Change::Slower => format!("{:.2} times as long, {then}", now.median / was.median),
         Change::Faster => format!("{:.2} times as fast, {then}", was.median / now.median),
         Change::None => "as before".into(),
     }];
     if was.steps != now.steps {
         said.push(format!("{} before", counted(usize::try_from(was.steps).unwrap_or(usize::MAX), "step")));
+    } else if change != Change::None {
+        // The program computes what it did: each step takes another time, or the machine does.
+        said.push("the same steps".into());
     }
     if was.logged != now.logged {
         said.push(format!("{} logged before", counted(was.logged, "byte")));
@@ -240,4 +294,81 @@ fn lined_up(rows: &[Vec<String>]) -> Vec<String> {
         parts.collect::<Vec<_>>().join("   ").trim_end().to_string()
     };
     rows.iter().map(line).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cost(median: f64, low: f64, high: f64, steps: u64) -> Cost {
+        Cost { median, range: (low, high), steps, logged: 0, turns: 1 }
+    }
+
+    // A row as `--json` prints one.
+    fn measured(file: &str, bench: &str, with: &str, median: f64) -> Json {
+        let mut row = vec![
+            ("file".to_string(), Json::Text(file.into())),
+            ("bench".into(), Json::Text(bench.into())),
+            ("with".into(), values(&[("cards".into(), with.into())])),
+        ];
+        row.extend(fields(&cost(median, median, median, 9)));
+        Json::Object(row)
+    }
+
+    fn median_of(before: &BeforeOf, with: &str, nth: usize) -> Option<f64> {
+        before.cost("sorted", &[("cards".into(), with.into())], nth).map(|cost| cost.median)
+    }
+
+    #[test]
+    fn a_time_changed_when_the_rounds_are_apart_and_by_a_twentieth() {
+        let was = cost(100.0, 99.0, 101.0, 9);
+        // Every round took longer, and by less than the machine differs from one measure to the next.
+        assert_eq!(changed(Some(&was), &cost(102.0, 101.5, 103.0, 9)), "as before");
+        // The rounds of the two meet.
+        assert_eq!(changed(Some(&was), &cost(140.0, 100.5, 150.0, 9)), "as before");
+        assert_eq!(
+            changed(Some(&was), &cost(140.0, 139.0, 141.0, 9)),
+            "1.40 times as long, 100 ns before, the same steps"
+        );
+        assert_eq!(
+            changed(Some(&was), &cost(50.0, 49.0, 51.0, 5)),
+            "2.00 times as fast, 100 ns before, 9 steps before"
+        );
+        assert_eq!(changed(Some(&was), &cost(100.0, 99.0, 101.0, 12)), "as before, 9 steps before");
+        assert_eq!(changed(None, &was), "not measured before");
+    }
+
+    #[test]
+    fn a_file_is_known_by_the_end_of_its_path() {
+        let before = Before(vec![
+            measured("games/board.sky", "sorted", "5", 1.0),
+            measured("./games/cards/deck.sky", "sorted", "5", 2.0),
+            measured("tools\\deck.sky", "sorted", "5", 3.0),
+        ]);
+        let of = |file: &str| median_of(&before.of_file(file), "5", 0);
+        assert_eq!(of("games/board.sky"), Some(1.0));
+        // Measured in its own folder, from the one above, and written another way.
+        assert_eq!(of("board.sky"), Some(1.0));
+        assert_eq!(of("../all/games/board.sky"), Some(1.0));
+        assert_eq!(of("games/./cards/../cards/deck.sky"), Some(2.0));
+        assert_eq!(of("tools/deck.sky"), Some(3.0));
+        // Two files of the measure end so, and another file of that name is none of them.
+        assert_eq!(of("deck.sky"), None);
+        assert_eq!(of("other/board.sky"), None);
+        assert_eq!(of("card.sky"), None);
+    }
+
+    #[test]
+    fn rows_that_are_written_the_same_are_told_by_their_order() {
+        // Two lists that start alike are written short, and the same.
+        let before = Before(vec![
+            measured("board.sky", "sorted", "[1, 2, ...]", 1.0),
+            measured("board.sky", "sorted", "[1, 2, ...]", 2.0),
+            measured("board.sky", "sorted", "[9]", 3.0),
+        ]);
+        let before = before.of_file("board.sky");
+        let found = [("[1, 2, ...]", 0), ("[1, 2, ...]", 1), ("[9]", 0), ("[1, 2, ...]", 2), ("[9]", 1)];
+        let found: Vec<Option<f64>> = found.iter().map(|(with, nth)| median_of(&before, with, *nth)).collect();
+        assert_eq!(found, [Some(1.0), Some(2.0), Some(3.0), None, None]);
+    }
 }

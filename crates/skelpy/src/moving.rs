@@ -14,8 +14,7 @@ use skelpy_core::check::modules::{Unit, tags_alone, works_unnamed};
 use skelpy_core::check::names::declared_name;
 use skelpy_core::errors::suggest::nearest_in_modules;
 use skelpy_core::errors::{CompileError, Span};
-use skelpy_core::package::manifest::FRONT;
-use skelpy_core::package::read::{manifest_in, read_all_units, read_units, resolve_program};
+use skelpy_core::package::read::{package_fronted, read_all_units, read_units, resolve_program};
 use skelpy_core::package::{Failure, Overlay, Tree};
 use skelpy_core::syntax::ast::{Alias, Interface, Item, ItemKind};
 use skelpy_core::syntax::lexer::{StrPart, Tok, TokKind, lex};
@@ -639,7 +638,7 @@ fn move_declaration(tree: &dyn Tree, entry: &str, from: &str, to: &str) -> Out<M
     }
     let canon = |name: &str| if old_module.is_empty() { name.to_string() } else { format!("{old_module}.{name}") };
     // The name of the package, when what is moved is of one: a program holds its names under it.
-    let manifest = manifest_in(tree).ok().flatten().filter(|manifest| entry == FRONT && manifest.main.is_none());
+    let manifest = package_fronted(tree, entry).ok().flatten();
     let package = manifest.as_ref().map(|manifest| manifest.name.clone());
     let held = |name: &str| package.as_ref().map_or_else(|| canon(name), |of| format!("{of}.{}", canon(name)));
     let name_of = |item: &Item| declared_name(&item.kind).unwrap_or("").to_string();
