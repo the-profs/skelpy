@@ -1,1 +1,8 @@
+// A row of the table: a unit, by its number.
+export record Row { n: Int  grams: Int }
+
+// The row of the lightest unit, a `Row` of `Row.grams` grams.
+export pure lightest() -> Row { Row { n: 2, grams: grams_of(2) } }
+
+// Not given by the package.
 export pure grams_of(row: Int) -> Int { if row == 1 { 1000 } else { 454 } }

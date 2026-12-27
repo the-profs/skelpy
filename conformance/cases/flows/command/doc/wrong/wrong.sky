@@ -1,6 +1,13 @@
 // Two names here are wrong, `tables.of_none` and `chairs.many`, and `chairs` is no module: `it.may.be`, `wrong.sky`.
-
+//
+// 3. The third is of `Oak`, or `Wood.Oak`, and never of `Wood.Glass`.
+// 4. The fourth is of `Table.wood`, and not `Table.colour`: they are in `tables.csv` and in `tables/first.txt`.
 import tables as of_wood
+import tables { Table, Wood }
 
-// How many legs: `of_wood.legs` of them, `tables.legs`, and not `of_wood.arms`.
+// How many legs: `of_wood.legs` of them, `tables.legs`, and not
+// `of_wood.arms`.
 export pure legs() -> Int { of_wood.legs() }
+
+// See **[the `legs` of it](https://example.com/a-very-long-address-of-a-page-that-says-what-the-legs-of-a-table-are-and-how-many-it-has)**.
+export pure of_pine(one: Table) -> Bool { one.wood == Pine }

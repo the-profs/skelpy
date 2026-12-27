@@ -694,7 +694,8 @@ pub fn link_modules(mut units: Vec<Unit>) -> Linked {
         }
         let used_from = std::mem::take(&mut resolver.used_from);
         let used_alias = std::mem::take(&mut resolver.used_alias);
-        if let Some(first) = items.first() {
+        // A front of a folder may hold nothing but what it gives again.
+        if let Some(first) = items.first().or(imports.first()) {
             let of = interfaces.into_iter().map(|(of, one)| (of, one.name)).collect();
             let file = first.span.file().map(str::to_string);
             seen.insert(file.clone(), of);

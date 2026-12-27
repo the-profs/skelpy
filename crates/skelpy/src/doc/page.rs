@@ -1,10 +1,10 @@
 //! The pages as HTML: each whole by itself, with no script and nothing read from elsewhere, so a folder of them opens
 //! from a disk, from a server of files, or from an archive.
 
-use super::MARK;
 use super::book::{At, Book, Declared, Of, Page, Place, Tested};
 use super::code::{Code, Names, escape};
 use super::comment::{Block, Part, blocks, first_sentence};
+use super::fact::{WHAT_HOLDS, named_in};
 use skelpy_core::text::{many, order};
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
@@ -14,6 +14,10 @@ pub const INDEX: &str = "index.html";
 
 /// The page of every name, which no module is named as.
 const EVERY: &str = "every-name.html";
+
+// What each page says made it, and of what: the name of the program, and the first of its files.
+const MARK: &str = "<meta name=\"generator\" content=\"skelpy doc\">\n<meta name=\"program\" content=\"";
+const FIRST_FILE: &str = "\">\n<meta name=\"program-file\" content=\"";
 
 const STYLE: &str = "
 :root { color-scheme: light dark; --ink: #1c1d21; --soft: #5d6069; --line: #dfe0e5; --back: #fff; --code: #f5f5f8;
@@ -33,6 +37,7 @@ nav p { margin: 0 0 .25rem; color: var(--soft); }
 nav [aria-current] { font-weight: 600; color: var(--ink); }
 main { padding: 1.5rem 2rem 4rem; min-width: 0; min-height: 100vh; border-left: 1px solid var(--line); }
 h1 { font-size: 1.7rem; line-height: 1.25; margin: 0 0 .25rem; overflow-wrap: anywhere; }
+p, li { overflow-wrap: anywhere; }
 h2 { font-size: 1.2rem; margin: 2.5rem 0 .75rem; }
 h3 { font-size: 1.1rem; margin: 0 0 .5rem; overflow-wrap: anywhere; }
 h3 a { color: inherit; }
@@ -108,16 +113,37 @@ fn around(book: &Book, title: &str, here: &str, main: &str) -> String {
         if title == book.title { escape(title) } else { format!("{} - {}", escape(title), escape(&book.title)) };
     format!(
         "<!doctype html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<title>{whole}</title>\n\
-         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n{MARK}\n\
+         <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n{}\">\n\
          <style>{STYLE}</style>\n</head>\n<body>\n<div class=\"all\">\n<nav aria-label=\"Pages\">\n{nav}<ul>\n{}</ul>\n\
          </nav>\n<main>\n{main}</main>\n</div>\n</body>\n</html>\n",
+        mark(book),
         link(EVERY, "Every name"),
     )
 }
 
+fn mark(book: &Book) -> String {
+    format!("{MARK}{}{FIRST_FILE}{}", escape(&book.title), escape(&book.entry))
+}
+
+/// What a file is a page of, when it is one of these, so that no other file is written over or taken away.
+pub enum PageOf<'t> {
+    /// The program of this book, by its name and by its first file.
+    This,
+    /// Another, whose name and first file are these.
+    Another(&'t str, &'t str),
+}
+
+/// What the text of a file says that it is a page of; none of a file that is no page.
+pub fn page_of<'t>(book: &Book, text: &'t str) -> Option<PageOf<'t>> {
+    let (program, rest) = text.split_once(MARK)?.1.split_once(FIRST_FILE)?;
+    let (file, _) = rest.split_once("\">")?;
+    let is_this = program == escape(&book.title) && file == escape(&book.entry);
+    Some(if is_this { PageOf::This } else { PageOf::Another(program, file) })
+}
+
 // The kind of a declaration, beside its name: one with no name of its own is called by its kind already.
 fn kind_beside(one: &Declared) -> &str {
-    if one.name.starts_with(one.kind) { "" } else { one.kind }
+    if one.called_by_kind() { "" } else { one.kind }
 }
 
 // What is said in small beside a name, of what there is to say.
@@ -139,7 +165,7 @@ fn every_name(book: &Book) -> String {
         let file = file_of(&page.name);
         let whole = page.name.is_empty() || page.of == Of::Views;
         let of = if whole { String::new() } else { format!("of {}", page.title) };
-        let says = in_line(book, &book.names[one.names], &first_sentence(&one.said), EVERY);
+        let says = Line { book, names: &book.names[one.names], here: EVERY }.sentence(&first_sentence(&one.said));
         let _ = writeln!(
             main,
             "<tr><td><a href=\"{file}#{}\">{}</a>{}</td><td>{says}</td></tr>",
@@ -159,30 +185,45 @@ fn href(place: &Place, here: &str) -> String {
     if file == here && !anchor.is_empty() { anchor } else { format!("{file}{anchor}") }
 }
 
-// What a line of a comment says.
-fn line(book: &Book, names: &Names, parts: &[Part], here: &str) -> String {
-    let mut out = String::new();
-    for part in parts {
-        let _ = match part {
-            Part::Text(text) => write!(out, "{}", escape(text)),
-            Part::Strong(text) => write!(out, "<strong>{}</strong>", escape(text)),
-            Part::Link(says, to) => write!(out, "<a href=\"{}\">{}</a>", escape(to), escape(says)),
-            Part::Code(code) => match book.named(names, code) {
-                Some(place) => {
-                    write!(out, "<a href=\"{}\"><code>{}</code></a>", escape(&href(place, here)), escape(code))
-                }
-                None => write!(out, "<code>{}</code>", escape(code)),
-            },
-        };
-    }
-    out
+// A line of a comment on a page, whose names are those of its file.
+struct Line<'b> {
+    book: &'b Book,
+    names: &'b Names,
+    here: &'b str,
 }
 
-// A sentence of a comment, in a list.
-fn in_line(book: &Book, names: &Names, sentence: &str, here: &str) -> String {
-    match blocks(sentence).first() {
-        Some(Block::Lines(parts)) => line(book, names, parts, here),
-        _ => escape(sentence),
+impl Line<'_> {
+    fn html(&self, parts: &[Part]) -> String {
+        self.written(parts, true)
+    }
+
+    // In what a link says, a name leads nowhere of its own.
+    fn written(&self, parts: &[Part], leads: bool) -> String {
+        let mut out = String::new();
+        for part in parts {
+            let _ = match part {
+                Part::Text(text) => write!(out, "{}", escape(text)),
+                Part::Strong(parts) => write!(out, "<strong>{}</strong>", self.written(parts, leads)),
+                Part::Link(says, to) => {
+                    write!(out, "<a href=\"{}\">{}</a>", escape(to), self.written(says, false))
+                }
+                Part::Code(code) => match self.book.named(self.names, code).filter(|_| leads) {
+                    Some(place) => {
+                        write!(out, "<a href=\"{}\"><code>{}</code></a>", escape(&href(place, self.here)), escape(code))
+                    }
+                    None => write!(out, "<code>{}</code>", escape(code)),
+                },
+            };
+        }
+        out
+    }
+
+    // A sentence of a comment, in a list.
+    fn sentence(&self, sentence: &str) -> String {
+        match blocks(sentence).first() {
+            Some(Block::Lines(parts)) => self.html(parts),
+            _ => escape(sentence),
+        }
     }
 }
 
@@ -197,10 +238,20 @@ impl Writer<'_> {
         let here = file_of(&page.name);
         let mut main = format!("<h1>{}</h1>\n", escape(&page.title));
         // The file of the program itself, and of a module, whose name does not say the folders it is in.
-        if let Some(file) = &page.file {
-            let _ = writeln!(main, "<small>{}</small>", escape(file));
+        let version = if at == 0 { &book.version } else { &page.version };
+        let version = version.as_ref().map(|version| format!("version {version}"));
+        let under: Vec<String> = version.iter().chain(&page.file).map(|one| escape(one)).collect();
+        if !under.is_empty() {
+            let _ = writeln!(main, "<small>{}</small>", under.join(", "));
         }
         main.push_str(&self.comment(&page.said, book.names_on(page)));
+        if !page.again.is_empty() {
+            let names = page.again.iter().map(|(name, _)| match book.place(name) {
+                Some(place) => format!("<a href=\"{}\"><code>{}</code></a>", escape(&href(place, &here)), escape(name)),
+                None => format!("<code>{}</code>", escape(name)),
+            });
+            let _ = writeln!(main, "<p>It gives again {}.</p>", names.collect::<Vec<_>>().join(", "));
+        }
         if at == 0 {
             main.push_str(&self.files());
         }
@@ -216,7 +267,7 @@ impl Writer<'_> {
         if at == 0 && !book.guarantees.is_empty() {
             main.push_str("<h2 id=\"what-holds\">What the compiler makes sure of</h2>\n<ul>\n");
             for one in &book.guarantees {
-                let _ = writeln!(main, "<li>{}</li>", self.fact(one));
+                let _ = writeln!(main, "<li>{}</li>", self.fact(WHAT_HOLDS, one, book.names_on(page)));
             }
             main.push_str("</ul>\n");
         }
@@ -231,9 +282,11 @@ impl Writer<'_> {
         }
         let mut out = String::from("<h2>Its files</h2>\n<table>\n");
         for page in others {
-            let says = match page.of {
-                Of::Views => page.declared.iter().map(|one| escape(&one.name)).collect::<Vec<_>>().join(", "),
-                _ => in_line(self.book, self.book.names_on(page), &first_sentence(&page.said), INDEX),
+            let says = if page.of == Of::Views {
+                page.declared.iter().map(|one| escape(&one.name)).collect::<Vec<_>>().join(", ")
+            } else {
+                let names = self.book.names_on(page);
+                Line { book: self.book, names, here: INDEX }.sentence(&first_sentence(&page.said))
             };
             let (file, title) = (file_of(&page.name), escape(&page.title));
             let _ = writeln!(out, "<tr><td><a href=\"{file}\">{title}</a></td><td>{says}</td></tr>");
@@ -278,7 +331,7 @@ impl Writer<'_> {
             escape(&one.name),
             beside(&[kind_beside(one)]),
         );
-        out.push_str(&self.code(&one.code(), names, &one.whole));
+        out.push_str(&self.code(&one.code(), names, one.own.as_deref()));
         out.push_str(&self.comment(&one.said, names));
         if !one.facts.is_empty() {
             out.push_str("<dl>\n");
@@ -286,7 +339,7 @@ impl Writer<'_> {
                 let _ = if said.is_empty() {
                     writeln!(out, "<dt class=\"alone\">{}</dt>", escape(of))
                 } else {
-                    writeln!(out, "<dt>{}</dt><dd>{}</dd>", escape(of), self.fact(said))
+                    writeln!(out, "<dt>{}</dt><dd>{}</dd>", escape(of), self.fact(of, said, names))
                 };
             }
             out.push_str("</dl>\n");
@@ -294,9 +347,9 @@ impl Writer<'_> {
         let example = self.book.example(one);
         if let Some(at) = example {
             // Its names are those of the file that it is in.
-            let names = self.book.names_on(&self.book.pages[at.0]);
-            let code = Code::read(&self.book.test(at).source, false);
-            let _ = writeln!(out, "<h4>A test of it</h4>\n{}", self.code(&code, names, &one.whole));
+            let test = self.book.test(at);
+            let code = self.code(&Code::read(&test.source, false), &self.book.names[test.names], one.own.as_deref());
+            let _ = writeln!(out, "<h4>A test of it</h4>\n{code}");
         }
         let others: Vec<String> =
             one.tests.iter().filter(|at| Some(**at) != example).map(|at| self.link(*at)).collect();
@@ -304,7 +357,7 @@ impl Writer<'_> {
             let _ = writeln!(out, "<h4>Named in</h4>\n<ul>\n{}\n</ul>", others.join("\n"));
         }
         if let Some(source) = &one.source {
-            let code = self.code(&Code::read(source, false), names, &one.whole);
+            let code = self.code(&Code::read(source, false), names, one.own.as_deref());
             let _ = writeln!(out, "<details><summary>All of it</summary>\n{code}</details>");
         }
         out.push_str("</section>\n");
@@ -321,7 +374,7 @@ impl Writer<'_> {
     }
 
     fn test(&self, n: usize, test: &Tested) -> String {
-        let names = self.book.names_on(self.page);
+        let names = &self.book.names[test.names];
         let bench = if test.bench { " <small>bench</small>" } else { "" };
         let id = format!("test-{}", n + 1);
         let mut out = format!(
@@ -331,21 +384,21 @@ impl Writer<'_> {
             escape(&test.name),
         );
         out.push_str(&self.comment(&test.said, names));
-        out.push_str(&self.code(&Code::read(&test.source, false), names, ""));
+        out.push_str(&self.code(&Code::read(&test.source, false), names, None));
         out.push_str("</section>\n");
         out
     }
 
     // Code of a declaration, `of`, which its own name does not lead away from.
-    fn code(&self, code: &Code, names: &Names, of: &str) -> String {
+    fn code(&self, code: &Code, names: &Names, of: Option<&str>) -> String {
         let here = file_of(&self.page.name);
-        let place = |whole: &str| self.book.place(whole).filter(|_| whole != of).map(|place| href(place, &here));
+        let place = |whole: &str| self.book.place(whole).filter(|_| Some(whole) != of).map(|place| href(place, &here));
         format!("<pre>{}</pre>\n", code.html(names, place))
     }
 
     fn comment(&self, said: &str, names: &Names) -> String {
         let here = file_of(&self.page.name);
-        let line = |parts: &[Part]| line(self.book, names, parts, &here);
+        let line = |parts: &[Part]| Line { book: self.book, names, here: &here }.html(parts);
         let mut out = String::new();
         for block in blocks(said) {
             match block {
@@ -353,12 +406,16 @@ impl Writer<'_> {
                     let _ = writeln!(out, "<p>{}</p>", line(&parts));
                 }
                 Block::List { numbered, items } => {
-                    let tag = if numbered { "ol" } else { "ul" };
+                    let (opens, closes) = match numbered {
+                        None => ("<ul>".to_string(), "</ul>"),
+                        Some(1) => ("<ol>".to_string(), "</ol>"),
+                        Some(from) => (format!("<ol start=\"{from}\">"), "</ol>"),
+                    };
                     let items: Vec<String> = items.iter().map(|item| format!("<li>{}</li>", line(item))).collect();
-                    let _ = writeln!(out, "<{tag}>\n{}\n</{tag}>", items.join("\n"));
+                    let _ = writeln!(out, "{opens}\n{}\n{closes}", items.join("\n"));
                 }
                 Block::Code { text, skelpy: true } => {
-                    out.push_str(&self.code(&Code::read(&text, false), names, ""));
+                    out.push_str(&self.code(&Code::read(&text, false), names, None));
                 }
                 Block::Code { text, .. } => {
                     let _ = writeln!(out, "<pre>{}</pre>", escape(&text));
@@ -369,34 +426,16 @@ impl Writer<'_> {
     }
 
     // What the compiler knows, with a link on each name of the program that it says.
-    fn fact(&self, said: &str) -> String {
+    fn fact(&self, of: &str, said: &str, names: &Names) -> String {
         let here = file_of(&self.page.name);
         let mut out = String::new();
-        let mut rest = said;
-        while !rest.is_empty() {
-            let is_name = |ch: char| ch.is_ascii_alphanumeric() || ch == '_' || ch == '.';
-            let end = rest.find(|ch| !is_name(ch)).unwrap_or(rest.len());
-            if end == 0 {
-                let end = rest.find(is_name).unwrap_or(rest.len());
-                out.push_str(&escape(&rest[..end]));
-                rest = &rest[end..];
-                continue;
-            }
-            let word = rest[..end].trim_end_matches('.');
-            // The longest part of it that is a name: `orders.Order.total` is a field of `orders.Order`.
-            let ends = word.match_indices('.').map(|(at, _)| at).chain([word.len()]).collect::<Vec<_>>();
-            let found = ends.into_iter().rev().find_map(|end| Some((end, self.book.place(&word[..end])?)));
-            // The module of a name is no name by itself in what is said.
-            match found.filter(|(_, place)| !place.anchor.is_empty()) {
-                Some((end, place)) => {
-                    let to = escape(&href(place, &here));
-                    let _ = write!(out, "<a href=\"{to}\">{}</a>{}", escape(&word[..end]), escape(&word[end..]));
-                }
-                None => out.push_str(&escape(word)),
-            }
-            out.push_str(&rest[word.len()..end]);
-            rest = &rest[end..];
+        let mut at = 0;
+        for (from, to, place) in named_in(self.book, of, said, names) {
+            out.push_str(&escape(&said[at..from]));
+            let _ = write!(out, "<a href=\"{}\">{}</a>", escape(&href(place, &here)), escape(&said[from..to]));
+            at = to;
         }
+        out.push_str(&escape(&said[at..]));
         out
     }
 }

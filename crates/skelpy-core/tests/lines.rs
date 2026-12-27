@@ -47,6 +47,35 @@ fn wrong_and_right(wrong: &str, says: &str, help: &str, right: &str) {
 }
 
 #[test]
+fn a_declaration_starts_a_line_of_its_own() {
+    let help = "what comes after it starts a line of its own";
+    wrong_and_right(
+        "shared stock = 0 shared sold = 0\n",
+        "1:18: expected the end of the line, found shared",
+        help,
+        "shared stock = 0\nshared sold = 0\n",
+    );
+    wrong_and_right(
+        "pure one() -> Int { 1 } export pure two() -> Int { 2 }\n",
+        "1:25: expected the end of the line, found export",
+        help,
+        "pure one() -> Int { 1 }\nexport pure two() -> Int { 2 }\n",
+    );
+    // Each is said, and what is on the line is read still: nothing else is wrong with it.
+    let three = "pure one() -> Int { 1 } pure two() -> Int { one() } pure three() -> Int { two() }\n";
+    let said: Vec<String> = mistakes(three).into_iter().map(|(said, _)| said).collect();
+    assert_eq!(
+        said,
+        ["1:25: expected the end of the line, found pure", "1:53: expected the end of the line, found pure"]
+    );
+    // So does each line of the setup of a view.
+    let tag = "<skelpy setup>\n  props(n: Int) own open = false\n</skelpy>\n<template>\n  <b>{n}</b>\n</template>\n";
+    let err = refused(&[("s.sky", "shared n = 0\n"), ("Tag.skyview", tag)]);
+    assert_eq!((err.span.line, err.span.col, &*err.reason), (2, 17, "expected the end of the line, found own"));
+    assert_eq!(err.help.as_deref(), Some(help));
+}
+
+#[test]
 fn a_minus_doubled_at_the_end_of_a_line_is_no_operator_of_the_line_after() {
     wrong_and_right(
         "pure f(n: Int) -> Int {\n  var i = n\n  i--\n  i\n}",

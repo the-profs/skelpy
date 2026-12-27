@@ -1,1 +1,7 @@
 export pure legs() -> Int { 4 }
+
+// What a table is made of.
+export enum Wood { Oak, Pine }
+
+// A table of some wood.
+export record Table { id: Id  wood: Wood }

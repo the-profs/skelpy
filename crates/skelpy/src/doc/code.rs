@@ -5,6 +5,7 @@ use skelpy_core::syntax::lexer::{Piece, StrPart, Tok, TokKind, pieces};
 use skelpy_core::text::starts_upper;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write as _;
+use std::sync::Arc;
 
 /// What the names of a file stand for, each by its name in the whole program.
 #[derive(Default)]
@@ -13,6 +14,11 @@ pub struct Names {
     pub each: HashMap<String, String>,
     /// The module that each name of one stands for.
     pub modules: HashMap<String, String>,
+    /// The module of the file itself, and the package it is of.
+    pub module: String,
+    pub pkg: Option<String>,
+    /// What each name of a module stands for that is not its own: what the module gives again, and a tag, its enum.
+    pub again: Arc<HashMap<String, String>>,
 }
 
 /// A name that a file writes: what it stands for, and how many words it takes, `orders.place` three.
@@ -39,7 +45,24 @@ impl Names {
         if let Some(whole) = self.each.get(*first) {
             return Some((whole.clone(), 1));
         }
-        Some((canonical(self.modules.get(*first)?, parts.get(1)?), 2))
+        Some((self.own(canonical(self.modules.get(*first)?, parts.get(1)?)), 2))
+    }
+
+    /// The name that a declaration has where it is written, of one that a module gives.
+    pub fn own(&self, whole: String) -> String {
+        self.again.get(&whole).cloned().unwrap_or(whole)
+    }
+
+    /// Whether the file may name a declaration, by its name in the whole program: one of its own, one that it imports,
+    /// or one of a module that it does.
+    pub fn knows(&self, whole: &str) -> bool {
+        let module = whole.rsplit_once('.').map_or("", |(module, _)| module);
+        let gives =
+            |given: &str| given.rsplit_once('.').is_some_and(|(of, _)| self.modules.values().any(|one| one == of));
+        self.module == module
+            || self.each.values().any(|one| one == whole)
+            || self.modules.values().any(|one| one == module)
+            || self.again.iter().any(|(given, own)| own == whole && gives(given))
     }
 
     // The name that a word starts, when it is one of a declaration. A field is no name of the file, though it may be
@@ -48,11 +71,12 @@ impl Names {
         let next = |n: usize| toks.get(at + n).copied();
         let name = id(next(0))?;
         let field = at > 0 && is_sign(Some(toks[at - 1]), ".");
-        let labels = !starts_upper(name) && (only_kinds || is_sign(next(1), ":"));
+        let second = id(next(2)).filter(|_| is_sign(next(1), "."));
+        let of_kind = starts_upper(second.unwrap_or(name));
+        let labels = !of_kind && (only_kinds || is_sign(next(1), ":"));
         if field || labels {
             return None;
         }
-        let second = id(next(2)).filter(|_| is_sign(next(1), "."));
         let (whole, parts) = self.path(&[Some(name), second].into_iter().flatten().collect::<Vec<_>>())?;
         Some(Named { whole, words: 2 * parts - 1 })
     }

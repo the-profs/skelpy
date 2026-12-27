@@ -72,6 +72,9 @@ const EFFECT_LINES: &[&str] =
 /// How deep a program may nest: an expression in another, a block in another.
 const MAX_DEPTH: u32 = 200;
 
+// What to do with what stands after a part that ends its line.
+const STARTS_A_LINE: &str = "what comes after it starts a line of its own";
+
 // The words an item starts with, which are names everywhere else.
 const ITEM_WORDS: &[&str] = &[
     "shared",
@@ -991,7 +994,14 @@ impl Parser {
         while !self.eof() {
             let at = self.i;
             self.item_col = self.toks[at].span.col;
+            // Each starts a line of its own: the comment above a line is of one, and so is the place that a mistake, a
+            // page, or an edit says.
+            let after_another = at > 0 && self.on_line();
             let Err(err) = read(self) else {
+                if after_another {
+                    let reason = format!("expected the end of the line, found {}", Parser::desc(&self.toks[at]));
+                    self.slips.push(CompileError::new(self.toks[at].span.clone(), reason).help(STARTS_A_LINE));
+                }
                 lost = false;
                 continue;
             };
@@ -5082,7 +5092,7 @@ impl Parser {
                     if self.is_other_if() || self.sym_at(-1, "?") {
                         return fail(&self.peek().span, reason);
                     }
-                    return fail_help(&self.peek().span, reason, "what comes after it starts a line of its own");
+                    return fail_help(&self.peek().span, reason, STARTS_A_LINE);
                 }
                 // Who makes a call is said with the call, and the `?` asks of what it gave.
                 if self.kw_at(1, "as")

@@ -1,0 +1,9 @@
+<!-- A dial, whose hand is at some grams,
+     as `in_grams` gives them. -->
+<skelpy setup>
+  props(grams: Int)
+</skelpy>
+
+<template>
+  <meter min="0" max="5000">{grams} g</meter>
+</template>

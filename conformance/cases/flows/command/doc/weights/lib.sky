@@ -1,6 +1,7 @@
 // Weights, from one unit to another.
 
 import table { grams_of }
+export import table { Row, lightest }
 
 // A unit of weight.
 enum Unit { Kilo, Pound }
@@ -9,5 +10,17 @@ enum Unit { Kilo, Pound }
 export pure in_grams(n: Int, unit: Unit) -> Int { n * grams_of(match unit { Kilo -> 1, Pound -> 2 }) }
 
 export pure kilo() -> Unit { Kilo }
+
+// The other unit.
+export pure pound() -> Unit { Pound }
+
+// What a scale shows can be read.
+export interface Readable { pure read(self) -> Text }
+
+implement Readable for Row { pure read(self) -> Text { "{self.grams} g" } }
+
+implement Readable for Kept { pure read(self) -> Text { "nothing" } }
+
+record Kept { n: Int }
 
 pure not_given() -> Int { 1 }
