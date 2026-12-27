@@ -1,0 +1,41 @@
+shared drops: Int = 3
+
+effect take(count: Int) {
+  allow anyone
+  drops <- drops - count
+}
+
+test "a start in a turn" {
+  for count in [1, 2] {
+    drops = count
+    take(count)
+  }
+}
+
+test "a number is no one" {
+  let who = 4
+  take(1) as who
+}
+
+test "a wait that is no length" {
+  at (3) { expect drops == 3 }
+}
+
+test "a range of two kinds" for all (price in 1 eur..3) {
+  expect price > 0 eur
+}
+
+test "a value is not closed" {
+  session anna
+  let who = anna
+  close session who
+}
+
+test "each call gives one" {
+  at once {
+    for count in [1, 2] {
+      let gave = take(count) as anna
+    }
+  }
+  expect gave == 3
+}

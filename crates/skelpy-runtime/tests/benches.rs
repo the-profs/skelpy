@@ -95,7 +95,7 @@ fn a_test_is_run_with_each_of_the_values() {
 #[test]
 fn a_test_of_no_value_or_of_too_many_stops() {
     let of = |header: &str| stops(&format!("{HEAPS}\ntest \"it\" for each {header} {{ expect n < 0 }}"));
-    assert_eq!(of("(n in 5..5)"), ("a list here is empty, so nothing is tried".into(), vec![]));
+    assert_eq!(of("(n in 5..5)"), ("a list or a range here is empty, so nothing is tried".into(), vec![]));
     let (why, _) = of("(n in 1..5) where n > 9");
     assert_eq!(why, "this holds of none of the values, so nothing is tried");
     // The lists are gone through, and those a where leaves out are too.

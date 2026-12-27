@@ -44,6 +44,7 @@ static RULES: LazyLock<Vec<(&str, Regex)>> = LazyLock::new(|| {
             r"^the lines after this let read what it names, |, and this else is never reached$|^a let with an else is for the lines after it, |, and an else of a let leaves them$",
         ),
         ("return", r"^a (test|bench) has no return, "),
+        ("limit", r"^a for of a (test|bench) goes over the whole list|^a for in an effect says how many "),
         ("after-question", r"^a value follows a \? on its line$"),
         ("two-minuses", r"^-- goes on with nothing on its line$"),
         ("depth", r" is nested deeper than \d+ levels$"),

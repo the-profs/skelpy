@@ -1,0 +1,20 @@
+shared drops: Int = 3
+
+effect take(count: Int) {
+  allow anyone
+  drops <- drops - count
+}
+
+test "a limit" {
+  for count in [1, 2] limit 2 { take(count) }
+}
+
+test "a failure of no system" {
+  take(1)
+  expect failure sold_out
+}
+
+test "two ways and a block" {
+  take(1)
+  expect reject "sold out" or 3
+}

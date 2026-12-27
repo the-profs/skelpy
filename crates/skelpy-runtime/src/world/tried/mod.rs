@@ -5,6 +5,7 @@
 
 mod draws;
 mod known;
+mod range;
 mod smallest;
 mod values;
 
@@ -23,7 +24,7 @@ use skelpy_core::value::Value;
 use smallest::{Breaks, smallest};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use values::{Maker, size, whole_said};
+use values::Maker;
 
 /// How many times the values are chosen, for a seed whose first are none that the test is for.
 const CHOSEN: usize = 1000;
@@ -98,7 +99,7 @@ struct OneOf {
 #[derive(Debug)]
 enum Of {
     Kind(Maker),
-    // From one number up to another, without a list of them all.
+    // From one value up to another, without a list of them all.
     Range(Ex, Ex),
     List(Ex),
 }
@@ -135,17 +136,37 @@ impl WithCode {
     fn known(&self, tests: &Tests, test: usize) -> &Turns {
         self.known.get_or_init(|| {
             let known = Known::of(&tests.prog, &tests.prog.items[tests.prog.tests[test]]);
+            let ranges = self.sorts(tests, &known);
+            let holds = |at: usize, sort: Sort| match &self.values[at].of {
+                Of::Kind(maker) => maker.holds(sort),
+                Of::Range(..) => ranges[at] == Some(sort),
+                Of::List(_) => false,
+            };
             let near = known.near.iter().enumerate();
-            let turns = near.flat_map(|(said, one)| {
-                let holds = |value: &OneOf| match &value.of {
-                    Of::Kind(maker) => maker.holds(one.sort()),
-                    Of::Range(..) => one.sort() == Sort::Whole,
-                    Of::List(_) => false,
-                };
-                (0..self.values.len()).filter(move |at| holds(&self.values[*at])).map(move |at| (at, said))
-            });
-            Turns { turns: turns.collect(), known }
+            let all = near.flat_map(|(said, one)| (0..self.values.len()).map(move |at| (at, said, one.sort())));
+            let turns = all.filter(|(at, _, sort)| holds(*at, *sort)).map(|(at, said, _)| (at, said)).collect();
+            Turns { known, turns }
         })
+    }
+
+    // What the values of each range can stand for, as the first that a seed chooses of it does: what a range is of is
+    // known once its ends are worked out.
+    fn sorts(&self, tests: &Tests, known: &Known) -> Vec<Option<Sort>> {
+        let mut sorts = vec![None; self.values.len()];
+        let mut world = tests.world(Ids::Seeded(1));
+        let mut random = Random::of_values(1);
+        for _ in 0..PUT {
+            let mut frame = vec![Value::None; usize::from(self.values.last().map_or(0, |one| one.slot + 1))];
+            // One that cannot be worked out stops a run of the test, which says why.
+            let _ = self.choose(&mut Draws::of_seed(&mut random, None), known, &mut world, &mut frame);
+            for (sort, one) in sorts.iter_mut().zip(&self.values) {
+                *sort = sort.or_else(|| range::sort_of(&frame[usize::from(one.slot)]));
+            }
+            if sorts.iter().zip(&self.values).all(|(sort, one)| sort.is_some() || !matches!(one.of, Of::Range(..))) {
+                break;
+            }
+        }
+        sorts
     }
 
     // The frames of the runs of `for each`, in the order its lists are, the last going round first.
@@ -230,11 +251,8 @@ impl WithCode {
                 Of::Kind(maker) => maker.value(draws, known),
                 Of::Range(from, to) => {
                     let (from, to) = (read(world, from, &one.span, frame)?, read(world, to, &one.span, frame)?);
-                    let (Value::Int(from), Value::Int(to)) = (from, to) else { return Ok(false) };
-                    if from >= to {
-                        return Ok(false);
-                    }
-                    Value::Int(between(from, to - 1, draws, known))
+                    let Some(value) = range::between(&from, &to, draws, known) else { return Ok(false) };
+                    value
                 }
                 Of::List(list) => {
                     let Value::List(items) = read(world, list, &one.span, frame)? else { return Ok(false) };
@@ -276,13 +294,13 @@ impl WithCode {
         if self.each.is_some() {
             let (span, why) = match &self.where_ {
                 Some((_, span)) => (span.clone(), "this holds of none of the values, so nothing is tried"),
-                None => (first, "a list here is empty, so nothing is tried"),
+                None => (first, "a list or a range here is empty, so nothing is tried"),
             };
             return Stopped { span, why: why.into(), found: Vec::new(), at: None };
         }
         let (span, why) = match &self.where_ {
             Some((_, span)) => (span.clone(), format!("this holds of none of the values chosen in {made} tries")),
-            None => (first, format!("a list here was empty in each of {made} tries")),
+            None => (first, format!("a list or a range here was empty in each of {made} tries")),
         };
         let help = "help: choose the values where they hold, seats in 1..20, or make one that holds of another on the \
                     first line of the test, let sorted = rows.sort()";
@@ -326,21 +344,6 @@ impl TestCode {
         let Some(with) = &self.with else { return Ok(vec![frame(Vec::new())]) };
         Ok(with.rows(tests)?.iter().cloned().map(frame).collect())
     }
-}
-
-// A number of a range: any of it most of the time, and else one that is near 0, at an end, or named by the program.
-fn between(least: i64, most: i64, draws: &mut Draws<'_>, known: &Known) -> i64 {
-    let (least, most) = (i128::from(least), i128::from(most));
-    let said = whole_said(draws).filter(|n| (least..=most).contains(n));
-    let value = draws.whole(least, most, said, |random| match random.below(4) {
-        0 => {
-            let size = i128::try_from(size(random, least.unsigned_abs().max(most.unsigned_abs()), &known.wholes));
-            let size = size.unwrap_or(i128::MAX);
-            if least < 0 && random.below(2) == 0 { -size } else { size }
-        }
-        _ => least.saturating_add_unsigned(random.up_to(most.abs_diff(least))),
-    });
-    i64::try_from(value).unwrap_or_default()
 }
 
 // Whether two runs broke in the same way: at the same line, of the test and of the call that was not done, for a reason

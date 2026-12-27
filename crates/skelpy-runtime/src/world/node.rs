@@ -221,6 +221,13 @@ impl World {
         people.lock().ok()?.get(name).cloned()
     }
 
+    /// The name of a person of a test on many nodes, whichever node they were named on.
+    pub(crate) fn name_of(&self, person: &Value) -> Option<String> {
+        let people = self.node.as_ref()?.people.as_ref()?;
+        let people = people.lock().ok()?;
+        people.iter().filter(|(_, id)| *id == person).map(|(name, _)| name).min().cloned()
+    }
+
     /// A person's name is that person on every node.
     pub(crate) fn note_person(&self, name: &str, id: &Value) {
         if let Some(people) = self.node.as_ref().and_then(|node| node.people.as_ref())
@@ -960,56 +967,15 @@ impl World {
         }
     }
 
-    // What reads the state as this node's windows see it, with the copy of the others.
-    fn seeing<R>(&mut self, read: impl FnOnce(&mut World) -> R) -> R {
+    /// What reads the state as this node's windows see it, with the copy of the other nodes, as the lines of a test do;
+    /// the calls they make read what the node of their domain holds.
+    pub(crate) fn seeing<R>(&mut self, read: impl FnOnce(&mut World) -> R) -> R {
         let outer = std::mem::replace(&mut self.st.seeing, true);
         self.st.unsee();
         let ran = read(self);
         self.st.seeing = outer;
         self.st.unsee();
         ran
-    }
-
-    /// A test's line on a node of a cluster, which reads the state as the node's windows see it, with the copy of the
-    /// other nodes; the calls it makes read what their node holds.
-    pub(crate) fn test_line_seen(
-        &mut self,
-        stmt: &super::compile::St,
-        frame: &mut Vec<Value>,
-    ) -> Result<(), super::Thrown> {
-        self.seeing(|world| world.run_stmt(stmt, frame, "test", &Value::None, super::scope::Mode::Test))
-    }
-
-    /// The call of a line of a test, with what it is given by the state as the node's windows see it.
-    pub(crate) fn ready_line_seen(
-        &mut self,
-        call: &super::compile::St,
-        frame: &[Value],
-    ) -> Result<super::test::Ready, super::Thrown> {
-        self.seeing(|world| world.ready_line(call, frame))
-    }
-
-    /// The call of a line of a test made at a node, whose effect reads what the node of its domain holds.
-    pub(crate) fn make_line_seen(
-        &mut self,
-        call: super::test::Ready,
-        frame: &mut [Value],
-    ) -> Result<(), super::Thrown> {
-        self.seeing(|world| world.make_line(call, frame))
-    }
-
-    /// The lines of an `if` of a test that run, by the state as the node's windows see it.
-    pub(crate) fn branch_seen<'a>(
-        &mut self,
-        stmt: &'a super::compile::St,
-        frame: &mut [Value],
-    ) -> Result<&'a [super::compile::St], super::Thrown> {
-        self.seeing(|world| world.branch_of(stmt, frame))
-    }
-
-    /// Whether every invariant holds of what this node's windows see, with the copy of the other nodes.
-    pub(crate) fn holds_seen(&mut self) -> Result<(), super::Thrown> {
-        self.seeing(World::holds)
     }
 
     /// The windows of this node that are present, as another node shows them in its `presence`: each with its person,

@@ -117,16 +117,21 @@ is written: a backslash keeps a quote after it in the pattern.
 
 A text between `"""` is on one line, or on the lines between the one that opens it and the one that closes it, and all of
 it is as it is written, a quote, a backslash, and a brace too: its holes have two braces, `{{n}} left`. Of more quotes
-together the last three close it, and of more braces together the last two open a hole.
+together the last three close it, and of more braces together the last two open a hole. In a text that a test expects a
+call to be refused with, `awaited`, a hole may hold a `_`, which is any text.
 
 ```ebnf
-text := "\"" (text_char | escape | hole)* "\"" | long_text | pattern
-long_text := "\"\"\"" long_line "\""* "\"\"\"" | "\"\"\"" [ \t]* "\n" (long_line "\n")* [ \t]* "\"\"\""
-long_line := (long_marks ([^"{\n] | long_hole))* long_marks
+text := text_with(hole, long_hole) | pattern
+awaited := text_with(hole_or_any, long_hole_or_any)
+text_with(h, l) := "\"" (text_char | escape | h)* "\""
+  | "\"\"\"" long_line(l) "\""* "\"\"\"" | "\"\"\"" [ \t]* "\n" (long_line(l) "\n")* [ \t]* "\"\"\""
+long_line(l) := (long_marks ([^"{\n] | l))* long_marks
 long_marks := "\""? "\""? ("{" "\"" "\""?)* "{"?
 long_hole := "{{" inline_space? inline(full(text)) inline_space? "}}"
 pattern := "r\"" ([^"\\\r\n] | "\\" [^\r\n])* "\""
 hole := "{" inline_space? inline(full(text)) inline_space? "}"
+hole_or_any := hole | "{" inline_space? "_" inline_space? "}"
+long_hole_or_any := long_hole | "{{" inline_space? "_" inline_space? "}}"
 plain := "\"" (text_char | escape)* "\"" | long_plain
 long_plain := "\"\"\"" long_plain_line "\""* "\"\"\"" | "\"\"\"" [ \t]* "\n" (long_plain_line "\n")* [ \t]* "\"\"\""
 long_plain_line := (long_marks [^"{\n])* long_marks
@@ -259,7 +264,7 @@ keyword_statement = "allow" value
   | after
   | "stop" qname arguments(text)
   | "drop" path(statement_name)
-  | "at" (duration | "once") statements
+  | "at" (duration | "once" | "(" value ")") statements
   | "measure" statements
   | "gate" ~ qname "key" plain statements
   | "queue" qname "full" statements
@@ -271,9 +276,11 @@ keyword_statement = "allow" value
   | "database" ~ qname ("from" plain | plain)
   | answered
   | tell
-  | "expect" ("failure" qname | "reject" plain | value)
+  | "expect" (ends | value)
+ends = ("done" "or")? ended ("or" ended)*
+ended = "failure" ("forbidden" | "busy" | "quota" | "unavailable" | "too_few") | "reject" awaited
 let_name = item_name | name ":" type
-for_statement = "for" item_name "in" condition "limit" int statements
+for_statement = "for" item_name "in" condition ("limit" int)? statements
 named_statement(n, s) = path(n) "<-" value | n "=" value
   | starting(text, record(text), n, s) | acting(n)
 acting(n) = n ("." name)* ~ arguments(text) "as" name ("in" postfix(text, record(text)))?
@@ -619,6 +626,7 @@ refused, with the mistake that says which.
 | `shape` | A field is said once in the shape of a record, a text there has no hole, and what `is` asks is not a value alone nor what always holds: `is (3)` is `== 3`, and `is (a, _)` asks nothing |
 | `let-else` | The lines of the `else` of a `let` end by leaving those around them, its shape is not one that always holds, it is no line of a test or a bench, and no case of a `match` that is one line |
 | `return` | A `return` is a line of an effect or of a pure, and not of a test or a bench, which goes through all of its lines |
+| `limit` | A `for` of an effect says its `limit`, and one of a test or a bench, which goes over the whole list, has none |
 | `after-question` | What follows a `?` on its line is not the start of a value, `a ? b`, but the `[` that touches it, `rows[0]?[1]`, nor the `as` of the call before it: a statement after it starts a line of its own |
 | `two-minuses` | A line does not end with `--`: what the second turns the sign of is on its line |
 | `depth` | An expression, or a block, is nested at most 200 deep, and a text in the holes of others at most 50 |

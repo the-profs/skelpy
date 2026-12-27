@@ -23,14 +23,14 @@ run = ["test", "shop.sky", "--simulate", "--runs", "300"]
 timeout = 300
 exit = 1
 stdout = "shop.sky: \"the last copy is sold once\" holds in 300 runs\n2 tests in 1 program, 1 failed\n"
-stderr = "error: \"the last copy is paid once\", with seed 1: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> shop.sky:45:3\n   |\n45 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 2\n  the last steps:\n    the server stops and starts again from its log\n    the clock moves on 261 ms\n    line 39\n    line 42\n    buy as bruno asks bank\n    line 41\n    buy as anna asks bank\n    the clock moves on 960 ms\n    bank answers buy as bruno\n    bank answers buy as anna\n    line 44\n    line 45\n  replay it: skelpy test shop.sky --simulate --seed 1\n"
+stderr = "error: \"the last copy is paid once\", with seed 1: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> shop.sky:45:3\n   |\n45 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 2\n  the last steps:\n    the server stops and starts again from its log\n    the clock moves on 261 ms\n    line 39: stock(1) as operator\n    line 42: buy(65a0029adb9d7c03f7b9e7ada2c8636b) as bruno\n    buy as bruno asks bank\n    line 41: buy(65a0029adb9d7c03f7b9e7ada2c8636b) as anna\n    buy as anna asks bank\n    the clock moves on 960 ms\n    bank answers buy as bruno\n    bank answers buy as anna\n    line 44\n    line 45\n  replay it: skelpy test shop.sky --simulate --seed 1\n"
 
 [[step]]
 run = ["test", "shop.sky", "--simulate", "--nodes", "3", "--runs", "300"]
 timeout = 300
 exit = 1
 stdout = "shop.sky: \"the last copy is sold once\" holds in 300 runs\n2 tests in 1 program, 1 failed\n"
-stderr = "error: \"the last copy is paid once\", with seed 1: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> shop.sky:45:3\n   |\n45 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 2\n  the last steps:\n    buy as anna is called again, at b\n    buy as bruno asks bank, at b\n    buy as anna asks bank, at b\n    copy a to b: 0\n    bank answers buy as bruno, at b\n    bank answers buy as anna, at b\n    line 44 at node c\n    copy c to b: 0\n    copy b to c: 2\n    copy b to a: 2\n    copy c to a: 0\n    line 45 at node b\n  replay it: skelpy test shop.sky --simulate --nodes 3 --seed 1\n"
+stderr = "error: \"the last copy is paid once\", with seed 2: expected history.of(bank.post(\"/charges\", _)) == 1\n  --> shop.sky:45:3\n   |\n45 |   expect history.of(bank.post(\"/charges\", _)) == 1\n   |   ^^^^^^\n   = history.of(bank.post(\"/charges\", _)) is 2\n  the last steps:\n    buy as anna asks bank, at b\n    bank answers buy as bruno, at b\n    b stops answering\n    c stops answering\n    bank answers buy as anna, at b\n    line 44 at node a\n    copy b to a: 2\n    copy b to c: 2\n    copy a to c: up to date\n    copy c to b: 0\n    copy a to b: 0\n    line 45 at node b\n  replay it: skelpy test shop.sky --simulate --nodes 3 --seed 2\n"
 
 [[step]]
 run = ["check", "unsaid.sky"]

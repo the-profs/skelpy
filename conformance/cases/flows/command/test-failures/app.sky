@@ -51,7 +51,7 @@ test "wrong reject" {
 }
 test "wrong failure" {
   place(3) as anna
-  expect failure unauthorized
+  expect failure quota
 }
 test "not allowed" {
   restock() as anna

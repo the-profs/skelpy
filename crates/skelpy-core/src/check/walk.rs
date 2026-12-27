@@ -5,8 +5,8 @@ use super::each::{Asked, asked, written};
 use crate::errors::Span;
 use crate::syntax::ast;
 use crate::syntax::ast::{
-    Action, After, Else, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind, TriedWith,
-    Ui, UiKind, Wait,
+    Action, After, As, Else, End, Expr, ExprKind, Item, ItemKind, Part, Pattern, Reply, Shape, Step, Stmt, StmtKind,
+    TriedWith, Ui, UiKind, Wait,
 };
 use std::collections::BTreeSet;
 
@@ -29,8 +29,9 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
         ExprKind::Match(one) => out.extend([&one.of, &one.body]),
         ExprKind::Binop { a, b, .. } => out.extend([&**a, &**b]),
         ExprKind::Index { a, i } => out.extend([&**a, &**i]),
-        ExprKind::Call { args, in_, .. } => {
+        ExprKind::Call { args, as_, in_, .. } => {
             out.extend(args);
+            out.extend(as_.as_ref().and_then(As::person));
             out.extend(in_.as_deref());
         }
         ExprKind::Preview { args, .. }
@@ -41,9 +42,10 @@ pub fn children(e: &Expr) -> Vec<&Expr> {
             out.extend(args);
         }
         ExprKind::Asked(asked) => out.extend(asked.args.iter().flatten()),
-        ExprKind::Method { recv, args, in_, .. } => {
+        ExprKind::Method { recv, args, as_, in_, .. } => {
             out.push(recv);
             out.extend(args);
+            out.extend(as_.as_ref().and_then(As::person));
             out.extend(in_.as_deref());
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Tag { args: xs, .. } => out.extend(xs),
@@ -93,8 +95,9 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
         }
         ExprKind::Binop { a, b, .. } => out.extend([&mut **a, &mut **b]),
         ExprKind::Index { a, i } => out.extend([&mut **a, &mut **i]),
-        ExprKind::Call { args, in_, .. } => {
+        ExprKind::Call { args, as_, in_, .. } => {
             out.extend(args.iter_mut());
+            out.extend(as_.as_mut().and_then(As::person_mut));
             out.extend(in_.as_deref_mut());
         }
         ExprKind::Preview { args, .. }
@@ -105,9 +108,10 @@ pub fn children_mut(e: &mut Expr) -> Vec<&mut Expr> {
             out.extend(args.iter_mut());
         }
         ExprKind::Asked(asked) => out.extend(asked.args.iter_mut().flatten()),
-        ExprKind::Method { recv, args, in_, .. } => {
+        ExprKind::Method { recv, args, as_, in_, .. } => {
             out.push(recv);
             out.extend(args.iter_mut());
+            out.extend(as_.as_mut().and_then(As::person_mut));
             out.extend(in_.as_deref_mut());
         }
         ExprKind::List(xs) | ExprKind::Tuple(xs) | ExprKind::Tag { args: xs, .. } => out.extend(xs.iter_mut()),
@@ -413,10 +417,17 @@ pub fn stmt_exprs(stmt: &Stmt) -> Vec<&Expr> {
         StmtKind::Drop(path) => {
             out.extend(path.steps.iter().filter_map(|step| if let Step::Index(i) = step { Some(i) } else { None }));
         }
-        StmtKind::Call { args, in_, .. } | StmtKind::Tell { args, in_, .. } => {
+        StmtKind::Call { args, as_, in_, .. } => {
+            out.extend(args);
+            out.extend(as_.as_ref().and_then(As::person));
+            out.extend(in_.as_ref());
+        }
+        StmtKind::Tell { args, in_, .. } => {
             out.extend(args);
             out.extend(in_.as_ref());
         }
+        StmtKind::At { wait: Wait::Worked(wait), .. } => out.push(wait),
+        StmtKind::ExpectEnd(ends) => out.extend(ends.iter().flat_map(End::texts)),
         StmtKind::Stop { args, .. } => out.extend(args),
         StmtKind::Answers(answers) => {
             out.extend(answers.asked.args.iter().flatten());
@@ -465,10 +476,17 @@ pub fn stmt_exprs_mut(stmt: &mut Stmt) -> Vec<&mut Expr> {
         StmtKind::Drop(path) => {
             out.extend(path.steps.iter_mut().filter_map(|step| if let Step::Index(i) = step { Some(i) } else { None }));
         }
-        StmtKind::Call { args, in_, .. } | StmtKind::Tell { args, in_, .. } => {
+        StmtKind::Call { args, as_, in_, .. } => {
+            out.extend(args.iter_mut());
+            out.extend(as_.as_mut().and_then(As::person_mut));
+            out.extend(in_.as_mut());
+        }
+        StmtKind::Tell { args, in_, .. } => {
             out.extend(args.iter_mut());
             out.extend(in_.as_mut());
         }
+        StmtKind::At { wait: Wait::Worked(wait), .. } => out.push(wait),
+        StmtKind::ExpectEnd(ends) => out.extend(ends.iter_mut().flat_map(End::texts_mut)),
         StmtKind::Stop { args, .. } => out.extend(args.iter_mut()),
         StmtKind::Answers(answers) => {
             out.extend(answers.asked.args.iter_mut().flatten());

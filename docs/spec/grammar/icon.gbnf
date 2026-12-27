@@ -521,12 +521,14 @@ number-text-nothing-inline ::= int (line-space currency (inline-space? "." inlin
 after-int-text-nothing-inline ::= "." inline-space? name | "." inline-space? after-int-word line-space? arguments-text-inline (line-space? "for" inline-space name)?
 # atom(text, NOTHING), inline
 atom-text-nothing-inline ::= text | literal-text-nothing-inline | name | "history" | "presence" | call-text-inline | bracketed-text-inline | "history" inline-space? "." inline-space? "of" line-space? "(" inline-space? request-inline (inline-space? ",")? inline-space? ")"
-text ::= "\"" (text-char | escape | hole)* "\"" | long-text | pattern
+text ::= text-with-hole-long-hole | pattern
+# text_with(hole, long_hole)
+text-with-hole-long-hole ::= "\"" (text-char | escape | hole)* "\"" | "\"\"\"" long-line-long-hole "\""* "\"\"\"" | "\"\"\"" [\t ]* "\n" (long-line-long-hole "\n")* [\t ]* "\"\"\""
 text-char ::= [^\n"\\{}]
 escape ::= "\\" (["\\nrt{}] | by-number)
 hole ::= "{" inline-space? full-text-inline inline-space? "}"
-long-text ::= "\"\"\"" long-line "\""* "\"\"\"" | "\"\"\"" [\t ]* "\n" (long-line "\n")* [\t ]* "\"\"\""
-long-line ::= (long-marks ([^\n"{] | long-hole))* long-marks
+# long_line(long_hole)
+long-line-long-hole ::= (long-marks ([^\n"{] | long-hole))* long-marks
 long-marks ::= "\""? "\""? ("{" "\"" "\""?)* "{"?
 long-hole ::= "{{" inline-space? full-text-inline inline-space? "}}"
 pattern ::= "r\"" ([^\n\r"\\] | "\\" [^\n\r])* "\""

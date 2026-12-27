@@ -4,7 +4,7 @@
 
 use super::awaited::Ended;
 use super::call::Kept;
-use super::compile::{Compiled, Ex, Looked, Sk, St};
+use super::compile::{Compiled, End, Ex, Looked, Sk, St};
 use super::scope::Mode;
 use super::tenant::Given;
 use super::tried::{Chosen, Narrow};
@@ -12,10 +12,11 @@ use super::{Ids, Outcome, Thrown, World};
 use crate::THREAD_STACK;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::Span;
-use skelpy_core::syntax::show::quoted;
-use skelpy_core::value::Value;
+use skelpy_core::syntax::show::{around_any, quoted};
 use skelpy_core::value::apart::apart;
+use skelpy_core::value::{Held, Value};
 use std::collections::HashSet;
+use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -56,15 +57,32 @@ pub struct Ran {
 pub(crate) struct Called {
     pub(crate) span: Span,
     pub(crate) effect: String,
-    // The number it is known by while it waits, in a simulation, and the place in the frame of what its line names.
+    // The number it is known by while it waits, in a simulation, and what its line names.
     pub(crate) line: Option<u64>,
-    pub(crate) slot: Option<u16>,
+    pub(crate) named: Option<Named>,
+    pub(crate) items: Items,
     pub(crate) outcome: Outcome,
     pub(crate) detail: Vec<String>,
     // The line of its effect that stopped it, or refused it.
     pub(crate) at: Option<Span>,
     // Whether a line of the test said how it ended, as one must of a call that was not done.
     pub(crate) said: bool,
+}
+
+/// The name of a line that makes a call, `let id = open()`: its place in the frame, and how it is written.
+#[derive(Clone, Debug)]
+pub(crate) struct Named {
+    pub(crate) slot: u16,
+    pub(crate) name: Arc<str>,
+}
+
+/// A way in which a call before a line of a test ended, as the line says it, `done or reject "too low"`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Way {
+    Done,
+    Failed(String),
+    // With these texts, one after another, and any other between two of them.
+    Refused(Vec<String>),
 }
 
 /// A call of a line of a test, or of an effect, with all that it is given, which was read before it is made.
@@ -79,8 +97,19 @@ pub(crate) struct Ready {
     pub(crate) given: Given,
     // The gate whose message makes it, with the key it came with.
     pub(crate) gate: Option<(Arc<str>, String)>,
-    // The place in the frame of what its line names.
-    pub(crate) slot: Option<u16>,
+    // What its line names.
+    pub(crate) named: Option<Named>,
+    pub(crate) items: Items,
+}
+
+/// The items that a call of `at once` is for, of each `for` around its line, by their names.
+pub(crate) type Items = Vec<(Arc<str>, Value)>;
+
+/// A call that a line of `at once` makes, with the frame of its turn when it is of a `for`.
+pub(crate) struct AtOnce<'a> {
+    pub(crate) line: &'a St,
+    pub(crate) frame: Option<Vec<Value>>,
+    pub(crate) items: Items,
 }
 
 /// What a block of a test says of the lines in it: the queues that are full, `queue stock full { ... }`, and the gate
@@ -128,10 +157,76 @@ impl Testing {
     }
 }
 
+impl fmt::Display for Way {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Way::Done => f.write_str("done"),
+            Way::Failed(name) => write!(f, "failure {name}"),
+            Way::Refused(texts) => write!(f, "reject {}", around_any(texts.iter().map(|text| quoted(text)))),
+        }
+    }
+}
+
+impl Way {
+    fn is_of(&self, called: &Called) -> bool {
+        match (self, &called.outcome) {
+            (Way::Done, outcome) => outcome.ok() && !called.unread(),
+            (Way::Failed(name), Outcome::Failed(failure)) => name == failure,
+            (Way::Refused(texts), Outcome::Rejected(said)) => says(texts, said),
+            _ => false,
+        }
+    }
+}
+
+// Whether a text is these, one after another, with any other between two of them.
+fn says(texts: &[String], said: &str) -> bool {
+    let [first, between @ .., last] = texts else { return texts.iter().any(|text| text == said) };
+    let Some(mut rest) = said.strip_prefix(first.as_str()).and_then(|rest| rest.strip_suffix(last.as_str())) else {
+        return false;
+    };
+    between.iter().all(|text| {
+        let at = rest.find(text.as_str());
+        rest = at.map_or("", |at| &rest[at + text.len()..]);
+        at.is_some()
+    })
+}
+
+// What a value that is a text says.
+fn said_by(text: &Value) -> String {
+    if let Value::Text(text) = text { text.to_string() } else { String::new() }
+}
+
+// The tag of what a name holds of a call that was not done, which no program can write.
+const NOT_DONE: &str = "not done";
+
+/// Whether a line of a test may read what a name holds.
+///
+/// # Errors
+/// What the name is of was not done, so there is nothing to read, and it is no `none` of the program.
+pub(crate) fn was_done(held: &Value) -> Result<(), Thrown> {
+    match held {
+        Value::Held(held) if &**held.tag() == NOT_DONE => Err(Thrown::Error(said_by(&held.values()[0]))),
+        _ => Ok(()),
+    }
+}
+
 impl Called {
+    /// What the line's name holds, once the call ended: what it gave, or that it was not done.
+    pub(crate) fn names(&self, frame: &mut [Value]) {
+        let Some(Named { slot, name }) = &self.named else { return };
+        frame[usize::from(*slot)] = match &self.outcome {
+            Outcome::Done(gave) => gave.clone(),
+            Outcome::Waiting => Value::None,
+            Outcome::Rejected(_) | Outcome::Failed(_) => {
+                let why = format!("{name} holds nothing, since {}", self.ended(|gave| gave.written(SHOWN)));
+                Value::Held(Held::new(NOT_DONE.into(), std::iter::once(Value::text(why))))
+            }
+        };
+    }
+
     // Whether it gave an `err` that its line lets go.
     fn unread(&self) -> bool {
-        self.slot.is_none() && matches!(self.outcome, Outcome::Done(Value::Err(_)))
+        self.named.is_none() && matches!(self.outcome, Outcome::Done(Value::Err(_)))
     }
 
     // How it ended, what it gave said by `written`.
@@ -146,8 +241,15 @@ impl Called {
         }
     }
 
+    // The item of each `for` that it was made for, `with bid = 10`.
+    fn with(&self, written: impl Fn(&Value) -> String) -> Vec<String> {
+        self.items.iter().map(|(name, item)| format!("with {name} = {}", written(item))).collect()
+    }
+
     fn on_line(&self, written: impl Fn(&Value) -> String) -> String {
-        format!("line {}: {}", self.span.line, self.ended(written))
+        let mut place = vec![format!("line {}", self.span.line)];
+        place.extend(self.with(&written));
+        format!("{}: {}", place.join(", "), self.ended(written))
     }
 }
 
@@ -403,9 +505,7 @@ impl World {
         called.outcome = ended.outcome.clone();
         called.detail.extend(ended.logged.iter().cloned());
         called.at.clone_from(&ended.at);
-        if let Some(slot) = called.slot {
-            frame[usize::from(slot)] = ended.outcome.clone().gave();
-        }
+        called.names(frame);
     }
 
     /// Before a line of a test that does not say how a call before it ended: each was done, and gave no `err`.
@@ -413,14 +513,23 @@ impl World {
     /// # Errors
     /// A call that was refused or failed, or gave an `err`, which the test did not say, at its own line.
     pub(crate) fn all_said(&mut self) -> Result<(), Thrown> {
-        let at = if self.test.called.len() > 1 { "after the block" } else { "on the next line" };
+        let of_a_block = self.test.called.len() > 1;
+        let at = if of_a_block { "after the block" } else { "on the next line" };
+        // Which call of a block is refused may depend on which came first.
+        let or = |way: &Way| if of_a_block { format!(", or expect done or {way} of them all") } else { String::new() };
         let prog = self.prog.clone();
         let written = |value: &Value| written_in(&prog, value, SHOWN);
         let not_done = |called: &&mut Called| !called.said && (!called.outcome.ok() || called.unread());
         let Some(called) = self.test.called.iter_mut().find(not_done) else { return Ok(()) };
         let help = match &called.outcome {
-            Outcome::Rejected(text) => format!("say so {at}: expect reject {}", quoted(text)),
-            Outcome::Failed(failure) => format!("say so {at}: expect failure {failure}"),
+            Outcome::Rejected(text) => {
+                let way = Way::Refused(vec![text.clone()]);
+                format!("say so {at}: expect {way}{}", or(&way))
+            }
+            Outcome::Failed(failure) => {
+                let way = Way::Failed(failure.clone());
+                format!("say so {at}: expect {way}{}", or(&way))
+            }
             Outcome::Waiting => return Ok(()),
             Outcome::Done(gave) => {
                 format!(
@@ -431,23 +540,49 @@ impl World {
             }
         };
         called.said = true;
-        let mut found = called.detail.clone();
+        let mut found = called.with(written);
+        found.extend(called.detail.iter().cloned());
         found.push(format!("help: if it should, {help}"));
         Err(Thrown::stopped(&called.span, called.ended(written), found).by(called.at.as_ref()))
     }
 
-    /// A line that says how the call before it ended, `expect reject "text"` or `expect failure name`, or one of those
-    /// that were made at once.
+    /// The ways in which a line, `expect done or reject "too low"`, says that a call before it ended.
+    pub(crate) fn ways_of(&mut self, ends: &[End], frame: &[Value]) -> Result<Vec<Way>, Thrown> {
+        let way = |end: &End| {
+            Ok(match end {
+                End::Done => Way::Done,
+                End::Failure(name) => Way::Failed(name.clone()),
+                End::Refused(texts) => Way::Refused(texts.clone()),
+                End::RefusedWith(texts) => {
+                    let said = |text| Ok(said_by(&self.eval(text, frame, Mode::Expect, &Value::None)?));
+                    Way::Refused(texts.iter().map(said).collect::<Result<_, Thrown>>()?)
+                }
+            })
+        };
+        ends.iter().map(way).collect()
+    }
+
+    /// A line that says how the call before it ended, or one of those that were made at once. One that says `done` too
+    /// is of every call that no line before said so of, since which of them was done may depend on which came first.
     ///
     /// # Errors
-    /// When none did that no line before said so of, with how each did.
-    pub(crate) fn ended_so(&mut self, span: &Span, want: &str, so: impl Fn(&Outcome) -> bool) -> Result<(), Thrown> {
+    /// When that is not so, with how each ended.
+    pub(crate) fn ended_so(&mut self, span: &Span, ways: &[Way]) -> Result<(), Thrown> {
         let prog = self.prog.clone();
+        let of_every = ways.contains(&Way::Done);
+        let is_so = |called: &Called| ways.iter().any(|way| way.is_of(called));
         let mut unsaid: Vec<&mut Called> = self.test.called.iter_mut().filter(|called| !called.said).collect();
-        if let Some(called) = unsaid.iter_mut().find(|called| so(&called.outcome)) {
+        if of_every && !unsaid.is_empty() && unsaid.iter().all(|called| is_so(called)) {
+            for called in unsaid {
+                called.said = true;
+            }
+            return Ok(());
+        }
+        if !of_every && let Some(called) = unsaid.iter_mut().find(|called| is_so(called)) {
             called.said = true;
             return Ok(());
         }
+        unsaid.retain(|called| !(of_every && is_so(called)));
         let (mut found, at) = (Vec::new(), unsaid.first().and_then(|called| called.at.clone()));
         for called in unsaid {
             called.said = true;
@@ -457,12 +592,32 @@ impl World {
         if found.is_empty() {
             found.push("no call before it".to_string());
         }
-        Err(Thrown::stopped(span, format!("expected {want}"), found).by(at.as_ref()))
+        let ways: Vec<String> = ways.iter().map(ToString::to_string).collect();
+        Err(Thrown::stopped(span, format!("expected {}", ways.join(" or ")), found).by(at.as_ref()))
     }
 
     /// Whether this line may run: a line of a test after a call that was not done says how it ended.
     pub(crate) fn may_run(&mut self, stmt: &St) -> Result<(), Thrown> {
-        if matches!(stmt.kind, Sk::ExpectFailure(_) | Sk::ExpectReject(_)) { Ok(()) } else { self.all_said() }
+        if matches!(stmt.kind, Sk::ExpectEnd(_)) { Ok(()) } else { self.all_said() }
+    }
+
+    /// A call that a line of a test makes, with what it is given, `bid(10) as anna`.
+    pub(crate) fn said_call(&self, call: &Ready) -> String {
+        let args = call.args.iter().map(|arg| written_in(&self.prog, arg, BY_EYE)).collect::<Vec<_>>().join(", ");
+        let by = match &call.gate {
+            Some((gate, _)) => format!(" from {gate}"),
+            None if &*call.as_ == "test" => String::new(),
+            None => format!(" as {}", call.as_),
+        };
+        format!("{}({args}){by}", call.effect)
+    }
+
+    /// What stopped a turn of a `for` of a test, with the item it was of.
+    pub(crate) fn in_a_turn(&self, mut thrown: Thrown, name: &str, item: &Value) -> Thrown {
+        if let Thrown::Stopped(stopped) = &mut thrown {
+            stopped.found.insert(0, format!("with {name} = {}", self.shown(item)));
+        }
+        thrown
     }
 }
 

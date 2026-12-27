@@ -21,8 +21,9 @@ use super::walk::{
     children_mut, holds_lines, inner_blocks_mut, inner_uis_mut, item_exprs_mut, renew, stmt_exprs_mut, ui_actions_mut,
     ui_exprs_mut,
 };
+use crate::errors::Span;
 use crate::syntax::ast::{
-    Action, Among, Component, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, TriedWith, Ui, UiKind,
+    Action, Among, As, Component, Expr, ExprKind, Item, ItemKind, Param, Stmt, StmtKind, TriedWith, Ui, UiKind,
 };
 use crate::syntax::show::AGAIN;
 use std::collections::{HashMap, HashSet};
@@ -239,6 +240,9 @@ impl<'g> Locals<'g> {
             }
             _ => {}
         }
+        if let StmtKind::Call { as_, .. } = &mut stmt.kind {
+            self.caller(as_.as_mut(), &stmt.span);
+        }
         for e in stmt_exprs_mut(stmt) {
             self.expr(e);
         }
@@ -251,7 +255,22 @@ impl<'g> Locals<'g> {
         }
     }
 
+    // Who makes a call of a test: `visit() as who`, with a name that the test holds, is made by the person whose `Id` it
+    // is, and with another by the window of that name.
+    fn caller(&self, as_: Option<&mut As>, span: &Span) {
+        if let Some(as_) = as_
+            && let As::Window(name) = as_
+            && self.seen(name).is_some()
+        {
+            let name = ExprKind::Name(std::mem::take(name));
+            *as_ = As::Person(Box::new(Expr::new(span.clone(), name)));
+        }
+    }
+
     fn expr(&mut self, e: &mut Expr) {
+        if let ExprKind::Call { as_, .. } | ExprKind::Method { as_, .. } = &mut e.kind {
+            self.caller(as_.as_mut(), &e.span);
+        }
         if let ExprKind::Call { name, args, as_: None, in_: None } = &mut e.kind
             && self.seen(name).is_some()
         {

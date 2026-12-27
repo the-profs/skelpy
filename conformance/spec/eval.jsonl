@@ -1489,6 +1489,13 @@
 {"file":"flows/command/test-failures/long.sky","pure":"words","args":["02ffffffffffffff7f","020000000000000080"],"error":"it takes more than 10_000_000 steps"}
 {"file":"flows/command/test-failures/long.sky","pure":"words","args":["020200000000000000","029cffffffffffffff"],"value":"0303000000302031"}
 {"file":"flows/command/test-failures/read.sky","shared":"shelves","value":"0600000000"}
+{"file":"flows/command/test-lines/broken.sky","shared":"drops","value":"020300000000000000"}
+{"file":"flows/command/test-lines/lamp.sky","shared":"lengths","value":"1a00000000"}
+{"file":"flows/command/test-lines/lamp.sky","shared":"prices","value":"1a00000000"}
+{"file":"flows/command/test-lines/lamp.sky","shared":"oil","value":"020500000000000000"}
+{"file":"flows/command/test-lines/lamp.sky","shared":"lit","value":"0100"}
+{"file":"flows/command/test-lines/lamp.sky","shared":"brightness","value":"020000000000000000"}
+{"file":"flows/command/test-lines/lamp.sky","shared":"turns","value":"1a00000000"}
 {"file":"flows/command/test-outside/app.sky","shared":"said","value":"0600000000"}
 {"file":"flows/command/test-packages/app/app.sky","shared":"paid.total","value":"020000000000000000"}
 {"file":"flows/command/test-packages/app/app.sky","pure":"tax.tax","args":["020000000000000000"],"value":"020000000000000000"}

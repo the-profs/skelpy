@@ -147,11 +147,15 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
         r"^a (test|bench) of more values than one says for |^a bench is measured with each of |^for each goes through a list, and |^expected (the values it is for in|what \S+ is one of)|, and what a (test|bench) is tried with is chosen before it starts$|^no value of .+ is made for a test$",
         None,
     ),
-    ("test-state", r"^a (test|bench) does not write |sets what the (test|bench) starts from, and line ", None),
+    (
+        "test-state",
+        r"^a (test|bench) does not write |sets what the (test|bench) starts from, and (line|each turn) ",
+        None,
+    ),
     ("bench", r"^a bench measures |^a measure (holds|is a line of) |^measure cannot be in ", None),
     (
         "test-line",
-        r" cannot be in (an effect|a test|a bench)$|^a value on a line of its own does nothing in a (test|bench)$|is not a (model or a service|gate) of this program$|^a message of \S+ (makes one call, and this one makes |does not call |calls as )| is not shared state, and has no queue$| is not asked \S+\(|^history\.of takes an effect, |^a call made at once says |^at once (holds calls|is of two calls)| is what a call made at once gives|is no database of SQL, but |, and a test says what a secret of env holds$| is no status a system fails with",
+        r" cannot be in (an effect|a test|a bench)$|^a value on a line of its own does nothing in a (test|bench)$|is not a (model or a service|gate) of this program$|^a message of \S+ (makes one call, and this one makes |does not call |calls as )| is not shared state, and has no queue$| is not asked \S+\(|^history\.of takes an effect, |^a call made at once says |^at once (holds calls|is of two calls)| is what a call made at once gives|is no database of SQL, but |, and a test says what a secret of env holds$| is no status a system fails with|^a for of a test goes over |^at goes on a |, and a call is made as a person, |, and a window is closed by the name |^\S+ would be what each call of the for gives|^after this or stands another way |, and takes no block$|^unknown failure ",
         None,
     ),
     ("unused-import", r"^nothing in this file uses ", None),
@@ -268,7 +272,7 @@ const KINDS: &[(&str, &str, Option<&str>)] = &[
     ("map-key", r" is not a key$| is a key twice$|^the keys of (this|a) map are ", None),
     (
         "wrong-kind",
-        r", found |^\S+ is written from another |^(\S+ starts as|a fold starts from) .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|, and an input of type=\S+ gives |^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$|, and its header says no result$",
+        r", found |^a range from .+ ends with |^\S+ is written from another |^(\S+ starts as|a fold starts from) .+ and goes on with |^\S+ is .+ here, and it says | is asked for here, and this function takes \d+$|, and only a function is called$|^cannot ([a-z]+|[-+*/%&|^]|<<|>>) .+ and |^cannot compare .+ with | wants a Bool|^(sum adds|mean is of|a sum starts from) |^a text shows a value, and this is |, and a text shows a value$|, which has no order to sort by$|^bytes are read by a position, | is not indexed$| is one value, and is written whole$| is a set, whose values have none of their own$|, and a control (holds a Text, |is bound to )|, and a checkbox holds a Bool$|, which is not typed in an <|, and an input of type=\S+ gives |^the choice .* of \S+ is not an? |, and a widget gives a number, |^an answer is read as a record, |^the branches of an if are | gives no result$|, and its header says no result$",
         None,
     ),
 ];
@@ -485,6 +489,15 @@ mod tests {
             ("allow cannot be in a bench", "test-line"),
             ("at once holds calls, and nothing else", "test-line"),
             ("at once is of two calls or more", "test-line"),
+            ("a for of a test goes over the whole list, and takes no limit", "test-line"),
+            ("n is Int, and a call is made as a person, by their Id", "test-line"),
+            ("who is a value of the test, and a window is closed by the name it was opened with", "test-line"),
+            ("who would be what each call of the for gives, and holds one value", "test-line"),
+            ("after this or stands another way that the call may end", "test-line"),
+            ("expect failure busy says how the call on the line before it ended, and takes no block", "test-line"),
+            ("unknown failure sold_out", "test-line"),
+            ("price = sets what the test starts from, and each turn of a for would set it again", "test-state"),
+            ("a range from Money[eur] ends with Money[usd]", "wrong-kind"),
             ("a call made at once says whose window makes it", "test-line"),
             ("go is what a call made at once gives, and is known once each has ended", "test-line"),
         ] {

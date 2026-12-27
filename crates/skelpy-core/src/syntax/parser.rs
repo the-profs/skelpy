@@ -8,18 +8,20 @@ use super::ast::{
     Param, Part, PartName, Path, Pattern, Place, Read, SType, Screen, Secret, SheetRole, Source, Step, Stmt, StmtKind,
     Ui, UiKind, Unop, WasName, WidgetEvent,
 };
-use super::ast::{FUNCTION, NO_NAME, SELF, Signature, TUPLE};
+use super::ast::{As, End, FUNCTION, NO_NAME, SELF, Signature, TUPLE};
 use super::lexer::{StrPart, Tok, TokKind, UI_WORDS, check_order, lex, lex_view, prec, read_source};
 use super::show::{
-    asked_of, held_name, is_held, quoted, quoted_pattern, show_asked_shape, show_expr, show_kind, show_shape,
-    show_type, unseen,
+    asked_of, held_name, is_held, quoted, quoted_pattern, show_asked_shape, show_ends, show_expr, show_kind,
+    show_shape, show_type, unseen,
 };
 use crate::check::each::Each;
 use crate::check::lines::all_leave;
 use crate::check::walk::{
     children, children_mut, inner_blocks, inner_blocks_mut, inner_uis_mut, stmt_exprs, stmt_exprs_mut, ui_exprs_mut,
 };
+use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
+use crate::sentences::FAILURES;
 use crate::text::{own_name, starts_upper};
 use crate::value::Value;
 use crate::value::number::Number;
@@ -855,8 +857,7 @@ pub fn stmt_kind(stmt: &StmtKind) -> &'static str {
         StmtKind::Database { .. } => "database",
         StmtKind::Answers(_) => "answers",
         StmtKind::Expect(_) => "expect",
-        StmtKind::ExpectFailure(_) => "expectFailure",
-        StmtKind::ExpectReject(_) => "expectReject",
+        StmtKind::ExpectEnd(_) => "expectEnd",
         StmtKind::Local { .. } => "local",
         StmtKind::Presence { .. } => "presence",
         StmtKind::Own { .. } => "own",
@@ -3337,13 +3338,7 @@ impl Parser {
             }
             Some("reject") => {
                 let span = self.eat_kw("reject")?;
-                // What a refusal says is a text, and may show values: `reject "only {left} left"`.
-                if !matches!(self.peek().kind, TokKind::Str { .. }) && self.starts_value(0) {
-                    let at = self.peek().span.clone();
-                    let help = format!("reject \"{{{}}}\"", show_expr(&self.expr()?));
-                    return fail_help(&at, "a reject says why with a text", help);
-                }
-                return Ok(stmt(span, StmtKind::Reject(self.text_expr()?)));
+                return Ok(stmt(span, StmtKind::Reject(self.refusal()?)));
             }
             Some("forget") => {
                 let span = self.eat_kw("forget")?;
@@ -3366,7 +3361,7 @@ impl Parser {
             }
             Some("after") => {
                 let span = self.eat_kw("after")?;
-                let wait = self.wait()?;
+                let wait = self.wait("after")?;
                 let name = self.qname()?;
                 let args = self.args()?;
                 // `in org`: the organisation the message runs in, said by an effect across them.
@@ -3433,6 +3428,17 @@ impl Parser {
                 let Binder { name: item, shape, parts } = self.binder()?;
                 self.eat_kw("in")?;
                 let list = self.condition()?;
+                // What a test goes over is its own, and no person waits behind it.
+                if self.in_test() {
+                    if self.is_id("limit") {
+                        let help = format!("for {item} in {} {{ ... }}", show_expr(&list));
+                        let wrong = format!("a for of {} goes over the whole list, and takes no limit", self.lines_of);
+                        return fail_help(&self.peek().span, wrong, help);
+                    }
+                    let mut body = lets(&item, parts);
+                    body.extend(self.stmts()?);
+                    return Ok(stmt(span, StmtKind::Each { item, shape, list, body }));
+                }
                 if !self.is_id("limit") {
                     return fail_help(
                         &self.peek().span,
@@ -3452,15 +3458,15 @@ impl Parser {
             }
             _ => {}
         }
-        // `at 5.min { }` is a step at a time; `at` followed by anything else is a name.
-        if id.as_deref() == Some("at") && matches!(self.peek_at(1).kind, TokKind::Num(_)) {
-            self.i += 1;
-            let ms = self.duration()?;
-            return Ok(stmt(t.span, StmtKind::At { ms, body: self.stmts()? }));
-        }
         if id.as_deref() == Some("at") && self.is_id_at(1, "once") && self.sym_at(2, "{") {
             self.i += 2;
             return Ok(stmt(t.span, StmtKind::AtOnce { body: self.stmts()? }));
+        }
+        // `at 5.min { }` and `at (visit.start) { }` are a step at a time; `at` followed by anything else is a name.
+        if id.as_deref() == Some("at") && self.is_a_time_at(1) {
+            self.i += 1;
+            let wait = self.wait("at")?;
+            return Ok(stmt(t.span, StmtKind::At { wait, body: self.stmts()? }));
         }
         if id.as_deref() == Some("measure") && self.sym_at(1, "{") {
             self.i += 1;
@@ -3525,12 +3531,7 @@ impl Parser {
             }
             if self.is_sym("(") && self.on_line() && fields {
                 let args = self.args()?;
-                let (mut as_, mut in_) = (None, None);
-                if self.is_kw("as") {
-                    self.eat_kw("as")?;
-                    as_ = Some(self.eat_id()?);
-                    in_ = self.organisation()?;
-                }
+                let (as_, in_) = self.caller()?;
                 let name = path_name(&path);
                 // `helper.ask(prompt) for support` sends to another system, and is an expression.
                 let purpose = self.is_kw("for") && self.on_line();
@@ -3545,17 +3546,31 @@ impl Parser {
 
     // Whether what follows is a call's arguments and, on the line of their end, an arrow.
     fn arrow_after_args(&self) -> bool {
-        if !self.is_sym("(") || !self.on_line() {
+        self.sign_after_brackets(0, "->")
+    }
+
+    // Whether what stands `n` tokens on is a time, as an `at` or an `after` says one, and not a use of a name `at`.
+    fn is_a_time_at(&self, n: isize) -> bool {
+        match self.peek_at(n).kind {
+            TokKind::Num(_) => true,
+            TokKind::Id(_) => self.on_line_at(n),
+            _ => self.sign_after_brackets(n, "{"),
+        }
+    }
+
+    // Whether a pair of brackets opens `n` tokens on, on the line, and a sign follows it on the line of its end.
+    fn sign_after_brackets(&self, n: isize, sign: &str) -> bool {
+        if !self.sym_at(n, "(") || !self.on_line_at(n) {
             return false;
         }
         let mut open = 0;
-        for n in 0.. {
+        for n in n.. {
             match &self.peek_at(n).kind {
                 TokKind::Sym(s) if ["(", "[", "{"].contains(&s.as_str()) => open += 1,
                 TokKind::Sym(s) if [")", "]", "}"].contains(&s.as_str()) => {
                     open -= 1;
                     if open == 0 {
-                        return self.sym_at(n + 1, "->") && self.on_line_at(n + 1);
+                        return self.sym_at(n + 1, sign) && self.on_line_at(n + 1);
                     }
                 }
                 TokKind::Eof => return false,
@@ -3645,30 +3660,92 @@ impl Parser {
 
     fn expect_stmt(&mut self) -> Result<Stmt> {
         let span = self.eat_kw("expect")?;
-        // Both say what happened to the call on the line before; a block after one is a mistake.
-        let no_block = |p: &Parser, what: String| -> Result<()> {
-            if p.is_sym("{") && p.on_line() {
-                return fail_help(
-                    &p.peek().span,
-                    format!("{what} says how the call on the line before it ended, and takes no block"),
-                    format!("call it on its own line, then {what} on the next"),
-                );
-            }
-            Ok(())
+        let ends = self.ends()?;
+        if ends.is_empty() {
+            return Ok(stmt(span, StmtKind::Expect(self.expr()?)));
+        }
+        // They say what happened to the call on the line before; a block after them is a mistake.
+        if self.is_sym("{") && self.on_line() {
+            let what = format!("expect {}", show_ends(&ends));
+            return fail_help(
+                &self.peek().span,
+                format!("{what} says how the call on the line before it ended, and takes no block"),
+                format!("call it on its own line, then {what} on the next"),
+            );
+        }
+        Ok(stmt(span, StmtKind::ExpectEnd(ends)))
+    }
+
+    // How the calls before an `expect` ended, `reject "sold out"` or `done or reject "too low"`; none when what is
+    // expected is a value.
+    fn ends(&mut self) -> Result<Vec<End>> {
+        let is_end = |p: &Parser, n: isize| {
+            p.kw_at(n, "reject") || p.kw_at(n, "failure") && p.is_id_tok(n + 1) && p.on_line_at(n + 1)
         };
-        if self.is_kw("failure") && self.is_id_tok(1) && self.on_line_at(1) {
-            self.eat_kw("failure")?;
-            let name = self.qname()?;
-            no_block(self, format!("expect failure {name}"))?;
-            return Ok(stmt(span, StmtKind::ExpectFailure(name)));
+        let mut ends = Vec::new();
+        if self.is_id("done") && self.kw_at(1, "or") && is_end(self, 2) {
+            self.i += 2;
+            ends.push(End::Done);
+        } else if !is_end(self, 0) {
+            return Ok(ends);
         }
-        if self.is_kw("reject") {
-            self.eat_kw("reject")?;
-            let text = self.eat_str()?;
-            no_block(self, format!("expect reject {}", quoted(&text)))?;
-            return Ok(stmt(span, StmtKind::ExpectReject(text)));
+        loop {
+            if self.is_kw("reject") {
+                self.eat_kw("reject")?;
+                ends.push(End::Reject(self.awaited()?));
+            } else {
+                self.eat_kw("failure")?;
+                ends.push(End::Failure(self.failure()?));
+            }
+            if !self.is_kw("or") {
+                return Ok(ends);
+            }
+            let span = self.eat_kw("or")?;
+            if !is_end(self, 0) {
+                let help = if self.is_id("done") && !ends.contains(&End::Done) {
+                    format!("expect done or {}", show_ends(&ends))
+                } else {
+                    "expect reject \"sold out\" or failure busy; what holds of a value is an expect of its own".into()
+                };
+                return fail_help(&span, "after this or stands another way that the call may end", help);
+            }
         }
-        Ok(stmt(span, StmtKind::Expect(self.expr()?)))
+    }
+
+    // The text a call is expected to be refused with, apart where a `{_}` of it stands for any other.
+    fn awaited(&mut self) -> Result<Vec<Expr>> {
+        let is_any = |part: &StrPart| {
+            matches!(part, StrPart::Hole { toks, .. }
+                if matches!(toks.as_slice(), [Tok { kind: TokKind::Id(any), .. }, Tok { kind: TokKind::Eof, .. }]
+                    if any == "_"))
+        };
+        let span = self.peek().span.clone();
+        let TokKind::Str { parts, .. } = self.peek().kind.clone() else { return Ok(vec![self.refusal()?]) };
+        self.i += 1;
+        parts.split(is_any).map(|parts| self.text_of(span.clone(), parts.to_vec())).collect()
+    }
+
+    fn failure(&mut self) -> Result<String> {
+        let (span, name) = (self.peek().span.clone(), self.eat_id()?);
+        if FAILURES.contains(&name.as_str()) {
+            return Ok(name);
+        }
+        let help = did_you_mean(&name, FAILURES).unwrap_or_else(|| {
+            let [others @ .., last] = &FAILURES;
+            let refused = "one that its effect refuses is said with its text, expect reject \"sold out\"";
+            format!("a call fails as {}, or {last}; {refused}", others.join(", "))
+        });
+        fail_help(&span, format!("unknown failure {name}"), help)
+    }
+
+    // What a refusal says, a text, which may show values: `reject "only {left} left"`.
+    fn refusal(&mut self) -> Result<Expr> {
+        if !matches!(self.peek().kind, TokKind::Str { .. }) && self.starts_value(0) {
+            let at = self.peek().span.clone();
+            let help = format!("reject \"{{{}}}\"", show_expr(&self.expr()?));
+            return fail_help(&at, "a reject says why with a text", help);
+        }
+        self.text_expr()
     }
 
     // ---- the nodes of a screen of a `.sky` file ----
@@ -4007,13 +4084,18 @@ impl Parser {
     // A text in an expression: plain, or with holes that are shown when it is made.
     fn text_expr(&mut self) -> Result<Expr> {
         let t = self.peek().clone();
-        let TokKind::Str { s, parts, .. } = &t.kind else { return fail(&t.span, "expected a string") };
-        if !parts.iter().any(|part| matches!(part, StrPart::Hole { .. })) {
-            self.i += 1;
-            return Ok(plain(t.span, ExprKind::Text(s.clone())));
+        let TokKind::Str { parts, .. } = t.kind else { return fail(&t.span, "expected a string") };
+        self.i += 1;
+        self.text_of(t.span, parts)
+    }
+
+    fn text_of(&mut self, span: Span, parts: Vec<StrPart>) -> Result<Expr> {
+        let written = |part: &StrPart| if let StrPart::Lit(lit) = part { Some(lit.clone()) } else { None };
+        if let Some(text) = parts.iter().map(written).collect() {
+            return Ok(plain(span, ExprKind::Text(text)));
         }
-        let (_, parts) = self.eat_text()?;
-        holding(t.span, ExprKind::Interp(parts))
+        let parts = self.parts(parts)?;
+        holding(span, ExprKind::Interp(parts))
     }
 
     // A text that a screen shows: what is written, and each hole parsed where it stands in the file.
@@ -4021,14 +4103,15 @@ impl Parser {
         let t = self.peek().clone();
         let TokKind::Str { s, parts, .. } = t.kind else { return fail(&t.span, "expected a string") };
         self.i += 1;
-        let parts = parts
-            .into_iter()
-            .map(|part| match part {
-                StrPart::Lit(s) => Ok(Part::Lit(s)),
-                StrPart::Hole { toks, .. } => Ok(Part::Expr(self.hole(toks)?)),
-            })
-            .collect::<Result<Vec<_>>>()?;
-        Ok((s, parts))
+        Ok((s, self.parts(parts)?))
+    }
+
+    fn parts(&mut self, parts: Vec<StrPart>) -> Result<Vec<Part>> {
+        let read = |part| match part {
+            StrPart::Lit(s) => Ok(Part::Lit(s)),
+            StrPart::Hole { toks, .. } => Ok(Part::Expr(self.hole(toks)?)),
+        };
+        parts.into_iter().map(read).collect()
     }
 
     // A hole of a text.
@@ -4178,6 +4261,16 @@ impl Parser {
         self.no_record = was;
         self.case_value = value;
         out
+    }
+
+    // `buy(go) as anna in acme`, in a test: whose window makes a call, and the organisation it runs in.
+    fn caller(&mut self) -> Result<(Option<As>, Option<Expr>)> {
+        if !self.is_kw("as") {
+            return Ok((None, None));
+        }
+        self.eat_kw("as")?;
+        let who = As::Window(self.eat_id()?);
+        Ok((Some(who), self.organisation()?))
     }
 
     // `add(x) as anna in acme`, `go Projects() in id`, `after 0.ms remind() in org`.
@@ -4905,12 +4998,7 @@ impl Parser {
                 if foreign::function(&name) && self.is_sym("{") && self.on_line() {
                     return Parser::between_bars(&e.span);
                 }
-                let (mut as_, mut in_) = (None, None);
-                if self.is_kw("as") {
-                    self.eat_kw("as")?;
-                    as_ = Some(self.eat_id()?);
-                    in_ = self.organisation()?;
-                }
+                let (as_, in_) = self.caller()?;
                 e = holding(e.span, ExprKind::Call { name, args, as_, in_: in_.map(Box::new) })?;
                 continue;
             }
@@ -4936,12 +5024,7 @@ impl Parser {
                     };
                 if self.is_sym("(") && self.on_line() {
                     let args = self.args()?;
-                    let (mut as_, mut in_) = (None, None);
-                    if self.is_kw("as") {
-                        self.eat_kw("as")?;
-                        as_ = Some(self.eat_id()?);
-                        in_ = self.organisation()?;
-                    }
+                    let (as_, in_) = self.caller()?;
                     // `helper.ask(prompt) for support`: what the call sends a person's data for, on the line of the call.
                     let mut purpose = None;
                     if self.is_kw("for") && self.on_line() && self.is_id_tok(1) {
@@ -5007,7 +5090,7 @@ impl Parser {
                     && let TokKind::Id(who) = &self.peek_at(2).kind
                     && let ExprKind::Call { as_: as_ @ None, .. } = &mut e.kind
                 {
-                    *as_ = Some(who.clone());
+                    *as_ = Some(As::Window(who.clone()));
                     let help = format!("{}?", show_expr(&e));
                     return fail_help(&self.peek_at(1).span, "an as stands with the call, before the ?", help);
                 }
@@ -5553,9 +5636,9 @@ impl Parser {
         }
     }
 
-    // A duration, `5.min`, in milliseconds, worked out as JavaScript's numbers are.
-    // When a message is due: a length of time that is written, or, in parentheses, a value.
-    fn wait(&mut self) -> Result<super::ast::Wait> {
+    // When a message is due after `after`, or what a test goes on `at`: a length of time that is written, or, in
+    // parentheses, a value.
+    fn wait(&mut self, word: &str) -> Result<super::ast::Wait> {
         if self.is_sym("(") {
             self.eat_sym("(")?;
             let wait = self.expr()?;
@@ -5566,12 +5649,13 @@ impl Parser {
             return fail_help(
                 &self.peek().span,
                 "a time that is worked out is written in parentheses",
-                format!("after ({name}) ..."),
+                format!("{word} ({name}) ..."),
             );
         }
         Ok(super::ast::Wait::Ms(self.duration()?))
     }
 
+    // A duration, `5.min`, in milliseconds, worked out as JavaScript's numbers are.
     fn duration(&mut self) -> Result<f64> {
         const FORM: &str = "a whole number and its unit, 10.min";
         if !matches!(self.peek().kind, TokKind::Num(_) | TokKind::Literal(_)) {

@@ -1,0 +1,35 @@
+about = "what the lines of a test say: a for of calls, a length that is worked out, who calls by an Id, ranges of amounts, lengths, and hours, and how a call ended, also in one of several ways or around a text that is not known"
+
+[[step]]
+run = ["test", "lamp.sky"]
+stdout = "lamp.sky: ok\n6 tests in 1 program\n"
+
+[[step]]
+run = ["test", "lamp.sky", "--simulate", "--runs", "40"]
+stdout = "lamp.sky: \"each press uses a drop\" holds in 40 runs\nlamp.sky: \"the lamp goes out when its shade says\" holds in 40 runs\nlamp.sky: \"every shade costs what it is hung for\" holds in 40 runs\nlamp.sky: \"a stairway closes by the evening\" holds in 40 runs\nlamp.sky: \"one hand does not turn for another\" holds in 40 runs\nlamp.sky: \"the brightest stays, whoever is first\" holds in 40 runs\n6 tests in 1 program\n"
+
+[[step]]
+run = ["test", "lamp.sky", "--simulate", "--nodes", "3", "--runs", "20"]
+stdout = "lamp.sky: \"each press uses a drop\" holds in 20 runs\nlamp.sky: \"the lamp goes out when its shade says\" holds in 20 runs\nlamp.sky: \"every shade costs what it is hung for\" holds in 20 runs\nlamp.sky: \"a stairway closes by the evening\" holds in 20 runs\nlamp.sky: \"one hand does not turn for another\" holds in 20 runs\nlamp.sky: \"the brightest stays, whoever is first\" holds in 20 runs\n6 tests in 1 program\n"
+
+[[step]]
+run = ["test", "broken.sky"]
+exit = 1
+stdout = "6 tests in 1 program, 6 failed\n"
+stderr = "error: \"a turn that no line speaks for\": take was refused: reject \"only 0 left\"\n  --> broken.sky:12:5\n   |\n12 |     take(count)\n   |     ^^^^\n   = with count = 3\n   = help: if it should, say so on the next line: expect reject \"only 0 left\"\n\nerror: \"a refusal with a value of it\": expected reject \"only 4 left\"\n  --> broken.sky:18:3\n   |\n18 |   expect reject \"only {drops + 1} left\"\n   |   ^^^^^^\n   = line 17: take was refused: reject \"only 3 left\"\n\nerror: \"ended in neither way\": expected done or failure busy\n  --> broken.sky:23:3\n   |\n23 |   expect done or failure busy\n   |   ^^^^^^\n   = line 22: take was refused: reject \"only 3 left\"\n\nerror: \"what was not given\": expected left == 3: left holds nothing, since take was refused: reject \"only 3 left\"\n  --> broken.sky:29:3\n   |\n29 |   expect left == 3\n   |   ^^^^^^\n\nerror: \"one of some at the same moment\": expected reject \"sold out\"\n  --> broken.sky:38:3\n   |\n38 |   expect reject \"sold out\"\n   |   ^^^^^^\n   = line 35, with count = 1: take was done\n   = line 35, with count = 2: take was done\n   = line 35, with count = 3: take was refused: reject \"only 0 left\"\n\nerror: \"a text around what is not known\": expected reject \"none of {_} left\"\n  --> broken.sky:43:3\n   |\n43 |   expect reject \"none of {_} left\"\n   |   ^^^^^^\n   = line 42: take was refused: reject \"only 3 left\"\n"
+
+[[step]]
+run = ["test", "broken.sky", "--only", "one of some", "--simulate", "--runs", "5"]
+exit = 1
+stdout = "1 test in 1 program, 1 failed\n"
+stderr = "error: \"one of some at the same moment\", with seed 1: expected reject \"sold out\"\n  --> broken.sky:38:3\n   |\n38 |   expect reject \"sold out\"\n   |   ^^^^^^\n   = line 35, with count = 1: take was done\n   = line 35, with count = 2: take was done\n   = line 35, with count = 3: take was refused: reject \"only 0 left\"\n  the last steps:\n    the clock moves on 867 ms\n    line 35: take(1) as anna\n    line 35: take(2) as anna\n    line 35: take(3) as anna\n    line 38\n  replay it: skelpy test broken.sky --simulate --seed 1\n"
+
+[[step]]
+run = ["check", "unwritten.sky"]
+exit = 1
+stderr = "error: a for of a test goes over the whole list, and takes no limit\n --> unwritten.sky:9:23\n  |\n9 |   for count in [1, 2] limit 2 { take(count) }\n  |                       ^^^^^\n  = help: for count in [1, 2] { ... }\n  = see: skelpy explain test-line\n\nerror: unknown failure sold_out\n  --> unwritten.sky:14:18\n   |\n14 |   expect failure sold_out\n   |                  ^^^^^^^^\n   = help: a call fails as forbidden, busy, quota, unavailable, or too_few; one that its effect refuses is said with its text, expect reject \"sold out\"\n   = see: skelpy explain test-line\n\nerror: after this or stands another way that the call may end\n  --> unwritten.sky:19:28\n   |\n19 |   expect reject \"sold out\" or 3\n   |                            ^^\n   = help: expect reject \"sold out\" or failure busy; what holds of a value is an expect of its own\n   = see: skelpy explain test-line\n\n3 errors\n"
+
+[[step]]
+run = ["check", "wrong.sky"]
+exit = 1
+stderr = "error: drops = sets what the test starts from, and each turn of a for would set it again\n  --> wrong.sky:10:11\n   |\n10 |     drops = count\n   |           ^\n   = help: move it above line 9\n   = see: skelpy explain test-state\n\nerror: who is Int, and a call is made as a person, by their Id\n  --> wrong.sky:17:3\n   |\n17 |   take(1) as who\n   |   ^^^^\n   = help: a window has a name that nothing else in the test has, as anna\n   = see: skelpy explain test-line\n\nerror: at goes on a Duration, or until a Time or a Zoned, found Int\n  --> wrong.sky:21:7\n   |\n21 |   at (3) { expect drops == 3 }\n   |       ^\n   = see: skelpy explain test-line\n\nerror: a range from Money[eur] ends with Int\n  --> wrong.sky:24:54\n   |\n24 | test \"a range of two kinds\" for all (price in 1 eur..3) {\n   |                                                      ^\n   = see: skelpy explain wrong-kind\n\nerror: who is a value of the test, and a window is closed by the name it was opened with\n  --> wrong.sky:31:3\n   |\n31 |   close session who\n   |   ^^^^^\n   = help: session anna opens one with a name, and close session anna closes it\n   = see: skelpy explain test-line\n\nerror: gave would be what each call of the for gives, and holds one value\n  --> wrong.sky:37:7\n   |\n37 |       let gave = take(count) as anna\n   |       ^^^\n   = help: make the calls without a name, and read what they did after the block\n   = see: skelpy explain test-line\n\n6 errors\n"

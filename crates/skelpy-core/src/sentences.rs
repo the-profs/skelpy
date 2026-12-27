@@ -2,6 +2,9 @@
 //! cannot be opened, and that a value typed is none of its kind. The words a call fails with are for a program and its
 //! log, `busy`; these are what is read. None says who the person is to it, so they are right in every program.
 
+/// The words that a call fails with. One that its effect refuses is refused with a text of its own.
+pub const FAILURES: [&str; 5] = ["forbidden", "busy", "quota", "unavailable", "too_few"];
+
 /// The page a window asked to go to is not one it can open.
 pub const NO_PAGE: &str = "page";
 /// What is typed is no value of the kind its input holds.

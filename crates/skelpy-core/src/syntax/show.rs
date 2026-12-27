@@ -3,8 +3,8 @@
 //! operation, so what is shown reads as it is evaluated.
 
 use super::ast::{
-    After, CallRef, Case, Else, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Named, Param, Part, Path, Pattern,
-    Request, SType, Shape, ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
+    After, As, CallRef, Case, Else, End, Expr, ExprKind, FUNCTION, KindParam, NO_NAME, Named, Param, Part, Path,
+    Pattern, Request, SType, Shape, ShapeKind, Signature, Step, Stmt, StmtKind, TUPLE, Tag, Unop, Wait, copied_from,
 };
 use super::lexer::prec;
 use crate::bounds::whole_ms;
@@ -370,9 +370,7 @@ fn show(expr: &Expr, written: bool) -> String {
         },
         ExprKind::Index { a, i } => format!("{}[{}]", operand(a, VALUE), show_expr(i)),
         ExprKind::Call { name: called, args, as_, in_ } => {
-            let by = as_.as_ref().map_or_else(String::new, |who| {
-                format!(" as {who}{}", in_.as_ref().map_or_else(String::new, |org| format!(" in {}", show_expr(org))))
-            });
+            let by = shown_as(as_.as_ref(), in_.as_deref(), written);
             // A pure of an interface that a method is, `x.area()`, starts where its value does.
             match (called.split_once(AGAIN).and_then(|(called, _)| called.rsplit_once('.')), args.as_slice()) {
                 (Some((_, method)), [of, rest @ ..]) if written && of.span == expr.span => {
@@ -382,11 +380,12 @@ fn show(expr: &Expr, written: bool) -> String {
             }
         }
         ExprKind::Preview { name, args } => format!("preview {name}({})", all(args)),
-        ExprKind::Method { recv, name, args, kind, purpose, .. } => format!(
-            "{}.{name}{}({}){}",
+        ExprKind::Method { recv, name, args, kind, as_, in_, purpose, .. } => format!(
+            "{}.{name}{}({}){}{}",
             operand(recv, VALUE),
             kind.as_ref().map_or_else(String::new, |kind| format!("[{}]", show_type(kind))),
             given_by_the_program(expr, args, written),
+            shown_as(as_.as_ref(), in_.as_deref(), written),
             purpose.as_ref().map_or_else(String::new, |purpose| format!(" for {}", purpose.name))
         ),
         ExprKind::Is { a, pattern } => {
@@ -618,6 +617,37 @@ fn shown_lines(lines: &[Stmt], written: bool) -> Vec<String> {
         });
     }
     out
+}
+
+// Who makes a call, and the organisation it runs in, as they are written after it.
+fn shown_as(as_: Option<&As>, in_: Option<&Expr>, written: bool) -> String {
+    as_.map_or_else(String::new, |who| format!(" as {}", show_caller(who))) + &shown_in(in_, written)
+}
+
+/// Who makes a call of a test, as the program writes them.
+#[must_use]
+pub fn show_caller(who: &As) -> String {
+    match who {
+        As::Window(name) => name.clone(),
+        As::Person(who) => show_written(who),
+    }
+}
+
+/// How the calls of a test ended, as a line after them says: `done or reject "too low"`.
+#[must_use]
+pub fn show_ends(ends: &[End]) -> String {
+    let one = |end: &End| match end {
+        End::Done => "done".to_string(),
+        End::Failure(name) => format!("failure {name}"),
+        End::Reject(texts) => format!("reject {}", around_any(texts.iter().map(show_written))),
+    };
+    ends.iter().map(one).collect::<Vec<_>>().join(" or ")
+}
+
+/// Texts in quotes as one, with `{_}` for what stands between two of them.
+pub fn around_any(quoted: impl Iterator<Item = String>) -> String {
+    let inner = quoted.map(|text| text[1..text.len() - 1].to_string()).collect::<Vec<_>>().join("{_}");
+    format!("\"{inner}\"")
 }
 
 // The organisation a call or a message runs in, as it is written after it.

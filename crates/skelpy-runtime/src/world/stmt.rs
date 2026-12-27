@@ -2,17 +2,16 @@
 //! "What a line may do"): what they write goes to the call's draft, what they send to its schedule, and a line of a test that
 //! does not hold stops the test with what it expected.
 
-use super::compile::{After, Cond, Invoke, Looked, Replied, Shape, Sk, St, Wait, Write};
+use super::compile::{After, By, Cond, Invoke, Looked, Replied, Shape, Sk, St, Wait, Write};
 use super::node::Routed;
 use super::scope::{Mode, text_sent};
 use super::tenant::Given;
-use super::test::{Called, Posed, Ready};
-use super::{Outcome, Tell, Thrown, Touched, World};
+use super::test::{AtOnce, Called, Items, Named, Posed, Ready, was_done};
+use super::{Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
 use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
 use skelpy_core::log::event::{crossing_text, record};
-use skelpy_core::syntax::show::quoted;
-use skelpy_core::value::list::same_row;
+use skelpy_core::value::list::{List, same_row};
 use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
 use skelpy_core::value::time::Zoned;
 use skelpy_core::value::{Personal, Rec, Value, codec};
@@ -171,11 +170,12 @@ impl World {
                 self.make_call(call, frame, mode)?;
             }
             // Each is given what is so before the first is made, which a simulation makes in any order.
-            Sk::AtOnce(calls) => {
-                let ready = calls.iter().map(|call| self.ready_line(call, frame));
-                let ready = ready.collect::<Result<Vec<Ready>, Thrown>>()?;
+            Sk::AtOnce(lines) => {
+                let calls = self.calls_at_once(lines, frame)?;
+                let ready = calls.iter().map(|call| Ok((call.line, self.ready_at_once(call, frame)?)));
+                let ready = ready.collect::<Result<Vec<(&St, Ready)>, Thrown>>()?;
                 self.begin_calls(true);
-                for (call, line) in ready.into_iter().zip(calls) {
+                for (line, call) in ready {
                     self.make_line(call, frame)?;
                     self.holds_after(line)?;
                 }
@@ -261,8 +261,9 @@ impl World {
                 }
                 self.written(*root, Value::List(next), Touched::Rows(slots));
             }
-            Sk::At { ms, body } => {
-                self.advance(*ms)?;
+            Sk::At { wait, body } => {
+                let ms = self.moves_by(wait, frame)?;
+                self.advance(ms)?;
                 self.run_stmts(body, frame, session, caller, mode)?;
             }
             Sk::Expect { value, shown, looked, sides } => {
@@ -279,13 +280,9 @@ impl World {
                 }
                 return Err(Thrown::stopped(&stmt.span, why, found));
             }
-            Sk::ExpectFailure(name) => {
-                let so = |ended: &Outcome| matches!(ended, Outcome::Failed(failure) if failure == name);
-                self.ended_so(&stmt.span, &format!("failure {name}"), so)?;
-            }
-            Sk::ExpectReject(text) => {
-                let so = |ended: &Outcome| matches!(ended, Outcome::Rejected(said) if said == text);
-                self.ended_so(&stmt.span, &format!("reject {}", quoted(text)), so)?;
+            Sk::ExpectEnd(ends) => {
+                let ways = self.ways_of(ends, frame)?;
+                self.ended_so(&stmt.span, &ways)?;
             }
             Sk::Tell { op, arg, args, in_ } => {
                 let told = self.eval_all(args, frame, mode, caller)?;
@@ -313,12 +310,107 @@ impl World {
                     self.run_stmts(body, frame, session, caller, mode)?;
                 }
             }
+            Sk::Each { item, name, list, body } => {
+                for value in self.items(list, frame)?.iter() {
+                    frame[usize::from(*item)] = value.clone();
+                    let ran = self.run_stmts(body, frame, session, caller, mode).and_then(|()| self.all_said());
+                    ran.map_err(|thrown| self.in_a_turn(thrown, name, value))?;
+                }
+            }
             Sk::If { cond, then, els } => {
                 let body = self.branch(cond, then, els, frame, caller, mode)?;
                 self.run_stmts(body, frame, session, caller, mode)?;
             }
         }
         Ok(())
+    }
+
+    // What a `for` of a test goes over, all of it.
+    fn items(&mut self, list: &super::compile::Ex, frame: &[Value]) -> Result<List, Thrown> {
+        Ok(self.eval(list, frame, Mode::Test, &Value::None)?.reveal().items().clone())
+    }
+
+    /// What the `for` of a line of a test goes over.
+    pub(crate) fn items_of(&mut self, stmt: &St, frame: &[Value]) -> Result<List, Thrown> {
+        let Sk::Each { list, .. } = &stmt.kind else { return Ok(List::new()) };
+        let items = self.items(list, frame);
+        items.map_err(|thrown| self.stops_test(stmt, frame, &Value::None, thrown))
+    }
+
+    /// How far a line of a test, `at 5.min { ... }` or `at (visit.start) { ... }`, moves the clock on.
+    pub(crate) fn moved_by(&mut self, stmt: &St, frame: &[Value]) -> Result<i64, Thrown> {
+        let Sk::At { wait, .. } = &stmt.kind else { return Ok(0) };
+        let ms = self.moves_by(wait, frame);
+        ms.map_err(|thrown| self.stops_test(stmt, frame, &Value::None, thrown))
+    }
+
+    fn moves_by(&mut self, wait: &Wait, frame: &[Value]) -> Result<i64, Thrown> {
+        let now = self.st.now();
+        let wait = match wait {
+            Wait::Ms(ms) => return Ok(*ms),
+            Wait::Worked(wait) => self.eval(wait, frame, Mode::Test, &Value::None)?,
+        };
+        let (ms, back) = match &wait {
+            Value::Time(at) | Value::Zoned(Zoned { at, .. }) => {
+                (at.checked_sub(now), format!("is before {}", self.shown(&Value::Time(now))))
+            }
+            Value::Duration(ms) => (Some(*ms), "goes back".to_string()),
+            _ => (None, "is no time".to_string()),
+        };
+        match ms.filter(|ms| *ms >= 0 && now.checked_add(*ms).is_some()) {
+            Some(ms) => Ok(ms),
+            None => Err(Thrown::Error(format!("the clock of a test only goes on, and {} {back}", self.shown(&wait)))),
+        }
+    }
+
+    /// The calls that the lines of `at once` make, one for each item of a `for` among them.
+    pub(crate) fn calls_at_once<'a>(
+        &mut self,
+        lines: &'a [St],
+        frame: &mut Vec<Value>,
+    ) -> Result<Vec<AtOnce<'a>>, Thrown> {
+        let mut calls = Vec::new();
+        self.calls_for(lines, frame, &Vec::new(), &mut calls)?;
+        Ok(calls)
+    }
+
+    // Those of some of the lines, in a turn of each `for` around them, whose lines may work out a value before a call.
+    fn calls_for<'a>(
+        &mut self,
+        lines: &'a [St],
+        frame: &mut Vec<Value>,
+        items: &Items,
+        calls: &mut Vec<AtOnce<'a>>,
+    ) -> Result<(), Thrown> {
+        for line in lines {
+            match &line.kind {
+                Sk::Each { item, name, body, .. } => {
+                    for value in self.items_of(line, frame)?.iter() {
+                        let (mut frame, mut items) = (frame.clone(), items.clone());
+                        frame[usize::from(*item)] = value.clone();
+                        items.push((name.clone(), value.clone()));
+                        let made = self.calls_for(body, &mut frame, &items, calls);
+                        made.map_err(|thrown| self.in_a_turn(thrown, name, value))?;
+                    }
+                }
+                Sk::Let { .. } => self.run_stmt(line, frame, "test", &Value::None, Mode::Test)?,
+                _ => {
+                    let frame = (!items.is_empty()).then(|| frame.clone());
+                    calls.push(AtOnce { line, frame, items: items.clone() });
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// One of the calls of `at once`, with what it is given, in the frame of the test when it is of no `for`.
+    pub(crate) fn ready_at_once(&mut self, call: &AtOnce<'_>, frame: &[Value]) -> Result<Ready, Thrown> {
+        match self.ready_line(call.line, call.frame.as_deref().unwrap_or(frame)) {
+            Ok(ready) => Ok(Ready { items: call.items.clone(), ..ready }),
+            Err(thrown) => {
+                Err(call.items.iter().rev().fold(thrown, |thrown, (name, item)| self.in_a_turn(thrown, name, item)))
+            }
+        }
     }
 
     /// The lines of an `if` of a test that run.
@@ -386,8 +478,8 @@ impl World {
         caller: &Value,
         mode: Mode,
     ) -> Result<Ready, Thrown> {
-        let (call, slot): (&Invoke, Option<u16>) = match &stmt.kind {
-            Sk::LetCall { slot, call } => (call, Some(*slot)),
+        let (call, named): (&Invoke, Option<Named>) = match &stmt.kind {
+            Sk::LetCall { slot, name, call } => (call, Some(Named { slot: *slot, name: name.clone() })),
             Sk::Call(call) => (call, None),
             // The block of a gate's message holds its call and nothing else.
             Sk::GateCall { body, .. } => {
@@ -401,15 +493,22 @@ impl World {
         };
         let gate = if mode == Mode::Test { self.test.posed.gate.clone() } else { None };
         let as_: Arc<str> = match (&call.as_, &gate) {
-            (Some(as_), _) => {
+            (Some(By::Window(as_)), _) => {
                 self.session(as_, None);
                 as_.clone()
+            }
+            (Some(By::Person(slot)), _) => {
+                let who = &frame[usize::from(*slot)];
+                was_done(who)?;
+                let as_ = self.window_named(who);
+                self.session(&as_, Some(who.clone()));
+                as_.into()
             }
             (None, Some((name, _))) => {
                 self.session(name, Some(self.gate_caller(name)));
                 name.clone()
             }
-            (None, None) => self.st.sessions.last().cloned().unwrap_or_else(|| session.into()),
+            (None, None) => self.window_opened_last().unwrap_or_else(|| session.into()),
         };
         let args = self.eval_all(&call.args, frame, mode, caller)?;
         let given = match &call.in_ {
@@ -418,11 +517,12 @@ impl World {
         };
         // In a test `as operator` is the operator, the same name the program reads in `allow`.
         let caller = match &call.as_ {
-            Some(as_) if &**as_ == "operator" => Some(self.st.operator_id.clone()),
+            Some(By::Window(as_)) if &**as_ == "operator" => Some(self.st.operator_id.clone()),
             Some(_) => None,
             None => gate.as_ref().map(|(name, _)| self.gate_caller(name)),
         };
-        Ok(Ready { span: stmt.span.clone(), effect: call.name.clone(), as_, args, caller, given, gate, slot })
+        let (span, items) = (stmt.span.clone(), Items::new());
+        Ok(Ready { span, effect: call.name.clone(), as_, args, caller, given, gate, named, items })
     }
 
     /// The call of a line of a test, or of the block of a gate's message, with what it is given.
@@ -443,7 +543,7 @@ impl World {
     /// The call of a line made, and what it gave, or none for one that failed, named by its line. In a test, how it ended
     /// is kept for the lines after it, and one that waits is answered later.
     pub(crate) fn make_call(&mut self, call: Ready, frame: &mut [Value], mode: Mode) -> Result<(), Thrown> {
-        let Ready { span, effect, as_, args, caller, given, gate, slot } = call;
+        let Ready { span, effect, as_, args, caller, given, gate, named, items } = call;
         let outer = std::mem::replace(&mut self.given_tenant, given);
         let logged = self.logs.lines.len();
         self.test.stopped_at = None;
@@ -463,15 +563,18 @@ impl World {
         };
         self.given_tenant = outer;
         let outcome = outcome?;
-        if mode == Mode::Test {
-            let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
-            let (effect, line, outcome) = (effect.to_string(), self.test.line, outcome.clone());
-            let at = self.test.stopped_at.take();
-            self.test.called.push(Called { span, effect, line, slot, outcome, detail, at, said: false });
+        if mode != Mode::Test {
+            if let Some(Named { slot, .. }) = named {
+                frame[usize::from(slot)] = outcome.gave();
+            }
+            return Ok(());
         }
-        if let Some(slot) = slot {
-            frame[usize::from(slot)] = outcome.gave();
-        }
+        let detail = self.logs.lines.split_off(logged.min(self.logs.lines.len()));
+        let (effect, line) = (effect.to_string(), self.test.line);
+        let at = self.test.stopped_at.take();
+        let called = Called { span, effect, line, named, items, outcome, detail, at, said: false };
+        called.names(frame);
+        self.test.called.push(called);
         Ok(())
     }
 

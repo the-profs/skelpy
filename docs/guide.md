@@ -562,7 +562,7 @@ test "the parts add up to the whole" for all (cents in 0..100_000, parts in 1..3
 }
 ```
 
-When a value breaks it, the smallest that does is said: without the cent more of the first parts, `with cents = 1` and `with parts = 2` ([Tests](reference.md#a-test-for-all-the-values-of-a-kind)). The examples that are known stand in a table, `for each ((cents, parts, first) in [(10, 3, 4), (9, 3, 3)])`, and the test is run with each ([Tests](reference.md#a-test-for-each-of-some-values)).
+A value may be an amount, a length of time, a day, or an hour of the day too, `price in 1 eur..50000 eur`, `start in "09:00".."17:30"`. When a value breaks it, the smallest that does is said: without the cent more of the first parts, `with cents = 1` and `with parts = 2` ([Tests](reference.md#a-test-for-all-the-values-of-a-kind)). The examples that are known stand in a table, `for each ((cents, parts, first) in [(10, 3, 4), (9, 3, 3)])`, and the test is run with each ([Tests](reference.md#a-test-for-each-of-some-values)).
 
 A rule that must always hold is written once, as an `invariant`, and every test checks it after each line:
 

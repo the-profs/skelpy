@@ -123,7 +123,8 @@ test \"three are enough\" {{
     };
     let twice = "  expect reject \"three are enough\"\n  expect reject \"three are enough\"\n";
     holds(&four(&format!("{twice}  expect ideas.length() == 3")), 200);
-    let help = "help: if it should, say so after the block: expect reject \"three are enough\"";
+    let help = "help: if it should, say so after the block: expect reject \"three are enough\", or expect done or reject \
+                \"three are enough\" of them all";
     assert_eq!(
         stops(&four("  expect reject \"three are enough\"\n  expect ideas.length() == 3")),
         ("think was refused: reject \"three are enough\"".into(), vec![help.into()])
@@ -131,6 +132,93 @@ test \"three are enough\" {{
     let (why, found) = stops(&four(&format!("{twice}  expect failure busy")));
     assert_eq!(why, "expected failure busy");
     assert_eq!(found, ["line 13: think was done", "line 14: think was done", "line 15: think was done"]);
+
+    // How many are refused may not be known: one line says it of each of those that no other said so of.
+    holds(&four("  expect done or reject \"three are enough\"\n  expect ideas.length() == 3"), 200);
+    holds(&four("  expect reject \"three are enough\"\n  expect done or reject \"three are enough\""), 50);
+    let (why, found) = stops(&four("  expect done or reject \"two are enough\" or failure busy"));
+    assert_eq!(why, "expected done or reject \"two are enough\" or failure busy");
+    let refused = ["line 16", "line 17"].map(|line| format!("{line}: think was refused: reject \"three are enough\""));
+    assert_eq!(found, refused);
+}
+
+// A `for` makes one for each of a list, each with what it reads of its item, and those of one window come in the order
+// it made them, whatever a server and a cluster meet; those of two windows come in any.
+#[test]
+fn a_for_makes_a_call_for_each_of_a_list() {
+    holds(
+        &format!(
+            "{IDEAS}
+test \"each is there\" {{
+  at once {{
+    for idea in [\"a wheel\", \"a boat\"] {{
+      let long = \"{{idea}} of wood\"
+      think(long) as bruno
+    }}
+    think(\"a kite\") as anna
+  }}
+  expect Set.of(ideas) == Set.of([\"a wheel of wood\", \"a boat of wood\", \"a kite\"])
+}}
+
+test \"none is there\" {{
+  at once {{ for idea in ideas {{ think(idea) as anna }} }}
+  expect ideas == []
+}}
+
+test \"those of one window are in their order\" {{
+  at once {{
+    for idea in [\"one\", \"two\"] {{ think(idea) as anna }}
+    think(\"other\") as bruno
+  }}
+  expect ideas.filter(|idea| idea != \"other\") == [\"one\", \"two\"]
+}}
+"
+        ),
+        100,
+    );
+    let prog = compiled(&format!(
+        "{IDEAS}
+test \"anna is first\" {{
+  at once {{
+    for idea in [\"one\", \"two\"] {{ think(idea) as anna }}
+    think(\"other\") as bruno
+  }}
+  expect ideas[0] == \"one\"
+}}
+"
+    ));
+    for run in runs(&prog, 50).into_iter().flatten() {
+        assert_eq!(run.broken.expect("the other is never first").stopped.why, "expected ideas[0] == \"one\"");
+    }
+    // What stops one of them, or refuses it, says of which it is.
+    let bids = |after: &str| {
+        format!(
+            "{IDEAS}
+test \"it stops\" {{
+  at once {{ for (one, two) in [(\"a wheel\", \"a boat\"), (\"a kite\", \"a sail\")] {{
+    for idea in [one, two] {{ think(idea) as anna }}
+  }} }}
+{after}
+}}
+"
+        )
+    };
+    let (why, found) = stops(&bids(""));
+    assert_eq!(why, "think was refused: reject \"three are enough\"");
+    assert_eq!(found[..2], ["with (one, two) = (\"a kite\", \"a sail\")", "with idea = \"a sail\""]);
+    let (why, found) = stops(&bids("  expect done or failure busy"));
+    assert_eq!(why, "expected done or failure busy");
+    let refused = "line 13, with (one, two) = (\"a kite\", \"a sail\"), with idea = \"a sail\": think was refused: \
+                   reject \"three are enough\"";
+    assert_eq!(found, [refused]);
+    let (why, found) = stops(&format!(
+        "{IDEAS}
+test \"it stops\" {{
+  at once {{ for many in [1, 0] {{ think(\"{{6 / many}}\") as anna }} }}
+}}
+"
+    ));
+    assert_eq!((&*why, &*found[0]), ("division by zero", "with many = 0"));
 }
 
 const SHOP: &str = r#"

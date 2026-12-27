@@ -231,6 +231,7 @@ impl St {
         match &self.kind {
             Sk::Call(_) | Sk::LetCall { .. } | Sk::GateCall { .. } | Sk::At { .. } | Sk::AtOnce(_) => true,
             Sk::If { then, els, .. } => then.iter().chain(els).any(St::acts),
+            Sk::Each { body, .. } => body.iter().any(St::acts),
             _ => false,
         }
     }

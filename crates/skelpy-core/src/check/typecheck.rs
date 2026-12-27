@@ -36,8 +36,8 @@ use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Found, Replace, Result, Span, foreign};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Base, El, Expr, ExprKind, FUNCTION, Form, ItemKind, KindParam, Model, ModelKind, Param, Part, Path,
-    Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
+    self, Action, As, Base, El, Expr, ExprKind, FUNCTION, Form, ItemKind, KindParam, Model, ModelKind, Param, Part,
+    Path, Pattern, SType, Source, Step, Stmt, StmtKind, TUPLE, Ui, UiKind, Unop,
 };
 use crate::syntax::show::{
     asked_of, show_expr, show_kinds, show_param, show_request, show_tag, show_type, show_written, written_name,
@@ -46,6 +46,7 @@ use crate::text::own_name;
 use crate::value::Value;
 use crate::value::json::Reads;
 use crate::value::number::{DIGITS, NUMBERS, Number, Width, an};
+use crate::value::time::TimeOfDay;
 use crate::value::time::UNITS;
 use crate::zones::Zone;
 use asks::{Unknown, Use};
@@ -148,6 +149,14 @@ fn blank_of(ty: &Ty, span: &Span) -> Option<Expr> {
         _ => return None,
     };
     Some(Expr::new(span.clone(), kind))
+}
+
+// Whether each value of a kind is some way from every other, so that a range of them has values between its ends.
+fn is_ranged(t: &Ty) -> bool {
+    matches!(
+        t.kind,
+        TyKind::Number(_) | TyKind::Money(_) | TyKind::Duration | TyKind::Time | TyKind::Date | TyKind::TimeOfDay
+    )
 }
 
 // Whether an expression is numbers or texts written in the program, whose kind the place they are in says, or holds
@@ -1906,6 +1915,9 @@ impl<'a> Checker<'a> {
                         self.whole_kind(kind, said).0
                     }
                 }
+                ast::Among::List(Expr { kind: ExprKind::Range { from, to }, .. }) if !with.each => {
+                    self.between(from, to, &mut scope)
+                }
                 ast::Among::List(list) => {
                     let listed = self.expr(list, &mut scope);
                     self.item_of(&listed, &list.span)
@@ -1918,6 +1930,29 @@ impl<'a> Checker<'a> {
             self.need(where_, &mut scope, &boolean());
         }
         scope.own
+    }
+
+    // Any value from one to another, `price in 1 eur..500 eur`: of any kind whose values are each some way from the first,
+    // where a list of them all, as a range is elsewhere, is of whole numbers. No text is some way from another, so one
+    // that writes a time of day, `"09:00".."17:30"`, is that time.
+    fn between(&mut self, from: &'a Expr, to: &'a Expr, scope: &mut Scope) -> Ty {
+        let (a, b) = (self.expr(from, scope), self.expr(to, scope));
+        let (a, b) = if matches!(&from.kind, ExprKind::Text(text) if TimeOfDay::parse(text).is_some()) {
+            let clock = Ty::of(TyKind::TimeOfDay);
+            (self.settle(from, a, &clock), self.settle(to, b, &clock))
+        } else {
+            self.settle_pair((from, &a), (to, &b))
+        };
+        if !is_ranged(&a) && a.kind != TyKind::Any {
+            let help = "a list says each of the values, size in [\"S\", \"M\"]";
+            let wrong = format!("a range is of numbers, amounts, dates, or times, found {}", show(&a));
+            self.err(&from.span, wrong, Some(help.into()));
+            return Ty::any();
+        }
+        if !fits(&b, &a) || !fits(&a, &b) {
+            self.err(&to.span, format!("a range from {} ends with {}", show(&a), show(&b)), None);
+        }
+        a
     }
 
     fn test(&mut self, test: &'a ast::Test) {
@@ -2303,7 +2338,17 @@ impl<'a> Checker<'a> {
                 inner.set(item.clone(), self.shaped(shape.as_deref(), each));
                 self.stmts(body, &mut inner, in_effect);
             }
-            StmtKind::Call { name, args, in_, .. } => self.call_stmt(name, args, in_.as_ref(), &stmt.span, scope),
+            StmtKind::Each { item, shape, list, body } => {
+                let t = self.expr(list, scope);
+                let mut inner = scope.inner();
+                let each = self.item_of(&t, &list.span);
+                inner.set(item.clone(), self.shaped(shape.as_deref(), each));
+                self.stmts(body, &mut inner, in_effect);
+            }
+            StmtKind::Call { name, args, as_, in_ } => {
+                self.made_by(as_.as_ref(), scope);
+                self.call_stmt(name, args, in_.as_ref(), &stmt.span, scope);
+            }
             StmtKind::After(after) => {
                 self.organisation(after.in_.as_ref(), scope);
                 self.after(after, &stmt.span, scope);
@@ -2316,7 +2361,11 @@ impl<'a> Checker<'a> {
                     self.err(&subject.span, format!("forget names a person by Id, found {}", show(&t)), None);
                 }
             }
-            StmtKind::At { body, .. } | StmtKind::QueueFull { body, .. } | StmtKind::GateCall { body, .. } => {
+            StmtKind::At { wait, body } => {
+                self.wait(wait, "at goes on", scope);
+                self.stmts(body, &mut scope.inner(), in_effect);
+            }
+            StmtKind::QueueFull { body, .. } | StmtKind::GateCall { body, .. } => {
                 self.stmts(body, &mut scope.inner(), in_effect);
             }
             // What its calls give is read after it.
@@ -2362,12 +2411,15 @@ impl<'a> Checker<'a> {
                     }
                 }
             }
-            StmtKind::Unmatched | StmtKind::Close(_) | StmtKind::ExpectFailure(_) | StmtKind::ExpectReject(_) => {}
-            StmtKind::Var { .. }
-            | StmtKind::Each { .. }
-            | StmtKind::While { .. }
-            | StmtKind::Break
-            | StmtKind::Continue => unreachable!("a line of a block that gives a value"),
+            StmtKind::ExpectEnd(ends) => {
+                for said in ends.iter().flat_map(ast::End::texts) {
+                    self.need(said, scope, &text());
+                }
+            }
+            StmtKind::Unmatched | StmtKind::Close(_) => {}
+            StmtKind::Var { .. } | StmtKind::While { .. } | StmtKind::Break | StmtKind::Continue => {
+                unreachable!("a line of a block that gives a value")
+            }
         }
     }
 
@@ -2573,6 +2625,31 @@ impl<'a> Checker<'a> {
         self.need(place, scope, &id());
     }
 
+    // Who a call of a test is made by, when a name of the test says it.
+    fn made_by(&mut self, as_: Option<&'a As>, scope: &mut Scope) {
+        let Some(who) = as_.and_then(As::person) else { return };
+        let t = self.expr(who, scope);
+        if !fits(&t, &id()) {
+            let name = show_written(who);
+            self.err(
+                &who.span,
+                format!("{name} is {}, and a call is made as a person, by their Id", show(&t)),
+                Some("a window has a name that nothing else in the test has, as anna".into()),
+            );
+        }
+    }
+
+    // When a message is due, or what a test goes on at, when it is worked out.
+    fn wait(&mut self, wait: &'a ast::Wait, what: &str, scope: &mut Scope) {
+        let ast::Wait::Worked(wait) = wait else { return };
+        let t = self.expr(wait, scope);
+        if !matches!(t.kind, TyKind::Any | TyKind::Duration | TyKind::Time | TyKind::Zoned) {
+            let help = matches!(t.kind, TyKind::Date)
+                .then(|| format!("an hour of a day is a time, {}.at(\"09:00\", \"Europe/Rome\")", show_written(wait)));
+            self.err(&wait.span, format!("{what} a Duration, or until a Time or a Zoned, found {}", show(&t)), help);
+        }
+    }
+
     fn call_stmt(&mut self, name: &str, args: &'a [Expr], in_: Option<&'a Expr>, span: &Span, scope: &mut Scope) {
         self.organisation(in_, scope);
         let prog = self.prog;
@@ -2611,19 +2688,7 @@ impl<'a> Checker<'a> {
     }
 
     fn after(&mut self, after: &'a ast::After, span: &Span, scope: &mut Scope) {
-        if let ast::Wait::Worked(wait) = &after.wait {
-            let t = self.expr(wait, scope);
-            if !matches!(t.kind, TyKind::Any | TyKind::Duration | TyKind::Time | TyKind::Zoned) {
-                let help = matches!(t.kind, TyKind::Date).then(|| {
-                    format!("an hour of a day is a time, {}.at(\"09:00\", \"Europe/Rome\")", show_written(wait))
-                });
-                self.err(
-                    &wait.span,
-                    format!("after waits a Duration, or until a Time or a Zoned, found {}", show(&t)),
-                    help,
-                );
-            }
-        }
+        self.wait(&after.wait, "after waits", scope);
         match &after.exec {
             Some(conn) => self.exec(after, conn, span, scope),
             None => self.call_effect(&after.name, &after.args, scope, span, "after"),
@@ -3260,7 +3325,10 @@ impl<'a> Checker<'a> {
                 })
             }
             ExprKind::Record { name, fields, .. } => self.record(e, name, fields, scope),
-            ExprKind::Call { name, args, in_, .. } => self.call(e, name, args, in_.as_deref(), scope),
+            ExprKind::Call { name, args, as_, in_ } => {
+                self.made_by(as_.as_ref(), scope);
+                self.call(e, name, args, in_.as_deref(), scope)
+            }
             ExprKind::Preview { name, args } => self.pure_call(e, name, &args.iter().collect::<Vec<_>>(), None, scope),
             ExprKind::Method { .. } => self.method(e, scope),
             ExprKind::Block(lines) => self.block(lines, scope),
@@ -3273,6 +3341,14 @@ impl<'a> Checker<'a> {
                     self.expr(to, scope);
                     let help = format!("the days from one to the other are (0..{b} - {a}).map(|n| {a} + n)");
                     self.err(&from.span, "a range is of whole numbers, found Date", Some(help));
+                    return Ty::list(first);
+                }
+                // One that is written alone is of no kind yet, and a list holds each of its numbers.
+                if is_ranged(&first) && !fits(&first, &int()) && !is_literal(from) {
+                    self.expr(to, scope);
+                    let help =
+                        format!("a test tries some of them, for all (x in {}..{})", show_expr(from), show_expr(to));
+                    self.err(&from.span, format!("a range is of whole numbers, found {}", show(&first)), Some(help));
                     return Ty::list(first);
                 }
                 self.is_needed(from, first, &int());
@@ -3414,11 +3490,21 @@ impl<'a> Checker<'a> {
             "presence" => Some("presence is read on a screen, and a test reads presence.count"),
             _ => None,
         };
-        // Only an effect is of a moment, which the log keeps: what a pure or a page works out is the same at any time.
-        if n == "now" {
-            let help = "now is the time of the call of an effect; a pure takes the time as a parameter, at: Time, and a \
-                        page reads one that the program keeps, as an effect that an every calls writes it";
-            self.err(&e.span, "unknown name now", Some(help.into()));
+        let help = match n {
+            // Only an effect is of a moment, which the log keeps: what a pure or a page works out is the same at any
+            // time.
+            "now" => Some(
+                "now is the time of the call of an effect; a pure takes the time as a parameter, at: Time, and a page \
+                 reads one that the program keeps, as an effect that an every calls writes it",
+            ),
+            "done" if self.in_test => Some(
+                "the lines after a call go on when it was done, and none says so; expect done or reject \"sold out\" is of \
+                 one that may be refused too",
+            ),
+            _ => None,
+        };
+        if let Some(help) = help {
+            self.err(&e.span, format!("unknown name {n}"), Some(help.into()));
             return Ty::any();
         }
         if let Some(whose) = whose {

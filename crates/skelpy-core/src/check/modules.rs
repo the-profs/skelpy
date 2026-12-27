@@ -16,7 +16,7 @@ use crate::errors::suggest::slip;
 use crate::errors::{CompileError, Replace, Span, Unused};
 use crate::ordered::Ordered;
 use crate::syntax::ast::{
-    self, Action, Alias, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SELF,
+    self, Action, Alias, As, Base, Expr, ExprKind, FUNCTION, Item, ItemKind, KindParam, Lambda, Param, Pattern, SELF,
     SType, Stmt, StmtKind, TAKEN, TUPLE, TextsRead, Ui, UiKind,
 };
 use crate::syntax::parser::{item_kind, parse};
@@ -1513,8 +1513,7 @@ impl Resolver<'_> {
             StmtKind::Stop { name, .. }
             | StmtKind::Database { name, .. }
             | StmtKind::GateCall { name, .. }
-            | StmtKind::QueueFull { name, .. }
-            | StmtKind::ExpectFailure(name) => {
+            | StmtKind::QueueFull { name, .. } => {
                 *name = self.reference(&name.clone(), &span);
             }
             _ => {}
@@ -1686,7 +1685,7 @@ impl Resolver<'_> {
         recv: &Expr,
         name: &str,
         args: &mut Vec<Expr>,
-        (as_, in_): (&mut Option<String>, &mut Option<Box<Expr>>),
+        (as_, in_): (&mut Option<As>, &mut Option<Box<Expr>>),
         span: &Span,
     ) -> Option<ExprKind> {
         if let Some(tag) = self.tag_by_enum(recv, name, span) {

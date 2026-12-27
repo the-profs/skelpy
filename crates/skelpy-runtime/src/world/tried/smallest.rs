@@ -341,8 +341,7 @@ impl<B, R: FnMut(&Row) -> Option<Breaks<B>>> Search<B, R> {
         for at in 0..self.best.row.len() {
             for other in at + 1..at + 4 {
                 let mut most = self.best.row.get(at).copied().unwrap_or(0);
-                // A number that is one of two, or says that an item follows, is moved nowhere.
-                while most > 1 {
+                while most > 0 {
                     let (Some(from), Some(to)) = (self.best.row.get(at), self.best.row.get(other)) else { return };
                     let half = most.div_ceil(2);
                     let (Some(left), Some(sum)) = (from.checked_sub(half), to.checked_add(half)) else { break };

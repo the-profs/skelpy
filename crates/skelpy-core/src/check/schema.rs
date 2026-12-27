@@ -8,7 +8,7 @@ use crate::errors::{Result, Span, fail};
 use crate::hash::sha256_hex;
 use crate::log::rename::Renames;
 use crate::package::read::is_installed;
-use crate::syntax::ast::{ExprKind, ItemKind, KindParam, Migrate, Param, SType, Stmt, StmtKind, TAKEN, TUPLE};
+use crate::syntax::ast::{As, ExprKind, ItemKind, KindParam, Migrate, Param, SType, Stmt, StmtKind, TAKEN, TUPLE};
 use crate::syntax::parser::parse_kind;
 use crate::syntax::show::{before_again, show_type};
 use crate::text::own_name;
@@ -266,7 +266,14 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
         ExprKind::Binop { op, a, b } => node("binop", vec![("op", text(op)), ("a", sub(a)), ("b", sub(b))]),
         ExprKind::Call { name, args, as_, in_ } => {
             let mut fields = vec![("name", name_of(name)), ("args", all(args))];
-            maybe(&mut fields, "as", as_.as_deref().map(text));
+            maybe(
+                &mut fields,
+                "as",
+                as_.as_ref().map(|who| match who {
+                    As::Window(name) => text(name),
+                    As::Person(who) => sub(who),
+                }),
+            );
             maybe(&mut fields, "in", in_.as_deref().map(sub));
             node("call", fields)
         }
@@ -283,7 +290,14 @@ pub fn expr_json(e: &crate::syntax::ast::Expr, how: Fields, before: &Renames) ->
         ExprKind::Method { recv, name, args, kind, as_, in_, purpose, .. } => {
             let mut fields = vec![("recv", sub(recv)), ("name", text(name)), ("args", all(args))];
             maybe(&mut fields, "kind", kind.as_deref().map(|kind| type_json(kind, before)));
-            maybe(&mut fields, "as", as_.as_deref().map(text));
+            maybe(
+                &mut fields,
+                "as",
+                as_.as_ref().map(|who| match who {
+                    As::Window(name) => text(name),
+                    As::Person(who) => sub(who),
+                }),
+            );
             maybe(&mut fields, "in", in_.as_deref().map(sub));
             maybe(&mut fields, "purpose", purpose.as_ref().map(|p| Json::Object(vec![("name".into(), text(&p.name))])));
             node("method", fields)

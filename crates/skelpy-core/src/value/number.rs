@@ -298,6 +298,12 @@ impl Whole {
         }
     }
 
+    /// The number with its sign, when 128 bits hold them both.
+    #[must_use]
+    pub fn signed(self) -> Option<i128> {
+        if self.minus { 0i128.checked_sub_unsigned(self.size) } else { i128::try_from(self.size).ok() }
+    }
+
     /// Its digits in a base from 2 to 36, those after 9 small letters: 255 in base 16 as `ff`.
     #[must_use]
     pub fn in_base(self, base: u32) -> String {
@@ -308,10 +314,6 @@ impl Whole {
         }
         digits.extend(self.minus.then_some('-'));
         digits.into_iter().rev().collect()
-    }
-
-    fn signed(self) -> Option<i128> {
-        if self.minus { 0i128.checked_sub_unsigned(self.size) } else { i128::try_from(self.size).ok() }
     }
 
     // Its 128 bits in two's complement.

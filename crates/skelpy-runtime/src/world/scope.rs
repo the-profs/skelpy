@@ -3,6 +3,7 @@
 //! call read, the rows of an aggregate, `declassify`, and messages.
 
 use super::compile::{Compiled, Ex};
+use super::test::was_done;
 use super::{State, Thrown, Turn, World, hash_args, make_id};
 use crate::log::keys::Keys;
 use skelpy_core::check::program::Program;
@@ -914,8 +915,17 @@ impl World {
         }
     }
 
+    // A line of a test reads no name of a call that was not done.
+    fn may_read(ex: &Ex, frame: &[Value], mode: Mode) -> Result<(), Thrown> {
+        if !matches!(mode, Mode::Test | Mode::Expect) {
+            return Ok(());
+        }
+        ex.args.iter().try_for_each(|slot| was_done(&frame[usize::from(*slot)]))
+    }
+
     /// The value of an expression of the code, given the frame whose names it reads.
     pub(crate) fn eval(&mut self, ex: &Ex, frame: &[Value], mode: Mode, caller: &Value) -> Result<Value, Thrown> {
+        World::may_read(ex, frame, mode)?;
         let code = self.c.clone();
         let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());
@@ -932,6 +942,7 @@ impl World {
         caller: &Value,
         binds: &mut Vec<Value>,
     ) -> Result<Value, Thrown> {
+        World::may_read(ex, frame, mode)?;
         let code = self.c.clone();
         let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());

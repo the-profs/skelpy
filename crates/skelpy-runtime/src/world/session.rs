@@ -134,11 +134,6 @@ impl Sessions {
         let places = self.on.get(screen).into_iter().flatten();
         places.filter_map(|at| self.order[*at].as_ref()).map(|(name, session)| (name, session))
     }
-
-    /// The window opened last on this node, which a test's line without `as` is: a window of another node is not one.
-    pub(crate) fn last(&self) -> Option<&Arc<str>> {
-        self.order.iter().rev().flatten().filter(|(_, session)| session.remote.is_none()).map(|(name, _)| name).next()
-    }
 }
 
 impl World {
@@ -199,6 +194,21 @@ impl World {
             || name == "operator"
             || name.starts_with('@')
             || self.st.gates.iter().any(|(gate, _)| **gate == *name)
+    }
+
+    /// The window opened last on this node, whose a call of a test's line without `as` is: a window of another node is
+    /// not one, and neither is the operator or a gate.
+    pub(crate) fn window_opened_last(&self) -> Option<Arc<str>> {
+        let mut opened = self.st.sessions.order.iter().rev().flatten();
+        let last = opened.find(|(name, session)| session.remote.is_none() && !self.caller_only(name));
+        last.map(|(name, _)| name.clone())
+    }
+
+    /// The name of the window that a call made as a person is of: the one that was opened for them, or their `Id` when
+    /// none was.
+    pub(crate) fn window_named(&self, who: &Value) -> String {
+        let person = who.key();
+        self.opened_as(&person).or_else(|| self.name_of(who)).unwrap_or(person)
     }
 
     /// A window that closes is gone, with what the server kept for it.

@@ -36,12 +36,12 @@ pub(super) struct Maker {
 }
 
 /// The most that the digits of a `Decimal` come to, and those of a `Float` that are written.
-const DECIMAL_MOST: i128 = 10_i128.pow(DIGITS) - 1;
-const FLOAT_MOST: i128 = 10_i128.pow(17) - 1;
+pub(super) const DECIMAL_MOST: i128 = 10_i128.pow(DIGITS) - 1;
+pub(super) const FLOAT_MOST: i128 = 10_i128.pow(17) - 1;
 
 /// How many places the point of a `Float` is moved by, to the left and to the right.
-const FLOAT_LEFT: u128 = 340;
-const FLOAT_RIGHT: u128 = 308;
+pub(super) const FLOAT_LEFT: u128 = 340;
+pub(super) const FLOAT_RIGHT: u128 = 308;
 
 /// The place of a kind that has forms among those of a value, beside the records and the enums that it names.
 const OPTION: usize = usize::MAX;
@@ -308,15 +308,7 @@ impl<'m> Making<'m> {
         let units = draws.whole(-DECIMAL_MOST, DECIMAL_MOST, said.map(|(units, _)| units), |random| {
             near_zero(random, -DECIMAL_MOST, DECIMAL_MOST, known)
         });
-        let sign = if units < 0 { "-" } else { "" };
-        let places = usize::try_from(places).unwrap_or(0);
-        let digits = format!("{:0>width$}", units.unsigned_abs(), width = places + 1);
-        let (whole, part) = digits.split_at(digits.len() - places);
-        let point = if part.is_empty() { "" } else { "." };
-        let read = Decimal::parse(&format!("{sign}{whole}{point}{part}")).unwrap_or(Decimal::ZERO);
-        let (units, places) = read.parts();
-        draws.places(from, u128::from(places), units);
-        Value::Decimal(read)
+        Value::Decimal(decimal_of(draws, from, places, units))
     }
 
     // Digits, and how many places their point is moved by: a whole number, one of a few places, or any there is, by the
@@ -341,12 +333,7 @@ impl<'m> Making<'m> {
         let from = draws.row.len();
         let moved = draws.next(FLOAT_LEFT + FLOAT_RIGHT, made.map(|(moved, _)| moved));
         let digits = draws.whole(-FLOAT_MOST, FLOAT_MOST, None, |_| made.map_or(0, |(_, digits)| digits));
-        let (minus, right) = if moved > FLOAT_LEFT { ("", moved - FLOAT_LEFT) } else { ("-", moved) };
-        let read: f64 = format!("{digits}e{minus}{right}").parse().unwrap_or(0.0);
-        let read = Float::of(read.clamp(f64::MIN, f64::MAX)).unwrap_or(Float::ZERO);
-        let (moved, digits) = of_float(read.get());
-        draws.places(from, moved, digits);
-        Value::Float(read)
+        Value::Float(float_of(draws, from, moved, digits))
     }
 
     fn text(&self, draws: &mut Draws<'m>, deep: usize) -> Value {
@@ -461,10 +448,39 @@ impl<'m> Making<'m> {
     }
 }
 
-// The whole number that is to be here, when one is.
+/// The `Decimal` of so many units, with their point moved to the left by so many places, whose numbers are those of the
+/// row from one on.
+pub(super) fn decimal_of(draws: &mut Draws<'_>, from: usize, places: u128, units: i128) -> Decimal {
+    let sign = if units < 0 { "-" } else { "" };
+    let places = usize::try_from(places).unwrap_or(0);
+    let digits = format!("{:0>width$}", units.unsigned_abs(), width = places + 1);
+    let (whole, part) = digits.split_at(digits.len() - places);
+    let point = if part.is_empty() { "" } else { "." };
+    let read = Decimal::parse(&format!("{sign}{whole}{point}{part}")).unwrap_or(Decimal::ZERO);
+    let (units, places) = read.parts();
+    draws.places(from, u128::from(places), units);
+    read
+}
+
+/// The `Float` of these digits, with their point moved by so many places, whose numbers are those of the row from one
+/// on.
+pub(super) fn float_of(draws: &mut Draws<'_>, from: usize, moved: u128, digits: i128) -> Float {
+    let (minus, right) = if moved > FLOAT_LEFT { ("", moved - FLOAT_LEFT) } else { ("-", moved) };
+    let read: f64 = format!("{digits}e{minus}{right}").parse().unwrap_or(0.0);
+    let read = Float::of(read.clamp(f64::MIN, f64::MAX)).unwrap_or(Float::ZERO);
+    let (moved, digits) = of_float(read.get());
+    draws.places(from, moved, digits);
+    read
+}
+
+/// The whole number that is to be here, when one is.
 pub(super) fn whole_said(draws: &mut Draws<'_>) -> Option<i128> {
-    let Some(Said::Whole(n)) = draws.put(Sort::Whole) else { return None };
-    i128::try_from(n.size).ok().map(|size| if n.minus { -size } else { size })
+    if let Some(Said::Whole(n)) = draws.put(Sort::Whole) { n.signed() } else { None }
+}
+
+/// The day that is to be here, when one is, by its place among all of them.
+pub(super) fn day_said(draws: &mut Draws<'_>) -> Option<i64> {
+    if let Some(Said::Day(day)) = draws.put(Sort::Day) { Some(*day) } else { None }
 }
 
 // How many items the list that is here is to have, when that is said.
@@ -472,7 +488,8 @@ fn size_said(draws: &mut Draws<'_>) -> Option<usize> {
     if let Some(Said::Size(size)) = draws.put(Sort::Size) { Some(*size) } else { None }
 }
 
-fn length_said(draws: &mut Draws<'_>) -> Option<i64> {
+/// The length that is to be here, when one is.
+pub(super) fn length_said(draws: &mut Draws<'_>) -> Option<i64> {
     if let Some(Said::Length(ms)) = draws.put(Sort::Length) { Some(*ms) } else { None }
 }
 
@@ -490,9 +507,9 @@ fn near_zero(random: &mut Random, least: i128, most: i128, known: &[u128]) -> i1
     if is_below { -size } else { size }
 }
 
-// The digits that say a `Float`, and how many places their point is moved by, so many to the left, and one to the right
-// after those: none for a whole number that they hold, and the fewest digits for one that is not whole.
-fn of_float(n: f64) -> (u128, i128) {
+/// The digits that say a `Float`, and how many places their point is moved by, so many to the left, and one to the right
+/// after those: none for a whole number that they hold, and the fewest digits for one that is not whole.
+pub(super) fn of_float(n: f64) -> (u128, i128) {
     #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
     if n.abs() <= FLOAT_MOST as f64 && n.fract() == 0.0 {
         return (0, n as i128);
@@ -568,8 +585,7 @@ fn day(draws: &mut Draws<'_>) -> Date {
         };
         i128::from(day.unwrap_or(start) - start)
     };
-    let said = draws.put(Sort::Day);
-    let said = said.and_then(|said| if let Said::Day(day) = said { Some(i128::from(*day - start)) } else { None });
+    let said = day_said(draws).map(|day| i128::from(day - start));
     let after = draws.whole(i128::from(least), i128::from(most), said, chosen);
     Date::of_days(start + i64::try_from(after).unwrap_or(0)).unwrap_or(Date::FIRST)
 }

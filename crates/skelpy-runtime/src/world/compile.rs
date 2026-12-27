@@ -34,8 +34,32 @@ pub(crate) struct Cond {
 pub(crate) struct Invoke {
     pub(crate) name: Arc<str>,
     pub(crate) args: Vec<Ex>,
-    pub(crate) as_: Option<Arc<str>>,
+    pub(crate) as_: Option<By>,
     pub(crate) in_: Option<Ex>,
+}
+
+/// Who a line of a test makes a call as: the window of a name, or the person whose `Id` a place of the frame holds.
+#[derive(Debug)]
+pub(crate) enum By {
+    Window(Arc<str>),
+    Person(u16),
+}
+
+/// How a call before a line of a test ended, as the line says it: a refusal with texts that are written, or worked out,
+/// and any other between two of them.
+#[derive(Debug)]
+pub(crate) enum End {
+    Done,
+    Failure(String),
+    Refused(Vec<String>),
+    RefusedWith(Vec<Ex>),
+}
+
+impl End {
+    /// Whether all of these are said by the line alone, and none reads a value.
+    pub(crate) fn are_written(ends: &[End]) -> bool {
+        !ends.iter().any(|end| matches!(end, End::RefusedWith(_)))
+    }
 }
 
 /// What a write changes of a shared name: a field of a row, a row, the whole of it, or a field of a record.
@@ -64,7 +88,7 @@ pub(crate) struct Follow {
     pub(crate) args: Vec<Ex>,
 }
 
-/// When a message is due: milliseconds after the call, or what an expression gives.
+/// When a message is due, or what a test moves its clock to: milliseconds from now, or what an expression gives.
 #[derive(Debug)]
 pub(crate) enum Wait {
     Ms(i64),
@@ -112,6 +136,7 @@ pub(crate) enum Sk {
     },
     LetCall {
         slot: u16,
+        name: Arc<str>,
         call: Invoke,
     },
     Call(Invoke),
@@ -165,7 +190,7 @@ pub(crate) enum Sk {
         key: Option<Ex>,
     },
     At {
-        ms: i64,
+        wait: Wait,
         body: Vec<St>,
     },
     /// `at once { ... }`: the calls, each a line of its own or in the block of its gate's message.
@@ -185,8 +210,8 @@ pub(crate) enum Sk {
         // The two sides of an `==`.
         sides: Option<Box<(Ex, Ex)>>,
     },
-    ExpectFailure(String),
-    ExpectReject(String),
+    /// `expect done or reject "too low"`.
+    ExpectEnd(Vec<End>),
     Tell {
         op: String,
         arg: String,
@@ -199,6 +224,13 @@ pub(crate) enum Sk {
         list: Ex,
         limit: i64,
         shown: String,
+        body: Vec<St>,
+    },
+    /// `for move in moves { ... }`, in a test.
+    Each {
+        item: u16,
+        name: Arc<str>,
+        list: Ex,
         body: Vec<St>,
     },
     If {
@@ -493,12 +525,48 @@ impl Compiled {
         (Cond { ex: Ex { func, args }, binds }, mark)
     }
 
-    fn invoke(&mut self, name: &str, args: &[Expr], as_: Option<&String>, in_: Option<&Expr>, scope: &Scope) -> Invoke {
+    fn invoke(
+        &mut self,
+        name: &str,
+        args: &[Expr],
+        as_: Option<&ast::As>,
+        in_: Option<&Expr>,
+        scope: &Scope,
+    ) -> Invoke {
+        let by = |who: &ast::As| match who {
+            ast::As::Window(name) => By::Window(name.as_str().into()),
+            ast::As::Person(who) => {
+                let ExprKind::Name(name) = &who.kind else { unreachable!("a person is said by a name of the test") };
+                By::Person(scope.slot(name).expect("a name that the test holds"))
+            }
+        };
         Invoke {
             name: name.into(),
             args: args.iter().map(|arg| self.ex(arg, scope)).collect(),
-            as_: as_.map(|name| name.as_str().into()),
+            as_: as_.map(by),
             in_: in_.map(|expr| self.ex(expr, scope)),
+        }
+    }
+
+    fn wait(&mut self, wait: &ast::Wait, scope: &Scope) -> Wait {
+        #[allow(clippy::cast_possible_truncation)]
+        match wait {
+            ast::Wait::Ms(ms) => Wait::Ms(*ms as i64),
+            ast::Wait::Worked(wait) => Wait::Worked(self.ex(wait, scope)),
+        }
+    }
+
+    fn end(&mut self, end: &ast::End, scope: &Scope) -> End {
+        match end {
+            ast::End::Done => End::Done,
+            ast::End::Failure(name) => End::Failure(name.clone()),
+            ast::End::Reject(texts) => {
+                let written = |text: &Expr| if let ExprKind::Text(s) = &text.kind { Some(s.clone()) } else { None };
+                texts.iter().map(written).collect::<Option<_>>().map_or_else(
+                    || End::RefusedWith(texts.iter().map(|text| self.ex(text, scope)).collect()),
+                    End::Refused,
+                )
+            }
         }
     }
 
@@ -526,14 +594,13 @@ impl Compiled {
                 // The `if`s after it are what is run of a `match`.
                 | StmtKind::Cases { .. } => continue,
                 StmtKind::Var { .. }
-                | StmtKind::Each { .. }
                 | StmtKind::While { .. }
                 | StmtKind::Break
                 | StmtKind::Continue => unreachable!("a line of a pure, which the checker keeps out of an effect"),
                 StmtKind::Let { name, expr, .. } => match &expr.kind {
                     ExprKind::Call { name: called, args, as_, in_ } if prog.effects.contains(called) => {
                         let call = self.invoke(called, args, as_.as_ref(), in_.as_deref(), scope);
-                        Sk::LetCall { slot: scope.bind(name), call }
+                        Sk::LetCall { slot: scope.bind(name), name: written_name(name).into(), call }
                     }
                     _ => {
                         let value = self.ex(expr, scope);
@@ -601,13 +668,8 @@ impl Compiled {
                 StmtKind::Result(expr) => Sk::Result(self.ex(expr, scope)),
                 StmtKind::Return(expr) => Sk::Return(expr.as_ref().map(|expr| self.ex(expr, scope))),
                 StmtKind::After(after) => {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let wait = match &after.wait {
-                        ast::Wait::Ms(ms) => Wait::Ms(*ms as i64),
-                        ast::Wait::Worked(wait) => Wait::Worked(self.ex(wait, scope)),
-                    };
                     Sk::After(Box::new(After {
-                        wait,
+                        wait: self.wait(&after.wait, scope),
                         name: after.name.as_str().into(),
                         args: after.args.iter().map(|arg| self.ex(arg, scope)).collect(),
                         in_: after.in_.as_ref().map(|expr| self.ex(expr, scope)),
@@ -627,10 +689,9 @@ impl Compiled {
                     });
                     Sk::Drop { root: self.root(path), key: key.map(|key| self.ex(key, scope)) }
                 }
-                StmtKind::At { ms, body } => {
-                    #[allow(clippy::cast_possible_truncation)]
-                    let ms = *ms as i64;
-                    Sk::At { ms, body: self.block(prog, body, scope, in_test) }
+                StmtKind::At { wait, body } => {
+                    let wait = self.wait(wait, scope);
+                    Sk::At { wait, body: self.block(prog, body, scope, in_test) }
                 }
                 StmtKind::AtOnce { body } => Sk::AtOnce(self.block(prog, body, scope, in_test)),
                 StmtKind::Measure { body } => Sk::Measure(self.block(prog, body, scope, in_test)),
@@ -649,8 +710,7 @@ impl Compiled {
                     };
                     Sk::Expect { value: self.ex(expr, scope), shown: show_written(expr), looked, sides }
                 }
-                StmtKind::ExpectFailure(name) => Sk::ExpectFailure(name.clone()),
-                StmtKind::ExpectReject(text) => Sk::ExpectReject(text.clone()),
+                StmtKind::ExpectEnd(ends) => Sk::ExpectEnd(ends.iter().map(|end| self.end(end, scope)).collect()),
                 StmtKind::Tell { op, arg, args, in_ } => Sk::Tell {
                     op: op.clone(),
                     arg: arg.clone(),
@@ -671,6 +731,14 @@ impl Compiled {
                         shown: show_written(list),
                         body,
                     }
+                }
+                StmtKind::Each { item, list, body, .. } => {
+                    let list = self.ex(list, scope);
+                    let mark = scope.names.len();
+                    let slot = scope.fresh(item);
+                    let body = self.block(prog, body, scope, in_test);
+                    scope.unbind(mark, 1);
+                    Sk::Each { item: slot, name: written_name(item).into(), list, body }
                 }
                 StmtKind::If { cond, then, els } => {
                     let (cond, mark) = self.cond(cond, scope);

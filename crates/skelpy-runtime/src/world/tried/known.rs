@@ -105,8 +105,8 @@ impl Known {
         for item in reached(prog, test) {
             // Why a call is refused is told, and is no value that anything is compared with.
             let mut told = HashSet::new();
-            if let ItemKind::Effect(ast::Effect { body, .. }) = &item.kind {
-                each_stmt(body, &mut |stmt| told.extend(refusal(stmt)));
+            if let ItemKind::Effect(ast::Effect { body, .. }) | ItemKind::Test(ast::Test { body, .. }) = &item.kind {
+                each_stmt(body, &mut |stmt| told.extend(refusals(stmt)));
             }
             walk_item(item, &mut |e| {
                 if !told.contains(&e.id) {
@@ -145,7 +145,7 @@ impl Known {
         let Some(said) = written(e) else { return };
         match said {
             Said::Whole(n) => {
-                let Some(n) = i128::try_from(n.size).ok().map(|size| if n.minus { -size } else { size }) else {
+                let Some(n) = n.signed() else {
                     return near(Some(said));
                 };
                 let beside = [Some(n), n.checked_add(1), n.checked_sub(1)];
@@ -178,9 +178,13 @@ impl Known {
     }
 }
 
-// The text that a refusal says.
-fn refusal(stmt: &Stmt) -> Option<u32> {
-    if let StmtKind::Reject(text) = &stmt.kind { Some(text.id) } else { None }
+// The texts of a line that say why a call is refused.
+fn refusals(stmt: &Stmt) -> Vec<u32> {
+    match &stmt.kind {
+        StmtKind::Reject(text) => vec![text.id],
+        StmtKind::ExpectEnd(ends) => ends.iter().flat_map(ast::End::texts).map(|text| text.id).collect(),
+        _ => Vec::new(),
+    }
 }
 
 // A number, and the one on each side of it.

@@ -166,8 +166,13 @@ _number_text_nothing_2: (_range_text_record_operand_1 "[" _module_2 expr_text_no
 after_int_text_nothing: "." _module_2 NAME | "." _module_2 AFTER_INT_WORD _range_text_record_operand_1 arguments_text _postfix_text_nothing_1
 # atom(text, NOTHING)
 atom_text_nothing: text | literal_text_nothing | NAME | "history" | "presence" | call_text | bracketed_text | "history" _module_2 "." _module_2 "of" _range_text_record_operand_1 "(" _module_2 request _type_2 _module_2 ")"
-text: "\"" _text_1 "\"" | long_text | PATTERN
-_text_1: (TEXT_CHAR | ESCAPE | hole)*
+text: text_with_hole_long_hole | PATTERN
+# text_with(hole, long_hole)
+text_with_hole_long_hole: "\"" _text_with_hole_long_hole_1 "\"" | "\"\"\"" long_line_long_hole _text_with_hole_long_hole_2 "\"\"\"" | "\"\"\"" _text_with_hole_long_hole_3 "\n" _text_with_hole_long_hole_4 _text_with_hole_long_hole_3 "\"\"\""
+_text_with_hole_long_hole_1: (TEXT_CHAR | ESCAPE | hole)*
+_text_with_hole_long_hole_2: "\""*
+_text_with_hole_long_hole_3: /[\t ]/*
+_text_with_hole_long_hole_4: (long_line_long_hole "\n")*
 hole: "{" _hole_1 full_text_inline _hole_1 "}"
 _hole_1: INLINE_SPACE?
 # full(text), inline
@@ -553,13 +558,10 @@ line_text_line_name_for_line_on_line_inline: range_text_record_match_expression_
 _line_text_line_name_for_line_on_line_inline_1: LINE_NAME _hole_1 "=" _hole_1 full_text_inline | "let" INLINE_SPACE let_name_inline _hole_1 "=" _hole_1 full_text_inline | "let" _line_text_name_for_line_nothing_inline_2 _hole_1 "=" _hole_1 full_text_inline INLINE_SPACE "else" _hole_1 maybe_block_text_inline | "var" INLINE_SPACE NAME _after_given_text_record_inline_1 _hole_1 "=" _hole_1 full_text_inline | "return" LINE_SPACE full_text_inline | "while" _if_expression_text_inline_1 _hole_1 maybe_block_text_inline | "break" | "continue" | for_line_text_inline
 # range(text, record(text), unary(text, record(text))), inline
 range_text_record_unary_inline: or_text_record_unary_inline _range_text_record_operand_inline_1
-long_text: "\"\"\"" long_line _long_text_1 "\"\"\"" | "\"\"\"" _long_text_2 "\n" _long_text_3 _long_text_2 "\"\"\""
-_long_text_1: "\""*
-_long_text_2: /[\t ]/*
-_long_text_3: (long_line "\n")*
-long_line: _long_line_2 long_marks
-_long_line_1: /[^\n"{]/ | long_hole
-_long_line_2: (long_marks _long_line_1)*
+# long_line(long_hole)
+long_line_long_hole: _long_line_long_hole_2 long_marks
+_long_line_long_hole_1: /[^\n"{]/ | long_hole
+_long_line_long_hole_2: (long_marks _long_line_long_hole_1)*
 long_marks: _long_marks_1 _long_marks_1 _long_marks_2 _long_marks_3
 _long_marks_1: "\""?
 _long_marks_2: ("{" "\"" _long_marks_1)*
@@ -878,11 +880,11 @@ statements_on_line: statement _statements_on_line_1 _statements_on_line_2 | "ret
 _statements_on_line_1: (LINE_SPACE statement_on_line)*
 _statements_on_line_2: (LINE_SPACE "return")?
 statement: keyword_statement | for_statement | named_statement_statement_name_line_start
-keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" SPACE _keyword_statement_1 _module_2 statements | "measure" _module_2 statements | "gate" LINE_SPACE qname SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE qname SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_2 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_3 | answered | tell | "expect" SPACE _keyword_statement_4
-_keyword_statement_1: DURATION | "once"
+keyword_statement: "allow" SPACE value | "reject" SPACE text | "forget" SPACE value | "return" LINE_SPACE value | after | "stop" SPACE qname _module_2 arguments_text | "drop" SPACE path_statement_name | "at" _keyword_statement_1 _module_2 statements | "measure" _module_2 statements | "gate" LINE_SPACE qname SPACE "key" _module_2 plain _module_2 statements | "queue" SPACE qname SPACE "full" _module_2 statements | "let" SPACE let_name _module_2 "=" _module_2 _keyword_statement_2 | "let" _line_text_name_for_line_nothing_2 _module_2 "=" _module_2 value SPACE "else" _module_2 statements | if_statement | match_statement | "session" LINE_SPACE NAME | "close" LINE_SPACE "session" SPACE NAME | "database" LINE_SPACE qname _keyword_statement_3 | answered | tell | "expect" SPACE _keyword_statement_4
+_keyword_statement_1: SPACE DURATION | SPACE "once" | _module_2 "(" _module_2 value _module_2 ")"
 _keyword_statement_2: value | acting_name
 _keyword_statement_3: SPACE "from" _module_2 plain | _module_2 plain
-_keyword_statement_4: "failure" SPACE qname | "reject" _module_2 plain | value
+_keyword_statement_4: ends | value
 after: "after" _after_1 qname _module_2 arguments_text _after_2 _after_3 _after_4 _after_6
 _after_1: SPACE DURATION SPACE | _module_2 "(" _module_2 value _module_2 ")" _module_2
 _after_2: (_module_2 "in" SPACE postfix_text_record)?
@@ -923,7 +925,7 @@ _path_statement_name_2: "key" | "then" | "session" | "close" | "gate"
 _path_statement_name_3: (_module_2 "." _module_2 FIELD_NAME _path_statement_name_1)?
 plain: "\"" _plain_1 "\"" | long_plain
 _plain_1: (TEXT_CHAR | ESCAPE)*
-long_plain: "\"\"\"" long_plain_line _long_text_1 "\"\"\"" | "\"\"\"" _long_text_2 "\n" _long_plain_1 _long_text_2 "\"\"\""
+long_plain: "\"\"\"" long_plain_line _text_with_hole_long_hole_2 "\"\"\"" | "\"\"\"" _text_with_hole_long_hole_3 "\n" _long_plain_1 _text_with_hole_long_hole_3 "\"\"\""
 _long_plain_1: (long_plain_line "\n")*
 long_plain_line: _long_plain_line_1 long_marks
 _long_plain_line_1: (long_marks /[^\n"{]/)*
@@ -953,7 +955,23 @@ tell: "tell" SPACE "go" SPACE qname _prefixed_text_nothing_1 _acting_name_1 | "t
 _tell_1: "back" | NAME
 _tell_2: (_range_text_record_operand_1 plain)?
 _tell_3: (_range_text_record_operand_1 arguments_text)?
-for_statement: "for" _for_line_text_1 "in" SPACE condition SPACE "limit" SPACE INT _module_2 statements
+ends: "done" SPACE "or" SPACE ended _ends_1 | ended _ends_1
+_ends_1: (SPACE "or" SPACE ended)*
+ended: "failure" SPACE _ended_1 | "reject" _module_2 awaited
+_ended_1: "forbidden" | "busy" | "quota" | "unavailable" | "too_few"
+awaited: text_with_hole_or_any_long_hole_or_any
+# text_with(hole_or_any, long_hole_or_any)
+text_with_hole_or_any_long_hole_or_any: "\"" _text_with_hole_or_any_long_hole_or_any_1 "\"" | "\"\"\"" long_line_long_hole_or_any _text_with_hole_long_hole_2 "\"\"\"" | "\"\"\"" _text_with_hole_long_hole_3 "\n" _text_with_hole_or_any_long_hole_or_any_2 _text_with_hole_long_hole_3 "\"\"\""
+_text_with_hole_or_any_long_hole_or_any_1: (TEXT_CHAR | ESCAPE | hole_or_any)*
+_text_with_hole_or_any_long_hole_or_any_2: (long_line_long_hole_or_any "\n")*
+hole_or_any: hole | "{" _hole_1 "_" _hole_1 "}"
+# long_line(long_hole_or_any)
+long_line_long_hole_or_any: _long_line_long_hole_or_any_2 long_marks
+_long_line_long_hole_or_any_1: /[^\n"{]/ | long_hole_or_any
+_long_line_long_hole_or_any_2: (long_marks _long_line_long_hole_or_any_1)*
+long_hole_or_any: long_hole | "{{" _hole_1 "_" _hole_1 "}}"
+for_statement: "for" _for_line_text_1 "in" SPACE condition _for_statement_1 _module_2 statements
+_for_statement_1: (SPACE "limit" SPACE INT)?
 # named_statement(statement_name, line_start(text))
 named_statement_statement_name_line_start: path_statement_name _module_2 "<-" _module_2 value | STATEMENT_NAME _module_2 "=" _module_2 value | starting_text_record_statement_name_line_start | acting_statement_name
 # starting(text, record(text), statement_name, line_start(text))
@@ -1017,11 +1035,10 @@ leading_text_record_name_on_line_nothing: "not" SPACE unary_text_record | "~" _m
 leading_atom_text_record_name_on_line_nothing: literal_text_record | record_text | NAME_ON_LINE | "history" | "presence" | call_text | "history" _module_2 "." _module_2 "of" _range_text_record_operand_1 "(" _module_2 request _type_2 _module_2 ")"
 # acting(name_on_line)
 acting_name_on_line: NAME_ON_LINE _qname_1 _range_text_record_operand_1 arguments_text _module_2 "as" SPACE NAME _acting_name_1 _acting_name_2
-flow: "flow" SPACE NAME _module_2 "(" _module_2 qname _flow_1 _type_2 _module_2 ")" _module_2 "as" SPACE qname _flow_2 _flow_3 _flow_4
+flow: "flow" SPACE NAME _module_2 "(" _module_2 qname _flow_1 _type_2 _module_2 ")" _module_2 "as" SPACE qname _for_statement_1 _flow_2 _flow_3
 _flow_1: (_module_2 "," _module_2 NAME _module_2 ":" _module_2 type)*
-_flow_2: (SPACE "limit" SPACE INT)?
-_flow_3: (SPACE "from" SPACE "end")?
-_flow_4: (SPACE flow_clause)*
+_flow_2: (SPACE "from" SPACE "end")?
+_flow_3: (SPACE flow_clause)*
 flow_clause: "where" SPACE value | "sort" SPACE FIELD_NAME _flow_clause_2
 _flow_clause_1: "desc" | "asc"
 _flow_clause_2: (SPACE _flow_clause_1)?

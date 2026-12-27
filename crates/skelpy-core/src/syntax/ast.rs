@@ -179,7 +179,7 @@ pub enum ExprKind {
         /// Its arguments.
         args: Vec<Expr>,
         /// Who calls, in a test.
-        as_: Option<String>,
+        as_: Option<As>,
         /// The organisation it runs in.
         in_: Option<Box<Expr>>,
     },
@@ -225,7 +225,7 @@ pub enum ExprKind {
         /// How JSON is read as that kind, as the checker finds, where JSON is what is read.
         reads: Option<Arc<Reads>>,
         /// Who calls, in a test.
-        as_: Option<String>,
+        as_: Option<As>,
         /// The organisation it runs in.
         in_: Option<Box<Expr>>,
         /// What it sends a person's data for.
@@ -819,7 +819,7 @@ pub enum StmtKind {
         /// The start value.
         expr: Expr,
     },
-    /// `for item in list { }`, in a block that gives a value.
+    /// `for item in list { }`, in a block that gives a value or in a test.
     Each {
         /// The name of each.
         item: String,
@@ -865,7 +865,7 @@ pub enum StmtKind {
         /// Its arguments.
         args: Vec<Expr>,
         /// Who calls, in a test.
-        as_: Option<String>,
+        as_: Option<As>,
         /// The organisation it runs in.
         in_: Option<Expr>,
     },
@@ -886,10 +886,8 @@ pub enum StmtKind {
     Answers(Box<Answers>),
     /// `expect expr`.
     Expect(Expr),
-    /// `expect failure name`.
-    ExpectFailure(String),
-    /// `expect reject "text"`.
-    ExpectReject(String),
+    /// `expect reject "text"`, `expect failure name`, `expect done or reject "text"`: how the calls before it ended.
+    ExpectEnd(Vec<End>),
     /// `local name = expr`.
     Local {
         /// The name.
@@ -954,10 +952,10 @@ pub enum StmtKind {
     },
     /// `drop path`.
     Drop(Path),
-    /// `at 5.min { }`.
+    /// `at 5.min { }`, `at (visit.start - 1.hour) { }`: what a test does once the clock moved.
     At {
-        /// When, in milliseconds.
-        ms: f64,
+        /// When.
+        wait: Wait,
         /// What happens then.
         body: Vec<Stmt>,
     },
@@ -991,13 +989,59 @@ pub enum StmtKind {
     },
 }
 
-/// When a message is due.
+/// When a message is due, or what a test moves its clock to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Wait {
     /// A length of time that is written, `15.min`, in milliseconds.
     Ms(f64),
-    /// What an expression gives, `(booking.start - 1.day)`: a length of time after the call, or the time it is due.
+    /// What an expression gives, `(booking.start - 1.day)`: a length of time from now, or the time itself.
     Worked(Expr),
+}
+
+/// Who makes a call of a test.
+#[derive(Clone, Debug, PartialEq)]
+pub enum As {
+    /// The window of a name, `buy(go) as anna`.
+    Window(String),
+    /// The person whose `Id` a name of the test holds, `for all (who: Id) { buy(go) as who }`.
+    Person(Box<Expr>),
+}
+
+impl As {
+    /// What says the person, when that is a name of the test.
+    #[must_use]
+    pub fn person(&self) -> Option<&Expr> {
+        if let As::Person(who) = self { Some(who) } else { None }
+    }
+
+    /// What says the person, to change in place.
+    pub fn person_mut(&mut self) -> Option<&mut Expr> {
+        if let As::Person(who) = self { Some(who) } else { None }
+    }
+}
+
+/// How a call of a test ended, as a line after it says.
+#[derive(Clone, Debug, PartialEq)]
+pub enum End {
+    /// `done`: it was done.
+    Done,
+    /// `failure name`: it failed so.
+    Failure(String),
+    /// `reject "only {_} left"`: it was refused with these texts, one after another, and any other between two of them.
+    Reject(Vec<Expr>),
+}
+
+impl End {
+    /// The texts of a refusal.
+    #[must_use]
+    pub fn texts(&self) -> &[Expr] {
+        if let End::Reject(texts) = self { texts } else { &[] }
+    }
+
+    /// The texts of a refusal, to change in place.
+    pub fn texts_mut(&mut self) -> &mut [Expr] {
+        if let End::Reject(texts) = self { texts } else { &mut [] }
+    }
 }
 
 /// What a model or a service answers a test when it is asked what is said.

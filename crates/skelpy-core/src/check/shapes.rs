@@ -12,10 +12,10 @@ use super::walk::{
 use crate::errors::suggest::did_you_mean;
 use crate::errors::{CompileError, Found, Result, Span, fail, fail_help};
 use crate::syntax::ast::{
-    Expr, ExprKind, FieldValue, Item, ItemKind, Path, Step, Stmt, StmtKind, Test, TriedWith, UiKind,
+    As, Expr, ExprKind, FieldValue, Item, ItemKind, NO_NAME, Path, Step, Stmt, StmtKind, Test, TriedWith, UiKind,
 };
 use crate::syntax::parser::{item_kind, stmt_kind};
-use crate::syntax::show::{quoted, show_expr, show_type};
+use crate::syntax::show::{quoted, show_caller, show_expr, show_type, written_name};
 use std::collections::{BTreeSet, HashMap};
 
 fn not_in_effect(kind: &str) -> Option<&'static str> {
@@ -30,8 +30,7 @@ fn not_in_effect(kind: &str) -> Option<&'static str> {
         "atOnce" => "a test makes calls at the same moment; an effect calls one after another, in one commit",
         "gateCall" => "a test says what another system sends to a gate",
         "queueFull" => "a test says that a queue is full",
-        "expectFailure" => "`expect failure` follows a call in a test",
-        "expectReject" => "`expect reject` follows a call in a test",
+        "expectEnd" => "an `expect reject` or an `expect failure` follows a call in a test",
         "local" => "a `local` belongs to a screen",
         "presence" => "`presence` belongs to a screen",
         _ => return None,
@@ -40,7 +39,6 @@ fn not_in_effect(kind: &str) -> Option<&'static str> {
 
 fn not_in_test(kind: &str) -> Option<&'static str> {
     Some(match kind {
-        "for" => "a `for` walks a list in an effect; a test calls the effect",
         "local" => "a `local` belongs to a screen",
         "presence" => "`presence` belongs to a screen",
         "allow" => "`allow` begins an effect, a view, a message, or a screen",
@@ -57,11 +55,13 @@ fn not_in_test(kind: &str) -> Option<&'static str> {
 
 // What is measured of a bench: one block of its lines, `measure { ... }`, which holds what the program does. What it
 // starts from is on the lines before it, and what is so once it has run after it. Its last line, or the last one of each
-// branch of its last `if`, may be a value alone, which is worked out and let go: the lines that are.
+// branch of its last `if`, or of its last `for`, may be a value alone, which is worked out and let go: the lines that
+// are.
 fn measured<'a>(prog: &Program, at: &Span, test: &'a Test) -> Result<Vec<&'a Stmt>> {
     fn values<'a>(body: &'a [Stmt], found: &mut Vec<&'a Stmt>) {
         match body.last() {
             Some(last) if matches!(last.kind, StmtKind::Result(_)) => found.push(last),
+            Some(Stmt { kind: StmtKind::Each { body, .. }, .. }) => values(body, found),
             Some(Stmt { kind: StmtKind::If { then, els, .. }, .. }) => {
                 values(then, found);
                 values(els, found);
@@ -93,7 +93,7 @@ fn measured<'a>(prog: &Program, at: &Span, test: &'a Test) -> Result<Vec<&'a Stm
         let starts = matches!(&stmt.kind, StmtKind::Assign { name, .. }
             if prog.shared.contains(name) || prog.secret(name).is_some());
         let help = match stmt_kind(&stmt.kind) {
-            "expect" | "expectFailure" | "expectReject" => "say it after the block",
+            "expect" | "expectEnd" => "say it after the block",
             "session" | "close" | "database" | "answers" | "queueFull" => "say it on a line before the block",
             _ if starts => "say it on a line before the block",
             _ => return,
@@ -111,12 +111,48 @@ fn measured<'a>(prog: &Program, at: &Span, test: &'a Test) -> Result<Vec<&'a Stm
     Ok(found)
 }
 
+// What a test starts from is said once, `stock = 5`, so not on a line of a `for`, whose turns come one after another.
+fn starts_once(prog: &Program, test: &Test, of: &str) -> Result<()> {
+    let mut found = Ok(());
+    each_stmt(&test.body, &mut |outer| {
+        let StmtKind::Each { body, .. } = &outer.kind else { return };
+        each_stmt(body, &mut |stmt| {
+            if let StmtKind::Assign { name, .. } = &stmt.kind
+                && (prog.shared.contains(name) || prog.secret(name).is_some())
+            {
+                let wrong =
+                    format!("{name} = sets what the {of} starts from, and each turn of a for would set it again");
+                first(&mut found, || fail_help(&stmt.span, wrong, format!("move it above line {}", outer.span.line)));
+            }
+        });
+    });
+    found
+}
+
+// A window is closed by the name that opened it, `session anna`, and one of a person that the test holds the `Id` of was
+// opened by a call that is made as them, without one.
+fn names_of_windows(test: &Test) -> Result<()> {
+    let of_the_test = test.with.iter().flat_map(|with| &with.values).map(|one| written_name(&one.name));
+    let (mut held, mut found) = (of_the_test.collect::<BTreeSet<&str>>(), Ok(()));
+    each_stmt(&test.body, &mut |stmt| match &stmt.kind {
+        StmtKind::Let { name, .. } => {
+            held.insert(written_name(name));
+        }
+        StmtKind::Close(name) if held.contains(&**name) => first(&mut found, || {
+            let wrong = format!("{name} is a value of the test, and a window is closed by the name it was opened with");
+            fail_help(&stmt.span, wrong, "session anna opens one with a name, and close session anna closes it")
+        }),
+        _ => {}
+    });
+    found
+}
+
 // The effect a line of a test calls, and who it says calls it, whether or not it names what the call gives.
-fn called<'a>(prog: &Program, stmt: &'a Stmt) -> Option<(&'a str, Option<&'a str>)> {
+fn called<'a>(prog: &Program, stmt: &'a Stmt) -> Option<(&'a str, Option<&'a As>)> {
     match &stmt.kind {
-        StmtKind::Call { name, as_, .. } => Some((name, as_.as_deref())),
+        StmtKind::Call { name, as_, .. } => Some((name, as_.as_ref())),
         StmtKind::Let { expr, .. } => match &expr.kind {
-            ExprKind::Call { name, as_, .. } if prog.effects.contains(name) => Some((name, as_.as_deref())),
+            ExprKind::Call { name, as_, .. } if prog.effects.contains(name) => Some((name, as_.as_ref())),
             _ => None,
         },
         _ => None,
@@ -152,15 +188,26 @@ fn message_of_a_gate(prog: &Program, at: &Span, name: &str, key: &str, body: &[S
     }
     if let Some(as_) = as_ {
         let help = format!("{effect}(...), whose caller is {name}");
-        return fail_help(line, format!("a message of {name} calls as {name}, and not as {as_}"), help);
+        let wrong = format!("a message of {name} calls as {name}, and not as {}", show_caller(as_));
+        return fail_help(line, wrong, help);
     }
     Ok(())
 }
 
-// The calls of `at once { ... }`, in a test: two or more, each as the window that makes it, or a message of a gate; and
-// none reads what another gives, which is known once each has ended.
+// The calls of `at once { ... }`, in a test: two or more, or one for each of a list, `for bid in bids { ... }`; each as
+// the window that makes it, or a message of a gate; and none reads what another gives, which is known once each has
+// ended.
 fn made_at_once(prog: &Program, at: &Span, body: &[Stmt]) -> Result<()> {
-    let mut given: Vec<&str> = Vec::new();
+    calls_at_once(prog, body, false, &mut Vec::new())?;
+    if body.len() < 2 && !matches!(body, [Stmt { kind: StmtKind::Each { .. }, .. }]) {
+        let help = "write the call on a line of its own, or another beside it: buy(go) as anna  buy(go) as bruno";
+        return fail_help(at, "at once is of two calls or more", help);
+    }
+    Ok(())
+}
+
+// Some of those calls, all or those of a `for`, after others that gave these names.
+fn calls_at_once<'a>(prog: &Program, body: &'a [Stmt], in_for: bool, given: &mut Vec<&'a str>) -> Result<()> {
     for line in body {
         let made = called(prog, line);
         if let Some((effect, None)) = made {
@@ -170,7 +217,10 @@ fn made_at_once(prog: &Program, at: &Span, body: &[Stmt]) -> Result<()> {
         // The block of a gate's message is its call, and no other line.
         let of_a_gate = matches!(&line.kind, StmtKind::GateCall { body, .. }
             if body.len() == 1 && called(prog, &body[0]).is_some());
-        if made.is_none() && !of_a_gate {
+        let each = if let StmtKind::Each { body, .. } = &line.kind { Some(body) } else { None };
+        // What a call of a `for` is given may be worked out from its item on a line before it.
+        let of_the_item = in_for && matches!(line.kind, StmtKind::Let { .. });
+        if made.is_none() && !of_a_gate && each.is_none() && !of_the_item {
             let help = "at once { buy(go) as anna  buy(go) as bruno }, and what is so once each has ended after it";
             return fail_help(&line.span, "at once holds calls, and nothing else", help);
         }
@@ -186,13 +236,22 @@ fn made_at_once(prog: &Program, at: &Span, body: &[Stmt]) -> Result<()> {
             let wrong = format!("{name} is what a call made at once gives, and is known once each has ended");
             return fail_help(at, wrong, "read it after the block, or make that call on a line before it");
         }
-        if let StmtKind::Let { name, .. } = &line.kind {
+        if let Some(body) = each {
+            calls_at_once(prog, body, true, given)?;
+        }
+        if made.is_some()
+            && let StmtKind::Let { name, .. } = &line.kind
+        {
+            if in_for && written_name(name) != NO_NAME {
+                let wrong = format!("{name} would be what each call of the for gives, and holds one value");
+                return fail_help(
+                    &line.span,
+                    wrong,
+                    "make the calls without a name, and read what they did after the block",
+                );
+            }
             given.push(name);
         }
-    }
-    if body.len() < 2 {
-        let help = "write the call on a line of its own, or another beside it: buy(go) as anna  buy(go) as bruno";
-        return fail_help(at, "at once is of two calls or more", help);
     }
     Ok(())
 }
@@ -244,8 +303,7 @@ fn item_shapes(prog: &Program, item: &Item, window_names: &[String]) -> Result<(
                     let kind = stmt_kind(&stmt.kind);
                     if let Some(why) = not_in_effect(kind) {
                         let said = match kind {
-                            "expectFailure" => "expect failure",
-                            "expectReject" => "expect reject",
+                            "expectEnd" => "how a call ended",
                             "answers" => "an answer of another system",
                             "at" => "another time",
                             "atOnce" => "at once",
@@ -273,6 +331,8 @@ fn item_shapes(prog: &Program, item: &Item, window_names: &[String]) -> Result<(
             let of = item_kind(&item.kind);
             test.with.iter().try_for_each(|with| tried(prog, with, of))?;
             let values = if test.bench { measured(prog, &item.span, test)? } else { Vec::new() };
+            starts_once(prog, test, of)?;
+            names_of_windows(test)?;
             // `stock = 5` says what the state starts from, before anything happens to it; afterwards only effects
             // change it.
             let mut acted: Option<u32> = None;

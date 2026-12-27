@@ -168,6 +168,50 @@ test \"it\" for all ({values}) {{ expect {rule} }}
     }
 }
 
+// A range is of any kind whose values are some way from one another: each is in it, its first and its last among them, and
+// one that breaks a test is the simplest of those that do.
+#[test]
+fn a_range_is_of_amounts_lengths_days_and_times_as_of_numbers() {
+    const NOON: &str = "Date.of(2024, 2, 1).at(\"12:00\", \"UTC\").time()";
+    let ranges = [
+        ("1 eur", "50000 eur", "32145 eur", "32145 eur"),
+        ("-300 usd", "300 usd", "120 usd", "120 usd"),
+        ("0.5", "10.25", "7.0", "7"),
+        ("-5.5", "5.5", "1.25", "2"),
+        ("0.001", "0.002", "0.0015", "0.0015"),
+        ("Float.of(0.5)", "Float.of(1000)", "Float.of(700)", "700.0"),
+        (
+            "Float.of(1)",
+            "Float.parse(\"1e300\").default(Float.of(2))",
+            "Float.parse(\"1e200\").default(Float.of(2))",
+            "1e+200",
+        ),
+        ("5.min", "3.hours", "90.min", "90.min"),
+        ("Date.of(2024, 1, 1)", "Date.of(2027, 1, 1)", "Date.of(2025, 6, 3)", "Date.of(2025, 6, 3)"),
+        ("\"09:00\"", "\"17:30\"", "\"13:15\"", "\"13:15\""),
+        (NOON, &format!("{NOON} + 40.days"), &format!("{NOON} + 3.days"), "2024-02-04T12:00:00.000Z"),
+        ("u8.of(3)", "250", "200", "200"),
+        ("i128.of(-9)", "170141183460469231731687303715884105727", "77", "77"),
+        ("u128.of(3)", "340282366920938463463374607431768211455", "200", "200"),
+        ("-9223372036854775807", "9223372036854775807", "5000", "5000"),
+    ];
+    for (from, to, at, said) in ranges {
+        let test = |rule: &str| format!("test \"it\" for all (x in {from}..{to}) {{ expect {rule} }}\n");
+        holds(&test(&format!("x >= {from} and x < {to}")), 200);
+        let broken = smallest(&test(&format!("x < {at}")), 1..60);
+        assert!(!broken.is_empty() && broken.iter().all(|with| with == &format!("x = {said}")), "{from}: {broken:?}");
+        let ends = Tests::of(&compiled(&test(&format!("x != {from}")))).run(Ids::Seeded(1), None).failed;
+        assert_eq!(ends.len(), 1, "the first of {from}..{to} is never tried");
+    }
+    // One that reads another is of it, however small they are made.
+    let text = "test \"it\" for all (low in 1 eur..100 eur, high in low..200 eur) { expect high < 150 eur }\n";
+    let broken = smallest(text, 1..60);
+    assert!(broken.iter().all(|with| with == "low = 1 eur, high = 150 eur"), "{broken:?}");
+    let none = Tests::of(&compiled("test \"it\" for all (x in 5.min..5.min) { expect x > 0.ms }\n"));
+    let failed = none.run(Ids::Seeded(1), None).failed;
+    assert_eq!(failed[0].stopped.why, "a list or a range here was empty in each of 100000 tries");
+}
+
 // The ends of a kind, what the program names, and what is beside it are among the values of the first runs.
 #[test]
 fn the_ends_of_a_kind_and_what_the_program_names_are_tried() {
@@ -205,6 +249,12 @@ fn the_ends_of_a_kind_and_what_the_program_names_are_tried() {
         ("xs: List[Crate], x: Crate", "not xs.has(x)"),
         ("one: Crate", "one.weight != 48_151_623"),
         ("one: Crate, n: Int", "n != 3_141_592"),
+        ("price in 1 eur..900_000 eur", "price != 48_151 eur"),
+        ("rate in 0.0..10_000.0", "rate != 19.99"),
+        ("long in 0.ms..100.days", "long != 1234567.s"),
+        ("day in Date.of(1990, 1, 1)..Date.of(2100, 1, 1)", "day != Date.of(2031, 5, 17)"),
+        ("opens in \"08:00\"..\"20:00\"", "opens != \"18:45\""),
+        ("n in u32.of(0)..4_000_000_000", "n != 3_141_592_653"),
     ];
     for (values, rule) in tests {
         let shapes = "enum Shape { Dot, Circle(Int), Group(List[Shape]) }
@@ -371,7 +421,7 @@ test \"a shelf\" for all (name: Text, first in 0..400, then in 0..400) {
 fn a_header_that_gives_no_value_is_said_where_it_is() {
     for (header, line, why) in [
         ("(n: Int) where n > 5 and n < 5", 1, "this holds of none of the values chosen in 100000 tries"),
-        ("(n in 5..5)", 1, "a list here was empty in each of 100000 tries"),
+        ("(n in 5..5)", 1, "a list or a range here was empty in each of 100000 tries"),
         ("(n in 0..3) where 10 / n > 0", 1, "division by zero"),
     ] {
         let failed = Tests::of(&compiled(&format!("test \"it\" for all {header} {{ expect 1 > 0 }}")))

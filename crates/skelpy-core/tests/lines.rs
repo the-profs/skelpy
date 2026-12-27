@@ -451,6 +451,119 @@ test \"t\" {{
     }
 }
 
+// What is said of these lines of a test, after a `for all` or none.
+fn said_of_lines(with: &str, lines: &str) -> (String, String) {
+    let said = mistakes(&format!(
+        "shared price = 0
+effect bid(n: Int) -> Id locks price {{
+  allow anyone
+  if n <= price {{ reject \"more than {{price}}\" }}
+  price <- n
+  caller
+}}
+test \"t\"{with} {{
+{lines}
+}}"
+    ));
+    assert!(said.len() < 2, "{lines}: {said:?}");
+    said.into_iter().next().unwrap_or_default()
+}
+
+// A `for`, a moment that is worked out, who calls, and how a call ended: each mistake says what to write.
+#[test]
+fn what_is_wrong_with_a_line_of_a_test_is_said_with_what_to_write() {
+    for (with, lines) in [
+        ("", "  for n in 1..4 {\n    bid(n)\n    expect price == n\n  }\n  let done = bid(9)\n  expect done == done"),
+        ("", "  let who = bid(2) as anna\n  bid(3) as who\n  at (5.min + 1.s) { bid(4) }"),
+        ("", "  bid(2)\n  bid(2)\n  expect reject \"more than {1 + 1}\"\n  bid(3)\n  expect done or failure busy"),
+        ("", "  at once {\n    for n in [1, 2] {\n      let twice = n * 2\n      bid(twice) as anna\n    }\n  }"),
+        (" for all (who: Id, n in 1 eur..5 eur, t in \"09:00\"..\"17:00\")", "  bid(1) as who\n  expect n > 0 eur"),
+    ] {
+        assert_eq!(said_of_lines(with, lines), Default::default(), "{lines}");
+    }
+    for (with, lines, says, help) in [
+        (
+            "",
+            "  for n in [1, 2] {\n    price = n\n  }",
+            "10:11: price = sets what the test starts from, and each turn of a for would set it again",
+            "move it above line 9",
+        ),
+        (
+            "",
+            "  for n in [1, 2] limit 4 { bid(n) }",
+            "9:19: a for of a test goes over the whole list, and takes no limit",
+            "for n in [1, 2] { ... }",
+        ),
+        (
+            "",
+            "  let n = 5.min\n  at n { bid(1) }",
+            "10:6: a time that is worked out is written in parentheses",
+            "at (n) ...",
+        ),
+        ("", "  at (5) { bid(1) }", "9:7: at goes on a Duration, or until a Time or a Zoned, found Int", ""),
+        (
+            "",
+            "  let n = 4\n  bid(1) as n",
+            "10:3: n is Int, and a call is made as a person, by their Id",
+            "a window has a name that nothing else in the test has, as anna",
+        ),
+        (
+            "",
+            "  let who = bid(1)\n  close session who",
+            "10:3: who is a value of the test, and a window is closed by the name it was opened with",
+            "session anna opens one with a name, and close session anna closes it",
+        ),
+        (
+            "",
+            "  at once { for n in [1, 2] { let who = bid(n) as anna } }",
+            "9:31: who would be what each call of the for gives, and holds one value",
+            "make the calls without a name, and read what they did after the block",
+        ),
+        (
+            "",
+            "  bid(1)\n  expect done",
+            "10:10: unknown name done",
+            "the lines after a call go on when it was done, and none says so; expect done or reject \"sold out\" is of \
+             one that may be refused too",
+        ),
+        (
+            "",
+            "  bid(1)\n  expect reject \"more than 1\" or done",
+            "10:31: after this or stands another way that the call may end",
+            "expect done or reject \"more than 1\"",
+        ),
+        ("", "  bid(1)\n  expect failure bussy", "10:18: unknown failure bussy", "did you mean `busy`?"),
+        (
+            "",
+            "  bid(1)\n  expect failure sold_out",
+            "10:18: unknown failure sold_out",
+            "a call fails as forbidden, busy, quota, unavailable, or too_few; one that its effect refuses is said with \
+             its text, expect reject \"sold out\"",
+        ),
+        ("", "  bid(1)\n  expect reject 5", "10:17: a reject says why with a text", "reject \"{5}\""),
+        (
+            " for all (size in \"S\"..\"L\")",
+            "  expect size == \"S\"",
+            "8:27: a range is of numbers, amounts, dates, or times, found Text",
+            "a list says each of the values, size in [\"S\", \"M\"]",
+        ),
+        (
+            " for all (n in 1 eur..2 usd)",
+            "  expect n == 1 eur",
+            "8:31: a range from Money[eur] ends with Money[usd]",
+            "",
+        ),
+        (
+            " for each (n in 1 eur..3 eur)",
+            "  expect n == n",
+            "8:25: a range is of whole numbers, found Money[eur]",
+            "a test tries some of them, for all (x in 1 eur..3 eur)",
+        ),
+    ] {
+        assert_eq!(said_of_lines(with, lines), (says.to_string(), help.to_string()), "{lines}");
+    }
+}
+
 #[test]
 fn what_after_sends_is_a_call_of_an_effect_or_a_write_to_a_database() {
     let with = |sent: &str| {

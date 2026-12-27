@@ -1,0 +1,44 @@
+shared drops: Int = 3
+
+effect take(count: Int) -> Int {
+  allow anyone
+  if count > drops { reject "only {drops} left" }
+  drops <- drops - count
+  drops
+}
+
+test "a turn that no line speaks for" {
+  for count in [1, 2, 3] {
+    take(count)
+  }
+}
+
+test "a refusal with a value of it" {
+  take(9)
+  expect reject "only {drops + 1} left"
+}
+
+test "ended in neither way" {
+  take(9)
+  expect done or failure busy
+}
+
+test "what was not given" {
+  let left = take(9)
+  expect reject "only 3 left"
+  expect left == 3
+}
+
+test "one of some at the same moment" {
+  at once {
+    for count in [1, 2, 3] {
+      take(count) as anna
+    }
+  }
+  expect reject "sold out"
+}
+
+test "a text around what is not known" {
+  take(9)
+  expect reject "none of {_} left"
+}

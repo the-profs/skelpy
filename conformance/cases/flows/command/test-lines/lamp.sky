@@ -1,0 +1,90 @@
+// A lamp in a stairway: a press lights it for as long as its shade says, and presses use up its oil.
+shared lengths: Map[Text, Duration] = [:]
+shared prices: Map[Text, Money[eur]] = [:]
+shared oil: Int = 5
+shared lit: Bool = false
+shared brightness: Int = 0
+shared turns: Map[Id, Int] = [:]
+
+effect hang(shade: Text, lasts: Duration, price: Money[eur]) locks lengths locks prices {
+  allow anyone
+  lengths[shade] <- lasts
+  prices[shade] <- price
+}
+
+effect press(shade: Text) locks oil locks lit {
+  allow anyone
+  let some(lasts) = lengths[shade] else { reject "no shade is {shade}" }
+  if oil == 0 { reject "the oil is out" }
+  oil <- oil - 1
+  lit <- true
+  after (lasts) go_out()
+}
+
+effect go_out() {
+  allow caller == clock
+  lit <- false
+}
+
+effect brighten(level: Int) {
+  allow anyone
+  if level <= brightness { reject "it shines at {brightness}" }
+  brightness <- level
+}
+
+effect turn_wick(by: Int) -> Int {
+  allow anyone
+  turns[caller] <- turns[caller].default(0) + by
+  turns[caller].default(0)
+}
+
+pure closes(opens: TimeOfDay, length: Duration) -> Bool {
+  opens < "18:00" and length > 0.s
+}
+
+test "each press uses a drop" {
+  hang("green", 2.min, 40 eur)
+  for left in [4, 3, 2, 1, 0] {
+    press("green")
+    expect oil == left
+  }
+  press("green")
+  expect reject "the oil is out"
+}
+
+test "the lamp goes out when its shade says" for each (length in [30.s, 2.min, 1.hour]) {
+  hang("green", length, 40 eur)
+  press("green")
+  at (length / 2) { expect lit }
+  at (length) { expect not lit }
+}
+
+test "every shade costs what it is hung for" for all (price in 1 eur..50000 eur, lasts in 1.s..2.hours) {
+  hang("blue", lasts, price)
+  expect prices["blue"] == price
+  expect lengths["blue"] == lasts
+}
+
+test "a stairway closes by the evening" for all (opens in "06:00".."18:00", length in 1.min..3.hours) {
+  expect closes(opens, length)
+}
+
+test "one hand does not turn for another" for all (one: Id, other: Id, by in 1..9) where one != other {
+  turn_wick(by) as one
+  let gave = turn_wick(1) as other
+  expect gave == 1
+  expect turns[one] == by
+}
+
+test "the brightest stays, whoever is first" {
+  at once {
+    for level in [10, 20, 30] {
+      brighten(level) as anna
+    }
+    for level in [5, 25] {
+      brighten(level) as bruno
+    }
+  }
+  expect done or reject "it shines at {_}"
+  expect brightness == 30
+}
