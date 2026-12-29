@@ -116,11 +116,17 @@ function matrix(piece) {
   return `${score(piece)}<div class="scroll reveal"><table class="matrix"><thead><tr><td></td>${head}</tr></thead><tbody>${body}</tbody></table></div><p class="fine reveal">${escape(compare.legend)}</p>`
 }
 
-// What will be measured against the others, each on its line and none ahead: a number is drawn when it is measured.
+// How fast a piece runs beside the others has not been measured, and the page says so in words: what will be measured,
+// against whom, and that no number is drawn until one exists.
+const pieceNames = { language: 'The language', frontend: 'The front end', backend: 'The back end', database: 'The database' }
+const list = (names) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 function race(piece) {
   const { with: others, race: measures } = compare.pieces[piece]
-  const lanes = ['Skelpy', ...others].map((name, at) => `<li${at ? '' : ' class="me"'} style="--i:${at}"><b>${escape(name)}</b><i></i><span>on the line</span></li>`).join('')
-  return `<div class="race reveal"><ol>${lanes}</ol><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><p>Same machine, same load, the method and every number published, the ones we lose too. <a href="${BASE}roadmap/#stage-e">Stage E of the roadmap</a>.</p></div>`
+  return `<div class="soon reveal"><p class="state">Not measured yet</p><div><h3>Speed against ${escape(list(others))}</h3><p>The table above is about what comes in the box. How fast it runs beside the others is a race nobody has run, so there is no number to show you here, and we will not draw one we did not measure. When it is run, on one machine and under one load, this is what gets measured. Every number is published, the ones we lose too.</p><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><a href="${BASE}performance/">What is measured today →</a></div></div>`
+}
+function races() {
+  const rows = Object.entries(compare.pieces).map(([piece, { with: others, race: measures }]) => `<tr><th scope="row"><a href="${BASE}${piece}/">${pieceNames[piece]}</a></th><td>${escape(list(others))}</td><td><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul></td><td><span class="tag next">Not run yet</span></td></tr>`).join('')
+  return `<div class="scroll reveal"><table class="table start"><thead><tr><th>Piece</th><th>Beside</th><th>What is measured</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div><p class="fine reveal">Same machine, same load, the method and every number published, the ones we lose too. <a href="${BASE}roadmap/#stage-e">Stage E of the roadmap</a>.</p>`
 }
 
 const time = (micros) => (micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
@@ -179,6 +185,7 @@ function fill(html) {
   return html
     .replace(/\{\{compare:(\w+)\}\}/g, (_, piece) => matrix(piece))
     .replace(/\{\{race:(\w+)\}\}/g, (_, piece) => race(piece))
+    .replace(/\{\{races\}\}/g, races)
     .replace(/\{\{measured(?::(\d+))?\}\}/g, (_, most) => measured(most ? Number(most) : undefined))
     .replace(/\{\{coming:(\w+)\}\}/g, (_, piece) => {
       if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)

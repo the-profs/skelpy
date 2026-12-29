@@ -246,20 +246,8 @@ a.card:hover .go { transform: translateX(4px); }
 .acts + .bars, .bars + .fine + .acts { margin-top: 2rem; }
 
 /* Those who will be measured, each on its line */
-.race { margin-top: 1.6rem; border: 1px solid var(--line); border-radius: var(--r); padding: 1.5rem; }
-.race ol { list-style: none; margin: 0; padding: 0; display: grid; gap: .7rem; }
-.race ol li { display: grid; grid-template-columns: minmax(7rem, 13rem) 1fr auto; align-items: center; gap: 1rem; font-size: .95rem; }
-.race ol b { font-weight: 600; }
-.race ol li.me b { color: var(--c2); }
-.race ol i { position: relative; height: 2px; background: repeating-linear-gradient(90deg, var(--line) 0 8px, transparent 8px 16px); }
-.race ol i::before { content: ''; position: absolute; left: 0; top: -5px; width: 12px; height: 12px; border-radius: 50%; background: var(--mute); animation: idle 1.6s ease-in-out infinite; animation-delay: calc(var(--i) * .2s); }
-.race ol li.me i::before { background: var(--c2); box-shadow: 0 0 14px 3px rgb(var(--glowc) / .8); }
-@keyframes idle { 50% { transform: translateX(7px); } }
-.race ol span { font: 500 .72rem var(--mono); color: var(--mute); text-transform: uppercase; letter-spacing: .06em; }
-.race ul { margin: 1.4rem 0 0; padding: 1.2rem 0 0 1.1rem; border-top: 1px solid var(--line); color: var(--mute); font-size: .93rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 17rem), 1fr)); gap: .3rem 2rem; }
-.race p { margin-top: 1rem; font-size: .88rem; color: var(--mute); }
-.race a, .matrix + a, h3 a { color: var(--c1); text-underline-offset: 3px; }
-@media (max-width: 600px) { .race ol li { grid-template-columns: 1fr auto; } .race ol i { grid-column: 1 / -1; order: 3; } .gauge i { max-width: calc(100% - 7.5rem); } }
+.soon a, .matrix + a, h3 a { color: var(--c1); text-underline-offset: 3px; }
+@media (max-width: 600px) { .gauge i { max-width: calc(100% - 7.5rem); } }
 
 /* A band in the blue of Skelpy, where a page says its strongest thing */
 section.blue { background: var(--brand); color: #fff; --ink: #fff; --mute: rgb(255 255 255 / .86); --line: rgb(255 255 255 / .3); --c1: #fff; --c2: #fff; --tint: 255 255 255; --glowc: 255 255 255; --bg: var(--brand); --bg2: rgb(255 255 255 / .1); }
@@ -551,6 +539,18 @@ html:not(.js) .journey { --p: 1; }
 .plug { display: flex; align-items: center; margin: 1.3rem 0; font: 600 .8rem var(--mono); }
 .plug span, .plug b { padding: .6rem .9rem; border: 1px solid var(--line); border-radius: 8px; color: var(--ink); } .plug b { border-color: var(--brand); background: var(--brand); color: #fff; }
 .plug i { flex: 0 1 7rem; min-width: 1.6rem; height: 2px; background: linear-gradient(var(--c2), var(--c2)) no-repeat 0 0 / 35% 100%, var(--line); animation: wire 1.8s linear infinite; }
+
+/* What has not been measured, said so: a note, and no drawing of a result that does not exist */
+.soon { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1rem 1.8rem; align-items: start; margin-top: 3rem; padding: clamp(1.1rem, 3vw, 1.8rem); border: 1.5px dashed var(--mute); border-radius: var(--r); background: var(--bg2); }
+.soon .state { margin: .2rem 0 0; padding: .45rem .8rem; border: 1px solid var(--c2); border-radius: 99px; font: 700 .7rem var(--mono); letter-spacing: .06em; text-transform: uppercase; color: var(--c2); white-space: nowrap; }
+.soon .state::before { content: ''; display: inline-block; width: .55rem; height: .55rem; margin-right: .5rem; border-radius: 50%; border: 2px solid currentColor; }
+.soon h3 { font-size: 1.25rem; } .soon p { margin-top: .5rem; font-size: .95rem; }
+.soon ul { list-style: none; display: grid; gap: .4rem; margin: 1rem 0; padding: 0; }
+.soon li { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 0; padding: .6rem .9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); font-size: .92rem; color: var(--ink); }
+.soon li::after { content: 'to be measured'; font: 500 .7rem var(--mono); color: var(--mute); white-space: nowrap; }
+.soon a { font-weight: 600; }
+@media (max-width: 700px) { .soon { grid-template-columns: 1fr; } .soon .state { justify-self: start; } .soon li { flex-direction: column; align-items: flex-start; gap: .2rem; } }
+.table.start { min-width: 44rem; } .table.start ul { margin: 0; padding-left: 1.1rem; } .table.start li { margin: .15rem 0; } .table.start th a { color: var(--c1); }
 
 /* How far down the page the reader is */
 @supports (animation-timeline: scroll()) {
