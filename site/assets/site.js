@@ -29,6 +29,48 @@ function climb(node) {
   requestAnimationFrame(step)
 }
 
+// The first heading arrives a word at a time.
+for (const heading of document.querySelectorAll('.hero h1')) {
+  let count = 0
+  const split = (node) => {
+    for (const child of [...node.childNodes]) {
+      if (child.nodeType === 3) {
+        const parts = child.textContent.split(/(\s+)/).filter(Boolean)
+        child.replaceWith(...parts.map((part) => {
+          if (!part.trim()) return part
+          const word = document.createElement('span')
+          word.className = 'w'
+          word.style.setProperty('--w', count++)
+          word.textContent = part
+          return word
+        }))
+      } else if (child.nodeType === 1 && !child.classList.contains('eyebrow')) split(child)
+    }
+  }
+  split(heading)
+}
+
+// The sheet behind the first screen is lit where the pointer is.
+for (const hero of document.querySelectorAll('.hero')) {
+  const sheet = hero.querySelector('.sky')
+  if (sheet) hero.addEventListener('pointermove', (event) => {
+    const box = hero.getBoundingClientRect()
+    sheet.style.setProperty('--px', `${event.clientX - box.left}px`)
+    sheet.style.setProperty('--py', `${event.clientY - box.top}px`)
+  })
+}
+
+// A button leans towards the pointer.
+if (!still && matchMedia('(hover: hover)').matches) {
+  for (const button of document.querySelectorAll('.btn:not(.small)')) {
+    button.addEventListener('pointermove', (event) => {
+      const box = button.getBoundingClientRect()
+      button.style.transform = `translate(${(event.clientX - box.left - box.width / 2) * 0.18}px, ${(event.clientY - box.top - box.height / 2) * 0.3}px)`
+    })
+    button.addEventListener('pointerleave', () => (button.style.transform = ''))
+  }
+}
+
 // A card lights where the pointer is.
 for (const card of document.querySelectorAll('.card')) {
   card.addEventListener('pointermove', (event) => {

@@ -1,5 +1,5 @@
 {
-  "legend": "Built in: it ships in the box and is on by default. Add-on: a library, a service, or code of your own. A cell that is wrong? Tell us on GitHub and it is fixed the same day.",
+  "legend": "Built in: it ships in the box and is on by default. Add-on: a library, a service, or code of your own. A cell that is wrong? Tell us on GitHub and we fix it.",
   "pieces": {
     "language": {
       "with": ["TypeScript", "Rust", "Elixir"],

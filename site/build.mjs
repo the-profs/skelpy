@@ -32,7 +32,9 @@ const pieces = {
   native: ['H1', 'H2'], // native functions and native systems
   library: ['H3'], // the runtime as a library
   tools: ['I1', 'I2'], // the language server, the formatter, and the debugger that replays
-  speed: ['E1', 'E2', 'E3'], // the fast runtime
+  e1: ['E1'], // the steps of the fast runtime
+  e2: ['E2'],
+  e3: ['E3'],
   machine: ['J1'],
 }
 
@@ -116,7 +118,7 @@ function measured(most) {
     .slice(0, most)
     .map(({ what, before, now, under }, at) => {
       const times = Math.round(before / now)
-      return `<figure class="bar reveal" style="--i:${at}"><figcaption>${escape(what)}<b>${under ? 'over ' : ''}<span data-count="${times}">${times.toLocaleString('en')}</span>× faster</b></figcaption><div class="was"><i></i><span>${time(before)} before</span></div><div class="is"><i style="--to:${Math.max(0.6, (now / before) * 100)}%"></i><span>${under ? 'under ' : ''}${time(now)} now</span></div></figure>`
+      return `<figure class="gauge reveal" style="--i:${at}"><figcaption>${escape(what)}<b>${under ? 'over ' : ''}<span data-count="${times}">${times.toLocaleString('en')}</span>× faster</b></figcaption><div class="was"><i></i><span>${time(before)} before</span></div><div class="is"><i style="--to:${Math.max(0.6, (now / before) * 100)}%"></i><span>${under ? 'under ' : ''}${time(now)} now</span></div></figure>`
     })
     .join('')}</div><p class="fine reveal">Measured on Skelpy itself, before and after a change, and written in the <a href="${REPO}/blob/main/CHANGELOG.md">changelog</a> with the change that made it.</p>`
 }
