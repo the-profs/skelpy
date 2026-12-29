@@ -9,9 +9,20 @@
   <div class="fig sync" aria-hidden="true"><p class="hub"><b>one program</b> · stock = <b class="n"></b></p><div class="dev"><span class="ico">◉</span><span>browser</span><b class="n"></b></div><div class="dev"><span class="ico">▣</span><span>phone</span><b class="n"></b></div><div class="dev"><span class="ico">&gt;_</span><span>terminal</span><b class="n"></b></div><div class="dev"><span class="ico">⚙</span><span>hardware</span><b class="n"></b></div></div>
 </section>
 
+<section class="prose" id="try">
+  <div class="center reveal"><span class="eyebrow">Your turn</span><h2>Press it on any of them.</h2><p class="lead">Four clients, one program. Change the number on one and the other three have it before your finger is up. <b>No sync code was written for this, because there is none to write.</b></p></div>
+  <div class="devices reveal" data-shared>
+    <div class="dev-web"><p class="bar"><i></i><i></i><i></i><span>shop.example</span></p><small>in stock</small><b data-n>12</b><button type="button" data-bump="-1">Buy one</button></div>
+    <div class="dev-phone"><small>In stock</small><b data-n>12</b><button type="button" data-bump="-1">Buy</button></div>
+    <div class="dev-wall"><small>warehouse wall</small><b data-n>12</b><button type="button" data-bump="-3">Ship 3</button></div>
+    <div class="dev-sensor"><small>shelf sensor</small><b data-n>12</b><button type="button" data-bump="1">Restock</button></div>
+  </div>
+  <p class="fine center reveal">A drawing of four clients, running in your browser. The real ones speak one protocol to one program. {{coming:clients}}</p>
+</section>
+
 <section class="blue prose">
   <div class="center reveal"><span class="eyebrow">One program, every client</span><h2>No second codebase. No third.</h2></div>
-  <div class="cards">
+  <div class="cards big">
     <div class="card reveal"><span class="ico">◉</span><h3>The web, today</h3><p>Every screen runs in any browser, on any phone, with the client compiled to WebAssembly. <code>skelpy dev --host 0.0.0.0</code> puts your program on every device in the room.</p></div>
     <div class="card reveal" style="--i:1"><span class="ico"></span><h3>iOS and Android {{coming:clients}}</h3><p>The client library in Rust, with bindings for Swift and Kotlin: the connection, the calls, and the previews, under the native interface you design.</p></div>
     <div class="card reveal" style="--i:2"><span class="ico">{}</span><h3>Clients made for you {{coming:clients}}</h3><p><code>skelpy client &lt;language&gt;</code> writes a typed client from the program. Change the program, and a client that no longer fits does not compile.</p></div>

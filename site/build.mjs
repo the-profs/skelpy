@@ -93,6 +93,19 @@ function blocks(html) {
 const compare = JSON.parse(readFileSync(join(here, 'compare.json'), 'utf8'))
 const cell = { yes: ['yes', 'Built in'], add: ['add', 'Add-on'], no: ['no', 'No'] }
 
+// How many rows of a piece's table each tool has in the box, drawn in a form of its own for each piece.
+const forms = { language: 'dots', frontend: 'towers', backend: 'rings', database: 'bars' }
+function score(piece) {
+  const { with: others, rows } = compare.pieces[piece]
+  const one = (name, at) => {
+    const cells = rows.map(([, ...values]) => values[at])
+    const has = cells.filter((value) => value === 'yes').length
+    const marks = cells.map((value, row) => `<i class="${cell[value]?.[0] ?? 'add'}" style="--j:${row}"></i>`).join('')
+    return `<li${at ? '' : ' class="me"'} style="--v:${has};--n:${rows.length};--i:${at}"><b>${escape(name)}</b><span>${marks}</span><strong>${has}<small>of ${rows.length} in the box</small></strong></li>`
+  }
+  return `<ol class="score ${forms[piece]} reveal" aria-label="How many of these ${rows.length} come built in">${['Skelpy', ...others].map(one).join('')}</ol>`
+}
+
 // A piece beside three others, row by row.
 function matrix(piece) {
   const { with: others, rows } = compare.pieces[piece]
@@ -100,7 +113,7 @@ function matrix(piece) {
   const body = rows
     .map(([what, ...cells], row) => `<tr style="--i:${row}"><th scope="row">${escape(what)}</th>${cells.map((value, at) => `<td class="${cell[value]?.[0] ?? 'add'}${at ? '' : ' me'}">${escape(cell[value]?.[1] ?? value)}</td>`).join('')}</tr>`)
     .join('')
-  return `<div class="scroll reveal"><table class="matrix"><thead><tr><td></td>${head}</tr></thead><tbody>${body}</tbody></table></div><p class="fine reveal">${escape(compare.legend)}</p>`
+  return `${score(piece)}<div class="scroll reveal"><table class="matrix"><thead><tr><td></td>${head}</tr></thead><tbody>${body}</tbody></table></div><p class="fine reveal">${escape(compare.legend)}</p>`
 }
 
 // What will be measured against the others, each on its line and none ahead: a number is drawn when it is measured.
@@ -265,7 +278,7 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <script src="${BASE}assets/site.js" defer></script>
 <script type="application/ld+json">${data(one)}</script>
 </head>
-<body${one.path === '' ? ' class="home"' : ''}>
+<body class="${one.path === '' ? 'home' : 'p-' + one.path.replace(/\W/g, '')}">
 <a class="skip" href="#main">Skip to the page</a>
 <header class="top">
 <a class="brand" href="${BASE}" aria-label="Skelpy, home">${logo}</a>

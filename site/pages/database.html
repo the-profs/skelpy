@@ -55,9 +55,33 @@ skelpy why bistro.sky tables
   </div>
 </section>
 
+<section class="prose" id="replay">
+  <div class="center reveal"><span class="eyebrow">Your turn</span><h2>Drag time backwards.</h2><p class="lead">Six events on three shelves. Pull the handle to any moment, or press an event, and the state is what it was then. Not a backup. Not a guess. <b>The log, read up to that line.</b></p></div>
+  <div class="replay reveal" data-replay>
+    <ol class="log" aria-label="The log">
+      <li data-set="tea=4"><time>09:00</time><code>store("Tea", 4)</code></li>
+      <li data-set="rice=2"><time>09:20</time><code>store("Rice", 2)</code></li>
+      <li data-set="tea=3"><time>10:05</time><code>take("Tea", 1)</code></li>
+      <li data-set="salt=6"><time>11:30</time><code>store("Salt", 6)</code></li>
+      <li data-set="rice=0"><time>14:10</time><code>take("Rice", 2)</code></li>
+      <li data-set="salt=5"><time>16:45</time><code>take("Salt", 1)</code></li>
+    </ol>
+    <div class="then">
+      <p class="when">// the shelves at <output>16:45</output></p>
+      <dl>
+        <div><dt>Tea</dt><dd data-key="tea" style="--v:3"><i></i><b>3</b></dd></div>
+        <div><dt>Rice</dt><dd data-key="rice" style="--v:0"><i></i><b>0</b></dd></div>
+        <div><dt>Salt</dt><dd data-key="salt" style="--v:5"><i></i><b>5</b></dd></div>
+      </dl>
+      <label>Go back through the log<input type="range" min="0" max="6" value="6" step="1"></label>
+    </div>
+  </div>
+  <p class="fine center reveal">A drawing of a log of six events, replayed in your browser. Yours does this with <code>skelpy dev --at</code>, on every event your program ever made.</p>
+</section>
+
 <section class="blue prose">
   <div class="center reveal"><span class="eyebrow">And your database too</span><h2>PostgreSQL, MySQL, SQLite. Checked before you run.</h2><p class="lead">Skelpy does not ask you to migrate anything. Point a program at the database you have, and the compiler becomes the strictest reviewer your SQL ever had.</p></div>
-  <div class="cards">
+  <div class="cards stack">
     <div class="card reveal"><span class="ico">✓</span><h3>Asked ahead</h3><p><code>skelpy check --db</code> asks the database about every statement before the program runs. A wrong column is a compile error, not an incident.</p></div>
     <div class="card reveal" style="--i:1"><span class="ico">⇵</span><h3>Written once</h3><p>A query waits outside the transaction, and a write goes through an outbox, delivered once by its key.</p></div>
     <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Secrets stay secret</h3><p>A connection is a <code>secret</code>: it is never stored, shown, or sent, and the compiler holds it to that.</p></div>

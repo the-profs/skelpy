@@ -85,6 +85,61 @@ if (scenes.length) {
   place()
 }
 
+// A choice among a few: the one pressed shows its pane, and the others wait their turn.
+for (const root of document.querySelectorAll('[data-pick]')) {
+  const keys = [...root.querySelectorAll('[data-key]')]
+  const show = (key) => {
+    for (const one of keys) one.setAttribute('aria-pressed', one.dataset.key === key)
+    for (const pane of root.querySelectorAll('[data-for]')) pane.hidden = pane.dataset.for !== key
+    root.dataset.on = key
+  }
+  for (const one of keys) one.addEventListener('click', () => show(one.dataset.key))
+  show(keys[0].dataset.key)
+}
+
+// A log of a few events, read up to the line the handle is on: what was held then. Seen for the first time, it plays itself once.
+for (const root of document.querySelectorAll('[data-replay]')) {
+  const events = [...root.querySelectorAll('[data-set]')], handle = root.querySelector('input'), when = root.querySelector('output')
+  const read = () => {
+    const at = +handle.value, held = {}
+    events.forEach((event, i) => {
+      event.classList.toggle('on', i < at)
+      event.classList.toggle('last', i === at - 1)
+      const [key, value] = event.dataset.set.split('=')
+      if (i < at) held[key] = +value
+    })
+    for (const box of root.querySelectorAll('[data-key]')) {
+      const value = held[box.dataset.key]
+      box.style.setProperty('--v', value ?? 0)
+      box.lastElementChild.textContent = value ?? 'not yet'
+      box.classList.toggle('none', value === undefined)
+    }
+    when.textContent = at ? events[at - 1].querySelector('time').textContent : 'the start'
+  }
+  let touched = matchMedia('(prefers-reduced-motion: reduce)').matches
+  const go = (to) => { touched = true; handle.value = to; read() }
+  handle.addEventListener('input', () => go(handle.value))
+  events.forEach((event, i) => event.addEventListener('click', () => go(i + 1)))
+  read()
+  new IntersectionObserver(([seen], watch) => {
+    if (!seen.isIntersecting) return
+    watch.disconnect()
+    let at = 0
+    const play = () => { if (touched || at > events.length) return; handle.value = at++; read(); setTimeout(play, 520) }
+    play()
+  }, { threshold: 0.6 }).observe(root)
+}
+
+// One number that a few drawings of a client share: a press on any of them is seen on all.
+for (const root of document.querySelectorAll('[data-shared]')) {
+  const faces = [...root.querySelectorAll('[data-n]')]
+  let n = +faces[0].textContent
+  for (const button of root.querySelectorAll('[data-bump]')) button.addEventListener('click', () => {
+    n = Math.max(0, n + +button.dataset.bump)
+    for (const face of faces) { face.textContent = n; face.classList.remove('tick'); void face.offsetWidth; face.classList.add('tick') }
+  })
+}
+
 // A card lights where the pointer is.
 for (const card of document.querySelectorAll('.card')) {
   card.addEventListener('pointermove', (event) => {
