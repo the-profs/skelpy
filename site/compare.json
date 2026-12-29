@@ -1,222 +1,56 @@
 {
-  "legend": "Add-on: a library, a service or your own code.",
+  "legend": "Built in: it ships in the box and is on by default. Add-on: a library, a service, or code of your own. A cell that is wrong? Tell us on GitHub and we fix it.",
   "pieces": {
     "language": {
-      "with": [
-        "TypeScript",
-        "Rust",
-        "Elixir"
-      ],
+      "with": ["TypeScript", "Rust", "Elixir"],
       "rows": [
-        [
-          "Personal data tracked by the types",
-          "yes",
-          "no",
-          "no",
-          "no"
-        ],
-        [
-          "Effects kept apart from pure code",
-          "yes",
-          "no",
-          "no",
-          "no"
-        ],
-        [
-          "A match that must cover every case",
-          "yes",
-          "add",
-          "yes",
-          "no"
-        ],
-        [
-          "Exact decimals in the language",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ],
-        [
-          "Tests written in the language",
-          "yes",
-          "add",
-          "yes",
-          "yes"
-        ],
-        [
-          "Tests run against delays, duplicates, and restarts",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ]
+        ["Personal data followed by the type checker", "yes", "no", "no", "no"],
+        ["Code that changes the world kept apart from code that computes, by the compiler", "yes", "no", "no", "no"],
+        ["A match that must cover every case", "yes", "add", "yes", "no"],
+        ["Exact decimals in the language", "yes", "add", "add", "add"],
+        ["Tests written in the language itself", "yes", "add", "yes", "yes"],
+        ["Tests run against delays, duplicates, and restarts", "yes", "add", "add", "add"]
       ],
-      "race": [
-        "Steps computed per second, the same pure in each",
-        "Time to check a program of 10,000 lines",
-        "Memory of a running program"
-      ]
+      "race": ["Steps computed per second, the same pure in each", "Time to check a program of 10,000 lines", "Memory of a running program"]
     },
     "frontend": {
-      "with": [
-        "React",
-        "Vue",
-        "Svelte"
-      ],
+      "with": ["React", "Vue", "Svelte"],
       "rows": [
-        [
-          "Live data, with no code written for it",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ],
-        [
-          "The template checked against the server's types",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ],
-        [
-          "A hidden field never reaches the browser",
-          "yes",
-          "no",
-          "no",
-          "no"
-        ],
-        [
-          "Accessibility mistakes refused before the page ships",
-          "yes",
-          "add",
-          "add",
-          "Warns"
-        ]
+        ["Data arrives live, with no code written for it", "yes", "add", "add", "add"],
+        ["The template checked against the server's types", "yes", "add", "add", "add"],
+        ["A field a person may not see never reaches the browser", "yes", "no", "no", "no"],
+        ["Accessibility mistakes refused before the page ships", "yes", "add", "add", "Warns"]
       ],
-      "race": [
-        "Bytes sent for one changed row of a list",
-        "JavaScript and WebAssembly a first visit downloads",
-        "Time from a click to every other screen"
-      ]
+      "race": ["Bytes sent for one changed row of a list", "JavaScript and WebAssembly a first visit downloads", "Time from a click to every other screen"]
     },
     "backend": {
-      "with": [
-        "Node.js + Express",
-        "Elixir + Phoenix",
-        "Rust + axum"
-      ],
+      "with": ["Node.js + Express", "Elixir + Phoenix", "Rust + axum"],
       "rows": [
-        [
-          "Each call is one transaction",
-          "yes",
-          "no",
-          "no",
-          "no"
-        ],
-        [
-          "Permissions checked by the compiler",
-          "yes",
-          "no",
-          "no",
-          "no"
-        ],
-        [
-          "Live updates to every client",
-          "yes",
-          "add",
-          "yes",
-          "add"
-        ],
-        [
-          "A step that runs once, across restarts",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ],
-        [
-          "One file to ship",
-          "yes",
-          "add",
-          "add",
-          "yes"
-        ]
+        ["Each call is one transaction, by default", "yes", "no", "no", "no"],
+        ["Who may call what, checked by the compiler", "yes", "no", "no", "no"],
+        ["Live updates to every client", "yes", "add", "yes", "add"],
+        ["A step that runs once and survives a restart", "yes", "add", "add", "add"],
+        ["One file to ship, nothing else to install", "yes", "add", "add", "yes"],
+        ["Every rule printed in plain words for a reviewer", "yes", "no", "no", "no"]
       ],
-      "race": [
-        "Calls answered per second, the same program and the same load",
-        "The slowest call in a hundred",
-        "Memory with 10,000 windows open"
-      ]
+      "race": ["Calls answered per second, the same program and the same load", "The slowest call in a hundred", "Memory with 10,000 windows open"]
     },
     "database": {
-      "with": [
-        "PostgreSQL",
-        "SQLite",
-        "EventStoreDB"
-      ],
+      "with": ["PostgreSQL", "SQLite", "EventStoreDB"],
       "rows": [
-        [
-          "Every change kept as an event",
-          "yes",
-          "add",
-          "add",
-          "yes"
-        ],
-        [
-          "One person erased from every backup",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ],
-        [
-          "Queries that stay live",
-          "yes",
-          "add",
-          "add",
-          "add"
-        ],
-        [
-          "Who sees each field, checked by the compiler",
-          "yes",
-          "At run time",
-          "no",
-          "At run time"
-        ]
+        ["Every change kept as an event you can replay", "yes", "add", "add", "yes"],
+        ["One person erased from every copy and backup, by key", "yes", "add", "add", "add"],
+        ["Queries that stay live in every client", "yes", "add", "add", "add"],
+        ["Who sees each field, checked by the compiler", "yes", "At run time", "no", "At run time"]
       ],
-      "race": [
-        "Commits made durable per second",
-        "One event read by its number, in a log of a million",
-        "A person erased, however long the history"
-      ]
+      "race": ["Commits made durable per second", "One event read by its number, in a log of a million", "A person erased, however long the history"]
     }
   },
   "measured": [
-    {
-      "what": "Adding a line to an order that holds 5,000",
-      "before": 2000,
-      "now": 7
-    },
-    {
-      "what": "A sum over the 1,000 rows of one order",
-      "before": 137,
-      "now": 6
-    },
-    {
-      "what": "A commit, with 3,400 segments in the archive",
-      "before": 6300,
-      "now": 120
-    },
-    {
-      "what": "Opening a log with 16,000 archived segments",
-      "before": 417000,
-      "now": 100,
-      "under": true
-    },
-    {
-      "what": "Presence set on a screen that 400 windows share",
-      "before": 125000,
-      "now": 5500
-    }
+    { "what": "Adding a line to an order that holds 5,000", "before": 2000, "now": 7 },
+    { "what": "A sum over the 1,000 rows of one order", "before": 137, "now": 6 },
+    { "what": "A commit, with 3,400 segments in the archive", "before": 6300, "now": 120 },
+    { "what": "Opening a log with 16,000 archived segments", "before": 417000, "now": 100, "under": true },
+    { "what": "Presence set on a screen that 400 windows share", "before": 125000, "now": 5500 }
   ]
 }

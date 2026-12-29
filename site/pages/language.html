@@ -1,141 +1,196 @@
-<!--{"path":"language/","crumb":"Language","title":"The Skelpy language: a compiler that answers every mistake","description":"Skelpy is a typed language whose compiler names every mistake, shows where it is and how to mend it, fixes what it is sure of, and runs the tests written beside the code."}-->
-<section class="band first">
-  <div class="container split">
-    <div class="head"><h1>Break it. The compiler answers.</h1><p class="lead">Every mistake is named, placed and explained before the program runs.</p><p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/reference.md">Read the reference</a></p></div>
-    <div class="stack">
-<code-block lang="sky" title="light.sky">
-enum Light {
-  Red
-  Amber
-  Green
+<!--{"path":"language/","crumb":"The language","title":"The Skelpy language: typed, tested and checked before it runs","description":"Skelpy is a statically typed programming language with exhaustive match, exact decimals, built-in tests, property tests, benchmarks and docs. Every mistake shows the fix."}-->
+<section class="hero small split">
+  <div class="sky" aria-hidden="true"></div>
+  <div class="say">
+  <h1 class="reveal"><span class="eyebrow">The Skelpy language</span>Sure <span class="grad">before it runs.</span></h1>
+  <p class="lead reveal" style="--i:1">A typed language that reads like plain sentences and refuses to guess. Every kind is known before the program starts. Every case is covered or it does not compile. The tests live in the same file as the code, and <b>the compiler runs them against a network that misbehaves.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/guide.md">Read the guide</a></div>
+  </div>
+  <div class="fig pipe" aria-hidden="true"><p>// skelpy check</p><code class="chip">stock &lt;- stock - 1</code><ol><li class="step" style="--i:1">every kind known</li><li class="step" style="--i:2">every case covered</li><li class="step" style="--i:3">nobody sees what they must not</li><li class="step" style="--i:4">tests pass, 1,000 times over</li></ol><p class="step" style="--i:5"><b>ready to run</b></p></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>Two words do the work of a framework.</h2>
+      <p>A <b><code>pure</code></b> works something out from what it is given, and changes nothing. An <b><code>effect</code></b> changes the world, as one transaction: all of it or none of it. The compiler knows the difference, so it knows what can be cached, what can be replayed, what can run on a device, and what must wait for the server.</p>
+      <ul class="ticks">
+        <li><b>Every kind known ahead.</b> Numbers of every size, decimals that are exact, days, instants, bytes, tuples, maps, sets, records, and enums whose tags hold values.</li>
+        <li><b><code>match</code> with no holes.</b> Leave a case out and the compiler names the value you forgot.</li>
+        <li><b>Failure is a value.</b> <code>Result</code>, <code>Option</code>, and <code>?</code>. Nothing throws behind your back.</li>
+        <li><b>Lists, written one way.</b> <code>filter</code>, <code>map</code>, <code>find</code>, <code>any</code>, <code>all</code>, <code>count</code>, <code>sum</code>, <code>fold</code>. A chain goes over the list once.</li>
+        <li><b>Generics and interfaces</b> for code that holds for every kind.</li>
+        <li><b>Loops that end.</b> The steps of a pure are counted, so a program cannot hang a server.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="life.sky">
+// The Game of Life: a cell with three around it is
+// alive next, and one with two stays as it is.
+pure next(all: Set[(Int, Int)]) -> Set[(Int, Int)] {
+  Set.of(cells().filter(|(x, y)| match around(all, x, y) {
+    3 -> true
+    2 -> all.has((x, y))
+    _ -> false
+  }))
 }
 
-export pure next(light: Light) -> Light {
-  match light {
-    Red -> Green
-    Green -> Amber
-  }
+export effect step() {
+  allow anyone
+  alive <- next(alive)
+  generation <- generation + 1
 }
-</code-block>
-      <figure class="pane"><figcaption class="strip">skelpy check light.sky</figcaption><pre><code>error: this match has no case for Amber
- --&gt; light.sky:8:3
-  |
-8 |   match light {
-  |   ^^^^^
-  = help: Amber -&gt; ..., or _ -&gt; ... for all that is left
-  = see: skelpy explain missing-case</code></pre></figure>
+
+test "three in a row turn over, and turn back" {
+  alive = Set.of([(4, 5), (5, 5), (6, 5)])
+  step() as anna
+  expect alive == Set.of([(5, 4), (5, 5), (5, 6)])
+}
+      </code-block>
     </div>
   </div>
 </section>
 
-<section class="band">
-  <div class="container" data-pick>
-    <div class="head"><h2>Four more mistakes. Four answers.</h2><p class="lead">Each answer below is what the compiler printed, word for word.</p></div>
-    <p class="tray"><button class="btn" type="button" data-key="allow">No permission</button><button class="btn" type="button" data-key="kind">Wrong kind</button><button class="btn" type="button" data-key="name">Misspelt name</button><button class="btn" type="button" data-key="leak">Leaked personal value</button></p>
-    <div class="duo picked" data-for="allow">
-<code-block lang="sky" title="shop.sky">
+<section class="prose" id="break-it">
+  <div class="center reveal"><span class="eyebrow">Go on, break it</span><h2>Four ways to get it wrong. None of them ships.</h2><p class="lead">Pick a mistake. What you read beside it is not a mock-up: it is what <code>skelpy check</code> prints, copied from a terminal.</p></div>
+  <div class="bench reveal" data-pick>
+    <div class="picks" role="group" aria-label="Choose a mistake"><button type="button" data-key="case">Forget a case</button><button type="button" data-key="allow">Forget who may call</button><button type="button" data-key="kind">Mix two kinds</button><button type="button" data-key="name">Mistype a name</button></div>
+    <div class="pane" data-for="case">
+      <code-block lang="sky" title="lights.sky">
+enum Light { Red, Amber, Green }
+
+export shared light = Light.Red
+
+export pure may_go() -> Bool {
+  match light {
+    Light.Red -> false
+    Light.Green -> true
+  }
+}
+      </code-block>
+      <code-block lang="text" title="skelpy check">
+error: this match has no case for Amber
+ --> lights.sky:6:3
+  |
+6 |   match light {
+  |   ^^^^^
+  = help: Amber -> ..., or _ -> ... for all that is left
+  = see: skelpy explain missing-case
+      </code-block>
+    </div>
+    <div class="pane" data-for="allow">
+      <code-block lang="sky" title="shop.sky">
 export shared stock = 5
 
 export effect buy() {
   stock <- stock - 1
 }
-</code-block>
-      <figure class="pane"><figcaption class="strip">skelpy check shop.sky</figcaption><pre><code>error: effect buy must start with allow
- --&gt; shop.sky:3:15
+      </code-block>
+      <code-block lang="text" title="skelpy check">
+error: effect buy must start with allow
+ --> shop.sky:3:15
   |
 3 | export effect buy() {
   |               ^^^
-  = see: skelpy explain no-allow</code></pre></figure>
+  = see: skelpy explain no-allow
+      </code-block>
     </div>
-    <div class="duo picked" data-for="kind" hidden>
-<code-block lang="sky" title="sum.sky">
+    <div class="pane" data-for="kind">
+      <code-block lang="sky" title="shop.sky">
 export shared stock = 5
 
-export effect buy(count: Text) {
+export effect buy() {
   allow anyone
-  stock <- stock - count
+  stock <- stock - "one"
 }
-</code-block>
-      <figure class="pane"><figcaption class="strip">skelpy check sum.sky</figcaption><pre><code>error: cannot - Int and Text
- --&gt; sum.sky:5:18
+      </code-block>
+      <code-block lang="text" title="skelpy check">
+error: cannot - Int and Text
+ --> shop.sky:5:18
   |
-5 |   stock &lt;- stock - count
+5 |   stock <- stock - "one"
   |                  ^
-  = see: skelpy explain wrong-kind</code></pre></figure>
+  = see: skelpy explain wrong-kind
+      </code-block>
     </div>
-    <div class="duo picked" data-for="name" hidden>
-<code-block lang="sky" title="name.sky">
+    <div class="pane" data-for="name">
+      <code-block lang="sky" title="shop.sky">
 export shared stock = 5
 
 export effect buy() {
   allow anyone
   stok <- stock - 1
 }
-</code-block>
-      <figure class="pane"><figcaption class="strip">skelpy check name.sky</figcaption><pre><code>error: unknown name stok
- --&gt; name.sky:5:3
+      </code-block>
+      <code-block lang="text" title="skelpy check, then skelpy check --fix">
+error: unknown name stok
+ --> shop.sky:5:3
   |
-5 |   stok &lt;- stock - 1
+5 |   stok <- stock - 1
   |   ^^^^
   = help: did you mean `stock`?
   = fix: `stok` to `stock`; skelpy check --fix makes it
-  = see: skelpy explain unknown-name</code></pre></figure>
-    </div>
-    <div class="duo picked" data-for="leak" hidden>
-<code-block lang="sky" title="leak.sky, lines 9 to 13">
-effect save(personal phone of caller: Text) {
-  allow anyone
-  profiles[caller] <- Profile { id: caller, phone: phone }
-  last <- phone
-}
-</code-block>
-      <figure class="pane wrap"><figcaption class="strip">skelpy check leak.sky</figcaption><pre><code>error: a personal value needs a personal field
-  --&gt; leak.sky:12:8
-   |
-12 |   last &lt;- phone
-   |        ^
-   = help: say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of many with declassify
-   = see: skelpy explain personal-leak</code></pre></figure>
+  = see: skelpy explain unknown-name
+
+shop.sky:5:3: `stok` to `stock`
+shop.sky: ok (0 screens, 1 effect)
+      </code-block>
     </div>
   </div>
 </section>
 
-<section class="band dark">
-  <div class="container split">
-    <div class="head"><h2>It mends what it is sure of.</h2><p class="lead">A name one slip from a declared one is fixed for you.</p></div>
-    <div class="stack">
-      <figure class="pane"><figcaption class="strip">fixed.sky, line 5, before</figcaption><pre><code>  stok &lt;- stock - 1</code></pre></figure>
-      <figure class="pane"><figcaption class="strip">skelpy check --fix fixed.sky</figcaption><pre><code>fixed.sky:5:3: `stok` to `stock`
-fixed.sky: ok (0 screens, 1 effect)</code></pre></figure>
-      <figure class="pane"><figcaption class="strip">fixed.sky, line 5, after</figcaption><pre><code>  stock &lt;- stock - 1</code></pre></figure>
+<section class="blue prose">
+  <div class="center reveal"><span class="eyebrow">Tests are part of the language</span><h2>The test suite you always meant to write.</h2></div>
+  <div class="cards bento">
+    <div class="card reveal"><span class="ico">✓</span><h3><code>test</code></h3><p>A test sits beside the code it checks, speaks as a person, <code>buy() as anna</code>, and reads the state directly. No mocks to wire, no server to start.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">≈</span><h3><code>--simulate</code></h3><p>Every test runs a thousand times with messages delayed, reordered, or delivered twice, other systems answering late, and the server stopped and started in between.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">∀</span><h3><code>for all</code></h3><p>Say what is right for every value of a kind. The compiler tries them and gives you the one that breaks it.</p></div>
+    <div class="card reveal"><span class="ico">⏱</span><h3><code>bench</code></h3><p>How long some lines take, how many steps they compute, and how that grows with the size of what they are given.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">?</span><h3><code>explain</code></h3><p>Each kind of mistake has a page with the wrong program and the program fixed. <code>skelpy check --fix</code> makes the edits the compiler is sure of.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">¶</span><h3><code>doc</code></h3><p>The pages of a program, written from its comments, its signatures, and its tests. They cannot go out of date.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Use the language. Nothing else.</h2>
+      <p>The language needs no screen and no server. Write the rules of a price, a schedule, a game, or a parser in Skelpy, prove them with its tests, and call them from the code you already have.</p>
+      <ul class="ticks">
+        <li><b>Check, test, bench, and document</b> a file with one command each.</li>
+        <li><b>Modules and packages.</b> <code>use</code> another file. <code>skelpy add</code> installs a package that is signed and checked against its hash.</li>
+        <li><b>Rust beneath.</b> Pure functions written in Rust behind a fence of kinds, with crates as their packages. {{coming:native}}</li>
+        <li><b>Embedded.</b> The runtime as a library with a C interface, on x86, ARM, and WebAssembly. {{coming:library}}</li>
+        <li><b>In your editor.</b> A language server, a formatter, and a debugger that steps through the log, forward and back. {{coming:tools}}</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sh" title="terminal">
+# Compile, and list every mistake
+skelpy check life.sky
+
+# Run the tests against a network that misbehaves
+skelpy test life.sky --simulate
+
+# Measure
+skelpy bench life.sky
+
+# Write the documentation
+skelpy doc life.sky
+      </code-block>
     </div>
   </div>
 </section>
 
-<section class="band">
-  <div class="container split flip">
-    <div class="head"><h2>Tests are part of the language.</h2><p class="lead">A test sits beside the code it proves.</p></div>
-    <figure class="pane"><figcaption class="strip">life.sky</figcaption><pre><code><span class="k">test</span> "three in a row turn over, and turn back" {
-  alive = Set.of([(4, 5), (5, 5), (6, 5)])
-  step() <span class="k">as</span> anna
-  <span class="k">expect</span> alive == Set.of([(5, 4), (5, 5), (5, 6)])
-  step() <span class="k">as</span> anna
-  <span class="k">expect</span> row(5) == "....###....." <span class="k">and</span> generation == 2
-}</code></pre><div class="strip end">skelpy test examples/life <code>3 tests in 1 program</code></div></figure>
-  </div>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Compared</span><h2>One language where you used three tools and a linter.</h2><p class="lead">Beside the languages you would pick today. What is built into Skelpy is something you add, wire, and maintain in the others.</p></div>
+  {{compare:language}}
+  {{race:language}}
 </section>
 
-<section class="band">
-  <div class="container">
-    <div class="head"><h2>Beside TypeScript, Rust and Elixir.</h2></div>
-    {{compare:language}}
-    {{race:language}}
-  </div>
-</section>
-
-<section class="band last">
-  <div class="container">
-    <h2>Start with the guide.</h2>
-    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/guide.md">Read the guide</a><a class="btn" href="{{docs}}/spec/grammar.md">The grammar</a></p>
-  </div>
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Next: <span class="grad">put it on a screen.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}frontend/">Skelpy for the front end →</a><a class="btn ghost" href="{{docs}}/reference.md">The reference</a></div>
 </section>

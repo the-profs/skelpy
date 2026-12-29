@@ -1,99 +1,179 @@
-<!--{"path":"","title":"Skelpy: one programming language for screens, server, database and devices","description":"Skelpy is an open-source programming language where the screens, the server, the database and the devices are one program. Live data, permissions and privacy are checked by the compiler. Take the whole, or one piece."}-->
+<!--{"path":"","title":"Skelpy: one programming language for the whole stack","description":"Skelpy is the programming language where front end, back end, database and devices are one program. No API, no glue code, and a compiler that stops data leaks."}-->
 <section class="hero">
-  <div class="container">
-    <div class="say">
-      <h1>The end of the stack.</h1>
-      <p class="lead">Screens, server, database and devices, written as one program.</p>
-      <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/guide.md">Read the guide</a></p>
-      <p class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="btn small" type="button" data-copy>Copy</button></p>
+  <div class="sky" aria-hidden="true"></div>
+  <div class="say">
+  <h1 class="reveal"><span class="eyebrow">Skelpy · the full-stack programming language</span>The end of<br><span class="grad">the stack.</span></h1>
+  <p class="lead reveal" style="--i:1">Until today you could only imagine it. The screen, the server, the database, and the device are <b>one program</b>, in one language, under one compiler that knows who may see every value. <b>No API. No glue. No leaks.</b></p>
+  <div class="acts reveal" style="--i:2">
+    <a class="btn" href="{{base}}install/">Get started →</a>
+    <a class="btn ghost" href="#how">See it work</a>
+  </div>
+  <div class="install reveal" style="--i:3"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="copy" type="button">Copy</button></div>
+  </div>
+
+  <div class="demo reveal" style="--i:4" role="group" aria-label="Two windows that share one value. Buy in one, and the other shows it.">
+    <div class="win"><div class="bar"><i></i><i></i><i></i><span>window A · you</span></div><div class="body"><p><span class="n">5</span> left</p><button class="btn small" type="button">buy</button></div></div>
+    <div class="wire" aria-hidden="true"><span class="srv">server<br><small>stock = <b class="n">5</b></small></span><i class="dot"></i></div>
+    <div class="win"><div class="bar"><i></i><i></i><i></i><span>window B · anyone, anywhere</span></div><div class="body"><p><span class="n">5</span> left</p><button class="btn small" type="button">buy</button></div></div>
+    <p class="log" aria-live="polite">Press <b>buy</b> in one window. The other already knows.</p>
+  </div>
+</section>
+
+<div class="band" aria-hidden="true"><div><s>REST</s><s>GraphQL</s><s>endpoints</s><s>fetch</s><s>client cache</s><s>WebSocket plumbing</s><s>state managers</s><s>view-models</s><s>DTOs</s><s>ORMs</s><s>auth middleware</s><s>sync bugs</s><s>REST</s><s>GraphQL</s><s>endpoints</s><s>fetch</s><s>client cache</s><s>WebSocket plumbing</s><s>state managers</s><s>view-models</s><s>DTOs</s><s>ORMs</s><s>auth middleware</s><s>sync bugs</s></div></div>
+
+<section id="how">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">How it works</span>
+      <h2>Nine lines. A live app. On every screen at once.</h2>
+      <p class="lead">This is the whole program behind the two windows above. One file says what is true. One file says what you see. Everything in between, the request, the endpoint, the cache, the socket, the retry, <b>is the compiler's job now.</b></p>
+      <ul class="ticks">
+        <li><b><code>shared stock</code></b> lives on the server. Every window holds the last value committed.</li>
+        <li><b><code>effect buy</code></b> is a transaction. It writes everything, as one event, or nothing. <code>allow</code> says who may call it.</li>
+        <li><b><code>{stock}</code></b> is all the screen says. The compiler works out what to send, and sends only what changed.</li>
+      </ul>
     </div>
-    <figure class="show">
-      <div class="plate"><img src="{{base}}assets/shots/life.png" width="448" height="560" alt="The Game of Life, a Skelpy program, running in a browser at generation 3"></div>
-      <figure class="pane"><figcaption class="strip">life.sky <code>ok (1 screen, 2 effects)</code></figcaption><pre><code><span class="c">// Works out the next generation.</span>
-<span class="k">export effect</span> step() {
-  <span class="k">allow</span> anyone
-  alive <span class="k">&lt;-</span> next(alive)
-  generation <span class="k">&lt;-</span> generation + 1
-}</code></pre><div class="strip end">skelpy test <code>3 tests in 1 program</code></div></figure>
-      <p class="dim" data-draw><span style="--n:75">life.sky, 75 lines</span><span style="--n:15">15</span></p>
-      <figcaption>The whole program: 90 lines, photographed running.</figcaption>
-    </figure>
-  </div>
-</section>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="app.sky">
+export shared stock = 5
 
-<section class="band">
-  <div class="container split">
-    <div class="head"><h2>Write the rule once.</h2><p class="lead">The compiler reads it back, in plain words.</p></div>
-    <div class="pairs">
-      <p class="strip"><span>bistro.sky, as written</span><span>skelpy map, as read back</span></p>
-      <p class="pair"><code>allow anyone</code><i></i><code>allowed when: anyone</code></p>
-      <p class="pair"><code>reject "from 1 to {tables} seats"</code><i></i><code>refuses: "from 1 to {tables} seats", when seats &lt; 1 or seats &gt; tables</code></p>
-      <p class="pair"><code>personal name of id: Text</code><i></i><code>Booking.name: personal data of id; no window sees it</code></p>
+export effect buy() {
+  allow anyone
+  stock <- stock - 1
+}
+      </code-block>
+      <code-block lang="skyview" title="Page.skyview">
+<skelpy setup screen>
+  import app { stock, buy }
+</skelpy>
+
+<template>
+  <main>
+    <p>{stock} left</p>
+    <button @click="buy()">buy</button>
+  </main>
+</template>
+      </code-block>
     </div>
   </div>
 </section>
 
-<section class="band dark">
-  <div class="container">
-    <div class="head"><h2>Seven layers you stop writing.</h2><p class="lead">They are not hidden behind a framework. They are not there.</p></div>
-    <div class="scroll"><table class="register">
-      <thead><tr><th>In a stack</th><th>In Skelpy</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">Endpoints</th><td>An <code>export effect</code>.</td></tr>
-        <tr><th scope="row">Client cache</th><td>None. A <code>flow</code> is kept current.</td></tr>
-        <tr><th scope="row">WebSocket code</th><td>None. Every screen is live.</td></tr>
-        <tr><th scope="row">Permission middleware</th><td><code>allow</code>, checked by the compiler.</td></tr>
-        <tr><th scope="row">ORM and migrations</th><td><code>shared</code> state, on a durable log.</td></tr>
-        <tr><th scope="row">Input validation</th><td><code>reject</code>, an answer the caller sees.</td></tr>
-        <tr><th scope="row">Data-export scripts</th><td><code>skelpy person</code> and <code>forget</code>.</td></tr>
-      </tbody>
-    </table></div>
+<section class="scene">
+  <div class="set">
+    <span class="eyebrow">What you delete</span>
+    <h2><span class="a">Ten technologies holding hands.</span><span class="b">One program.</span></h2>
+    <ul class="tower"><li style="--t:0.060;--d:1">REST and GraphQL</li><li style="--t:0.128;--d:-1">Request and response types</li><li style="--t:0.196;--d:1">Client-side cache</li><li style="--t:0.264;--d:-1">WebSocket plumbing</li><li style="--t:0.332;--d:1">State management</li><li style="--t:0.400;--d:-1">ORM and query builders</li><li style="--t:0.468;--d:1">Permission middleware</li><li style="--t:0.536;--d:-1">Retry and sync logic</li><li style="--t:0.604;--d:1">Data-export scripts</li><li style="--t:0.672;--d:-1">The meeting about all of it</li></ul>
+    <p class="one"><code>app.sky</code><span>+</span><code>Page.skyview</code></p>
+    <p class="hint">keep scrolling, and watch them leave</p>
   </div>
 </section>
 
-<section class="band">
-  <div class="container" data-pick>
-    <div class="head"><h2>Take one piece. Keep your stack.</h2><p class="lead">Press the layer that hurts today. The rest stays.</p></div>
-    <p class="tray"><button class="btn" type="button" data-key="screens">Screens</button><button class="btn" type="button" data-key="server">Server</button><button class="btn" type="button" data-key="log">Database</button><button class="btn" type="button" data-key="devices">Devices</button><button class="btn" type="button" data-key="rules">Privacy rules</button></p>
-    <p class="result" data-for="screens"><b>Take the screens.</b>Your back end stays, in any language, and feeds them through the protocol of data. {{coming:protocol}}<a href="{{base}}frontend/">The front end, alone</a></p>
-    <p class="result" data-for="server" hidden><b>Take the server.</b>Your React, Vue, Swift or Kotlin app calls it through typed clients made from the program. {{coming:clients}}<a href="{{base}}backend/">The back end, alone</a></p>
-    <p class="result" data-for="log" hidden><b>Take the log.</b>Replay and erasure by key, beside PostgreSQL, MySQL and SQLite today. As a library in your own application: {{coming:library}}<a href="{{base}}database/">The database, alone</a></p>
-    <p class="result" data-for="devices" hidden><b>Take the client.</b>Every browser, today. Native iOS and Android clients made from the program: {{coming:clients}}<a href="{{base}}native/">Devices, and where they stand</a></p>
-    <p class="result" data-for="rules" hidden><b>Take the checks.</b>Put what touches personal data in Skelpy, and get its map, its record of processing and its forget, today.<a href="{{base}}privacy/">Privacy, checked by the compiler</a></p>
+<section id="pieces">
+  <div class="center reveal">
+    <span class="eyebrow">One piece at a time</span>
+    <h2>Take all of it. Or take just one piece.</h2>
+    <p class="lead">Skelpy is not all or nothing. Every piece stands on its own and plugs into the stack you already run. Start with one. Keep everything else. Replace the rest when you are ready, or never.</p>
+  </div>
+  <div class="cards">
+    <a class="card reveal" href="{{base}}language/"><span class="ico">λ</span><h3>The language</h3><p>Every kind known before the program runs. Tests, benches, and docs built in. Mistakes that show you the fix.</p><span class="go">The language →</span></a>
+    <a class="card reveal" style="--i:1" href="{{base}}frontend/"><span class="ico">&lt;/&gt;</span><h3>Front end</h3><p>Live screens in your own HTML and CSS. Nothing to fetch, nothing to keep in sync, nothing stale.</p><span class="go">Skelpy for the front end →</span></a>
+    <a class="card reveal" style="--i:2" href="{{base}}backend/"><span class="ico">⇄</span><h3>Back end</h3><p>Transactions, permissions, and live updates, shipped as one file. The server you never write.</p><span class="go">Skelpy for the back end →</span></a>
+    <a class="card reveal" href="{{base}}database/"><span class="ico">◴</span><h3>Database</h3><p>A store that remembers every change and travels in time. Or keep PostgreSQL, MySQL, or SQLite.</p><span class="go">Skelpy for data →</span></a>
+    <a class="card reveal" style="--i:1" href="{{base}}native/"><span class="ico">▣</span><h3>Devices {{coming:clients}}</h3><p>One program behind the web, iOS, Android, the terminal, and the hardware. Every device is a window.</p><span class="go">Skelpy on devices →</span></a>
+    <a class="card reveal" style="--i:2" href="{{base}}privacy/"><span class="ico">⛨</span><h3>Privacy</h3><p>Personal data is a type. The compiler follows it everywhere and stops it where it must not go.</p><span class="go">Privacy by compiler →</span></a>
+    <a class="card wide reveal" href="{{base}}adopt/"><div><h3>Your stack stays. Skelpy slips in.</h3><p>Only the front end? Only the back end? Only the data? See exactly what plugs into what, piece by piece.</p></div><span class="go">How to adopt Skelpy one piece at a time →</span></a>
   </div>
 </section>
 
-<section class="band">
-  <div class="container">
-    <div class="head"><h2>Faster with every release. Measured.</h2><p class="lead">No estimates. Each figure is a run of the store, before a change and after.</p></div>
-    {{measured:3}}
-    <p class="more"><a href="{{base}}performance/">Every measure, and how it was taken</a></p>
+<section>
+  <div class="two">
+    <div class="reveal term">
+      <code-block lang="sky" title="leak.sky">
+shared last_name = ""
+
+effect book(personal name of caller: Text, seats: Int) {
+  allow anyone
+  last_name <- name
+}
+      </code-block>
+      <figure class="code"><figcaption><i></i><i></i><i></i><span>skelpy check</span></figcaption><pre><code class="lang-text"><span class="line k" style="--i:0">error: a personal value needs a personal field</span><span class="line t" style="--i:1"> --&gt; leak.sky:5:13</span><span class="line" style="--i:2">5 |   last_name &lt;- name</span><span class="line o" style="--i:3">  |             ^</span><span class="line t" style="--i:4">  = see: skelpy explain personal-leak</span></code></pre></figure>
+    </div>
+    <div class="stack reveal" style="--i:1">
+      <span class="eyebrow">Privacy</span>
+      <h2>The first compiler that knows whose data it is.</h2>
+      <p class="lead">Every other language finds a data leak after it happened. Skelpy refuses to build it. A person's data is a kind of value, the compiler follows it through every line, and <b>one word erases a person</b> from the log and from every copy of it.</p>
+      <div class="acts"><a class="btn ghost" href="{{base}}privacy/">How the compiler stops leaks →</a></div>
+    </div>
   </div>
 </section>
 
-<section class="band deep">
-  <div class="container split flip">
-    <div class="head"><h2>The GDPR record writes itself.</h2><p class="lead">It knows what is personal, who receives it and how it is forgotten.</p><p class="more"><a href="{{base}}privacy/">Personal data is a type</a></p></div>
-    <figure class="pane wrap"><figcaption class="strip">skelpy processing examples/bistro</figcaption><pre><code>Record of processing (GDPR article 30), from the program
-
-Kept for no stated purpose
-  - Booking.name, of the person id names, kept until forget
-    received by: no one: no window receives it</code></pre></figure>
+<section>
+  <div class="center reveal">
+    <span class="eyebrow">Numbers, not adjectives</span>
+    <h2>Less of everything that breaks.</h2>
+  </div>
+  <div class="stats">
+    <div class="stat reveal"><b class="grad">0</b><span>endpoints, requests, cache keys, or socket messages written by you.</span></div>
+    <div class="stat reveal" style="--i:1"><b class="grad">1</b><span>file to ship. <code>skelpy build</code> writes a standalone server that needs nothing else installed.</span></div>
+    <div class="stat reveal" style="--i:2"><b class="grad" data-count="1000">1,000</b><span>runs of every test with <code>--simulate</code>: messages late, twice, out of order, and the server restarted in between.</span></div>
+    <div class="stat reveal" style="--i:3"><b class="grad" data-count="3">3</b><span>systems from one command: Linux, macOS, and Windows, on x64 and ARM.</span></div>
   </div>
 </section>
 
-<section class="band">
-  <div class="container">
-    <div class="head"><h2>{{done}} of {{total}} steps built.</h2><p class="lead">Built in the open, one step at a time.</p></div>
-    {{run}}
-    <p class="more"><a href="{{base}}roadmap/">Every step, built and to come</a></p>
+<section>
+  <div class="reveal"><span class="eyebrow">Speed</span><h2>Built to be the fastest way to run live software. Measured in the open.</h2><p class="lead">A runtime of its own, written in Rust, with a store of its own beneath it. It gets faster with every stage, and every number is published with the change that made it.</p></div>
+  {{measured:3}}
+  <div class="acts reveal"><a class="btn ghost" href="{{base}}performance/">All the numbers, and the race ahead →</a></div>
+</section>
+
+<section>
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">AI</span>
+      <h2>Built to be written by people. And by their agents.</h2>
+      <p class="lead">An AI agent fails where a stack has seams: the type on one side, the endpoint on the other, the rule in a third file. Skelpy has no seams. One command hands an agent the language, its documentation, and its checker, and <b>every mistake comes with the program fixed.</b></p>
+      <div class="acts"><a class="btn ghost" href="{{base}}ai/">Skelpy for AI agents →</a></div>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sh" title="terminal">
+# Serve the language to an agent
+skelpy mcp
+
+# Print every rule of a program, in plain words
+skelpy map app.sky
+
+# Show what a change did to who sees what
+skelpy map app.sky --diff old.sky
+      </code-block>
+    </div>
   </div>
 </section>
 
-<section class="band last">
-  <div class="container">
-    <h2>Start in one line.</h2>
-    <p class="cmd"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="btn small" type="button" data-copy>Copy</button></p>
-    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{base}}questions/">Questions, answered</a></p>
+<section class="blue">
+  <div class="center reveal">
+    <span class="eyebrow">Where it wins</span>
+    <h2>If several people look at data that changes, this is your language.</h2>
+    <p class="lead">A board. A game by turns. A stock. A timetable. A queue. A shared list. A back office. The apps that take a team months to make live, private, and correct are the ones Skelpy makes small.</p>
   </div>
+</section>
+
+<section id="faq">
+  <div class="center reveal"><span class="eyebrow">Questions</span><h2>Asked before you ask.</h2></div>
+  <div class="faq reveal">
+    <details><summary>What is Skelpy?</summary><p>Skelpy is an open-source programming language in which the server and the screens are one program. A <code>.sky</code> file holds the data, what is worked out from it, what may change it, the tests, and the rules on who may see what. A <code>.skyview</code> file holds a screen, in HTML with any CSS. The compiler checks every rule before the program runs.</p></details>
+    <details><summary>Is Skelpy a framework on top of JavaScript?</summary><p>No. Skelpy is a language of its own, with its own compiler, its own runtime, and its own store, written in Rust and shipped as a single binary. The screen in the browser runs on WebAssembly.</p></details>
+    <details><summary>Can I use only one part of Skelpy in my existing stack?</summary><p>Yes, that is the plan of the language. The front end, the back end, the data store, the device clients, and the language itself are pieces that stand alone and plug into other stacks. The <a href="{{base}}adopt/">adoption page</a> says what each piece connects to.</p></details>
+    <details><summary>Do I have to leave my database?</summary><p>No. A Skelpy program reads and writes PostgreSQL, MySQL, and SQLite, and <code>skelpy check --db</code> asks the database about every statement before the program runs. Skelpy's own durable log is there when you want a store that replays.</p></details>
+    <details><summary>How does Skelpy protect personal data?</summary><p>A person's data has its own kind, <code>Personal[T]</code>. The compiler follows it wherever it goes and refuses a program that would send it where it must not go. <code>forget caller</code> erases a person from the log and from every copy of it.</p></details>
+    <details><summary>Does Skelpy work with AI coding agents?</summary><p>Yes. <code>skelpy mcp</code> serves the language, its documentation, and its checker to an agent over the Model Context Protocol, and the grammar is published as GBNF and Lark for constrained decoding.</p></details>
+    <details><summary>Is Skelpy free?</summary><p>Yes. Skelpy is open source under the MIT licence, and its code is on <a href="{{repo}}">GitHub</a>.</p></details>
+    <details><summary>What is Skelpy not for?</summary><p>A site of pages that never change, a batch job with no interface, or an app that is mostly local animation with no shared data. Skelpy is at its best where several windows look at data that changes.</p></details>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Stop building the stack.<br><span class="grad">Build the thing.</span></h2>
+  <div class="install reveal" style="--i:1"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="copy" type="button">Copy</button></div>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{repo}}">Star it on GitHub</a></div>
 </section>

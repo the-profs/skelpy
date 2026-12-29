@@ -1,36 +1,57 @@
-<!--{"path":"performance/","crumb":"Speed","title":"Skelpy performance: what is measured, and what is not yet","description":"How fast Skelpy is, measured in the open: five runs of its store and runtime before and after a change, from the changelog, and the comparisons with React, Node.js, Phoenix, Rust and PostgreSQL that are still to be run."}-->
-<section class="band first">
-  <div class="container split">
-    <div class="head"><h1>Every number here was measured.</h1><p class="lead">Skelpy against itself, before a change and after.</p><p class="acts"><a class="btn" href="{{repo}}/blob/main/CHANGELOG.md">The changelog</a></p></div>
-    {{measured:#3,0,2}}
+<!--{"path":"performance/","crumb":"Speed","title":"Skelpy performance: benchmarks, comparisons and the race ahead","description":"How fast Skelpy is, measured in the open: real numbers from its runtime and store, how each piece compares with React, Node.js, Phoenix, Rust and PostgreSQL, and the benchmarks to come."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"></div>
+  <h1 class="reveal"><span class="eyebrow">Skelpy performance</span>Fast is not a claim. <span class="grad">It is a number.</span></h1>
+  <p class="lead reveal" style="--i:1">Skelpy runs on a runtime of its own, written in Rust, over a store of its own. The goal is simple and not modest: <b>the fastest way to run software that many people use at once.</b> We measure it in the open, and we publish every number, the ones we lose too.</p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="#measured">See the numbers →</a><a class="btn ghost" href="{{base}}roadmap/#stage-e">What makes it faster next</a></div>
+</section>
+
+<section class="prose" id="measured">
+  <div class="reveal"><span class="eyebrow">Measured today</span><h2>Faster with every change. Here are the receipts.</h2><p class="lead">The same work, before a change and after it. Not a lab trick: each line is a real commit in the repository.</p></div>
+  {{measured}}
+</section>
+
+<section class="blue prose">
+  <div class="center reveal"><span class="eyebrow">Why it is fast</span><h2>Speed is designed in, not tuned in.</h2></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">1</span><h3>Only what changed</h3><p>A window is sent the row that changed, not the list. A total is worked out on the server, and only the number travels.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">2</span><h3>Compiled once</h3><p>Each pure is compiled once to bytecode for a virtual machine of Skelpy's own, and a pure that takes nothing is worked out when the program is compiled.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">3</span><h3>Indexes by default</h3><p>A list is indexed by its key, and by a field when asked. Adding a row to five thousand costs what adding one to a thousand does.</p></div>
+    <div class="card reveal"><span class="ico">4</span><h3>A log that does not slow</h3><p>Opening a log and committing to it cost the same however long the history is. The archive is sealed in a chain and read only when asked.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">5</span><h3>Commits that share the disk</h3><p>The commits of one turn wait for the disk once, together, and every one of them is durable before its answer is sent.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">6</span><h3>Bounded by construction</h3><p>The steps of a call are counted and what one window may cost the server is bounded, so one greedy client cannot take the server from the rest.</p></div>
   </div>
 </section>
 
-<section class="band">
-  <div class="container split flip">
-    <div class="head"><h2>Two more, same changelog.</h2><p class="lead">Each is written there with the change that made it.</p></div>
-    {{measured:#1,4}}
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Next</span><h2>And this is before we turn the engines up.</h2><p class="lead">The next stage of the roadmap is called "A fast runtime", and it ends with a public comparison.</p></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">E1</span><h3>Persistent collections {{coming:e1}}</h3><p>A write makes a new version that shares what did not change, so a call that changes one row copies one row.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">E2</span><h3>A thread for each core {{coming:e2}}</h3><p>Domains placed on cores as on nodes, with nothing locked between them.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">E3</span><h3>The disk, directly {{coming:e3}}</h3><p><code>io_uring</code> on Linux, and values read without copying their bytes.</p></div>
+    <div class="card reveal"><span class="ico">J1</span><h3>Machine code {{coming:machine}}</h3><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></div>
   </div>
 </section>
 
-<section class="band dark">
-  <div class="container">
-    <div class="head"><h2>Beside the others: not run yet.</h2><p class="lead">No number is drawn until one is measured. Press a piece to see what will be.</p></div>
-    {{races}}
-    <p class="more"><a href="{{base}}roadmap/#stage-e">Stage E of the roadmap</a></p>
-  </div>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">The race</span><h2>Same programs. Same load. Every number published.</h2><p class="lead">The programs of the repository written also for Node.js with PostgreSQL, Elixir with Phoenix, and Rust with axum and SQLite, under one load. Nobody has left the line yet. When they do, the numbers go in this table, and a chart is drawn from them.</p></div>
+  {{races}}
 </section>
 
-<section class="band brief">
-  <div class="container split">
-    <div class="head"><h2>Measure your own program.</h2><p class="lead">A bench is written in the program, beside its tests.</p></div>
-    <p class="cmd"><code>skelpy bench</code><button class="btn small" type="button" data-copy>Copy</button></p>
-  </div>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Piece by piece</span><h2>What each piece gives you that the others make you build.</h2></div>
+  <div class="reveal" style="margin-top:2.5rem"><h3><a href="{{base}}language/">The language</a></h3></div>
+  {{compare:language}}
+  <div class="reveal" style="margin-top:3rem"><h3><a href="{{base}}frontend/">The front end</a></h3></div>
+  {{compare:frontend}}
+  <div class="reveal" style="margin-top:3rem"><h3><a href="{{base}}backend/">The back end</a></h3></div>
+  {{compare:backend}}
+  <div class="reveal" style="margin-top:3rem"><h3><a href="{{base}}database/">The database</a></h3></div>
+  {{compare:database}}
 </section>
 
-<section class="band last">
-  <div class="container">
-    <h2>Run it on your machine.</h2>
-    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a></p>
-  </div>
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Do not take our word. <span class="grad">Run it.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{repo}}">Read the benches on GitHub</a></div>
 </section>

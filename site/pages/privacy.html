@@ -1,88 +1,103 @@
-<!--{"path":"privacy/","crumb":"Privacy","title":"Skelpy privacy: personal data is a type the compiler follows","description":"Mark a field personal and the Skelpy compiler follows it: a leak does not compile, each person sees only what is theirs, one command forgets a person, and the GDPR record of processing is printed from the program."}-->
-<section class="band first">
-  <div class="container split">
-    <div class="head"><h1>Personal data is a type.</h1><p class="lead">Mark a field personal. The compiler follows it everywhere it goes.</p><p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/guide.md">Read the guide</a></p></div>
-<code-block lang="sky" title="bistro.sky">
-record Booking {
-  id: Id
-  personal name of id: Text
-  seats: Int
-  note: Text
-}
+<!--{"path":"privacy/","crumb":"Privacy","title":"Privacy by design, enforced by the compiler | Skelpy","description":"Skelpy tracks personal data as a type. The compiler stops data leaks before the program runs, erases a person with one word, and writes your GDPR records for you."}-->
+<section class="hero small flip">
+  <div class="sky" aria-hidden="true"></div>
+  <div class="say">
+  <h1 class="reveal"><span class="eyebrow">Privacy by compiler</span>Privacy is not a policy. <span class="grad">It is a type.</span></h1>
+  <p class="lead reveal" style="--i:1">Every data breach started as a line of code that somebody thought was fine. In Skelpy that line does not compile. The compiler knows whose data each value is, follows it through every function, list, and copy, and <b>stops it before it goes where it must not.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/design/personal.md">The design</a></div>
+  </div>
+  <div class="fig gate" aria-hidden="true"><p>// who may see it</p><div class="lane"><span class="chip">seats: Int</span><i></i><span class="chip">every window</span></div><div class="lane no"><span class="chip">name: Personal[Text]</span><i></i><span class="chip">every window</span></div><p class="err">error: a personal value needs a personal field</p></div>
+</section>
 
-view Table(Booking) {
+<section class="prose" id="who">
+  <div class="center reveal"><span class="eyebrow">One row, three readers</span><h2>Who is looking?</h2><p class="lead">The same row of the same table. Choose who opens the screen. What they may not see is not hidden, blurred, or filtered in the browser. <b>It never leaves the server.</b></p></div>
+  <div class="viewer reveal" data-pick>
+    <div class="picks" role="group" aria-label="Choose who is looking"><button type="button" data-key="self">The member herself</button><button type="button" data-key="staff">The librarian</button><button type="button" data-key="any">Anyone else</button></div>
+    <dl class="row">
+      <div><dt>title</dt><dd>The Left Hand of Darkness</dd></div>
+      <div><dt>due</dt><dd>14 January</dd></div>
+      <div class="p staff"><dt>member <em>personal</em></dt><dd><span>Ada Marchetti</span><i>not sent</i></dd></div>
+      <div class="p"><dt>email <em>personal</em></dt><dd><span>ada@example.org</span><i>not sent</i></dd></div>
+      <div class="p"><dt>address <em>personal</em></dt><dd><span>Via Roma 12, Turin</span><i>not sent</i></dd></div>
+    </dl>
+    <p class="note" data-for="self">Five fields arrive. They are about her, so they are hers to read.</p>
+    <p class="note" data-for="staff">Three fields arrive. The librarian learns who has the book, and nothing else about her.</p>
+    <p class="note" data-for="any">Two fields arrive. The other three were never in the answer: there is nothing to find in the network tab.</p>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>Try to leak a name. Go on.</h2>
+      <p>Copy a guest's name into a value every window receives. The compiler follows the kind, not the name of the variable, so a <code>let</code>, a list, or a function called on it does not get it past the check.</p>
+      <ul class="ticks">
+        <li><b><code>personal name of id</code></b>: the name belongs to a person. It never reaches another person's window.</li>
+        <li><b><code>view</code></b>: a window receives only the fields a view lists. What is not listed, no screen can show.</li>
+        <li><b><code>note to id</code></b>: the note reaches the person who wrote it. Everyone else gets an empty slot.</li>
+        <li><b><code>declassify</code></b> publishes a sum, a count, or a mean only of enough people, never fewer than three.</li>
+        <li><b><code>secret</code></b>: a key or a connection is never stored, shown, or sent.</li>
+        <li><b><code>forget caller</code></b> erases a person. Their data was sealed with their own key, and the key is deleted.</li>
+      </ul>
+    </div>
+    <div class="reveal term" style="--i:1">
+      <code-block lang="sky" title="leak.sky">
+shared last_name = ""
+
+effect book(personal name of caller: Text, seats: Int) {
   allow anyone
-  id
-  seats
-  note to id
+  last_name <- name
 }
-</code-block>
-  </div>
-</section>
-
-<section class="band">
-  <div class="container split flip">
-    <div class="head"><h2>Two people. The same two rows.</h2><p class="lead">Each reads their own note and nobody else's. <code>note to id</code> did that.</p></div>
-    <div class="duo prints">
-      <figure><div class="plate"><img src="{{base}}assets/shots/bistro-one.png" width="448" height="560" loading="lazy" alt="The bistro program in the first guest's window: two bookings, and only the first shows its note"></div><figcaption>The first guest reads only their own note.</figcaption></figure>
-      <figure><div class="plate"><img src="{{base}}assets/shots/bistro-two.png" width="448" height="560" loading="lazy" alt="The bistro program in the second guest's window: two bookings, and only the second shows its note"></div><figcaption>The second guest reads only theirs.</figcaption></figure>
+      </code-block>
+      <figure class="code"><figcaption><i></i><i></i><i></i><span>skelpy check</span></figcaption><pre><code class="lang-text"><span class="line k" style="--i:0">error: a personal value needs a personal field</span><span class="line t" style="--i:1"> --&gt; leak.sky:5:13</span><span class="line" style="--i:2">5 |   last_name &lt;- name</span><span class="line o" style="--i:3">  |             ^</span><span class="line t" style="--i:4">  = see: skelpy explain personal-leak</span></code></pre></figure>
     </div>
   </div>
 </section>
 
-<section class="band dark">
-  <div class="container split">
-    <div class="head"><h2>A leak does not compile.</h2><p class="lead">The compiler names it, and says how to mend it.</p></div>
-    <div class="stack">
-<code-block lang="sky" title="leak.sky, lines 9 to 13" class="wrap">
-effect save(personal phone of caller: Text) {
-  allow anyone
-  profiles[caller] <- Profile { id: caller, phone: phone }
-  last <- phone
-}
-</code-block>
-      <figure class="pane wrap"><figcaption class="strip">skelpy check leak.sky</figcaption><pre><code>error: a personal value needs a personal field
-  --&gt; leak.sky:12:8
-   |
-12 |   last &lt;- phone
-   |        ^
-   = help: say whose the field is in its record, personal note of owner: Text, with owner: Id, or publish a total of many with declassify
-   = see: skelpy explain personal-leak</code></pre></figure>
+<section class="prose">
+  <div class="two topped">
+    <div class="reveal">
+      <code-block lang="text" title="skelpy map bistro.sky">
+Who sees each field
+- Booking.id: seen by anyone, through view Table
+  and flow tonight on Home
+- Booking.name: personal data of id; no window sees it
+- Booking.seats: seen by anyone, as the sum of tonight
+  on Home, and not row by row
+- Booking.note: seen by only the person id names
+      </code-block>
+    </div>
+    <div class="stack reveal" style="--i:1">
+      <span class="eyebrow">Rules you can read</span>
+      <h2>Hand your auditor a page, not a codebase.</h2>
+      <p><code>skelpy map</code> prints the rules of a program in plain words: who may call each effect, what it changes, and who sees each field. It is worked out from the program, so it cannot be out of date.</p>
+      <ul class="ticks">
+        <li><b><code>map --field Booking.note</code></b> answers "who can see this?" in one line.</li>
+        <li><b><code>map --diff old.sky</code></b> prints what a change did, so a pull request that widens who sees a field says so in the review.</li>
+      </ul>
     </div>
   </div>
 </section>
 
-<section class="band">
-  <div class="container">
-    <div class="head"><h2>Forget is one command.</h2><p class="lead">After forget, even the call that carried the name no longer says it.</p></div>
-    <div class="duo">
-      <figure class="pane"><figcaption class="strip">skelpy person, before <code>"forgotten": false</code></figcaption><pre><code>"effect": "book",
-"args": {
-  "name": "Ada",
-  "seats": 2,
-  "note": "by the window"
-}</code></pre></figure>
-      <figure class="pane"><figcaption class="strip">skelpy person, after <code>"forgotten": true</code></figcaption><pre><code>"effect": "book",
-"args": {
-  "name": "forgotten",
-  "seats": "forgotten",
-  "note": "forgotten"
-}</code></pre></figure>
-    </div>
-    <p class="note">Excerpts of <code>skelpy person</code>, before and after <code>skelpy forget</code>.</p>
+<section class="prose" id="forget">
+  <div class="two">
+    <div class="stack reveal"><span class="eyebrow">The right to be forgotten</span><h2>One word. Every copy.</h2><p>What is personal is sealed with a key that belongs to the person it is about. <b>Forgetting destroys the key.</b> The store, the log, last night's backup and the one from two years ago go dark in the same instant, and the rest of every row stays readable.</p><p><button type="button" class="btn" data-flip="copies" data-go="Forget Ada" data-back="Put the drawing back">Forget Ada</button></p></div>
+    <div class="copies reveal" id="copies" style="--i:1"><div style="--i:0"><small>the store</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:1"><small>the log</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:2"><small>last night's backup</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:3"><small>a backup from 2024</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div></div>
   </div>
 </section>
 
-<section class="band deep">
-  <div class="container split flip">
-    <div class="head"><h2>The record prints itself.</h2><p class="lead">The page a regulator asks for is made from the program, so it cannot fall behind it.</p></div>
-    <figure class="pane wrap"><figcaption class="strip">skelpy processing examples/bistro</figcaption><pre><code>Where it is kept: the program's log, on its server, each personal value sealed with a key of its person kept apart from the log, so a copy or a backup of the log cannot open it once the key is deleted.</code></pre></figure>
+<section class="blue prose">
+  <div class="center reveal"><span class="eyebrow">Compliance</span><h2>The paperwork writes itself.</h2><p class="lead">The compiler already knows what personal data a program holds, where it goes, and who sees it. So it writes the documents the law asks for.</p></div>
+  <div class="cards checks">
+    <div class="card reveal"><span class="ico">§</span><h3>GDPR, article 30</h3><p><code>skelpy processing</code> prints the record of processing, from the program itself.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⤓</span><h3>Right of access</h3><p><code>skelpy person</code> prints as JSON everything held about one person.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">⌫</span><h3>Right to erasure</h3><p><code>skelpy forget</code> clears everything personal about one person, in the log and in every copy of it.</p></div>
+    <div class="card reveal"><span class="ico">⛨</span><h3>Cyber Resilience Act</h3><p><code>skelpy security</code> writes the security report the act asks for, and the software bill of materials.</p></div>
   </div>
 </section>
 
-<section class="band last">
-  <div class="container">
-    <h2>Mark the first field.</h2>
-    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{base}}questions/">Questions, answered</a></p>
-  </div>
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">A leak you cannot write is <span class="grad">a leak you never have.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}ai/">Skelpy for AI agents</a></div>
 </section>

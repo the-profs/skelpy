@@ -1,80 +1,122 @@
-<!--{"path":"database/","crumb":"Database","title":"Skelpy database: a durable event log with replay, time travel and erasure","description":"The state of a Skelpy program lives on a durable log of events. Ask why a value is what it is, open the program at any past instant, copy and restore the log, and erase one person. Measured, and compared with PostgreSQL, SQLite and EventStoreDB."}-->
-<section class="band first">
-  <div class="container split">
-    <div class="head"><h1>The log is the database.</h1><p class="lead">Every change is an event, kept in order, for good.</p><p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a></p></div>
-    <div class="stack">
-      <div class="duo prints">
-        <figure><div class="plate"><img src="{{base}}assets/shots/life-at.png" width="448" height="560" alt="The Game of Life served as it was after two events, at generation 2"></div><figcaption>Opened after the second event: generation 2.</figcaption></figure>
-        <figure><div class="plate"><img src="{{base}}assets/shots/life-two.png" width="448" height="560" alt="The Game of Life as it is now, at generation 4"></div><figcaption>The same log, now: generation 4.</figcaption></figure>
-      </div>
-      <ol class="run few" style="--cols:4" data-draw>
-        <li class="built"><div><b class="num">#1</b><small class="num">08:24:30.939</small></div></li>
-        <li class="built"><div><b class="num">#2</b><small class="num">08:24:31.303</small></div></li>
-        <li><div><b class="num">#3</b><small class="num">08:24:31.670</small></div></li>
-        <li><div><b class="num">#4</b><small class="num">08:24:32.037</small></div></li>
-      </ol>
+<!--{"path":"database/","crumb":"Database","title":"Skelpy database: an event-sourced store with time travel","description":"Every commit is an event in a durable log you can replay, copy and restore. Keep PostgreSQL, MySQL or SQLite too, with every SQL statement checked before the program runs."}-->
+<section class="hero small split">
+  <div class="sky" aria-hidden="true"></div>
+  <div class="say">
+  <h1 class="reveal"><span class="eyebrow">Skelpy for data</span>A database that <span class="grad">remembers everything.</span></h1>
+  <p class="lead reveal" style="--i:1">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. And when a person asks to be forgotten, <b>forget them for real, in every copy and every backup.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/spec/log.md">The log, specified</a></div>
+  </div>
+  <div class="fig time" aria-hidden="true"><p>// skelpy dev --at &lt;instant&gt;</p><p class="big">tables = <b></b></p><div class="track"><i></i></div><p class="ends"><span>the first event</span><span>now</span></p></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>State is a consequence. The log is the truth.</h2>
+      <ul class="ticks">
+        <li><b>Durable before the answer.</b> A commit is appended to the log, a store of Skelpy's own, before the caller hears "done".</li>
+        <li><b>Time travel.</b> <code>skelpy dev --at &lt;instant&gt;</code> shows the program exactly as it was then.</li>
+        <li><b>Causes, not guesses.</b> <code>skelpy why</code> says which events of the log made a value.</li>
+        <li><b>Backups that are just copies.</b> <code>skelpy copy</code> and <code>skelpy restore</code>.</li>
+        <li><b>Live queries.</b> A <code>flow</code> is a query that stays up to date in every window, a few rows at a time.</li>
+        <li><b>Erasure by key.</b> Personal data is sealed in the log with the person's own key. <code>forget</code> deletes the key, so no copy can be read again.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="bistro.sky">
+record Booking {
+  id: Id
+  personal name of id: Text
+  seats: Int
+  note: Text
+}
+
+view Table(Booking) {
+  allow anyone
+  id
+  seats
+  note to id
+}
+
+shared bookings: List[Booking] = []
+
+// A live query: at most 20 rows reach a window,
+// and only the rows that change are sent again.
+export flow tonight(bookings) as Table limit 20 sort seats
+      </code-block>
+      <code-block lang="sh" title="terminal">
+# The state as it was at an instant
+skelpy dev bistro.sky --at <instant>
+
+# Which events of the log made this value
+skelpy why bistro.sky tables
+      </code-block>
     </div>
   </div>
 </section>
 
-<section class="band brief">
-  <div class="container split">
-    <div class="head"><h2>Open it at any instant.</h2><p class="lead">One flag serves the program as it was, read only. The left print above is this command.</p></div>
-    <p class="cmd"><code>skelpy dev life --at 2026-12-29T08:24:31.500Z</code><button class="btn small" type="button" data-copy>Copy</button></p>
+<section class="prose" id="replay">
+  <div class="center reveal"><span class="eyebrow">Your turn</span><h2>Drag time backwards.</h2><p class="lead">Six events on three shelves. Pull the handle to any moment, or press an event, and the state is what it was then. Not a backup. Not a guess. <b>The log, read up to that line.</b></p></div>
+  <div class="replay reveal" data-replay>
+    <ol class="log" aria-label="The log">
+      <li data-set="tea=4"><time>09:00</time><code>store("Tea", 4)</code></li>
+      <li data-set="rice=2"><time>09:20</time><code>store("Rice", 2)</code></li>
+      <li data-set="tea=3"><time>10:05</time><code>take("Tea", 1)</code></li>
+      <li data-set="salt=6"><time>11:30</time><code>store("Salt", 6)</code></li>
+      <li data-set="rice=0"><time>14:10</time><code>take("Rice", 2)</code></li>
+      <li data-set="salt=5"><time>16:45</time><code>take("Salt", 1)</code></li>
+    </ol>
+    <div class="then">
+      <p class="when">// the shelves at <output>16:45</output></p>
+      <dl>
+        <div><dt>Tea</dt><dd data-key="tea" style="--v:3"><i></i><b>3</b></dd></div>
+        <div><dt>Rice</dt><dd data-key="rice" style="--v:0"><i></i><b>0</b></dd></div>
+        <div><dt>Salt</dt><dd data-key="salt" style="--v:5"><i></i><b>5</b></dd></div>
+      </dl>
+      <label>Go back through the log<input type="range" min="0" max="6" value="6" step="1"></label>
+    </div>
+  </div>
+  <p class="fine center reveal">A drawing of a log of six events, replayed in your browser. Yours does this with <code>skelpy dev --at</code>, on every event your program ever made.</p>
+</section>
+
+<section class="blue prose">
+  <div class="center reveal"><span class="eyebrow">And your database too</span><h2>PostgreSQL, MySQL, SQLite. Checked before you run.</h2><p class="lead">Skelpy does not ask you to migrate anything. Point a program at the database you have, and the compiler becomes the strictest reviewer your SQL ever had.</p></div>
+  <div class="cards stack">
+    <div class="card reveal"><span class="ico">✓</span><h3>Asked ahead</h3><p><code>skelpy check --db</code> asks the database about every statement before the program runs. A wrong column is a compile error, not an incident.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⇵</span><h3>Written once</h3><p>A query waits outside the transaction, and a write goes through an outbox, delivered once by its key.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Secrets stay secret</h3><p>A connection is a <code>secret</code>: it is never stored, shown, or sent, and the compiler holds it to that.</p></div>
   </div>
 </section>
 
-<section class="band">
-  <div class="container split flip">
-    <div class="head"><h2>Ask why a value is what it is.</h2><p class="lead">Each event names the effect, the caller, the instant and the change.</p></div>
-    <figure class="pane wrap"><figcaption class="strip">skelpy why life generation</figcaption><pre><code>#1 2026-12-29T08:24:30.939Z step, called by 2175235f150113b9a1ac8df00872b752: 0 -&gt; 1
-#2 2026-12-29T08:24:31.303Z step, called by 2175235f150113b9a1ac8df00872b752: 1 -&gt; 2
-#3 2026-12-29T08:24:31.670Z step, called by 2175235f150113b9a1ac8df00872b752: 2 -&gt; 3
-#4 2026-12-29T08:24:32.037Z step, called by 2175235f150113b9a1ac8df00872b752: 3 -&gt; 4</code></pre></figure>
-  </div>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Compared</span><h2>A store built for what the others bolt on.</h2><p class="lead">Beside the databases you know, and the best-known event store.</p></div>
+  {{compare:database}}
+  {{race:database}}
 </section>
 
-<section class="band dark">
-  <div class="container">
-    <div class="head"><h2>Measured, before and after.</h2><p class="lead">Three runs of the store against itself, from the changelog.</p></div>
-    {{measured:#2,3,1}}
-    <p class="more"><a href="{{base}}performance/">Every measure, and how it was taken</a></p>
-  </div>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Measured</span><h2>Faster with every change. Here are the receipts.</h2></div>
+  {{measured}}
 </section>
 
-<section class="band">
-  <div class="container split">
-    <div class="head"><h2>Five commands of a log.</h2><p class="lead">Each is in the binary you installed.</p></div>
-    <div class="scroll"><table class="register">
-      <thead><tr><th>Command</th><th>What it does</th></tr></thead>
-      <tbody>
-        <tr><td class="num">skelpy why</td><td>Which events changed a value, who called them, and when.</td></tr>
-        <tr><td class="num">skelpy copy</td><td>Write the log to another file, or into a folder.</td></tr>
-        <tr><td class="num">skelpy restore</td><td>Put a copy back as the log.</td></tr>
-        <tr><td class="num">skelpy person</td><td>Everything held about one person, as JSON.</td></tr>
-        <tr><td class="num">skelpy forget</td><td>Clear what is personal of one person.</td></tr>
-      </tbody>
-    </table></div>
-  </div>
-</section>
-
-<section class="band">
-  <div class="container">
-    <div class="head"><h2>Beside PostgreSQL, SQLite and EventStoreDB.</h2></div>
-    {{compare:database}}
-    {{race:database}}
-  </div>
-</section>
-
-<section class="band deep" id="alone">
-  <div class="container">
-    <div class="head"><h2>Keep the database you have.</h2><p class="lead">PostgreSQL, MySQL and SQLite work beside the log, today. The store as a library inside your own application: {{coming:library}}</p><p class="more"><a href="{{base}}adopt/">Every piece, and where it plugs in</a></p></div>
-  </div>
-</section>
-
-<section class="band last">
-  <div class="container">
-    <h2>Keep every change.</h2>
-    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/guide.md">Read the guide</a></p>
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Keep your app. Take the store.</h2>
+      <p class="plug" aria-hidden="true"><span>your app</span><i></i><b>Skelpy store</b></p>
+      <p>The store under Skelpy is a product by itself: an event log with checkpoints, an index, archives sealed in a chain, and bytes that are specified, so every build reads every log.</p>
+      <ul class="ticks">
+        <li><b>A specification, not a secret.</b> The bytes of a value and the log are written down, and every build of Skelpy keeps them.</li>
+        <li><b>Beside your SQL.</b> Use the log for what must be replayed, and your database for the rest.</li>
+        <li><b>As a library.</b> The store and the runtime behind a C interface, on x86, ARM, and WebAssembly, for any language that can call C. {{coming:library}}</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <div class="onward">
+        <a class="card" href="{{base}}privacy/"><h3>Privacy</h3><p>What the store will never let out.</p><span class="go">Privacy by compiler →</span></a>
+        <a class="card" href="{{base}}adopt/"><h3>Piece by piece</h3><p>What plugs into what, in the stack you have.</p><span class="go">Adopt Skelpy →</span></a>
+      </div>
+    </div>
   </div>
 </section>
