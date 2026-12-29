@@ -1,9 +1,12 @@
 <!--{"path":"privacy/","crumb":"Privacy","title":"Privacy by design, enforced by the compiler | Skelpy","description":"Skelpy tracks personal data as a type. The compiler stops data leaks before the program runs, erases a person with one word, and writes your GDPR records for you."}-->
-<section class="hero small">
+<section class="hero small flip">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">Privacy by compiler</span>Privacy is not a policy. <span class="grad">It is a type.</span></h1>
   <p class="lead reveal" style="--i:1">Every data breach started as a line of code that somebody thought was fine. In Skelpy that line does not compile. The compiler knows whose data each value is, follows it through every function, list, and copy, and <b>stops it before it goes where it must not.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/design/personal.md">The design</a></div>
+  </div>
+  <div class="fig gate" aria-hidden="true"><p>// who may see it</p><div class="lane"><span class="chip">seats: Int</span><i></i><span class="chip">every window</span></div><div class="lane no"><span class="chip">name: Personal[Text]</span><i></i><span class="chip">every window</span></div><p class="err">error: a personal value needs a personal field</p></div>
 </section>
 
 <section class="prose">
@@ -59,7 +62,7 @@ Who sees each field
   </div>
 </section>
 
-<section class="prose">
+<section class="blue prose">
   <div class="center reveal"><span class="eyebrow">Compliance</span><h2>The paperwork writes itself.</h2><p class="lead">The compiler already knows what personal data a program holds, where it goes, and who sees it. So it writes the documents the law asks for.</p></div>
   <div class="cards">
     <div class="card reveal"><span class="ico">§</span><h3>GDPR, article 30</h3><p><code>skelpy processing</code> prints the record of processing, from the program itself.</p></div>

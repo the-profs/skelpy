@@ -123,6 +123,45 @@ function measured(most) {
     .join('')}</div><p class="fine reveal">Measured on Skelpy itself, before and after a change, and written in the <a href="${REPO}/blob/main/CHANGELOG.md">changelog</a> with the change that made it.</p>`
 }
 
+// The drawing of each sign a card carries, on a square of 24, in lines.
+const icon = {
+  'λ': '<path d="M6 4h2l8 16M11.5 11L6 20"/>',
+  '&lt;/&gt;': '<path d="M8.5 7L4 12l4.5 5M15.5 7L20 12l-4.5 5"/>',
+  '⇄': '<path d="M4 8h15M15 4l4 4-4 4M20 16H5M9 12l-4 4 4 4"/>',
+  '◴': '<circle cx="12" cy="12" r="8.5"/><path d="M12 7v5l3.5 2"/>',
+  '▣': '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  '⛨': '<path d="M12 3l7 3v5.5c0 4.3-2.9 7.6-7 9.5-4.1-1.9-7-5.2-7-9.5V6z"/><path d="M9 12l2.2 2.2L15 10.5"/>',
+  '✓': '<circle cx="12" cy="12" r="8.5"/><path d="M8 12.5l2.8 2.8L16 9.5"/>',
+  '≈': '<path d="M3 9c3-3 6 3 9 0s6-3 9 0M3 15c3-3 6 3 9 0s6-3 9 0"/>',
+  '∀': '<circle cx="12" cy="12" r="8.5"/><circle cx="12" cy="12" r="4.5"/><circle cx="12" cy="12" r=".6"/>',
+  '⏱': '<circle cx="12" cy="13" r="7.5"/><path d="M12 9v4l2.5 2M9.5 3h5"/>',
+  '?': '<circle cx="12" cy="12" r="8.5"/><path d="M9.5 9.5a2.5 2.5 0 114 2c-.9.7-1.5 1.2-1.5 2.5M12 17v.5"/>',
+  '¶': '<path d="M7 3h7l4 4v14H7zM14 3v4h4M10 12h5M10 16h5"/>',
+  'Δ': '<path d="M12 5l8 14H4z"/>',
+  '⚡': '<path d="M13 3L5 13h6l-1 8 8-10h-6z"/>',
+  '🛈': '<circle cx="12" cy="12" r="8.5"/><path d="M12 11v5M12 8v.5"/>',
+  '◔': '<path d="M5 19v-3M10 19v-7M15 19V8M20 19V4"/>',
+  '▦': '<rect x="4" y="4" width="7" height="7" rx="1"/><rect x="13" y="4" width="7" height="7" rx="1"/><rect x="4" y="13" width="7" height="7" rx="1"/><rect x="13" y="13" width="7" height="7" rx="1"/>',
+  '▶': '<path d="M4 8l8-4 8 4v8l-8 4-8-4zM4 8l8 4 8-4M12 12v8"/>',
+  '∞': '<path d="M4 12a8 8 0 0114-5.3M20 4v4h-4M20 12a8 8 0 01-14 5.3M4 20v-4h4"/>',
+  '⌘': '<circle cx="6" cy="6" r="2.5"/><circle cx="18" cy="6" r="2.5"/><circle cx="12" cy="18" r="2.5"/><path d="M8 8l3 7.5M16 8l-3 7.5M8.5 6h7"/>',
+  '♥': '<path d="M3 12h4l2.5-6 4 12 2.5-6h5"/>',
+  '⇵': '<path d="M7 20V4M7 4L4 7M7 4l3 3M17 4v16M17 20l-3-3M17 20l3-3"/>',
+  '§': '<path d="M12 4v16M5 8h14M5 8l-2 6h4zM19 8l-2 6h4zM8 20h8"/>',
+  '⤓': '<path d="M12 4v11M7.5 11l4.5 4.5 4.5-4.5M5 20h14"/>',
+  '⌫': '<path d="M9 5h11v14H9l-6-7zM12.5 9.5l4.5 5M17 9.5l-4.5 5"/>',
+  '◉': '<circle cx="12" cy="12" r="8.5"/><path d="M3.5 12h17M12 3.5c3 3 3 14 0 17M12 3.5c-3 3-3 14 0 17"/>',
+  '': '<rect x="7" y="3" width="10" height="18" rx="2"/><path d="M11 18h2"/>',
+  '{}': '<path d="M9 4c-2 0-3 1-3 3v2c0 1.5-1 3-2 3 1 0 2 1.5 2 3v2c0 2 1 3 3 3M15 4c2 0 3 1 3 3v2c0 1.5 1 3 2 3-1 0-2 1.5-2 3v2c0 2-1 3-3 3"/>',
+  '⌁': '<path d="M4 4l16 16M8.5 15.5a5 5 0 017 0M5.5 12.2A9 9 0 019 10M15 10a9 9 0 013.5 2.2"/>',
+  '⚙': '<rect x="7" y="7" width="10" height="10" rx="1.5"/><path d="M10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4"/>',
+  '▤': '<rect x="4" y="5" width="16" height="6" rx="1.5"/><rect x="4" y="13" width="16" height="6" rx="1.5"/><path d="M7.5 8h.5M7.5 16h.5"/>',
+  '#': '<path d="M9 4L7 20M17 4l-2 16M4 9h16M3.5 15h16"/>',
+  '∑': '<path d="M4 20V10M10 20V4M16 20v-7M21 20H3"/>',
+  '&gt;_': '<rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10l3 2.5L7 15M12.5 15H17"/>',
+}
+const icons = (html) => html.replace(/<span class="ico">([^<]*)<\/span>/g, (all, sign) => (icon[sign] ? `<span class="ico"><svg viewBox="0 0 24 24" aria-hidden="true">${icon[sign]}</svg></span>` : all))
+
 function fill(html) {
   return html
     .replace(/\{\{compare:(\w+)\}\}/g, (_, piece) => matrix(piece))
@@ -144,7 +183,7 @@ function page(file) {
   const source = readFileSync(join(here, 'pages', file), 'utf8')
   const end = source.indexOf('-->')
   const meta = JSON.parse(source.slice(4, end))
-  return { ...meta, body: blocks(fill(source.slice(end + 3))) }
+  return { ...meta, body: icons(blocks(fill(source.slice(end + 3)))) }
 }
 
 // What a search engine reads of a page beside its words.

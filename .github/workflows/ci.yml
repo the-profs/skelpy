@@ -6,6 +6,8 @@ name: CI
 on:
   push:
     branches: [main]
+    # The site is built and published by pages.yml, and nothing here reads it.
+    paths-ignore: [site/**, .github/workflows/pages.yml]
   pull_request:
   workflow_dispatch:
 

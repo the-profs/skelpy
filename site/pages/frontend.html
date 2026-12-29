@@ -1,9 +1,12 @@
 <!--{"path":"frontend/","crumb":"Front end","title":"Skelpy front end: live UI in HTML and CSS, with no API calls","description":"Build reactive, real-time user interfaces in plain HTML and CSS. Skelpy screens need no fetch, no client cache and no state manager: the compiler sends what changed."}-->
-<section class="hero small">
+<section class="hero small flip">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">Skelpy for the front end</span>A front end with <span class="grad">nothing to fetch.</span></h1>
   <p class="lead reveal" style="--i:1">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <b>The data is simply there, and it is always the latest.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md#views">Views in the reference</a></div>
+  </div>
+  <div class="fig live" aria-hidden="true"><p>// tonight, live in every window</p><ol><li style="--i:0"><span>table 4</span><b>2 seats</b></li><li style="--i:2"><span>table 7</span><b>5 seats</b></li><li style="--i:1"><span>table 9</span><b>3 seats</b></li><li style="--i:3"><span>table 12</span><b>4 seats</b></li></ol><p>only the row that changed is sent</p></div>
 </section>
 
 <section class="prose">
@@ -48,7 +51,7 @@
   </div>
 </section>
 
-<section class="prose">
+<section class="blue prose">
   <div class="center reveal"><span class="eyebrow">Live by default</span><h2>Real time is not a feature. It is the floor.</h2><p class="lead">Every window sees a change as soon as it commits. You do nothing to get it, and you cannot forget to add it.</p></div>
   <div class="cards">
     <div class="card reveal"><span class="ico">Δ</span><h3>Only what changed</h3><p>A list reaches a phone as a window of rows, and only the rows that changed are sent again. Totals are worked out on the server, and only the numbers travel.</p></div>

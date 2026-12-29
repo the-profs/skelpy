@@ -71,6 +71,20 @@ if (!still && matchMedia('(hover: hover)').matches) {
   }
 }
 
+// A scene holds still while the page is read through it: how far through, from 0 to 1, moves what is on its stage.
+const scenes = [...document.querySelectorAll('.scene')]
+if (scenes.length) {
+  const place = () => {
+    for (const scene of scenes) {
+      const box = scene.getBoundingClientRect()
+      scene.style.setProperty('--p', Math.min(1, Math.max(0, -box.top / (box.height - innerHeight))).toFixed(4))
+    }
+  }
+  addEventListener('scroll', place, { passive: true })
+  addEventListener('resize', place)
+  place()
+}
+
 // A card lights where the pointer is.
 for (const card of document.querySelectorAll('.card')) {
   card.addEventListener('pointermove', (event) => {

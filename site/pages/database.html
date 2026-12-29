@@ -1,9 +1,12 @@
 <!--{"path":"database/","crumb":"Database","title":"Skelpy database: an event-sourced store with time travel","description":"Every commit is an event in a durable log you can replay, copy and restore. Keep PostgreSQL, MySQL or SQLite too, with every SQL statement checked before the program runs."}-->
-<section class="hero small">
+<section class="hero small split">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">Skelpy for data</span>A database that <span class="grad">remembers everything.</span></h1>
   <p class="lead reveal" style="--i:1">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. And when a person asks to be forgotten, <b>forget them for real, in every copy and every backup.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/spec/log.md">The log, specified</a></div>
+  </div>
+  <div class="fig time" aria-hidden="true"><p>// skelpy dev --at &lt;instant&gt;</p><p class="big">tables = <b></b></p><div class="track"><i></i></div><p class="ends"><span>the first event</span><span>now</span></p></div>
 </section>
 
 <section class="prose">
@@ -52,7 +55,7 @@ skelpy why bistro.sky tables
   </div>
 </section>
 
-<section class="prose">
+<section class="blue prose">
   <div class="center reveal"><span class="eyebrow">And your database too</span><h2>PostgreSQL, MySQL, SQLite. Checked before you run.</h2><p class="lead">Skelpy does not ask you to migrate anything. Point a program at the database you have, and the compiler becomes the strictest reviewer your SQL ever had.</p></div>
   <div class="cards">
     <div class="card reveal"><span class="ico">✓</span><h3>Asked ahead</h3><p><code>skelpy check --db</code> asks the database about every statement before the program runs. A wrong column is a compile error, not an incident.</p></div>

@@ -1,11 +1,14 @@
 <!--{"path":"install/","crumb":"Install","title":"Install Skelpy on Linux, macOS and Windows in one command","description":"Install the Skelpy programming language with one command. One binary, nothing else to set up. Run your first live program in two windows in a minute."}-->
-<section class="hero small">
+<section class="hero small split">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">Install Skelpy</span>One command. <span class="grad">One file.</span></h1>
   <p class="lead reveal" style="--i:1">The whole of Skelpy, the compiler, the server, the store, and the tools, is a single binary. Nothing else to install, nothing to configure.</p>
   <div class="install reveal" style="--i:2"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="copy" type="button">Copy</button></div>
   <div class="install win reveal" style="--i:3"><code>irm https://raw.githubusercontent.com/the-profs/skelpy/main/install.ps1 | iex</code><button class="copy" type="button">Copy</button></div>
   <p class="lead reveal" style="--i:4">The first line is for Linux and macOS, the second for Windows, in PowerShell. Each fetches the <a href="{{repo}}/releases/latest">latest release</a> and checks it against the sums the release publishes.</p>
+  </div>
+  <div class="fig typed" aria-hidden="true"><p style="--i:0;--c:31">$ curl -fsSL .../install.sh | sh</p><p style="--i:1;--c:39">$ skelpy dev examples/bistro/bistro.sky</p><p class="out" style="--i:2;--c:25">-&gt; http://localhost:4173</p><p class="out" style="--i:3;--c:36">open it in two windows. change one.</p></div>
 </section>
 
 <section class="prose">

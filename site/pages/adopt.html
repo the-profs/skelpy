@@ -1,9 +1,12 @@
 <!--{"path":"adopt/","crumb":"Adopt","title":"Adopt Skelpy one piece at a time, inside the stack you have","description":"Use only the Skelpy front end, back end, database, device clients or language. See what each piece plugs into, and bring Skelpy into your stack without a rewrite."}-->
-<section class="hero small">
+<section class="hero small flip">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">Adopt Skelpy piece by piece</span>Keep your stack. <span class="grad">Add one piece.</span></h1>
   <p class="lead reveal" style="--i:1">Nobody rewrites a working product for a new language, and nobody should. So Skelpy comes apart. The language, the screens, the server, the store, and the clients are separate pieces with specified edges. <b>Take the one that solves today's problem. The rest of your stack does not notice.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="#pieces">See the pieces</a></div>
+  </div>
+  <div class="fig swap" aria-hidden="true"><p>// your stack</p><ol><li style="--i:0"><span>your front end</span><b>Skelpy screens</b></li><li style="--i:1"><span>your API</span><b>Skelpy effects</b></li><li style="--i:2"><span>your database</span><b>Skelpy store</b></li><li style="--i:3"><span>your mobile app</span><b>Skelpy clients</b></li></ol><p>one piece at a time, the rest untouched</p></div>
 </section>
 
 <section class="prose" id="pieces">
@@ -24,9 +27,9 @@
   </div>
 </section>
 
-<section class="prose">
+<section class="blue prose">
   <div class="center reveal"><span class="eyebrow">A path that never needs a rewrite</span><h2>Start small. Stop whenever you like.</h2></div>
-  <div class="cards">
+  <div class="cards rows">
     <div class="card reveal"><span class="ico">1</span><h3>One live screen</h3><p>Pick the page your users keep refreshing: the board, the queue, the stock. Build it in Skelpy on the database you already have. Leave everything else alone.</p></div>
     <div class="card reveal" style="--i:1"><span class="ico">2</span><h3>One door in, one door out</h3><p>Your back end calls Skelpy through a gate, signed and delivered once. Skelpy calls your services through an outbox. Two systems, no shared mess.</p></div>
     <div class="card reveal" style="--i:2"><span class="ico">3</span><h3>The sensitive part</h3><p>Move what touches personal data, and let the compiler hold the line, write the GDPR record, and answer "who can see this?"</p></div>

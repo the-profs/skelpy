@@ -1,9 +1,12 @@
 <!--{"path":"language/","crumb":"The language","title":"The Skelpy language: typed, tested and checked before it runs","description":"Skelpy is a statically typed programming language with exhaustive match, exact decimals, built-in tests, property tests, benchmarks and docs. Every mistake shows the fix."}-->
-<section class="hero small">
+<section class="hero small split">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">The Skelpy language</span>Sure <span class="grad">before it runs.</span></h1>
   <p class="lead reveal" style="--i:1">A typed language that reads like plain sentences and refuses to guess. Every kind is known before the program starts. Every case is covered or it does not compile. The tests live in the same file as the code, and <b>the compiler runs them against a network that misbehaves.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/guide.md">Read the guide</a></div>
+  </div>
+  <div class="fig pipe" aria-hidden="true"><p>// skelpy check</p><code class="chip">stock &lt;- stock - 1</code><ol><li class="step" style="--i:1">every kind known</li><li class="step" style="--i:2">every case covered</li><li class="step" style="--i:3">nobody sees what they must not</li><li class="step" style="--i:4">tests pass, 1,000 times over</li></ol><p class="step" style="--i:5"><b>ready to run</b></p></div>
 </section>
 
 <section class="prose">
@@ -48,7 +51,7 @@ test "three in a row turn over, and turn back" {
   </div>
 </section>
 
-<section class="prose">
+<section class="blue prose">
   <div class="center reveal"><span class="eyebrow">Tests are part of the language</span><h2>The test suite you always meant to write.</h2></div>
   <div class="cards">
     <div class="card reveal"><span class="ico">✓</span><h3><code>test</code></h3><p>A test sits beside the code it checks, speaks as a person, <code>buy() as anna</code>, and reads the state directly. No mocks to wire, no server to start.</p></div>

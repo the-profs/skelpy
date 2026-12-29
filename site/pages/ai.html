@@ -1,9 +1,12 @@
 <!--{"path":"ai/","crumb":"AI","title":"A programming language built for AI agents and MCP | Skelpy","description":"Skelpy serves its documentation, compiler and tests to AI coding agents over MCP, publishes its grammar for constrained decoding, and explains every mistake with the fix."}-->
-<section class="hero small">
+<section class="hero small split">
   <div class="sky" aria-hidden="true"></div>
+  <div class="say">
   <h1 class="reveal"><span class="eyebrow">Skelpy for AI agents</span>The language your agent <span class="grad">gets right.</span></h1>
   <p class="lead reveal" style="--i:1">An AI model writes a full-stack feature across six files in four dialects, and something between them is always slightly wrong. Skelpy gives it one program, one checker, and one answer for every mistake. <b>Less to write. Nothing to wire. A compiler that says exactly what to fix.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/measure.md">The measure</a></div>
+  </div>
+  <div class="fig loop" aria-hidden="true"><ol><li class="step" style="--i:0">write</li><li class="step" style="--i:1">check</li><li class="step" style="--i:2">fix</li><li class="step" style="--i:3">pass</li></ol><p class="mid"><b>agent</b><br>and compiler</p></div>
 </section>
 
 <section class="prose">
@@ -33,9 +36,9 @@ skelpy explain personal-leak
   </div>
 </section>
 
-<section class="prose">
+<section class="blue prose">
   <div class="center reveal"><span class="eyebrow">Why it works</span><h2>Agents fail at the seams. Skelpy has none.</h2></div>
-  <div class="cards">
+  <div class="cards rows">
     <div class="card reveal"><span class="ico">1</span><h3>One program</h3><p>No endpoint to keep in step with its caller, no type written twice, no cache to remember. What does not exist cannot be got wrong.</p></div>
     <div class="card reveal" style="--i:1"><span class="ico">✓</span><h3>A checker that closes the loop</h3><p>Every rule is checked before the program runs, and every mistake names its fix. An agent corrects itself in one turn, not ten.</p></div>
     <div class="card reveal" style="--i:2"><span class="ico">≈</span><h3>Tests that find what it missed</h3><p><code>skelpy test --simulate</code> runs what the agent wrote against delays, duplicates, and restarts.</p></div>
