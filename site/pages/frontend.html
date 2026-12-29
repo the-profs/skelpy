@@ -1,6 +1,6 @@
 <!--{"path":"frontend/","crumb":"Front end","title":"Skelpy front end: live UI in HTML and CSS, with no API calls","description":"Build reactive, real-time user interfaces in plain HTML and CSS. Skelpy screens need no fetch, no client cache and no state manager: the compiler sends what changed."}-->
 <section class="hero small">
-  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="sky" aria-hidden="true"></div>
   <h1 class="reveal"><span class="eyebrow">Skelpy for the front end</span>A front end with <span class="grad">nothing to fetch.</span></h1>
   <p class="lead reveal" style="--i:1">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <b>The data is simply there, and it is always the latest.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md#views">Views in the reference</a></div>
@@ -58,6 +58,13 @@
     <div class="card reveal" style="--i:1"><span class="ico">▦</span><h3>Your widgets</h3><p>A chart, a map, an editor: import the JavaScript you already trust as a typed widget, with its props and its events.</p></div>
     <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Safe templates</h3><p>A screen receives only the fields its view lists. What a person must not see never reaches their browser, so no bug in the page can show it.</p></div>
   </div>
+</section>
+
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Compared</span><h2>A UI library draws the screen. Skelpy also fills it.</h2><p class="lead">Beside the three libraries most front ends are built on. They are superb at drawing. The data, the live updates, and the privacy are your job.</p></div>
+  {{compare:frontend}}
+  <div class="reveal" style="margin-top:3rem"><h3>The race we are getting ready for</h3></div>
+  {{race:frontend}}
 </section>
 
 <section class="prose">

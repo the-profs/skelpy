@@ -1,6 +1,6 @@
 <!--{"path":"backend/","crumb":"Back end","title":"Skelpy back end: a real-time transactional server you never write","description":"Effects are transactions, permissions are checked by the compiler, and live updates are built in. Ship the back end as one standalone binary for Linux, macOS and Windows."}-->
 <section class="hero small">
-  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="sky" aria-hidden="true"></div>
   <h1 class="reveal"><span class="eyebrow">Skelpy for the back end</span>The server <span class="grad">writes itself.</span></h1>
   <p class="lead reveal" style="--i:1">Say what may change, and who may change it. Skelpy makes the rest: the transactions, the permissions, the live updates to every client, the retries, the log. <b>One command turns it into one file you can ship anywhere.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md">The reference</a></div>
@@ -71,6 +71,13 @@ gate stripe secret stripe_key key event: Text { paid(id: Id) }
       </code-block>
     </div>
   </div>
+</section>
+
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Compared</span><h2>The back end, with the missing half already inside.</h2><p class="lead">Beside the three stacks Skelpy will race in the open. Each is excellent. Each leaves the hard parts to you.</p></div>
+  {{compare:backend}}
+  <div class="reveal" style="margin-top:3rem"><h3>The race we are getting ready for</h3></div>
+  {{race:backend}}
 </section>
 
 <section class="cta">

@@ -32,6 +32,8 @@ const pieces = {
   native: ['H1', 'H2'], // native functions and native systems
   library: ['H3'], // the runtime as a library
   tools: ['I1', 'I2'], // the language server, the formatter, and the debugger that replays
+  speed: ['E1', 'E2', 'E3'], // the fast runtime
+  machine: ['J1'],
 }
 
 // The version of the last release is written once, in Cargo.toml.
@@ -45,6 +47,7 @@ const nav = [
   ['native/', 'Devices'],
   ['privacy/', 'Privacy'],
   ['ai/', 'AI'],
+  ['performance/', 'Speed'],
   ['adopt/', 'Adopt'],
   ['roadmap/', 'Roadmap'],
 ]
@@ -84,8 +87,45 @@ function blocks(html) {
   })
 }
 
+// The comparisons of each piece and the measures the changelog gives are written once, in compare.json.
+const compare = JSON.parse(readFileSync(join(here, 'compare.json'), 'utf8'))
+const cell = { yes: ['yes', 'Built in'], add: ['add', 'Add-on'], no: ['no', 'No'] }
+
+// A piece beside three others, row by row.
+function matrix(piece) {
+  const { with: others, rows } = compare.pieces[piece]
+  const head = ['Skelpy', ...others].map((name, at) => `<th scope="col"${at ? '' : ' class="me"'}>${escape(name)}</th>`).join('')
+  const body = rows
+    .map(([what, ...cells], row) => `<tr style="--i:${row}"><th scope="row">${escape(what)}</th>${cells.map((value, at) => `<td class="${cell[value]?.[0] ?? 'add'}${at ? '' : ' me'}">${escape(cell[value]?.[1] ?? value)}</td>`).join('')}</tr>`)
+    .join('')
+  return `<div class="scroll reveal"><table class="matrix"><thead><tr><td></td>${head}</tr></thead><tbody>${body}</tbody></table></div><p class="fine reveal">${escape(compare.legend)}</p>`
+}
+
+// What will be measured against the others, each on its line and none ahead: a number is drawn when it is measured.
+function race(piece) {
+  const { with: others, race: measures } = compare.pieces[piece]
+  const lanes = ['Skelpy', ...others].map((name, at) => `<li${at ? '' : ' class="me"'} style="--i:${at}"><b>${escape(name)}</b><i></i><span>on the line</span></li>`).join('')
+  return `<div class="race reveal"><ol>${lanes}</ol><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><p>Same machine, same load, the method and every number published, the ones we lose too. <a href="${BASE}roadmap/#stage-e">Stage E of the roadmap</a>.</p></div>`
+}
+
+const time = (micros) => (micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
+
+// What Skelpy measured of itself, before a change and after it, as the changelog says it.
+function measured(most) {
+  return `<div class="bars">${compare.measured
+    .slice(0, most)
+    .map(({ what, before, now, under }, at) => {
+      const times = Math.round(before / now)
+      return `<figure class="bar reveal" style="--i:${at}"><figcaption>${escape(what)}<b>${under ? 'over ' : ''}<span data-count="${times}">${times.toLocaleString('en')}</span>× faster</b></figcaption><div class="was"><i></i><span>${time(before)} before</span></div><div class="is"><i style="--to:${Math.max(0.6, (now / before) * 100)}%"></i><span>${under ? 'under ' : ''}${time(now)} now</span></div></figure>`
+    })
+    .join('')}</div><p class="fine reveal">Measured on Skelpy itself, before and after a change, and written in the <a href="${REPO}/blob/main/CHANGELOG.md">changelog</a> with the change that made it.</p>`
+}
+
 function fill(html) {
   return html
+    .replace(/\{\{compare:(\w+)\}\}/g, (_, piece) => matrix(piece))
+    .replace(/\{\{race:(\w+)\}\}/g, (_, piece) => race(piece))
+    .replace(/\{\{measured(?::(\d+))?\}\}/g, (_, most) => measured(most ? Number(most) : undefined))
     .replace(/\{\{coming:(\w+)\}\}/g, (_, piece) => {
       if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
       return pieces[piece].every((id) => steps.get(id).done) ? '' : '<span class="tag next">Coming</span>'

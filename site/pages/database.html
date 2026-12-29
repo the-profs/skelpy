@@ -1,6 +1,6 @@
 <!--{"path":"database/","crumb":"Database","title":"Skelpy database: an event-sourced store with time travel","description":"Every commit is an event in a durable log you can replay, copy and restore. Keep PostgreSQL, MySQL or SQLite too, with every SQL statement checked before the program runs."}-->
 <section class="hero small">
-  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <div class="sky" aria-hidden="true"></div>
   <h1 class="reveal"><span class="eyebrow">Skelpy for data</span>A database that <span class="grad">remembers everything.</span></h1>
   <p class="lead reveal" style="--i:1">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. And when a person asks to be forgotten, <b>forget them for real, in every copy and every backup.</b></p>
   <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/spec/log.md">The log, specified</a></div>
@@ -59,6 +59,18 @@ skelpy why bistro.sky tables
     <div class="card reveal" style="--i:1"><span class="ico">⇵</span><h3>Written once</h3><p>A query waits outside the transaction, and a write goes through an outbox, delivered once by its key.</p></div>
     <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Secrets stay secret</h3><p>A connection is a <code>secret</code>: it is never stored, shown, or sent, and the compiler holds it to that.</p></div>
   </div>
+</section>
+
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Compared</span><h2>A store built for what the others bolt on.</h2><p class="lead">Beside the databases you know, and the best-known event store.</p></div>
+  {{compare:database}}
+  <div class="reveal" style="margin-top:3rem"><h3>The race we are getting ready for</h3></div>
+  {{race:database}}
+</section>
+
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Measured</span><h2>Faster with every change. Here are the receipts.</h2></div>
+  {{measured}}
 </section>
 
 <section class="prose">
