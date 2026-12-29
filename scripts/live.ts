@@ -5,7 +5,7 @@
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startDev, until } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
@@ -26,10 +26,6 @@ try {
   const served = await (await fetch(dev.url)).text();
   report.check("the page is served with the program's name and its language", served.includes('<html lang="en">') && served.includes("<title>tables</title>"));
   await page.goto(dev.url);
-  const until = async (check: () => Promise<boolean>, ms = 6000) => {
-    for (const end = Date.now() + ms; Date.now() < end; await page.waitForTimeout(50)) if (await check()) return true;
-    return false;
-  };
   const shows = (selector: string, want: string) => until(async () => (await page.locator(selector).count()) > 0 && (await page.locator(selector).textContent()) === want);
   const titled = (want: string) => until(async () => (await page.title()) === want);
   report.check("a view titles its page, and a text is in the form its number is counted in", (await shows("#tables", "1 table")) && (await titled("1 table, Bistro")));

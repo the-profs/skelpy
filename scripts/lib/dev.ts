@@ -90,6 +90,13 @@ export async function startDev(program: string, before: (copy: string) => void =
   return { url, dir, stop: end, logs: () => logged };
 }
 
+// Asks again until the answer is yes or the time is over. What a window shows arrives when the network brings it, and
+// two things one call changes may be drawn a frame apart, so a check that reads once is a check that fails some days.
+export async function until(check: () => Promise<boolean>, ms = 6000): Promise<boolean> {
+  for (const end = Date.now() + ms; Date.now() < end; await new Promise((done) => setTimeout(done, 40))) if (await check()) return true;
+  return false;
+}
+
 export function reporter() {
   let failed = false;
   return {

@@ -3,7 +3,7 @@
 // keeps what was typed; that what the page has no words for, a `reject` of the same effect or the text another gives as
 // its `err`, is said by the window; and that what chooses the language shows the one in use. It needs Playwright with a
 // browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startDev, until } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
@@ -53,7 +53,8 @@ try {
 
   await store(english, "Tea", "3");
   report.check("a call that is taken clears it", (await shows(english, "Tea: 3/3")) && (await saysNoErr(shelf(english, "Tea"))));
-  report.check("and the form starts again", (await typed(english, "Tea")) === "1");
+  // The row is drawn again by what the store sends, and the form starts again when its call is answered: either may be first.
+  report.check("and the form starts again", await until(async () => (await typed(english, "Tea")) === "1", 3000));
   await store(english, "Tea", "1");
   report.check("another err is said with other words", await shows(english, "The shelf is full"));
 
