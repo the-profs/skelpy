@@ -1,76 +1,56 @@
-<!--{"path":"ai/","crumb":"AI","title":"A programming language built for AI agents and MCP | Skelpy","description":"Skelpy serves its documentation, compiler and tests to AI coding agents over MCP, publishes its grammar for constrained decoding, and explains every mistake with the fix."}-->
-<section class="hero small split">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Skelpy for AI agents</span>The language your agent <span class="grad">gets right.</span></h1>
-  <p class="lead reveal" style="--i:1">An AI model writes a full-stack feature across six files in four dialects, and something between them is always slightly wrong. Skelpy gives it one program, one checker, and one answer for every mistake. <b>Less to write. Nothing to wire. A compiler that says exactly what to fix.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/measure.md">The measure</a></div>
-  </div>
-  <div class="fig loop" aria-hidden="true"><ol><li class="step" style="--i:0">write</li><li class="step" style="--i:1">check</li><li class="step" style="--i:2">fix</li><li class="step" style="--i:3">pass</li></ol><p class="mid"><b>agent</b><br>and compiler</p></div>
-</section>
-
-<section class="prose" id="loop">
-  <div class="center reveal"><span class="eyebrow">Watch the loop close</span><h2>A typo. Caught, explained, mended. Nobody called a human.</h2><p class="lead">The compiler's lines below are its own words. An agent does not have to guess what went wrong: the answer names the line, the cause, and the command that mends it.</p></div>
-  <div class="talk reveal">
-    <p class="who agent" style="--i:0"><b>agent</b>writes <code>buy()</code> in <code>shop.sky</code></p>
-    <pre class="who check" style="--i:1"><b>$ skelpy check</b>error: unknown name stok
- --&gt; shop.sky:5:3
+<!--{"path":"ai/","crumb":"AI","title":"Skelpy for AI agents: the compiler, the tests and the docs over MCP","description":"Skelpy serves its documentation, its compiler and its tests to AI coding agents over MCP, sets an agent up with one command, publishes its grammar for constrained decoding, and answers every mistake with a fix an agent can apply."}-->
+<section class="band first">
+  <div class="container split">
+    <div class="head"><h1>Agents write it. The compiler checks it.</h1><p class="lead">One command gives an agent the documentation, the compiler and the tests.</p><p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a></p></div>
+    <div class="stack">
+      <figure class="pane"><figcaption class="strip">skelpy agents .</figcaption><pre><code>.mcp.json: written
+AGENTS.md: written
+.agents/skills/skelpy/SKILL.md: written
+.claude/skills/skelpy/SKILL.md: written</code></pre></figure>
+      <figure class="pane"><figcaption class="strip">skelpy check name.sky</figcaption><pre><code>error: unknown name stok
+ --&gt; name.sky:5:3
   |
 5 |   stok &lt;- stock - 1
   |   ^^^^
   = help: did you mean `stock`?
   = fix: `stok` to `stock`; skelpy check --fix makes it
-  = see: skelpy explain unknown-name</pre>
-    <p class="who agent" style="--i:2"><b>agent</b>runs the fix it was handed</p>
-    <pre class="who check ok" style="--i:3"><b>$ skelpy check --fix</b>shop.sky:5:3: `stok` to `stock`
-shop.sky: ok (0 screens, 1 effect)</pre>
-    <p class="who agent" style="--i:4"><b>agent</b>runs the tests</p>
-    <pre class="who check ok" style="--i:5"><b>$ skelpy test</b>shop.sky: ok
-2 tests in 1 program</pre>
-  </div>
-</section>
-
-<section class="prose">
-  <div class="two topped">
-    <div class="stack reveal">
-      <h2>One command, and your agent speaks Skelpy.</h2>
-      <ul class="ticks">
-        <li><b><code>skelpy mcp</code></b> serves the language over the Model Context Protocol: the documentation, and <code>check</code>, <code>test</code>, and <code>map</code> as tools.</li>
-        <li><b>It reads a running server,</b> and changes it only once a person says yes.</li>
-        <li><b><code>skelpy agents</code></b> writes <code>.mcp.json</code>, a section of <code>AGENTS.md</code>, and an Agent Skill into your project.</li>
-        <li><b>A grammar to decode by.</b> The grammar is written once and published as GBNF and Lark, so a model can be held to programs that parse.</li>
-        <li><b>Mistakes as JSON,</b> each with its edits, and each kind with a page that shows the program fixed.</li>
-      </ul>
-    </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="sh" title="terminal">
-# Set a project up for agents
-skelpy agents
-
-# Serve the language to an agent
-skelpy mcp
-
-# The page of a kind of mistake, with the fix
-skelpy explain personal-leak
-      </code-block>
+  = see: skelpy explain unknown-name</code></pre></figure>
     </div>
   </div>
 </section>
 
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">Why it works</span><h2>Agents fail at the seams. Skelpy has none.</h2></div>
-  <div class="cards count">
-    <div class="card reveal"><span class="ico">1</span><h3>One program</h3><p>No endpoint to keep in step with its caller, no type written twice, no cache to remember. What does not exist cannot be got wrong.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">✓</span><h3>A checker that closes the loop</h3><p>Every rule is checked before the program runs, and every mistake names its fix. An agent corrects itself in one turn, not ten.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">≈</span><h3>Tests that find what it missed</h3><p><code>skelpy test --simulate</code> runs what the agent wrote against delays, duplicates, and restarts.</p></div>
-    <div class="card reveal"><span class="ico">⛨</span><h3>Guardrails in the type system</h3><p>An agent cannot leak personal data or widen a permission by accident: the program does not compile.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">Δ</span><h3>Review in plain words</h3><p><code>skelpy map --diff</code> prints what a change did to who may do and see what. You review the rules, not the diff.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">∑</span><h3>Measured, in the open</h3><p>The repository holds a measure of how well a model writes Skelpy compared with TypeScript, with hidden checks that are the same for both.</p></div>
+<section class="band dark">
+  <div class="container split">
+    <div class="head"><h2>Every kind of mistake has a page.</h2><p class="lead">What it means, the program wrong, the program mended.</p></div>
+    <figure class="pane wrap"><figcaption class="strip">skelpy explain missing-case</figcaption><pre><code>A `match` has a case for each value of what it matches, so a tag added to an enum is a mistake at each `match` that says nothing of it, and not a program that goes on without it.</code></pre></figure>
   </div>
 </section>
 
-<section class="cta">
-  <div class="glow" aria-hidden="true"></div>
-  <h2 class="reveal">Give your agent <span class="grad">a language it cannot break.</span></h2>
-  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}language/">The language</a></div>
+<section class="band">
+  <div class="container split flip">
+    <div class="head"><h2>What an agent gets over MCP.</h2><p class="lead">Served on standard input and output by <code>skelpy mcp</code>.</p></div>
+    <div class="scroll"><table class="register">
+      <thead><tr><th>Asked for</th><th>Given</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Documentation</th><td>The language's own, matched to this version.</td></tr>
+        <tr><th scope="row">check</th><td>Every mistake of a program, with its fix when the compiler is sure.</td></tr>
+        <tr><th scope="row">test</th><td>The tests of a program, run.</td></tr>
+        <tr><th scope="row">map</th><td>The rules of a program in its own words.</td></tr>
+        <tr><th scope="row">Running servers</th><td>What the servers of the programs under the folder hold.</td></tr>
+      </tbody>
+    </table></div>
+  </div>
+</section>
+
+<section class="band brief">
+  <div class="container">
+    <div class="head"><h2>The grammar is published.</h2><p class="lead">As GBNF and as Lark, so a model can be held to programs that parse.</p><p class="acts"><a class="btn" href="{{docs}}/spec/grammar.md">Read the grammar</a></p></div>
+  </div>
+</section>
+
+<section class="band last">
+  <div class="container">
+    <h2>Set an agent up.</h2>
+    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/guide.md">Read the guide</a></p>
+  </div>
 </section>

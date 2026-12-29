@@ -1,74 +1,37 @@
-<!--{"path":"native/","crumb":"Devices","title":"Skelpy on devices: one program for web, iOS, Android and hardware","description":"One Skelpy program drives the browser, native iOS and Android apps, the terminal and hardware. Typed clients are made from the program, and work offline."}-->
-<section class="hero small wide">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Skelpy on devices</span>Every device is <span class="grad">a window.</span></h1>
-  <p class="lead reveal" style="--i:1">A browser tab. An iPhone. An Android tablet. A terminal. A sensor on a factory floor. To Skelpy they are the same thing: a window onto one program, receiving exactly what it may see, live. <b>Write the rules once. Reach everything with a screen, and everything without one.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}roadmap/">The roadmap</a></div>
-  </div>
-  <div class="fig sync" aria-hidden="true"><p class="hub"><b>one program</b> · stock = <b class="n"></b></p><div class="dev"><span class="ico">◉</span><span>browser</span><b class="n"></b></div><div class="dev"><span class="ico">▣</span><span>phone</span><b class="n"></b></div><div class="dev"><span class="ico">&gt;_</span><span>terminal</span><b class="n"></b></div><div class="dev"><span class="ico">⚙</span><span>hardware</span><b class="n"></b></div></div>
-</section>
-
-<section class="prose" id="try">
-  <div class="center reveal"><span class="eyebrow">Your turn</span><h2>Press it on any of them.</h2><p class="lead">Four clients, one program. Change the number on one and the other three have it before your finger is up. <b>No sync code was written for this, because there is none to write.</b></p></div>
-  <div class="devices reveal" data-shared>
-    <div class="dev-web"><p class="bar"><i></i><i></i><i></i><span>shop.example</span></p><small>in stock</small><b data-n>12</b><button type="button" data-bump="-1">Buy one</button></div>
-    <div class="dev-phone"><small>In stock</small><b data-n>12</b><button type="button" data-bump="-1">Buy</button></div>
-    <div class="dev-wall"><small>warehouse wall</small><b data-n>12</b><button type="button" data-bump="-3">Ship 3</button></div>
-    <div class="dev-sensor"><small>shelf sensor</small><b data-n>12</b><button type="button" data-bump="1">Restock</button></div>
-  </div>
-  <p class="fine center reveal">A drawing of four clients, running in your browser. The real ones speak one protocol to one program. {{coming:clients}}</p>
-</section>
-
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">One program, every client</span><h2>No second codebase. No third.</h2></div>
-  <div class="cards big">
-    <div class="card reveal"><span class="ico">◉</span><h3>The web, today</h3><p>Every screen runs in any browser, on any phone, with the client compiled to WebAssembly. <code>skelpy dev --host 0.0.0.0</code> puts your program on every device in the room.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico"></span><h3>iOS and Android {{coming:clients}}</h3><p>The client library in Rust, with bindings for Swift and Kotlin: the connection, the calls, and the previews, under the native interface you design.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">{}</span><h3>Clients made for you {{coming:clients}}</h3><p><code>skelpy client &lt;language&gt;</code> writes a typed client from the program. Change the program, and a client that no longer fits does not compile.</p></div>
-    <div class="card reveal"><span class="ico">⌁</span><h3>Offline {{coming:offline}}</h3><p>A client keeps what its views gave it and the calls made while offline. Back online, the server runs each behind the same <code>allow</code>, and a refusal comes back as a refusal.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">⚙</span><h3>Hardware {{coming:native}}</h3><p>Devices, ports, pins, files, and GPUs, declared with what they may do, asked from an effect, with a stand-in in tests.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">▤</span><h3>Embedded {{coming:library}}</h3><p>The runtime as a library with a C interface, on x86, ARM, and WebAssembly. Skelpy inside the app, not beside it.</p></div>
+<!--{"path":"native/","crumb":"Devices","title":"Skelpy on devices: one program for the browser, iOS, Android and hardware","description":"A Skelpy program runs in every browser today. Typed native clients, offline work and native functions are steps of the roadmap: this page lists each one and where it stands."}-->
+<section class="band first">
+  <div class="container split">
+    <div class="head"><h1>One program. Every device.</h1><p class="lead">It runs in every browser today. Native clients are roadmap steps.</p><p class="acts"><a class="btn primary" href="{{base}}roadmap/#stage-g">See stage G</a><a class="btn" href="{{base}}install/">Install Skelpy</a></p></div>
+    <figure><div class="plate"><img src="{{base}}assets/shots/bistro-one.png" width="448" height="560" alt="The bistro program, a booking form and two bookings, running in a narrow browser window"></div><figcaption>The bistro program in a browser window 448 points wide, photographed running.</figcaption></figure>
   </div>
 </section>
 
-<section class="prose">
-  <div class="two">
-    <div class="stack reveal">
-      <span class="eyebrow">Made for small screens and bad signal</span>
-      <h2>The phone gets a window, not the warehouse.</h2>
-      <ul class="ticks">
-        <li><b>A list arrives as a window of rows.</b> Only the rows that change are sent again.</li>
-        <li><b>Totals travel as numbers.</b> The server works them out over every row and sends the result.</li>
-        <li><b><code>skelpy dev --slow</code></b> shows what a phone on a weak connection would wait for, and the size of each patch.</li>
-        <li><b>The same permissions everywhere.</b> A device receives only what its person may see, so nothing private sits on a lost phone.</li>
-      </ul>
-    </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="sh" title="terminal">
-# On every device of your network, now
-skelpy dev app.sky --host 0.0.0.0
-
-# What a weak connection waits for
-skelpy dev app.sky --slow
-      </code-block>
-    </div>
+<section class="band dark">
+  <div class="container">
+    <div class="head"><h2>What is built, and what is not.</h2><p class="lead">Seven steps, read from the roadmap at every build.</p></div>
+    {{steps:G1,G2,G3,G4,H1,H2,H3}}
   </div>
 </section>
 
-<section class="prose">
-  <div class="two">
-    <div class="stack reveal">
-      <span class="eyebrow">On its own</span>
-      <h2>Keep your server. Take the client.</h2>
-      <p class="plug" aria-hidden="true"><span>your server</span><i></i><b>Skelpy client</b></p>
-      <p>The client library does one thing: it keeps a device in step with a server, with the calls numbered, the previews local, and the offline queue honest. It does not care what language the server is written in, as long as it speaks the protocol.</p>
-    </div>
-    <div class="reveal" style="--i:1">
-      <div class="onward">
-        <a class="card" href="{{base}}frontend/"><h3>Front end</h3><p>The screens that run in every browser today.</p><span class="go">Skelpy for the front end →</span></a>
-        <a class="card" href="{{base}}adopt/"><h3>Piece by piece</h3><p>What plugs into what, in the stack you have.</p><span class="go">Adopt Skelpy →</span></a>
-      </div>
-    </div>
+<section class="band">
+  <div class="container split">
+    <div class="head"><h2>The rules do not live in the client.</h2><p class="lead">Who sees a field is decided in the program. A new client cannot get it wrong.</p></div>
+    <figure class="pane wrap"><figcaption class="strip">skelpy map examples/bistro</figcaption><pre><code>Who sees each field
+- Booking.id: seen by anyone, through view Table and flow tonight on Home
+- Booking.name: personal data of id; no window sees it
+- Booking.note: seen by only the person id names, through view Table and flow tonight on Home</code></pre></figure>
+  </div>
+</section>
+
+<section class="band">
+  <div class="container">
+    <div class="head"><h2>Clients made from the program.</h2><p class="lead">A typed client for Swift, Kotlin or TypeScript is made from the program's own types, so an app cannot call what does not exist. {{coming:clients}}</p><p class="more"><a href="{{base}}adopt/">Every piece, and where it plugs in</a></p></div>
+  </div>
+</section>
+
+<section class="band last">
+  <div class="container">
+    <h2>Follow the build.</h2>
+    <p class="acts"><a class="btn primary" href="{{base}}roadmap/">Read the roadmap</a><a class="btn" href="{{repo}}">The code on GitHub</a></p>
   </div>
 </section>

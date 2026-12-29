@@ -1,0 +1,18 @@
+<!--{"path":"questions/","crumb":"Questions","title":"Skelpy, questions answered: what it is, what it replaces, what it costs","description":"What Skelpy is, whether it is a framework, whether one piece can be used alone, how it protects personal data, how it works with AI agents, and what it is not for."}-->
+<section class="band first">
+  <div class="container">
+    <div class="head"><h1>Eight questions, answered straight.</h1><p class="lead">What Skelpy is, what it replaces, and what it is not for.</p><p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{docs}}/guide.md">Read the guide</a></p></div>
+  </div>
+</section>
+<section>
+  <div class="container">
+    <div class="qa"><h2>What is Skelpy?</h2><p>An open-source programming language in which the server and the screens are one program. A <code>.sky</code> file holds the data, the rules and the tests. A <code>.skyview</code> file holds a screen. The compiler checks every rule before the program runs.</p></div>
+    <div class="qa"><h2>Is it a framework on JavaScript?</h2><p>No. It is a language of its own, with its own compiler, runtime and store, written in Rust and shipped as a single binary. The screen in the browser runs on WebAssembly.</p></div>
+    <div class="qa"><h2>Can I use only one part?</h2><p>Yes, that is the plan of the language. The front end, the back end, the store, the device clients and the language itself stand alone. The <a href="{{base}}adopt/">adoption page</a> says where each one stands.</p></div>
+    <div class="qa"><h2>Do I have to leave my database?</h2><p>No. A Skelpy program reads and writes PostgreSQL, MySQL and SQLite, and <code>skelpy check --db</code> asks the database about every statement before the program runs.</p></div>
+    <div class="qa"><h2>How is personal data protected?</h2><p>A person's data has its own kind, <code>Personal[T]</code>. The compiler follows it wherever it goes and refuses a program that would send it where it must not go. <code>forget caller</code> erases a person from the log and every copy of it.</p></div>
+    <div class="qa"><h2>Does it work with AI agents?</h2><p>Yes. <code>skelpy mcp</code> serves the language, its documentation and its checker to an agent over the Model Context Protocol, and the grammar is published as GBNF and Lark.</p></div>
+    <div class="qa"><h2>Is Skelpy free?</h2><p>Yes. Skelpy is open source under the MIT licence, and its code is on <a href="{{repo}}">GitHub</a>.</p></div>
+    <div class="qa"><h2>What is Skelpy not for?</h2><p>A site of pages that never change, a batch job with no interface, or an app that is mostly local animation. Skelpy is at its best where several windows look at data that changes.</p></div>
+  </div>
+</section>

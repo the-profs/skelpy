@@ -1,70 +1,70 @@
-<!--{"path":"adopt/","crumb":"Adopt","title":"Adopt Skelpy one piece at a time, inside the stack you have","description":"Use only the Skelpy front end, back end, database, device clients or language. See what each piece plugs into, and bring Skelpy into your stack without a rewrite."}-->
-<section class="hero small flip">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Adopt Skelpy piece by piece</span>Keep your stack. <span class="grad">Add one piece.</span></h1>
-  <p class="lead reveal" style="--i:1">Nobody rewrites a working product for a new language, and nobody should. So Skelpy comes apart. The language, the screens, the server, the store, and the clients are separate pieces with specified edges. <b>Take the one that solves today's problem. The rest of your stack does not notice.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="#pieces">See the pieces</a></div>
-  </div>
-  <div class="fig swap" aria-hidden="true"><p>// your stack</p><ol><li style="--i:0"><span>your front end</span><b>Skelpy screens</b></li><li style="--i:1"><span>your API</span><b>Skelpy effects</b></li><li style="--i:2"><span>your database</span><b>Skelpy store</b></li><li style="--i:3"><span>your mobile app</span><b>Skelpy clients</b></li></ol><p>one piece at a time, the rest untouched</p></div>
-</section>
-
-<section class="prose" id="build">
-  <div class="center reveal"><span class="eyebrow">Build your stack</span><h2>Which layer hurts today?</h2><p class="lead">Press one. That layer becomes Skelpy. <b>Everything else stays exactly as it is, in the language it is in.</b></p></div>
-  <div class="builder reveal" data-pick>
-    <div class="picks" role="group" aria-label="Choose a layer"><button type="button" data-key="front">Screens</button><button type="button" data-key="back">Server</button><button type="button" data-key="data">Database</button><button type="button" data-key="devices">Devices</button><button type="button" data-key="rules">Rules</button></div>
-    <div class="build">
-      <ol class="layers" aria-hidden="true"><li data-layer="front"><span>your screens</span><b>Skelpy screens</b></li><li data-layer="back"><span>your server</span><b>Skelpy server</b></li><li data-layer="data"><span>your database</span><b>Skelpy store</b></li><li data-layer="devices"><span>your mobile apps</span><b>Skelpy clients</b></li><li data-layer="rules"><span>your business rules</span><b>Skelpy language</b></li></ol>
-      <div class="edge"><p class="note" data-for="front"><small>where it plugs in</small>Your back end stays, in whatever language it is in, and feeds the screens through the protocol of data. Your own JavaScript components come along as typed widgets. {{coming:protocol}}<br><a href="{{base}}frontend/">Read about this piece →</a></p><p class="note" data-for="back"><small>where it plugs in</small>Your React, Vue, Svelte, Swift, or Kotlin app stays, and talks to it through typed clients made from the program. Your other services are reached through gates and calls over HTTP. {{coming:clients}}<br><a href="{{base}}backend/">Read about this piece →</a></p><p class="note" data-for="data"><small>where it plugs in</small>PostgreSQL, MySQL, and SQLite stay beside it. Your own application uses the store as a library: replay, time travel, erasure by key. {{coming:library}}<br><a href="{{base}}database/">Read about this piece →</a></p><p class="note" data-for="devices"><small>where it plugs in</small>The server you already run stays. Native iOS and Android apps, terminals, and hardware get one client library, with offline built in. {{coming:clients}}<br><a href="{{base}}native/">Read about this piece →</a></p><p class="note" data-for="rules"><small>where it plugs in</small>Any repository stays as it is. The rules you want proven become pure functions, checked and tested by the compiler, and called from Rust or anything that calls C. {{coming:library}}<br><a href="{{base}}language/">Read about this piece →</a></p></div>
-    </div>
-  </div>
-</section>
-
-<section class="prose" id="pieces">
-  <div class="reveal"><span class="eyebrow">What plugs into what</span><h2>Seven ways in.</h2></div>
-  <div class="scroll reveal" style="--i:1">
-  <table class="table">
-    <thead><tr><th>You want only</th><th>You take</th><th>It plugs into</th></tr></thead>
-    <tbody>
-      <tr><td><a href="{{base}}language/">The language</a></td><td>The compiler and its tools: <code>check</code>, <code>test</code>, <code>bench</code>, <code>doc</code>.</td><td>Any repository, today, for rules you want proven. Pure functions written in Rust, and the runtime as a library for any language that calls C. {{coming:library}}</td></tr>
-      <tr><td><a href="{{base}}frontend/">The front end</a></td><td><code>.skyview</code> screens and the client that keeps them live.</td><td>Your own JavaScript components, as typed widgets, today. Your existing back end, in any language, through the protocol of data. {{coming:protocol}}</td></tr>
-      <tr><td><a href="{{base}}backend/">The back end</a></td><td>Effects, permissions, and live data, built into one server file.</td><td>Your services, through gates and calls over HTTP, today. Your React, Vue, Svelte, Swift, or Kotlin app, through typed clients made from the program. {{coming:clients}}</td></tr>
-      <tr><td><a href="{{base}}database/">The database</a></td><td>The durable log: replay, time travel, erasure by key.</td><td>PostgreSQL, MySQL, and SQLite beside it, today. Your own application, with the store as a library. {{coming:library}}</td></tr>
-      <tr><td><a href="{{base}}native/">The devices</a></td><td>The client library, with offline built in.</td><td>Every browser, today. Native iOS and Android apps, terminals, and hardware. {{coming:clients}}</td></tr>
-      <tr><td><a href="{{base}}privacy/">The privacy checks</a></td><td><code>map</code>, <code>person</code>, <code>processing</code>, <code>security</code>, <code>forget</code>.</td><td>Your review and your compliance work, today: put the part of the product that touches personal data in Skelpy, and get its records written.</td></tr>
-      <tr><td><a href="{{base}}ai/">The AI tooling</a></td><td><code>skelpy mcp</code> and <code>skelpy agents</code>.</td><td>Any agent that speaks the Model Context Protocol, today.</td></tr>
-    </tbody>
-  </table>
-  </div>
-</section>
-
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">A path that never needs a rewrite</span><h2>Start small. Stop whenever you like.</h2></div>
-  <div class="cards steps">
-    <div class="card reveal"><span class="ico">1</span><h3>One live screen</h3><p>Pick the page your users keep refreshing: the board, the queue, the stock. Build it in Skelpy on the database you already have. Leave everything else alone.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">2</span><h3>One door in, one door out</h3><p>Your back end calls Skelpy through a gate, signed and delivered once. Skelpy calls your services through an outbox. Two systems, no shared mess.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">3</span><h3>The sensitive part</h3><p>Move what touches personal data, and let the compiler hold the line, write the GDPR record, and answer "who can see this?"</p></div>
-    <div class="card reveal"><span class="ico">4</span><h3>The next piece, or not</h3><p>Each piece earns its place by itself. Skelpy never asks for the whole stack. It just keeps making the next piece the easy choice.</p></div>
-  </div>
-</section>
-
-<section class="prose">
-  <div class="two">
-    <div class="stack reveal">
-      <span class="eyebrow">Why this is possible</span>
-      <h2>The edges are written down.</h2>
-      <p>A piece can stand alone only if its edges are specified, not implied. Skelpy's are: the grammar, the bytes of a value, the log, and the protocols each have a specification, and a conformance suite holds every build to them.</p>
-      <ul class="ticks">
-        <li><a href="{{docs}}/spec/grammar.md">The grammar</a>, written once.</li>
-        <li><a href="{{docs}}/spec/values.md">The bytes of a value</a> and <a href="{{docs}}/spec/log.md">the log</a>.</li>
-        <li><a href="{{docs}}/spec/protocols.md">The protocols</a>: windows, gates, clusters, and MCP.</li>
-      </ul>
-    </div>
-    <div class="reveal" style="--i:1">
-      <div class="onward">
-        <a class="card" href="{{base}}install/"><h3>Install</h3><p>One command, one file.</p><span class="go">Get started →</span></a>
-        <a class="card" href="{{base}}roadmap/"><h3>Roadmap</h3><p>Every step, and where each one stands.</p><span class="go">Read the roadmap →</span></a>
+<!--{"path":"adopt/","crumb":"Adopt","title":"Adopt Skelpy one piece at a time, inside the stack you have","description":"Use only the Skelpy language, front end, back end, database, device clients, privacy checks or AI tooling. For each piece: what you take, where it plugs into your stack today, and what is still to come."}-->
+<section class="band first">
+  <div class="container split" data-pick>
+    <div class="head"><h1>Take one piece. Keep your stack.</h1><p class="lead">Seven pieces, each usable alone. Press one.</p></div>
+    <div>
+      <p class="tray"><button class="btn" type="button" data-key="language">Language</button><button class="btn" type="button" data-key="frontend">Front end</button><button class="btn" type="button" data-key="backend">Back end</button><button class="btn" type="button" data-key="database">Database</button><button class="btn" type="button" data-key="devices">Devices</button><button class="btn" type="button" data-key="privacy">Privacy</button><button class="btn" type="button" data-key="ai">AI</button></p>
+      <div class="picked" data-for="language">
+        <p class="result"><b>Take the language.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>The compiler and its tools: check, test, bench, doc.</dd></div><div><dt>Plugs into, today</dt><dd>Any repository, for rules you want proven.</dd></div><div><dt>To come</dt><dd>The runtime as a library for any language that calls C. {{coming:library}}</dd></div></dl>
+        <p class="more"><a href="{{base}}language/">The language</a></p>
+      </div>
+      <div class="picked" data-for="frontend" hidden>
+        <p class="result"><b>Take the screens.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>.skyview screens, and the client that keeps them live.</dd></div><div><dt>Plugs into, today</dt><dd>Your own JavaScript components, as typed widgets.</dd></div><div><dt>To come</dt><dd>Your back end, in any language, through the protocol of data. {{coming:protocol}}</dd></div></dl>
+        <p class="more"><a href="{{base}}frontend/">The front end</a></p>
+      </div>
+      <div class="picked" data-for="backend" hidden>
+        <p class="result"><b>Take the server.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>Effects, permissions and live data, in one server file.</dd></div><div><dt>Plugs into, today</dt><dd>Your services, through gates and calls over HTTP.</dd></div><div><dt>To come</dt><dd>Typed clients for React, Vue, Svelte, Swift and Kotlin. {{coming:clients}}</dd></div></dl>
+        <p class="more"><a href="{{base}}backend/">The back end</a></p>
+      </div>
+      <div class="picked" data-for="database" hidden>
+        <p class="result"><b>Take the log.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>The durable log: replay, time travel, erasure by key.</dd></div><div><dt>Plugs into, today</dt><dd>PostgreSQL, MySQL and SQLite beside it.</dd></div><div><dt>To come</dt><dd>The store as a library. {{coming:library}}</dd></div></dl>
+        <p class="more"><a href="{{base}}database/">The database</a></p>
+      </div>
+      <div class="picked" data-for="devices" hidden>
+        <p class="result"><b>Take the client.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>The client that keeps a screen live.</dd></div><div><dt>Plugs into, today</dt><dd>Every browser.</dd></div><div><dt>To come</dt><dd>Native iOS and Android, terminals and hardware. {{coming:clients}}</dd></div></dl>
+        <p class="more"><a href="{{base}}native/">Devices</a></p>
+      </div>
+      <div class="picked" data-for="privacy" hidden>
+        <p class="result"><b>Take the checks.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>map, person, processing, security, forget.</dd></div><div><dt>Plugs into, today</dt><dd>Your review and your compliance work.</dd></div></dl>
+        <p class="more"><a href="{{base}}privacy/">Privacy</a></p>
+      </div>
+      <div class="picked" data-for="ai" hidden>
+        <p class="result"><b>Take the agent tools.</b></p>
+        <dl class="defs"><div><dt>You take</dt><dd>skelpy mcp and skelpy agents.</dd></div><div><dt>Plugs into, today</dt><dd>Any agent that speaks the Model Context Protocol.</dd></div></dl>
+        <p class="more"><a href="{{base}}ai/">AI</a></p>
       </div>
     </div>
+  </div>
+</section>
+
+<section class="band">
+  <div class="container">
+    <div class="head"><h2>Three moves, not a rewrite.</h2><p class="lead">Start with the rule that costs you most to keep right.</p></div>
+    <ol class="run few" style="--cols:3" data-draw>
+      <li class="built"><div><b class="num">1</b><span>Write one rule in Skelpy</span><small>A booking limit, a permission, a price: one effect and its tests.</small></div></li>
+      <li class="built"><div><b class="num">2</b><span>Call it from your stack</span><small>Over HTTP, or through a gate, today.</small></div></li>
+      <li class="built"><div><b class="num">3</b><span>Move the next one</span><small>When the first has earned it.</small></div></li>
+    </ol>
+  </div>
+</section>
+
+<section class="band dark">
+  <div class="container">
+    <div class="head"><h2>Two steps most pieces wait for.</h2><p class="lead">The tag goes when a step's tests hold on Linux and Windows.</p></div>
+    {{steps:G1,H3}}
+    <p class="more"><a href="{{base}}roadmap/">Every step, built and to come</a></p>
+  </div>
+</section>
+
+<section class="band last">
+  <div class="container">
+    <h2>Start with one rule.</h2>
+    <p class="acts"><a class="btn primary" href="{{base}}install/">Install Skelpy</a><a class="btn" href="{{base}}questions/">Questions, answered</a></p>
   </div>
 </section>

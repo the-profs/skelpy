@@ -1,0 +1,6 @@
+The fonts in this folder are served with the site and are not part of Skelpy.
+
+Chakra Petch, by Cadson Demak. SIL Open Font License 1.1. https://github.com/m4rc1e/Chakra-Petch
+IBM Plex Sans and IBM Plex Mono, by IBM Corp. SIL Open Font License 1.1. https://github.com/IBM/plex
+
+The licence: https://openfontlicense.org/open-font-license-official-text/
