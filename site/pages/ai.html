@@ -9,6 +9,27 @@
   <div class="fig loop" aria-hidden="true"><ol><li class="step" style="--i:0">write</li><li class="step" style="--i:1">check</li><li class="step" style="--i:2">fix</li><li class="step" style="--i:3">pass</li></ol><p class="mid"><b>agent</b><br>and compiler</p></div>
 </section>
 
+<section class="prose" id="loop">
+  <div class="center reveal"><span class="eyebrow">Watch the loop close</span><h2>A typo. Caught, explained, mended. Nobody called a human.</h2><p class="lead">The compiler's lines below are its own words. An agent does not have to guess what went wrong: the answer names the line, the cause, and the command that mends it.</p></div>
+  <div class="talk reveal">
+    <p class="who agent" style="--i:0"><b>agent</b>writes <code>buy()</code> in <code>shop.sky</code></p>
+    <pre class="who check" style="--i:1"><b>$ skelpy check</b>error: unknown name stok
+ --&gt; shop.sky:5:3
+  |
+5 |   stok &lt;- stock - 1
+  |   ^^^^
+  = help: did you mean `stock`?
+  = fix: `stok` to `stock`; skelpy check --fix makes it
+  = see: skelpy explain unknown-name</pre>
+    <p class="who agent" style="--i:2"><b>agent</b>runs the fix it was handed</p>
+    <pre class="who check ok" style="--i:3"><b>$ skelpy check --fix</b>shop.sky:5:3: `stok` to `stock`
+shop.sky: ok (0 screens, 1 effect)</pre>
+    <p class="who agent" style="--i:4"><b>agent</b>runs the tests</p>
+    <pre class="who check ok" style="--i:5"><b>$ skelpy test</b>shop.sky: ok
+2 tests in 1 program</pre>
+  </div>
+</section>
+
 <section class="prose">
   <div class="two topped">
     <div class="stack reveal">

@@ -9,6 +9,11 @@
   <div class="fig flow" aria-hidden="true"><div class="in"><span class="chip">web</span><span class="chip">phone</span><span class="chip">another system</span></div><div class="core"><b>effect book()</b><ol><li class="step" style="--i:1">allow</li><li class="step" style="--i:2">one transaction</li><li class="step" style="--i:3">one event in the log</li></ol></div><div class="out"><span class="chip">every window, live</span><span class="chip">the outbox, once</span><span class="chip">the log, replayable</span></div></div>
 </section>
 
+<section class="prose" id="journey">
+  <div class="center reveal"><span class="eyebrow">Follow one click</span><h2>Six things happen. You wrote one of them.</h2><p class="lead">Somebody presses Book. Scroll, and travel with the call.</p></div>
+  <ol class="journey" data-track><li style="--t:0.030"><b>01</b><div><h3>The call arrives</h3><p>From a browser, a phone, a terminal, or another system. One door, and the same rules for all of them.</p></div><span>any client</span></li><li style="--t:0.195"><b>02</b><div><h3><code>allow</code> is asked first</h3><p>Who is calling, and may they? Answered before a single line runs. There is no middleware to forget.</p></div><span>checked by the compiler</span></li><li class="mine" style="--t:0.360"><b>03</b><div><h3>Your six lines run</h3><p>As one transaction. Everything the effect writes, or nothing: a crash in the middle leaves no table half booked.</p></div><span>you wrote this</span></li><li style="--t:0.525"><b>04</b><div><h3>One event goes in the log</h3><p>That is the write. What the program holds is what the log adds up to, so every change can be replayed and explained.</p></div><span>kept, in order</span></li><li style="--t:0.690"><b>05</b><div><h3>Every window that shows it changes</h3><p>Only the screens that show that row, and only the part of it that changed. Nobody polls. Nobody refreshes.</p></div><span>pushed, not fetched</span></li><li style="--t:0.855"><b>06</b><div><h3>What must leave, leaves once</h3><p>A message to another effect or another system runs once, by its key, and is still there after a restart.</p></div><span>no double sends</span></li></ol>
+</section>
+
 <section class="prose">
   <div class="two topped">
     <div class="stack reveal">
@@ -56,6 +61,7 @@ after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)
     <div class="stack reveal">
       <span class="eyebrow">On its own</span>
       <h2>Keep your front end. Take the server.</h2>
+      <p class="plug" aria-hidden="true"><span>your front end</span><i></i><b>Skelpy server</b></p>
       <p>A Skelpy back end does not ask what draws the screen. It sits beside the services you run, speaks to the database you have, and serves any client that asks.</p>
       <ul class="ticks">
         <li><b>Gates.</b> Another system calls an effect with a signed request, once per key: your payments, your webhooks, your old back end.</li>

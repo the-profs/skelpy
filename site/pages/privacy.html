@@ -9,6 +9,23 @@
   <div class="fig gate" aria-hidden="true"><p>// who may see it</p><div class="lane"><span class="chip">seats: Int</span><i></i><span class="chip">every window</span></div><div class="lane no"><span class="chip">name: Personal[Text]</span><i></i><span class="chip">every window</span></div><p class="err">error: a personal value needs a personal field</p></div>
 </section>
 
+<section class="prose" id="who">
+  <div class="center reveal"><span class="eyebrow">One row, three readers</span><h2>Who is looking?</h2><p class="lead">The same row of the same table. Choose who opens the screen. What they may not see is not hidden, blurred, or filtered in the browser. <b>It never leaves the server.</b></p></div>
+  <div class="viewer reveal" data-pick>
+    <div class="picks" role="group" aria-label="Choose who is looking"><button type="button" data-key="self">The member herself</button><button type="button" data-key="staff">The librarian</button><button type="button" data-key="any">Anyone else</button></div>
+    <dl class="row">
+      <div><dt>title</dt><dd>The Left Hand of Darkness</dd></div>
+      <div><dt>due</dt><dd>14 January</dd></div>
+      <div class="p staff"><dt>member <em>personal</em></dt><dd><span>Ada Marchetti</span><i>not sent</i></dd></div>
+      <div class="p"><dt>email <em>personal</em></dt><dd><span>ada@example.org</span><i>not sent</i></dd></div>
+      <div class="p"><dt>address <em>personal</em></dt><dd><span>Via Roma 12, Turin</span><i>not sent</i></dd></div>
+    </dl>
+    <p class="note" data-for="self">Five fields arrive. They are about her, so they are hers to read.</p>
+    <p class="note" data-for="staff">Three fields arrive. The librarian learns who has the book, and nothing else about her.</p>
+    <p class="note" data-for="any">Two fields arrive. The other three were never in the answer: there is nothing to find in the network tab.</p>
+  </div>
+</section>
+
 <section class="prose">
   <div class="two topped">
     <div class="stack reveal">
@@ -59,6 +76,13 @@ Who sees each field
         <li><b><code>map --diff old.sky</code></b> prints what a change did, so a pull request that widens who sees a field says so in the review.</li>
       </ul>
     </div>
+  </div>
+</section>
+
+<section class="prose" id="forget">
+  <div class="two">
+    <div class="stack reveal"><span class="eyebrow">The right to be forgotten</span><h2>One word. Every copy.</h2><p>What is personal is sealed with a key that belongs to the person it is about. <b>Forgetting destroys the key.</b> The store, the log, last night's backup and the one from two years ago go dark in the same instant, and the rest of every row stays readable.</p><p><button type="button" class="btn" data-flip="copies" data-go="Forget Ada" data-back="Put the drawing back">Forget Ada</button></p></div>
+    <div class="copies reveal" id="copies" style="--i:1"><div style="--i:0"><small>the store</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:1"><small>the log</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:2"><small>last night's backup</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:3"><small>a backup from 2024</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div></div>
   </div>
 </section>
 

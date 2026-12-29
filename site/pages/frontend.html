@@ -9,6 +9,13 @@
   <div class="fig live" aria-hidden="true"><p>// tonight, live in every window</p><ol><li style="--i:0"><span>table 4</span><b>2 seats</b></li><li style="--i:2"><span>table 7</span><b>5 seats</b></li><li style="--i:1"><span>table 9</span><b>3 seats</b></li><li style="--i:3"><span>table 12</span><b>4 seats</b></li></ol><p>only the row that changed is sent</p></div>
 </section>
 
+<section class="scene twice"><div class="set"><span class="eyebrow">Before the first pixel</span>
+<h2><span class="a">A live list, the usual way.</span><span class="b">The same list, here.</span></h2>
+<p class="tally"><b data-tally="16,0,.06,.78">16</b> lines of plumbing</p>
+<ol class="plumb" aria-label="What a live list usually takes"><li style="--t:0.060">const [seats, setSeats] = useState([])</li><li style="--t:0.103">const [loading, setLoading] = useState(true)</li><li style="--t:0.146">const [error, setError] = useState(null)</li><li style="--t:0.189">useEffect(() => {</li><li style="--t:0.232">  fetch('/api/tonight')</li><li style="--t:0.275">    .then((r) => r.json())</li><li style="--t:0.318">    .then(setSeats)</li><li style="--t:0.361">    .catch(setError)</li><li style="--t:0.404">    .finally(() => setLoading(false))</li><li style="--t:0.447">  const ws = new WebSocket(LIVE_URL)</li><li style="--t:0.490">  ws.onmessage = (m) => setSeats(patch(m.data))</li><li style="--t:0.533">  ws.onclose = () => retry()</li><li style="--t:0.576">  return () => ws.close()</li><li style="--t:0.619">}, [])</li><li style="--t:0.662">if (loading) return &lt;Spinner /></li><li style="--t:0.705">if (error) return &lt;Retry /></li></ol>
+<p class="one"><code>&lt;li s-for="b in tonight key b.id"&gt;{b.seats} seats&lt;/li&gt;</code></p>
+<p class="hint">keep scrolling, and watch it go</p></div></section>
+
 <section class="prose">
   <div class="two topped">
     <div class="stack reveal">
@@ -75,6 +82,7 @@
     <div class="stack reveal">
       <span class="eyebrow">On its own</span>
       <h2>Keep your back end. Take the screens.</h2>
+      <p class="plug" aria-hidden="true"><span>your back end</span><i></i><b>Skelpy screens</b></p>
       <p>Skelpy screens speak one small, versioned protocol of data. Anything that speaks it can stand behind them: the Skelpy server, or the back end you already run, in the language it is already written in.</p>
       <ul class="ticks">
         <li><b>The protocol of data</b>, specified and versioned, for any server and any client. {{coming:protocol}}</li>

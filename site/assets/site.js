@@ -72,12 +72,23 @@ if (!still && matchMedia('(hover: hover)').matches) {
 }
 
 // A scene holds still while the page is read through it: how far through, from 0 to 1, moves what is on its stage.
-const scenes = [...document.querySelectorAll('.scene')]
-if (scenes.length) {
+// A path is read as it goes by, not held: 0 when its top is three quarters down the window, 1 when its end is.
+const scenes = [...document.querySelectorAll('.scene')], paths = [...document.querySelectorAll('[data-track]')]
+const within = (value) => Math.min(1, Math.max(0, value))
+if (scenes.length || paths.length) {
   const place = () => {
     for (const scene of scenes) {
-      const box = scene.getBoundingClientRect()
-      scene.style.setProperty('--p', Math.min(1, Math.max(0, -box.top / (box.height - innerHeight))).toFixed(4))
+      const box = scene.getBoundingClientRect(), p = within(-box.top / (box.height - innerHeight))
+      scene.style.setProperty('--p', p.toFixed(4))
+      // A number that a scene counts from one value to another, between two points of its length.
+      for (const tally of scene.querySelectorAll('[data-tally]')) {
+        const [from, to, start, end] = tally.dataset.tally.split(',').map(Number)
+        tally.textContent = Math.round(from + (to - from) * within((p - start) / (end - start)))
+      }
+    }
+    for (const path of paths) {
+      const box = path.getBoundingClientRect()
+      path.style.setProperty('--p', within((innerHeight * 0.72 - box.top) / box.height).toFixed(4))
     }
   }
   addEventListener('scroll', place, { passive: true })
@@ -91,6 +102,7 @@ for (const root of document.querySelectorAll('[data-pick]')) {
   const show = (key) => {
     for (const one of keys) one.setAttribute('aria-pressed', one.dataset.key === key)
     for (const pane of root.querySelectorAll('[data-for]')) pane.hidden = pane.dataset.for !== key
+    for (const part of root.querySelectorAll('[data-layer]')) part.classList.toggle('on', part.dataset.layer === key)
     root.dataset.on = key
   }
   for (const one of keys) one.addEventListener('click', () => show(one.dataset.key))
@@ -139,6 +151,11 @@ for (const root of document.querySelectorAll('[data-shared]')) {
     for (const face of faces) { face.textContent = n; face.classList.remove('tick'); void face.offsetWidth; face.classList.add('tick') }
   })
 }
+
+// A press that is shown on the drawing it names, and taken back by the next press.
+for (const button of document.querySelectorAll('[data-flip]')) button.addEventListener('click', () => {
+  button.textContent = document.getElementById(button.dataset.flip).classList.toggle('gone') ? button.dataset.back : button.dataset.go
+})
 
 // A card lights where the pointer is.
 for (const card of document.querySelectorAll('.card')) {

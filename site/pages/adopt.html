@@ -9,6 +9,17 @@
   <div class="fig swap" aria-hidden="true"><p>// your stack</p><ol><li style="--i:0"><span>your front end</span><b>Skelpy screens</b></li><li style="--i:1"><span>your API</span><b>Skelpy effects</b></li><li style="--i:2"><span>your database</span><b>Skelpy store</b></li><li style="--i:3"><span>your mobile app</span><b>Skelpy clients</b></li></ol><p>one piece at a time, the rest untouched</p></div>
 </section>
 
+<section class="prose" id="build">
+  <div class="center reveal"><span class="eyebrow">Build your stack</span><h2>Which layer hurts today?</h2><p class="lead">Press one. That layer becomes Skelpy. <b>Everything else stays exactly as it is, in the language it is in.</b></p></div>
+  <div class="builder reveal" data-pick>
+    <div class="picks" role="group" aria-label="Choose a layer"><button type="button" data-key="front">Screens</button><button type="button" data-key="back">Server</button><button type="button" data-key="data">Database</button><button type="button" data-key="devices">Devices</button><button type="button" data-key="rules">Rules</button></div>
+    <div class="build">
+      <ol class="layers" aria-hidden="true"><li data-layer="front"><span>your screens</span><b>Skelpy screens</b></li><li data-layer="back"><span>your server</span><b>Skelpy server</b></li><li data-layer="data"><span>your database</span><b>Skelpy store</b></li><li data-layer="devices"><span>your mobile apps</span><b>Skelpy clients</b></li><li data-layer="rules"><span>your business rules</span><b>Skelpy language</b></li></ol>
+      <div class="edge"><p class="note" data-for="front"><small>where it plugs in</small>Your back end stays, in whatever language it is in, and feeds the screens through the protocol of data. Your own JavaScript components come along as typed widgets. {{coming:protocol}}<br><a href="{{base}}frontend/">Read about this piece →</a></p><p class="note" data-for="back"><small>where it plugs in</small>Your React, Vue, Svelte, Swift, or Kotlin app stays, and talks to it through typed clients made from the program. Your other services are reached through gates and calls over HTTP. {{coming:clients}}<br><a href="{{base}}backend/">Read about this piece →</a></p><p class="note" data-for="data"><small>where it plugs in</small>PostgreSQL, MySQL, and SQLite stay beside it. Your own application uses the store as a library: replay, time travel, erasure by key. {{coming:library}}<br><a href="{{base}}database/">Read about this piece →</a></p><p class="note" data-for="devices"><small>where it plugs in</small>The server you already run stays. Native iOS and Android apps, terminals, and hardware get one client library, with offline built in. {{coming:clients}}<br><a href="{{base}}native/">Read about this piece →</a></p><p class="note" data-for="rules"><small>where it plugs in</small>Any repository stays as it is. The rules you want proven become pure functions, checked and tested by the compiler, and called from Rust or anything that calls C. {{coming:library}}<br><a href="{{base}}language/">Read about this piece →</a></p></div>
+    </div>
+  </div>
+</section>
+
 <section class="prose" id="pieces">
   <div class="reveal"><span class="eyebrow">What plugs into what</span><h2>Seven ways in.</h2></div>
   <div class="scroll reveal" style="--i:1">
