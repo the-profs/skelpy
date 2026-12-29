@@ -149,9 +149,9 @@ function data(one) {
   return JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c')
 }
 
-// The icon is the word a program's file ends with, and the logo the name, which holds its letters.
-const mark = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1fa2ff"/><stop offset="1" stop-color="#0b4dff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#mark)"/><text x="16" y="21.6" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif" font-weight="800" font-size="14.5" letter-spacing="-.7" fill="#fff">sky</text></svg>`
-const logo = `${mark}<b class="word"><i>Sk</i>elp<i>y</i></b>`
+// The mark is an S drawn as one line through three levels: the stack, made one piece. The logo is the name.
+const mark = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="7" fill="#0b5cff"/><path d="M22.5 9.5H10.5v6.5h11v6.5H9.5" fill="none" stroke="#fff" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>`
+const logo = `${mark}<b class="word">Skelpy</b>`
 
 function frame(one) {
   const url = ORIGIN + BASE + one.path

@@ -47,7 +47,7 @@ code { font-family: var(--mono); font-size: .9em; }
 .top { position: sticky; top: 0; z-index: 20; display: flex; align-items: center; gap: 1.5rem; padding: .7rem max(1.25rem, calc((100vw - var(--wide)) / 2)); background: rgb(var(--bgc) / .8); backdrop-filter: blur(16px) saturate(1.6); -webkit-backdrop-filter: blur(16px) saturate(1.6); border-bottom: 1px solid var(--line); }
 .brand { display: inline-flex; align-items: center; gap: .55rem; text-decoration: none; font-size: 1.2rem; letter-spacing: -.03em; }
 .mark { width: 1.9rem; height: 1.9rem; }
-.word { font-weight: 800; } .word i { font-style: normal; color: var(--c2); }
+.word { font-weight: 800; }
 .top nav { display: flex; gap: .2rem; margin-inline: auto; overflow-x: auto; scrollbar-width: none; }
 .top nav::-webkit-scrollbar { display: none; }
 .top nav a { text-decoration: none; color: var(--mute); font-size: .93rem; padding: .35rem .7rem; border-radius: 99px; white-space: nowrap; transition: color .2s, background .2s; }
