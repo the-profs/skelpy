@@ -149,7 +149,9 @@ function data(one) {
   return JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c')
 }
 
-const mark = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee7ff"/><stop offset=".55" stop-color="#7c8bff"/><stop offset="1" stop-color="#ff8a5c"/></linearGradient></defs><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="url(#mark)" stroke-width="2.5"/><rect x="11" y="11" width="18" height="18" rx="5" fill="url(#mark)"/></svg>`
+// The icon is the word a program's file ends with, and the logo the name, which holds its letters.
+const mark = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#1fa2ff"/><stop offset="1" stop-color="#0b4dff"/></linearGradient></defs><rect width="32" height="32" rx="8" fill="url(#mark)"/><text x="16" y="21.6" text-anchor="middle" font-family="system-ui,-apple-system,'Segoe UI',Roboto,Arial,sans-serif" font-weight="800" font-size="14.5" letter-spacing="-.7" fill="#fff">sky</text></svg>`
+const logo = `${mark}<b class="word"><i>Sk</i>elp<i>y</i></b>`
 
 function frame(one) {
   const url = ORIGIN + BASE + one.path
@@ -162,8 +164,9 @@ function frame(one) {
 <title>${escape(one.title)}</title>
 <meta name="description" content="${escape(one.description)}">
 ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${url}">`}
-<meta name="theme-color" content="#05060f">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#050814" media="(prefers-color-scheme: dark)">
+<meta name="color-scheme" content="light dark">
 <meta property="og:type" content="${one.path === '' ? 'website' : 'article'}">
 <meta property="og:site_name" content="Skelpy">
 <meta property="og:title" content="${escape(one.title)}">
@@ -175,6 +178,7 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <meta property="og:image:alt" content="Skelpy. The end of the stack.">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="${BASE}assets/favicon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="${BASE}assets/icon.png">
 <link rel="stylesheet" href="${BASE}assets/site.css">
 <script>document.documentElement.classList.add('js')</script>
 <script src="${BASE}assets/site.js" defer></script>
@@ -183,14 +187,14 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <body${one.path === '' ? ' class="home"' : ''}>
 <a class="skip" href="#main">Skip to the page</a>
 <header class="top">
-<a class="brand" href="${BASE}" aria-label="Skelpy, home">${mark}<b>Skelpy</b></a>
+<a class="brand" href="${BASE}" aria-label="Skelpy, home">${logo}</a>
 <nav aria-label="The pieces of Skelpy">${links}</nav>
 <span class="side"><a class="gh" href="${REPO}" rel="noopener">GitHub</a><a class="btn small" href="${BASE}install/">Install</a></span>
 </header>
 <main id="main">${one.body}</main>
 <footer class="foot">
 <div class="cols">
-<div><a class="brand" href="${BASE}">${mark}<b>Skelpy</b></a><p>One program for the screen, the server, the data, and the device. Open source, under the MIT licence.</p></div>
+<div><a class="brand" href="${BASE}">${logo}</a><p>One program for the screen, the server, the data, and the device. Open source, under the MIT licence.</p></div>
 <div><h2>Pieces</h2>${links}</div>
 <div><h2>Learn</h2><a href="${BASE}install/">Install</a><a href="${DOCS}/guide.md">Guide</a><a href="${DOCS}/reference.md">Reference</a><a href="${DOCS}/errors.md">Every mistake, fixed</a><a href="${DOCS}/spec/grammar.md">Grammar</a></div>
 <div><h2>Project</h2><a href="${REPO}">GitHub</a><a href="${REPO}/releases/latest">Release ${version}</a><a href="${REPO}/blob/main/CHANGELOG.md">Changelog</a><a href="${BASE}roadmap/">Roadmap</a><a href="${REPO}/blob/main/CONTRIBUTING.md">Contribute</a></div>
