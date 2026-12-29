@@ -1,0 +1,56 @@
+<!--{"path":"adopt/","crumb":"Adopt","title":"Adopt Skelpy one piece at a time, inside the stack you have","description":"Use only the Skelpy front end, back end, database, device clients or language. See what each piece plugs into, and bring Skelpy into your stack without a rewrite."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Adopt Skelpy piece by piece</span>Keep your stack. <span class="grad">Add one piece.</span></h1>
+  <p class="lead reveal" style="--i:1">Nobody rewrites a working product for a new language, and nobody should. So Skelpy comes apart. The language, the screens, the server, the store, and the clients are separate pieces with specified edges. <b>Take the one that solves today's problem. The rest of your stack does not notice.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="#pieces">See the pieces</a></div>
+</section>
+
+<section class="prose" id="pieces">
+  <div class="reveal"><span class="eyebrow">What plugs into what</span><h2>Seven ways in.</h2></div>
+  <div class="scroll reveal" style="--i:1">
+  <table class="table">
+    <thead><tr><th>You want only</th><th>You take</th><th>It plugs into</th></tr></thead>
+    <tbody>
+      <tr><td><a href="{{base}}language/">The language</a></td><td>The compiler and its tools: <code>check</code>, <code>test</code>, <code>bench</code>, <code>doc</code>.</td><td>Any repository, today, for rules you want proven. Pure functions written in Rust, and the runtime as a library for any language that calls C. {{coming:library}}</td></tr>
+      <tr><td><a href="{{base}}frontend/">The front end</a></td><td><code>.skyview</code> screens and the client that keeps them live.</td><td>Your own JavaScript components, as typed widgets, today. Your existing back end, in any language, through the protocol of data. {{coming:protocol}}</td></tr>
+      <tr><td><a href="{{base}}backend/">The back end</a></td><td>Effects, permissions, and live data, built into one server file.</td><td>Your services, through gates and calls over HTTP, today. Your React, Vue, Svelte, Swift, or Kotlin app, through typed clients made from the program. {{coming:clients}}</td></tr>
+      <tr><td><a href="{{base}}database/">The database</a></td><td>The durable log: replay, time travel, erasure by key.</td><td>PostgreSQL, MySQL, and SQLite beside it, today. Your own application, with the store as a library. {{coming:library}}</td></tr>
+      <tr><td><a href="{{base}}native/">The devices</a></td><td>The client library, with offline built in.</td><td>Every browser, today. Native iOS and Android apps, terminals, and hardware. {{coming:clients}}</td></tr>
+      <tr><td><a href="{{base}}privacy/">The privacy checks</a></td><td><code>map</code>, <code>person</code>, <code>processing</code>, <code>security</code>, <code>forget</code>.</td><td>Your review and your compliance work, today: put the part of the product that touches personal data in Skelpy, and get its records written.</td></tr>
+      <tr><td><a href="{{base}}ai/">The AI tooling</a></td><td><code>skelpy mcp</code> and <code>skelpy agents</code>.</td><td>Any agent that speaks the Model Context Protocol, today.</td></tr>
+    </tbody>
+  </table>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">A path that never needs a rewrite</span><h2>Start small. Stop whenever you like.</h2></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">1</span><h3>One live screen</h3><p>Pick the page your users keep refreshing: the board, the queue, the stock. Build it in Skelpy on the database you already have. Leave everything else alone.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">2</span><h3>One door in, one door out</h3><p>Your back end calls Skelpy through a gate, signed and delivered once. Skelpy calls your services through an outbox. Two systems, no shared mess.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">3</span><h3>The sensitive part</h3><p>Move what touches personal data, and let the compiler hold the line, write the GDPR record, and answer "who can see this?"</p></div>
+    <div class="card reveal"><span class="ico">4</span><h3>The next piece, or not</h3><p>Each piece earns its place by itself. Skelpy never asks for the whole stack. It just keeps making the next piece the easy choice.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">Why this is possible</span>
+      <h2>The edges are written down.</h2>
+      <p>A piece can stand alone only if its edges are specified, not implied. Skelpy's are: the grammar, the bytes of a value, the log, and the protocols each have a specification, and a conformance suite holds every build to them.</p>
+      <ul class="ticks">
+        <li><a href="{{docs}}/spec/grammar.md">The grammar</a>, written once.</li>
+        <li><a href="{{docs}}/spec/values.md">The bytes of a value</a> and <a href="{{docs}}/spec/log.md">the log</a>.</li>
+        <li><a href="{{docs}}/spec/protocols.md">The protocols</a>: windows, gates, clusters, and MCP.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <div class="onward">
+        <a class="card" href="{{base}}install/"><h3>Install</h3><p>One command, one file.</p><span class="go">Get started →</span></a>
+        <a class="card" href="{{base}}roadmap/"><h3>Roadmap</h3><p>Every step, and where each one stands.</p><span class="go">Read the roadmap →</span></a>
+      </div>
+    </div>
+  </div>
+</section>

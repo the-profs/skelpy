@@ -1,5 +1,7 @@
 node_modules/
 dist/
+# The site, as site/build.mjs builds it.
+_site/
 *.log
 *.log-wal
 *.log-shm

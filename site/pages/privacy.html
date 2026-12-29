@@ -1,0 +1,76 @@
+<!--{"path":"privacy/","crumb":"Privacy","title":"Privacy by design, enforced by the compiler | Skelpy","description":"Skelpy tracks personal data as a type. The compiler stops data leaks before the program runs, erases a person with one word, and writes your GDPR records for you."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Privacy by compiler</span>Privacy is not a policy. <span class="grad">It is a type.</span></h1>
+  <p class="lead reveal" style="--i:1">Every data breach started as a line of code that somebody thought was fine. In Skelpy that line does not compile. The compiler knows whose data each value is, follows it through every function, list, and copy, and <b>stops it before it goes where it must not.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/design/personal.md">The design</a></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>Try to leak a name. Go on.</h2>
+      <p>Copy a guest's name into a value every window receives. The compiler follows the kind, not the name of the variable, so a <code>let</code>, a list, or a function called on it does not get it past the check.</p>
+      <ul class="ticks">
+        <li><b><code>personal name of id</code></b>: the name belongs to a person. It never reaches another person's window.</li>
+        <li><b><code>view</code></b>: a window receives only the fields a view lists. What is not listed, no screen can show.</li>
+        <li><b><code>note to id</code></b>: the note reaches the person who wrote it. Everyone else gets an empty slot.</li>
+        <li><b><code>declassify</code></b> publishes a sum, a count, or a mean only of enough people, never fewer than three.</li>
+        <li><b><code>secret</code></b>: a key or a connection is never stored, shown, or sent.</li>
+        <li><b><code>forget caller</code></b> erases a person. Their data was sealed with their own key, and the key is deleted.</li>
+      </ul>
+    </div>
+    <div class="reveal term" style="--i:1">
+      <code-block lang="sky" title="leak.sky">
+shared last_name = ""
+
+effect book(personal name of caller: Text, seats: Int) {
+  allow anyone
+  last_name <- name
+}
+      </code-block>
+      <figure class="code"><figcaption><i></i><i></i><i></i><span>skelpy check</span></figcaption><pre><code class="lang-text"><span class="line k" style="--i:0">error: a personal value needs a personal field</span><span class="line t" style="--i:1"> --&gt; leak.sky:5:13</span><span class="line" style="--i:2">5 |   last_name &lt;- name</span><span class="line o" style="--i:3">  |             ^</span><span class="line t" style="--i:4">  = see: skelpy explain personal-leak</span></code></pre></figure>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="reveal">
+      <code-block lang="text" title="skelpy map bistro.sky">
+Who sees each field
+- Booking.id: seen by anyone, through view Table
+  and flow tonight on Home
+- Booking.name: personal data of id; no window sees it
+- Booking.seats: seen by anyone, as the sum of tonight
+  on Home, and not row by row
+- Booking.note: seen by only the person id names
+      </code-block>
+    </div>
+    <div class="stack reveal" style="--i:1">
+      <span class="eyebrow">Rules you can read</span>
+      <h2>Hand your auditor a page, not a codebase.</h2>
+      <p><code>skelpy map</code> prints the rules of a program in plain words: who may call each effect, what it changes, and who sees each field. It is worked out from the program, so it cannot be out of date.</p>
+      <ul class="ticks">
+        <li><b><code>map --field Booking.note</code></b> answers "who can see this?" in one line.</li>
+        <li><b><code>map --diff old.sky</code></b> prints what a change did, so a pull request that widens who sees a field says so in the review.</li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">Compliance</span><h2>The paperwork writes itself.</h2><p class="lead">The compiler already knows what personal data a program holds, where it goes, and who sees it. So it writes the documents the law asks for.</p></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">§</span><h3>GDPR, article 30</h3><p><code>skelpy processing</code> prints the record of processing, from the program itself.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⤓</span><h3>Right of access</h3><p><code>skelpy person</code> prints as JSON everything held about one person.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">⌫</span><h3>Right to erasure</h3><p><code>skelpy forget</code> clears everything personal about one person, in the log and in every copy of it.</p></div>
+    <div class="card reveal"><span class="ico">⛨</span><h3>Cyber Resilience Act</h3><p><code>skelpy security</code> writes the security report the act asks for, and the software bill of materials.</p></div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">A leak you cannot write is <span class="grad">a leak you never have.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}ai/">Skelpy for AI agents</a></div>
+</section>

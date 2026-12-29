@@ -1,0 +1,80 @@
+<!--{"path":"backend/","crumb":"Back end","title":"Skelpy back end: a real-time transactional server you never write","description":"Effects are transactions, permissions are checked by the compiler, and live updates are built in. Ship the back end as one standalone binary for Linux, macOS and Windows."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Skelpy for the back end</span>The server <span class="grad">writes itself.</span></h1>
+  <p class="lead reveal" style="--i:1">Say what may change, and who may change it. Skelpy makes the rest: the transactions, the permissions, the live updates to every client, the retries, the log. <b>One command turns it into one file you can ship anywhere.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md">The reference</a></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>An effect is an endpoint, a transaction, and a permission. In six lines.</h2>
+      <ul class="ticks">
+        <li><b>All or nothing.</b> An effect writes everything it writes, as one event of the log, or nothing at all.</li>
+        <li><b><code>allow</code></b> says who may call it, in the effect itself, where a reviewer reads it and the compiler checks it.</li>
+        <li><b><code>reject</code></b> is an answer the caller sees, and nothing is written. Validation is not a second system.</li>
+        <li><b>Permissions as relationships.</b> <code>allow caller in project.members as Owner</code>: who may do what is a row of data, not a tangle of middleware.</li>
+        <li><b>Organisations kept apart.</b> <code>tenant Company members Member</code>, and what would cross from one company to another does not compile.</li>
+        <li><b>Work that survives a restart.</b> A message between effects runs once, by its key, and says what follows if it fails.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="bistro.sky">
+export effect book(personal name of caller: Text, seats: Int, note: Text) {
+  allow anyone
+  if seats < 1 or seats > tables {
+    reject "from 1 to {tables} seats"
+  }
+  bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
+}
+      </code-block>
+      <code-block lang="sky" title="a step that runs once, and survives a restart">
+after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">Operations</span><h2>Production is a file.</h2></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">▶</span><h3>One file to ship</h3><p><code>skelpy build</code> writes a standalone server for Windows, Linux, and macOS. No runtime to install, no container to assemble.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">∞</span><h3>A log you can replay</h3><p>Every commit is made durable before the answer is sent. See the state at any instant, copy the log, restore it.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">⌘</span><h3>Many nodes</h3><p><code>skelpy place</code> prints where each domain of the program runs on many nodes, and why.</p></div>
+    <div class="card reveal"><span class="ico">♥</span><h3>It tells you how it is</h3><p><code>skelpy status</code> says how the running server goes, what waits, and why.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⇵</span><h3>Exactly once, outwards</h3><p>A write to another system goes through an outbox and is delivered once by its key, even if the server stops in between.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">≈</span><h3>Tested against chaos</h3><p><code>skelpy test --simulate</code> finds the payment made twice by a server that stopped between the payment and the commit.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Keep your front end. Take the server.</h2>
+      <p>A Skelpy back end does not ask what draws the screen. It sits beside the services you run, speaks to the database you have, and serves any client that asks.</p>
+      <ul class="ticks">
+        <li><b>Gates.</b> Another system calls an effect with a signed request, once per key: your payments, your webhooks, your old back end.</li>
+        <li><b>Your databases and services.</b> PostgreSQL, MySQL, SQLite, and any service over HTTP, asked from an effect.</li>
+        <li><b>Any client.</b> A screen with no template: a React, Vue, or Svelte app, or a native one, reads the same live data through the protocol. {{coming:protocol}}</li>
+        <li><b>Typed clients, made for you.</b> <code>skelpy client &lt;language&gt;</code> writes the client from the program. {{coming:clients}}</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="a door for another system">
+gate stripe secret stripe_key key event: Text { paid(id: Id) }
+      </code-block>
+      <code-block lang="sh" title="what the other system sends">
+# POST /gates/stripe, signed with the secret
+{ "key": "evt_1", "call": "paid", "args": ["..."] }
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Next: <span class="grad">where the data lives.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}database/">Skelpy for data →</a><a class="btn ghost" href="{{base}}adopt/">Adopt piece by piece</a></div>
+</section>

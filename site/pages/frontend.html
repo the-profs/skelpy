@@ -1,0 +1,82 @@
+<!--{"path":"frontend/","crumb":"Front end","title":"Skelpy front end: live UI in HTML and CSS, with no API calls","description":"Build reactive, real-time user interfaces in plain HTML and CSS. Skelpy screens need no fetch, no client cache and no state manager: the compiler sends what changed."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Skelpy for the front end</span>A front end with <span class="grad">nothing to fetch.</span></h1>
+  <p class="lead reveal" style="--i:1">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <b>The data is simply there, and it is always the latest.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md#views">Views in the reference</a></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>If you know HTML, you know it already.</h2>
+      <p>A <code>.skyview</code> file is a template with holes and a handful of attributes. Components work as in Vue, with typed props and slots. Skelpy passes values and states, never a look: the design is entirely yours.</p>
+      <ul class="ticks">
+        <li><b><code>{seats}</code></b> shows a value, and stays right when it changes.</li>
+        <li><b><code>@click</code>, <code>s-if</code>, <code>s-for</code>, <code>s-model</code></b> are the whole vocabulary.</li>
+        <li><b>Any CSS.</b> Plain files, Tailwind, your design system.</li>
+        <li><b><code>pending</code> and <code>refusal</code></b> tell each button what became of its own call. No hand-made loading state, ever again.</li>
+        <li><b>A URL for each screen.</b> Back and reload just work.</li>
+        <li><b>Typed to the server.</b> Rename a field and every screen that reads it is checked before anything runs.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="skyview" title="Home.skyview">
+<skelpy setup screen>
+  import bistro { book, tonight }
+  local name = ""
+  local seats = 2
+  local note = ""
+</skelpy>
+
+<template>
+  <main class="bistro">
+    <h1>{tonight.count()} tables booked</h1>
+    <form s-form @submit="book(name, seats, note)">
+      <label>Your name <input s-model="name" /></label>
+      <label>Seats <input s-model="seats" /></label>
+      <button :aria-busy="pending book">Book</button>
+      <p s-if="refusal book is some(why)">{why}</p>
+    </form>
+    <ul>
+      <li s-for="b in tonight key b.id">{b.seats} seats</li>
+    </ul>
+  </main>
+</template>
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">Live by default</span><h2>Real time is not a feature. It is the floor.</h2><p class="lead">Every window sees a change as soon as it commits. You do nothing to get it, and you cannot forget to add it.</p></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">Δ</span><h3>Only what changed</h3><p>A list reaches a phone as a window of rows, and only the rows that changed are sent again. Totals are worked out on the server, and only the numbers travel.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⚡</span><h3>Previews on the device</h3><p>A window says what a call would do before anyone makes it, <code>{preview after_buy()}</code>, worked out on the device by the code the server runs, compiled to WebAssembly.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">🛈</span><h3>Why it changed</h3><p>In development each patch says its cause in the console: <code>buy, called by another person: stock 6 -> 5</code>.</p></div>
+    <div class="card reveal"><span class="ico">◔</span><h3>Slow networks, seen</h3><p><code>skelpy dev --slow</code> shows what a phone on a weak connection waits for, and the size of every patch.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">▦</span><h3>Your widgets</h3><p>A chart, a map, an editor: import the JavaScript you already trust as a typed widget, with its props and its events.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Safe templates</h3><p>A screen receives only the fields its view lists. What a person must not see never reaches their browser, so no bug in the page can show it.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Keep your back end. Take the screens.</h2>
+      <p>Skelpy screens speak one small, versioned protocol of data. Anything that speaks it can stand behind them: the Skelpy server, or the back end you already run, in the language it is already written in.</p>
+      <ul class="ticks">
+        <li><b>The protocol of data</b>, specified and versioned, for any server and any client. {{coming:protocol}}</li>
+        <li><b>The client library</b> in WebAssembly for the browser: the connection, the calls, and the previews, for the framework you already use. {{coming:clients}}</li>
+        <li><b>Your components stay.</b> Bring them in as widgets today, and move one screen at a time.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <div class="onward">
+        <a class="card" href="{{base}}backend/"><h3>Back end</h3><p>The server those screens talk to, when you want it.</p><span class="go">Skelpy for the back end →</span></a>
+        <a class="card" href="{{base}}adopt/"><h3>Piece by piece</h3><p>What plugs into what, in the stack you have.</p><span class="go">Adopt Skelpy →</span></a>
+      </div>
+    </div>
+  </div>
+</section>

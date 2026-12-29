@@ -1,0 +1,59 @@
+<!--{"path":"native/","crumb":"Devices","title":"Skelpy on devices: one program for web, iOS, Android and hardware","description":"One Skelpy program drives the browser, native iOS and Android apps, the terminal and hardware. Typed clients are made from the program, and work offline."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Skelpy on devices</span>Every device is <span class="grad">a window.</span></h1>
+  <p class="lead reveal" style="--i:1">A browser tab. An iPhone. An Android tablet. A terminal. A sensor on a factory floor. To Skelpy they are the same thing: a window onto one program, receiving exactly what it may see, live. <b>Write the rules once. Reach everything with a screen, and everything without one.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}roadmap/">The roadmap</a></div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">One program, every client</span><h2>No second codebase. No third.</h2></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">◉</span><h3>The web, today</h3><p>Every screen runs in any browser, on any phone, with the client compiled to WebAssembly. <code>skelpy dev --host 0.0.0.0</code> puts your program on every device in the room.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico"></span><h3>iOS and Android {{coming:clients}}</h3><p>The client library in Rust, with bindings for Swift and Kotlin: the connection, the calls, and the previews, under the native interface you design.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">{}</span><h3>Clients made for you {{coming:clients}}</h3><p><code>skelpy client &lt;language&gt;</code> writes a typed client from the program. Change the program, and a client that no longer fits does not compile.</p></div>
+    <div class="card reveal"><span class="ico">⌁</span><h3>Offline {{coming:offline}}</h3><p>A client keeps what its views gave it and the calls made while offline. Back online, the server runs each behind the same <code>allow</code>, and a refusal comes back as a refusal.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⚙</span><h3>Hardware {{coming:native}}</h3><p>Devices, ports, pins, files, and GPUs, declared with what they may do, asked from an effect, with a stand-in in tests.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">▤</span><h3>Embedded {{coming:library}}</h3><p>The runtime as a library with a C interface, on x86, ARM, and WebAssembly. Skelpy inside the app, not beside it.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">Made for small screens and bad signal</span>
+      <h2>The phone gets a window, not the warehouse.</h2>
+      <ul class="ticks">
+        <li><b>A list arrives as a window of rows.</b> Only the rows that change are sent again.</li>
+        <li><b>Totals travel as numbers.</b> The server works them out over every row and sends the result.</li>
+        <li><b><code>skelpy dev --slow</code></b> shows what a phone on a weak connection would wait for, and the size of each patch.</li>
+        <li><b>The same permissions everywhere.</b> A device receives only what its person may see, so nothing private sits on a lost phone.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sh" title="terminal">
+# On every device of your network, now
+skelpy dev app.sky --host 0.0.0.0
+
+# What a weak connection waits for
+skelpy dev app.sky --slow
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Keep your server. Take the client.</h2>
+      <p>The client library does one thing: it keeps a device in step with a server, with the calls numbered, the previews local, and the offline queue honest. It does not care what language the server is written in, as long as it speaks the protocol.</p>
+    </div>
+    <div class="reveal" style="--i:1">
+      <div class="onward">
+        <a class="card" href="{{base}}frontend/"><h3>Front end</h3><p>The screens that run in every browser today.</p><span class="go">Skelpy for the front end →</span></a>
+        <a class="card" href="{{base}}adopt/"><h3>Piece by piece</h3><p>What plugs into what, in the stack you have.</p><span class="go">Adopt Skelpy →</span></a>
+      </div>
+    </div>
+  </div>
+</section>

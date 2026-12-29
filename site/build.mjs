@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+// Builds the site of Skelpy, which GitHub Pages serves: `node site/build.mjs [folder]`. It needs nothing installed
+// but Node. A page is a file of `pages/`, whose first line says its address, its title, and its description; the
+// frame around it, the colours of its code, the sitemap, and what a search engine reads are made here, once.
+import { cpSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const here = dirname(fileURLToPath(import.meta.url))
+const out = process.argv[2] ?? join(here, '..', '_site')
+
+// Where the site is served. A domain of its own changes these two, and nothing else.
+const ORIGIN = process.env.SITE_ORIGIN ?? 'https://the-profs.github.io'
+const BASE = process.env.SITE_BASE ?? '/skelpy/'
+const REPO = 'https://github.com/the-profs/skelpy'
+const DOCS = `${REPO}/blob/main/docs`
+
+// The roadmap is read from the documents that hold it, so the site says what they say and is never edited for it.
+const read = (name) => readFileSync(join(here, '..', 'docs', name), 'utf8')
+const foundation = read('foundation-roadmap.md')
+const steps = new Map()
+for (const [, id, name, status] of foundation.matchAll(/^\| ([A-J]\d+) \| ([^|]+?) \| (.*)$/gm)) {
+  steps.set(id, { id, name, done: status.startsWith('Done'), day: /^Done, (\d+ \w+ \d{4})/.exec(status)?.[1] })
+}
+
+// The pieces of Skelpy that a page may name before they are built, by the steps that make them. A page writes
+// `{{coming:piece}}` beside one, which is a small tag until each of its steps is done in the roadmap, and nothing after.
+const pieces = {
+  protocol: ['G1'], // the protocol of data
+  clients: ['G2', 'G3'], // the client library, and the clients made from a program
+  offline: ['G4'],
+  native: ['H1', 'H2'], // native functions and native systems
+  library: ['H3'], // the runtime as a library
+  tools: ['I1', 'I2'], // the language server, the formatter, and the debugger that replays
+}
+
+// The version of the last release is written once, in Cargo.toml.
+const version = /^\[workspace\.package\][^[]*?^version = "([^"]+)"/ms.exec(readFileSync(join(here, '..', 'Cargo.toml'), 'utf8'))[1]
+
+const nav = [
+  ['language/', 'Language'],
+  ['frontend/', 'Front end'],
+  ['backend/', 'Back end'],
+  ['database/', 'Database'],
+  ['native/', 'Devices'],
+  ['privacy/', 'Privacy'],
+  ['ai/', 'AI'],
+  ['adopt/', 'Adopt'],
+  ['roadmap/', 'Roadmap'],
+]
+
+const escape = (text) => text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+
+// The words of Skelpy that a page colours. The grammar is docs/spec/grammar.md; this list is only for the eye.
+const words =
+  'export|shared|local|effect|pure|allow|anyone|test|expect|record|view|flow|personal|of|to|let|match|if|else|reject|forget|caller|session|as|import|limit|sort|tenant|members|relation|secret|replica|reads|for|in|key|and|or|not|true|false|gate|after|then|use|enum|return|bench|measure|widget|from|on|style|declassify|some|none|is'
+const colours = {
+  sky: new RegExp(`(\\/\\/[^\\n]*)|("(?:[^"\\\\\\n]|\\\\.)*")|\\b(\\d[\\d_]*(?:\\.\\d+)?)\\b|\\b(${words})\\b|\\b([A-Z][A-Za-z0-9]*)\\b|(<-|->)`, 'g'),
+  skyview: /(<!--[\s\S]*?-->)|("[^"\n]*")|()(<\/?[A-Za-z][\w-]*|\/?>)|(\{[^}\n]*\})|((?<=\s)[@:]?[\w-]+(?==))/g,
+  sh: /(#[^\n]*)|("[^"\n]*")|()((?<=^|\n|\| )(?:skelpy|curl|sh|irm|iex|git|cd|cargo)\b)/g,
+  text: /()()()(^error[^\n]*)|((?:-->|= see:)[^\n]*)|(\^+)/gm,
+}
+const classes = ['c', 's', 'n', 'k', 't', 'o']
+
+function colour(code, lang) {
+  const pattern = colours[lang]
+  if (!pattern) return escape(code)
+  let html = ''
+  let last = 0
+  for (const match of code.matchAll(pattern)) {
+    const group = match.slice(1).findIndex((part) => part)
+    if (group < 0) continue
+    html += escape(code.slice(last, match.index)) + `<span class="${classes[group]}">${escape(match[0])}</span>`
+    last = match.index + match[0].length
+  }
+  return html + escape(code.slice(last))
+}
+
+// `<code-block lang="sky" title="life.sky">` holds a program as it is written, with no character escaped.
+function blocks(html) {
+  return html.replace(/<code-block lang="(\w+)"(?: title="([^"]*)")?(?: class="([^"]*)")?>\n?([\s\S]*?)\s*<\/code-block>/g, (_, lang, title, extra, code) => {
+    const bar = title ? `<figcaption><i></i><i></i><i></i><span>${escape(title)}</span></figcaption>` : ''
+    return `<figure class="code${extra ? ' ' + extra : ''}">${bar}<pre><code class="lang-${lang}">${colour(code, lang)}</code></pre></figure>`
+  })
+}
+
+function fill(html) {
+  return html
+    .replace(/\{\{coming:(\w+)\}\}/g, (_, piece) => {
+      if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
+      return pieces[piece].every((id) => steps.get(id).done) ? '' : '<span class="tag next">Coming</span>'
+    })
+    .replaceAll('{{base}}', BASE)
+    .replaceAll('{{repo}}', REPO)
+    .replaceAll('{{docs}}', DOCS)
+    .replaceAll('{{version}}', version)
+}
+
+const text = (html) => html.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim()
+
+function page(file) {
+  const source = readFileSync(join(here, 'pages', file), 'utf8')
+  const end = source.indexOf('-->')
+  const meta = JSON.parse(source.slice(4, end))
+  return { ...meta, body: blocks(fill(source.slice(end + 3))) }
+}
+
+// What a search engine reads of a page beside its words.
+function data(one) {
+  const url = ORIGIN + BASE + one.path
+  const graph = []
+  if (one.path === '') {
+    graph.push(
+      { '@type': 'WebSite', name: 'Skelpy', url },
+      {
+        '@type': 'SoftwareApplication',
+        name: 'Skelpy',
+        description: one.description,
+        url,
+        applicationCategory: 'DeveloperApplication',
+        applicationSubCategory: 'Programming language',
+        operatingSystem: 'Linux, macOS, Windows',
+        softwareVersion: version,
+        license: `${REPO}/blob/main/LICENSE`,
+        downloadUrl: `${REPO}/releases/latest`,
+        codeRepository: REPO,
+        offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
+      },
+    )
+    const asked = [...one.body.matchAll(/<details[^>]*><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
+    if (asked.length) {
+      graph.push({
+        '@type': 'FAQPage',
+        mainEntity: asked.map(([, question, answer]) => ({ '@type': 'Question', name: text(question), acceptedAnswer: { '@type': 'Answer', text: text(answer) } })),
+      })
+    }
+  } else {
+    graph.push(
+      { '@type': 'TechArticle', headline: one.title, description: one.description, url, image: `${ORIGIN}${BASE}assets/og.png`, about: { '@type': 'ComputerLanguage', name: 'Skelpy', url: ORIGIN + BASE }, author: { '@type': 'Organization', name: 'Skelpy', url: ORIGIN + BASE } },
+      {
+        '@type': 'BreadcrumbList',
+        itemListElement: [
+          { '@type': 'ListItem', position: 1, name: 'Skelpy', item: ORIGIN + BASE },
+          { '@type': 'ListItem', position: 2, name: one.crumb ?? one.title, item: url },
+        ],
+      },
+    )
+  }
+  return JSON.stringify({ '@context': 'https://schema.org', '@graph': graph }).replace(/</g, '\\u003c')
+}
+
+const mark = `<svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><defs><linearGradient id="mark" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#5ee7ff"/><stop offset=".55" stop-color="#7c8bff"/><stop offset="1" stop-color="#ff8a5c"/></linearGradient></defs><rect x="3" y="3" width="18" height="18" rx="5" fill="none" stroke="url(#mark)" stroke-width="2.5"/><rect x="11" y="11" width="18" height="18" rx="5" fill="url(#mark)"/></svg>`
+
+function frame(one) {
+  const url = ORIGIN + BASE + one.path
+  const links = nav.map(([path, name]) => `<a href="${BASE}${path}"${path === one.path ? ' aria-current="page"' : ''}>${name}</a>`).join('')
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escape(one.title)}</title>
+<meta name="description" content="${escape(one.description)}">
+${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical" href="${url}">`}
+<meta name="theme-color" content="#05060f">
+<meta name="color-scheme" content="dark">
+<meta property="og:type" content="${one.path === '' ? 'website' : 'article'}">
+<meta property="og:site_name" content="Skelpy">
+<meta property="og:title" content="${escape(one.title)}">
+<meta property="og:description" content="${escape(one.description)}">
+<meta property="og:url" content="${url}">
+<meta property="og:image" content="${ORIGIN}${BASE}assets/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Skelpy. The end of the stack.">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="${BASE}assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="${BASE}assets/site.css">
+<script>document.documentElement.classList.add('js')</script>
+<script src="${BASE}assets/site.js" defer></script>
+<script type="application/ld+json">${data(one)}</script>
+</head>
+<body${one.path === '' ? ' class="home"' : ''}>
+<a class="skip" href="#main">Skip to the page</a>
+<header class="top">
+<a class="brand" href="${BASE}" aria-label="Skelpy, home">${mark}<b>Skelpy</b></a>
+<nav aria-label="The pieces of Skelpy">${links}</nav>
+<span class="side"><a class="gh" href="${REPO}" rel="noopener">GitHub</a><a class="btn small" href="${BASE}install/">Install</a></span>
+</header>
+<main id="main">${one.body}</main>
+<footer class="foot">
+<div class="cols">
+<div><a class="brand" href="${BASE}">${mark}<b>Skelpy</b></a><p>One program for the screen, the server, the data, and the device. Open source, under the MIT licence.</p></div>
+<div><h2>Pieces</h2>${links}</div>
+<div><h2>Learn</h2><a href="${BASE}install/">Install</a><a href="${DOCS}/guide.md">Guide</a><a href="${DOCS}/reference.md">Reference</a><a href="${DOCS}/errors.md">Every mistake, fixed</a><a href="${DOCS}/spec/grammar.md">Grammar</a></div>
+<div><h2>Project</h2><a href="${REPO}">GitHub</a><a href="${REPO}/releases/latest">Release ${version}</a><a href="${REPO}/blob/main/CHANGELOG.md">Changelog</a><a href="${BASE}roadmap/">Roadmap</a><a href="${REPO}/blob/main/CONTRIBUTING.md">Contribute</a></div>
+</div>
+<p class="fine">Skelpy ${version}. A piece marked <span class="tag next">Coming</span> is a step of the <a href="${BASE}roadmap/">roadmap</a> that is not built yet.</p>
+</footer>
+</body>
+</html>
+`
+}
+
+rmSync(out, { recursive: true, force: true })
+mkdirSync(out, { recursive: true })
+cpSync(join(here, 'assets'), join(out, 'assets'), { recursive: true })
+
+// A line of a document, as a line of a page.
+function inline(words, file) {
+  return escape(words)
+    .replace(/`([^`]+)`/g, '<code>$1</code>')
+    .replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_, said, to) => `<a href="${/^https?:/.test(to) ? to : to.startsWith('#') ? `${DOCS}/${file}${to}` : to.startsWith('../') ? `${REPO}/blob/main/${to.slice(3)}` : `${DOCS}/${to}`}">${said}</a>`)
+    .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
+    .replace(/\*([^*]+)\*/g, '<em>$1</em>')
+}
+
+// The first sentence of a paragraph: a full stop inside code or brackets does not end it.
+function first(words) {
+  let code = false
+  let depth = 0
+  for (let at = 0; at < words.length; at++) {
+    const here = words[at]
+    if (here === '`') code = !code
+    else if (code) continue
+    else if (here === '(' || here === '[') depth++
+    else if (here === ')' || here === ']') depth--
+    else if (here === '.' && depth <= 0 && at > 30 && words[at + 1] === ' ') return words.slice(0, at + 1)
+  }
+  return words
+}
+
+// The page of the roadmap: the foundation stage by stage, then the phases that came before it.
+function roadmap() {
+  const all = [...steps.values()]
+  const done = all.filter((step) => step.done).length
+  const next = all.find((step) => !step.done)
+  let reached = false
+  const stages = foundation
+    .split(/^## /m)
+    .filter((part) => part.startsWith('Stage '))
+    .map((part, index) => {
+      const [, letter, name] = /^Stage ([A-J])\. (.+)/.exec(part)
+      const body = part.slice(part.indexOf('\n')).trim()
+      const opening = body.split('\n\n')[0]
+      const told = new Map([...body.matchAll(/^\*\*([A-J]\d+)\. .+?\.\*\* (.*)$/gm)].map(([, id, words]) => [id, words.split(' *Done when:*')[0]]))
+      const mine = all.filter((step) => step.id.startsWith(letter))
+      const made = mine.filter((step) => step.done).length
+      const state = made === mine.length ? 'done' : reached ? 'todo' : 'now'
+      if (state === 'now') reached = true
+      const lines = mine
+        .map((step) => {
+          const words = told.get(step.id)
+          const mark = step.done ? `<small>Done${step.day ? ` · ${step.day}` : ''}</small>` : step === next ? '<small class="up">Next up</small>' : ''
+          return `<li class="${step.done ? 'done' : step === next ? 'up' : ''}"><b>${step.id}</b><div><h4>${inline(step.name)} ${mark}</h4>${words ? `<p>${inline(step.done ? first(words) : words, 'foundation-roadmap.md')}</p>` : ''}</div></li>`
+        })
+        .join('')
+      const label = { done: 'Done', now: 'We are here', todo: 'To come' }[state]
+      return `<article class="stage ${state} reveal" id="stage-${letter.toLowerCase()}"><header><span class="letter">${letter}</span><div><h3>${escape(name)}</h3>${/^[*\d]/.test(opening) ? '' : `<p>${inline(opening, 'foundation-roadmap.md')}</p>`}</div><span class="count"><b>${made}</b> / ${mine.length}<small>${label}</small></span></header><ol class="steps">${lines}</ol></article>`
+    })
+    .join('')
+
+  const road = read('roadmap.md')
+  const phases = road
+    .split(/^## /m)
+    .filter((part) => part.startsWith('Phase '))
+    .map((part) => {
+      const [, number, name] = /^Phase (\d+)\. (.+)/.exec(part)
+      const lines = [...part.matchAll(/^\*\*(\d+\.\d+) (.+?)\.\*\* (.*)$/gm)].map(([, id, title, words]) => {
+        const out = /^.{0,60}?eleased\b.{0,40}?(\d+\.\d+\.\d+)/.exec(words)?.[1]
+        const built = /^Built on/.test(words)
+        const mark = out ? `<small>Released in ${out}</small>` : built ? '<small class="up">Built, in the next release</small>' : '<small class="up">To come</small>'
+        return { open: !out, html: `<li class="${out ? 'done' : built ? 'up' : ''}"><b>${id}</b><div><h4>${inline(title)} ${mark}</h4>${out ? '' : `<p>${inline(first(words), 'roadmap.md')}</p>`}</div></li>` }
+      })
+      const open = lines.filter((line) => line.open).length
+      const count = lines.length ? `<span class="count"><b>${lines.length - open}</b> / ${lines.length}<small>${open ? 'Open' : 'Released'}</small></span>` : `<span class="count"><b>${done}</b> / ${all.length}<small>The foundation</small></span>`
+      const body = lines.length ? `<ol class="steps">${lines.map((line) => line.html).join('')}</ol>` : `<ol class="steps"><li class="up"><b>${number}</b><div><h4>Its steps are the foundation, stage by stage, <a href="#stage-a">above</a>.</h4></div></li></ol>`
+      return `<article class="stage ${lines.length && !open ? 'done' : 'now'} reveal"><header><span class="letter">${number}</span><div><h3>${inline(name)}</h3></div>${count}</header>${body}</article>`
+    })
+    .join('')
+  const later = [...(road.split(/^## Not now\n/m)[1] ?? '').split(/^## /m)[0].matchAll(/^- (.*)$/gm)].map(([, words]) => `<li>${inline(words, 'roadmap.md')}</li>`).join('')
+
+  const share = Math.round((done / all.length) * 100)
+  return {
+    path: 'roadmap/',
+    crumb: 'Roadmap',
+    title: 'Skelpy roadmap: what is built and what comes next',
+    description: `The whole plan of Skelpy, stage by stage: ${done} of ${all.length} steps of the foundation are done. See what each step adds, when it was finished, and what comes next.`,
+    body: `<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">The roadmap of Skelpy</span>${done} of ${all.length} steps. <span class="grad">All in the open.</span></h1>
+  <p class="lead reveal" style="--i:1">A language is built in an order, and here is ours: every step, what it adds, the day it was done, and what comes after. This page is made from <a href="${DOCS}/foundation-roadmap.md">the roadmap in the repository</a> each time the site is built, so it is never behind the work.</p>
+  <div class="meter reveal" style="--i:2" role="img" aria-label="${done} of ${all.length} steps done, ${share} percent"><i style="--to:${share}%"></i></div>
+  <p class="lead reveal" style="--i:3">${next ? `<b>Next up: ${next.id}, ${inline(next.name)}.</b>` : '<b>The foundation is built.</b>'}</p>
+</section>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">The foundation</span><h2>Ten stages, from the ground to machine code.</h2><p class="lead">Skelpy in Rust, on a runtime of its own, for any client. A step is done when its tests hold on Linux and Windows, and not before.</p></div>
+  <div class="stages">${stages}</div>
+</section>
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">Before the foundation</span><h2>The phases that brought Skelpy here.</h2><p class="lead">The first roadmap, phase by phase. What a release holds is closed, and what is still open says where it stands.</p></div>
+  <div class="stages">${phases}</div>
+  ${later ? `<div class="reveal stack" style="margin-top:2.5rem"><h3>Not now</h3><ul class="ticks plain">${later}</ul></div>` : ''}
+</section>
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Built in the open. <span class="grad">Come and build.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="${BASE}install/">Install Skelpy →</a><a class="btn ghost" href="${REPO}">The code on GitHub</a></div>
+</section>`,
+  }
+}
+
+const pages = [...readdirSync(join(here, 'pages')).filter((file) => file.endsWith('.html')).map(page), roadmap()]
+for (const one of pages) {
+  const file = one.path.endsWith('.html') ? one.path : join(one.path, 'index.html')
+  mkdirSync(dirname(join(out, file)), { recursive: true })
+  writeFileSync(join(out, file), frame(one))
+}
+
+const today = new Date().toISOString().slice(0, 10)
+const listed = pages.filter((one) => !one.hidden).sort((a, b) => a.path.localeCompare(b.path))
+writeFileSync(
+  join(out, 'sitemap.xml'),
+  `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${listed.map((one) => `<url><loc>${ORIGIN}${BASE}${one.path}</loc><lastmod>${today}</lastmod></url>`).join('\n')}\n</urlset>\n`,
+)
+writeFileSync(join(out, 'robots.txt'), `User-agent: *\nAllow: /\n\nSitemap: ${ORIGIN}${BASE}sitemap.xml\n`)
+console.log(`${pages.length} pages in ${out}`)

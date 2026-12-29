@@ -5,6 +5,10 @@
 </p>
 
 <p align="center">
+  <a href="https://the-profs.github.io/skelpy/"><b>the-profs.github.io/skelpy</b></a>
+</p>
+
+<p align="center">
   <a href="https://github.com/the-profs/skelpy/actions/workflows/ci.yml"><img alt="CI" src="https://github.com/the-profs/skelpy/actions/workflows/ci.yml/badge.svg"></a>
   <a href="https://github.com/the-profs/skelpy/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/the-profs/skelpy"></a>
   <a href="LICENSE"><img alt="MIT" src="https://img.shields.io/badge/license-MIT-blue"></a>

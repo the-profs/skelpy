@@ -1,0 +1,99 @@
+<!--{"path":"language/","crumb":"The language","title":"The Skelpy language: typed, tested and checked before it runs","description":"Skelpy is a statically typed programming language with exhaustive match, exact decimals, built-in tests, property tests, benchmarks and docs. Every mistake shows the fix."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">The Skelpy language</span>Sure <span class="grad">before it runs.</span></h1>
+  <p class="lead reveal" style="--i:1">A typed language that reads like plain sentences and refuses to guess. Every kind is known before the program starts. Every case is covered or it does not compile. The tests live in the same file as the code, and <b>the compiler runs them against a network that misbehaves.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/guide.md">Read the guide</a></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>Two words do the work of a framework.</h2>
+      <p>A <b><code>pure</code></b> works something out from what it is given, and changes nothing. An <b><code>effect</code></b> changes the world, as one transaction: all of it or none of it. The compiler knows the difference, so it knows what can be cached, what can be replayed, what can run on a device, and what must wait for the server.</p>
+      <ul class="ticks">
+        <li><b>Every kind known ahead.</b> Numbers of every size, decimals that are exact, days, instants, bytes, tuples, maps, sets, records, and enums whose tags hold values.</li>
+        <li><b><code>match</code> with no holes.</b> Leave a case out and the compiler names the value you forgot.</li>
+        <li><b>Failure is a value.</b> <code>Result</code>, <code>Option</code>, and <code>?</code>. Nothing throws behind your back.</li>
+        <li><b>Lists, written one way.</b> <code>filter</code>, <code>map</code>, <code>find</code>, <code>any</code>, <code>all</code>, <code>count</code>, <code>sum</code>, <code>fold</code>. A chain goes over the list once.</li>
+        <li><b>Generics and interfaces</b> for code that holds for every kind.</li>
+        <li><b>Loops that end.</b> The steps of a pure are counted, so a program cannot hang a server.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="life.sky">
+// The Game of Life: a cell with three around it is
+// alive next, and one with two stays as it is.
+pure next(all: Set[(Int, Int)]) -> Set[(Int, Int)] {
+  Set.of(cells().filter(|(x, y)| match around(all, x, y) {
+    3 -> true
+    2 -> all.has((x, y))
+    _ -> false
+  }))
+}
+
+export effect step() {
+  allow anyone
+  alive <- next(alive)
+  generation <- generation + 1
+}
+
+test "three in a row turn over, and turn back" {
+  alive = Set.of([(4, 5), (5, 5), (6, 5)])
+  step() as anna
+  expect alive == Set.of([(5, 4), (5, 5), (5, 6)])
+}
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">Tests are part of the language</span><h2>The test suite you always meant to write.</h2></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">✓</span><h3><code>test</code></h3><p>A test sits beside the code it checks, speaks as a person, <code>buy() as anna</code>, and reads the state directly. No mocks to wire, no server to start.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">≈</span><h3><code>--simulate</code></h3><p>Every test runs a thousand times with messages delayed, reordered, or delivered twice, other systems answering late, and the server stopped and started in between.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">∀</span><h3><code>for all</code></h3><p>Say what is right for every value of a kind. The compiler tries them and gives you the one that breaks it.</p></div>
+    <div class="card reveal"><span class="ico">⏱</span><h3><code>bench</code></h3><p>How long some lines take, how many steps they compute, and how that grows with the size of what they are given.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">?</span><h3><code>explain</code></h3><p>Each kind of mistake has a page with the wrong program and the program fixed. <code>skelpy check --fix</code> makes the edits the compiler is sure of.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">¶</span><h3><code>doc</code></h3><p>The pages of a program, written from its comments, its signatures, and its tests. They cannot go out of date.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Use the language. Nothing else.</h2>
+      <p>The language needs no screen and no server. Write the rules of a price, a schedule, a game, or a parser in Skelpy, prove them with its tests, and call them from the code you already have.</p>
+      <ul class="ticks">
+        <li><b>Check, test, bench, and document</b> a file with one command each.</li>
+        <li><b>Modules and packages.</b> <code>use</code> another file. <code>skelpy add</code> installs a package that is signed and checked against its hash.</li>
+        <li><b>Rust beneath.</b> Pure functions written in Rust behind a fence of kinds, with crates as their packages. {{coming:native}}</li>
+        <li><b>Embedded.</b> The runtime as a library with a C interface, on x86, ARM, and WebAssembly. {{coming:library}}</li>
+        <li><b>In your editor.</b> A language server, a formatter, and a debugger that steps through the log, forward and back. {{coming:tools}}</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sh" title="terminal">
+# Compile, and list every mistake
+skelpy check life.sky
+
+# Run the tests against a network that misbehaves
+skelpy test life.sky --simulate
+
+# Measure
+skelpy bench life.sky
+
+# Write the documentation
+skelpy doc life.sky
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Next: <span class="grad">put it on a screen.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}frontend/">Skelpy for the front end →</a><a class="btn ghost" href="{{docs}}/reference.md">The reference</a></div>
+</section>

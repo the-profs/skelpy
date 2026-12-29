@@ -1,0 +1,63 @@
+<!--{"path":"install/","crumb":"Install","title":"Install Skelpy on Linux, macOS and Windows in one command","description":"Install the Skelpy programming language with one command. One binary, nothing else to set up. Run your first live program in two windows in a minute."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Install Skelpy</span>One command. <span class="grad">One file.</span></h1>
+  <p class="lead reveal" style="--i:1">The whole of Skelpy, the compiler, the server, the store, and the tools, is a single binary. Nothing else to install, nothing to configure.</p>
+  <div class="install reveal" style="--i:2"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="copy" type="button">Copy</button></div>
+  <div class="install win reveal" style="--i:3"><code>irm https://raw.githubusercontent.com/the-profs/skelpy/main/install.ps1 | iex</code><button class="copy" type="button">Copy</button></div>
+  <p class="lead reveal" style="--i:4">The first line is for Linux and macOS, the second for Windows, in PowerShell. Each fetches the <a href="{{repo}}/releases/latest">latest release</a> and checks it against the sums the release publishes.</p>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <span class="eyebrow">Your first minute</span>
+      <h2>Run a program in two windows.</h2>
+      <ul class="ticks">
+        <li><b>Get the examples.</b> They are in the repository, each with its tests.</li>
+        <li><b>Run one.</b> <code>skelpy dev</code> compiles the program and serves its screens while you write it.</li>
+        <li><b>Open two windows</b> at <code>localhost:4173</code>, or two devices with <code>--host 0.0.0.0</code>. Change something in one. Watch the other.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sh" title="terminal">
+git clone https://github.com/the-profs/skelpy.git
+cd skelpy
+skelpy dev examples/bistro/bistro.sky
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="reveal"><span class="eyebrow">The commands you will use most</span><h2>Everything is <code>skelpy</code>.</h2></div>
+  <div class="scroll reveal" style="--i:1">
+  <table class="table">
+    <thead><tr><th>Command</th><th>What it does</th></tr></thead>
+    <tbody>
+      <tr><td><code>skelpy dev</code></td><td>Run the program and serve its screens while you write it.</td></tr>
+      <tr><td><code>skelpy check</code></td><td>Compile and list every mistake. <code>--fix</code> applies the edits the compiler is sure of, <code>--db</code> asks the databases too.</td></tr>
+      <tr><td><code>skelpy test</code></td><td>Run the tests. <code>--simulate</code> runs them with a network that misbehaves.</td></tr>
+      <tr><td><code>skelpy map</code></td><td>Print the rules of the program in plain words.</td></tr>
+      <tr><td><code>skelpy explain</code></td><td>Print the page of a kind of mistake, with the program fixed.</td></tr>
+      <tr><td><code>skelpy build</code></td><td>Write a standalone server for each system.</td></tr>
+      <tr><td><code>skelpy mcp</code></td><td>Serve the language to an AI agent.</td></tr>
+    </tbody>
+  </table>
+  </div>
+  <p class="lead reveal"><code>skelpy --help</code> lists all of them, and the <a href="{{docs}}/reference.md#commands">reference</a> explains each one.</p>
+</section>
+
+<section class="prose">
+  <div class="cards">
+    <div class="card reveal"><span class="ico">▣</span><h3>Where it runs</h3><p>Linux with glibc 2.28 or later, on x64 and ARM. macOS, on Intel and on Apple's chips. Windows, on x64.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">#</span><h3>A version you choose</h3><p><code>SKELPY_VERSION</code> installs the release you name, and <code>SKELPY_INSTALL</code> names the folder it goes into.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">λ</span><h3>From source</h3><p>Skelpy is written in Rust. <code>cargo build --release -p skelpy</code> in the repository writes the command, with all that is on <code>main</code>.</p></div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Installed? <span class="grad">Learn it in an evening.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{docs}}/guide.md">Read the guide →</a><a class="btn ghost" href="{{base}}language/">The language</a></div>
+</section>

@@ -1,0 +1,83 @@
+<!--{"path":"database/","crumb":"Database","title":"Skelpy database: an event-sourced store with time travel","description":"Every commit is an event in a durable log you can replay, copy and restore. Keep PostgreSQL, MySQL or SQLite too, with every SQL statement checked before the program runs."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Skelpy for data</span>A database that <span class="grad">remembers everything.</span></h1>
+  <p class="lead reveal" style="--i:1">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. And when a person asks to be forgotten, <b>forget them for real, in every copy and every backup.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/spec/log.md">The log, specified</a></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>State is a consequence. The log is the truth.</h2>
+      <ul class="ticks">
+        <li><b>Durable before the answer.</b> A commit is appended to the log, a store of Skelpy's own, before the caller hears "done".</li>
+        <li><b>Time travel.</b> <code>skelpy dev --at &lt;instant&gt;</code> shows the program exactly as it was then.</li>
+        <li><b>Causes, not guesses.</b> <code>skelpy why</code> says which events of the log made a value.</li>
+        <li><b>Backups that are just copies.</b> <code>skelpy copy</code> and <code>skelpy restore</code>.</li>
+        <li><b>Live queries.</b> A <code>flow</code> is a query that stays up to date in every window, a few rows at a time.</li>
+        <li><b>Erasure by key.</b> Personal data is sealed in the log with the person's own key. <code>forget</code> deletes the key, so no copy can be read again.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sky" title="bistro.sky">
+record Booking {
+  id: Id
+  personal name of id: Text
+  seats: Int
+  note: Text
+}
+
+view Table(Booking) {
+  allow anyone
+  id
+  seats
+  note to id
+}
+
+shared bookings: List[Booking] = []
+
+// A live query: at most 20 rows reach a window,
+// and only the rows that change are sent again.
+export flow tonight(bookings) as Table limit 20 sort seats
+      </code-block>
+      <code-block lang="sh" title="terminal">
+# The state as it was at an instant
+skelpy dev bistro.sky --at <instant>
+
+# Which events of the log made this value
+skelpy why bistro.sky tables
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">And your database too</span><h2>PostgreSQL, MySQL, SQLite. Checked before you run.</h2><p class="lead">Skelpy does not ask you to migrate anything. Point a program at the database you have, and the compiler becomes the strictest reviewer your SQL ever had.</p></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">✓</span><h3>Asked ahead</h3><p><code>skelpy check --db</code> asks the database about every statement before the program runs. A wrong column is a compile error, not an incident.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">⇵</span><h3>Written once</h3><p>A query waits outside the transaction, and a write goes through an outbox, delivered once by its key.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Secrets stay secret</h3><p>A connection is a <code>secret</code>: it is never stored, shown, or sent, and the compiler holds it to that.</p></div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="two">
+    <div class="stack reveal">
+      <span class="eyebrow">On its own</span>
+      <h2>Keep your app. Take the store.</h2>
+      <p>The store under Skelpy is a product by itself: an event log with checkpoints, an index, archives sealed in a chain, and bytes that are specified, so every build reads every log.</p>
+      <ul class="ticks">
+        <li><b>A specification, not a secret.</b> The bytes of a value and the log are written down, and every build of Skelpy keeps them.</li>
+        <li><b>Beside your SQL.</b> Use the log for what must be replayed, and your database for the rest.</li>
+        <li><b>As a library.</b> The store and the runtime behind a C interface, on x86, ARM, and WebAssembly, for any language that can call C. {{coming:library}}</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <div class="onward">
+        <a class="card" href="{{base}}privacy/"><h3>Privacy</h3><p>What the store will never let out.</p><span class="go">Privacy by compiler →</span></a>
+        <a class="card" href="{{base}}adopt/"><h3>Piece by piece</h3><p>What plugs into what, in the stack you have.</p><span class="go">Adopt Skelpy →</span></a>
+      </div>
+    </div>
+  </div>
+</section>

@@ -1,0 +1,122 @@
+// What moves on the site of Skelpy. Every page reads without it.
+const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// Things arrive as the page is read.
+const seen = new IntersectionObserver(
+  (entries) => {
+    for (const entry of entries) {
+      if (!entry.isIntersecting) continue
+      entry.target.classList.add('in')
+      seen.unobserve(entry.target)
+      const count = entry.target.querySelector('[data-count]')
+      if (count) climb(count)
+    }
+  },
+  { rootMargin: '0px 0px -8% 0px', threshold: 0.12 },
+)
+for (const one of document.querySelectorAll('.reveal, .gone, .term, .meter')) seen.observe(one)
+
+// A number climbs to what it says.
+function climb(node) {
+  const end = Number(node.dataset.count)
+  if (still || !end) return
+  const start = performance.now()
+  const step = (now) => {
+    const at = Math.min(1, (now - start) / 1400)
+    node.textContent = Math.round(end * (1 - (1 - at) ** 4)).toLocaleString('en')
+    if (at < 1) requestAnimationFrame(step)
+  }
+  requestAnimationFrame(step)
+}
+
+// A card lights where the pointer is.
+for (const card of document.querySelectorAll('.card')) {
+  card.addEventListener('pointermove', (event) => {
+    const box = card.getBoundingClientRect()
+    card.style.setProperty('--mx', `${event.clientX - box.left}px`)
+    card.style.setProperty('--my', `${event.clientY - box.top}px`)
+  })
+}
+
+// A command is copied by its button.
+for (const button of document.querySelectorAll('.copy')) {
+  button.addEventListener('click', async () => {
+    await navigator.clipboard.writeText(button.previousElementSibling.textContent)
+    button.classList.add('done')
+    button.textContent = 'Copied'
+    setTimeout(() => {
+      button.classList.remove('done')
+      button.textContent = 'Copy'
+    }, 1600)
+  })
+}
+
+// Two windows and one value, drawn by this page as a picture of what `skelpy dev` does: a window buys, the server
+// commits, and the other window is sent the change with its cause.
+const demo = document.querySelector('.demo')
+if (demo) {
+  const wins = [...demo.querySelectorAll('.win')]
+  const wire = demo.querySelector('.wire')
+  const server = demo.querySelector('.srv')
+  const log = demo.querySelector('.log')
+  let stock = 5
+  let busy = false
+  let touched = 0
+
+  const show = (node, value) => {
+    const number = node.querySelector('.n')
+    number.textContent = value
+    number.classList.remove('bump')
+    void number.offsetWidth
+    number.classList.add('bump')
+  }
+  const flash = (node) => {
+    node.classList.add('flash')
+    setTimeout(() => node.classList.remove('flash'), 600)
+  }
+
+  function buy(from) {
+    if (busy) return
+    busy = true
+    const before = stock
+    const full = stock === 0
+    stock = full ? 5 : stock - 1
+    const call = full ? 'restock' : 'buy'
+    const other = wins[1 - from]
+    show(wins[from], stock)
+    wire.className = `wire ${from === 0 ? 'ab' : 'ba'}`
+    setTimeout(() => {
+      show(server, stock)
+      flash(server)
+    }, 270)
+    setTimeout(() => {
+      show(other, stock)
+      flash(other)
+      log.innerHTML = `window ${'AB'[1 - from]} was sent: <b>${call}, called by another person: stock ${before} -&gt; ${stock}</b>`
+      for (const win of wins) win.querySelector('button').textContent = stock === 0 ? 'restock' : 'buy'
+    }, 560)
+    setTimeout(() => {
+      wire.className = 'wire'
+      busy = false
+    }, 700)
+  }
+
+  wins.forEach((win, index) =>
+    win.querySelector('button').addEventListener('click', () => {
+      touched = Date.now()
+      buy(index)
+    }),
+  )
+
+  // While nobody tries it, the windows take turns, only while they are on the screen.
+  let turn = 0
+  let timer
+  new IntersectionObserver(([entry]) => {
+    clearInterval(timer)
+    if (!entry.isIntersecting || still) return
+    timer = setInterval(() => {
+      if (Date.now() - touched < 9000) return
+      buy(turn++ % 2)
+    }, 2400)
+  }).observe(demo)
+}

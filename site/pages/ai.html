@@ -1,0 +1,52 @@
+<!--{"path":"ai/","crumb":"AI","title":"A programming language built for AI agents and MCP | Skelpy","description":"Skelpy serves its documentation, compiler and tests to AI coding agents over MCP, publishes its grammar for constrained decoding, and explains every mistake with the fix."}-->
+<section class="hero small">
+  <div class="sky" aria-hidden="true"><i></i><i></i><i></i></div>
+  <h1 class="reveal"><span class="eyebrow">Skelpy for AI agents</span>The language your agent <span class="grad">gets right.</span></h1>
+  <p class="lead reveal" style="--i:1">An AI model writes a full-stack feature across six files in four dialects, and something between them is always slightly wrong. Skelpy gives it one program, one checker, and one answer for every mistake. <b>Less to write. Nothing to wire. A compiler that says exactly what to fix.</b></p>
+  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/measure.md">The measure</a></div>
+</section>
+
+<section class="prose">
+  <div class="two topped">
+    <div class="stack reveal">
+      <h2>One command, and your agent speaks Skelpy.</h2>
+      <ul class="ticks">
+        <li><b><code>skelpy mcp</code></b> serves the language over the Model Context Protocol: the documentation, and <code>check</code>, <code>test</code>, and <code>map</code> as tools.</li>
+        <li><b>It reads a running server,</b> and changes it only once a person says yes.</li>
+        <li><b><code>skelpy agents</code></b> writes <code>.mcp.json</code>, a section of <code>AGENTS.md</code>, and an Agent Skill into your project.</li>
+        <li><b>A grammar to decode by.</b> The grammar is written once and published as GBNF and Lark, so a model can be held to programs that parse.</li>
+        <li><b>Mistakes as JSON,</b> each with its edits, and each kind with a page that shows the program fixed.</li>
+      </ul>
+    </div>
+    <div class="reveal" style="--i:1">
+      <code-block lang="sh" title="terminal">
+# Set a project up for agents
+skelpy agents
+
+# Serve the language to an agent
+skelpy mcp
+
+# The page of a kind of mistake, with the fix
+skelpy explain personal-leak
+      </code-block>
+    </div>
+  </div>
+</section>
+
+<section class="prose">
+  <div class="center reveal"><span class="eyebrow">Why it works</span><h2>Agents fail at the seams. Skelpy has none.</h2></div>
+  <div class="cards">
+    <div class="card reveal"><span class="ico">1</span><h3>One program</h3><p>No endpoint to keep in step with its caller, no type written twice, no cache to remember. What does not exist cannot be got wrong.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">✓</span><h3>A checker that closes the loop</h3><p>Every rule is checked before the program runs, and every mistake names its fix. An agent corrects itself in one turn, not ten.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">≈</span><h3>Tests that find what it missed</h3><p><code>skelpy test --simulate</code> runs what the agent wrote against delays, duplicates, and restarts.</p></div>
+    <div class="card reveal"><span class="ico">⛨</span><h3>Guardrails in the type system</h3><p>An agent cannot leak personal data or widen a permission by accident: the program does not compile.</p></div>
+    <div class="card reveal" style="--i:1"><span class="ico">Δ</span><h3>Review in plain words</h3><p><code>skelpy map --diff</code> prints what a change did to who may do and see what. You review the rules, not the diff.</p></div>
+    <div class="card reveal" style="--i:2"><span class="ico">∑</span><h3>Measured, in the open</h3><p>The repository holds a measure of how well a model writes Skelpy compared with TypeScript, with hidden checks that are the same for both.</p></div>
+  </div>
+</section>
+
+<section class="cta">
+  <div class="glow" aria-hidden="true"></div>
+  <h2 class="reveal">Give your agent <span class="grad">a language it cannot break.</span></h2>
+  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}language/">The language</a></div>
+</section>
