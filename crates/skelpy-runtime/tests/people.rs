@@ -24,9 +24,10 @@ fn compiled(text: &str) -> Arc<Program> {
     Arc::new(skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles"))
 }
 
-// The program of a folder with its screens beside it.
+// The program of a folder with its screens beside it: a folder of its own, as the tests of a file run at once.
 fn with_screens(text: &str, screens: &[(&str, &str)]) -> Arc<Program> {
-    let base = folder("screens");
+    static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let base = folder(&format!("screens-{}", MADE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
     std::fs::write(base.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).expect("made");
     std::fs::write(base.join("app.sky"), text).expect("made");
     for (name, page) in screens {

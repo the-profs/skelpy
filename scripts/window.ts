@@ -3,8 +3,8 @@
 // the window alone is shown; a link to a part of the page asks nothing of the server, and back goes past it; a window
 // that lost the server comes back as it was, where it was, and goes where the person asked meanwhile; an input tells
 // what it does not hold, and the Enter that ends the composing of a word sends nothing; a flow drawn with other
-// arguments has other rows; a row that moves is the only one put in the page again; and a tab hidden while its
-// connection was closed is not there for the others.
+// arguments has other rows; a row that moves is the only one put in the page again; a tab hidden while its
+// connection was closed is not there for the others; and a window says which answers it heard.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page, WebSocketRoute } from "playwright";
 import { loadBrowser, reporter, startDev, until } from "./lib/dev.ts";
@@ -17,9 +17,10 @@ const dev = await startDev("scripts/fixtures/window/app.sky");
 try {
   const browser = await engine.launch();
   const context = await browser.newContext({ viewport: { width: 900, height: 700 } });
-  // Each socket of the page, which the check may close as a network does, and keep closed.
+  // Each socket of the page, which the check may close as a network does, and keep closed; and what the page sent.
   let socket: WebSocketRoute | undefined;
   let down = false;
+  const sent: Buffer[] = [];
   const watched = async (): Promise<Page> => {
     const page = await context.newPage();
     page.on("pageerror", (err) => problems.push(err.message));
@@ -27,7 +28,11 @@ try {
     await page.routeWebSocket(/\/live$/, (route) => {
       if (down) return void route.close();
       socket = route;
-      route.connectToServer();
+      const server = route.connectToServer();
+      route.onMessage((message) => {
+        sent.push(typeof message === "string" ? Buffer.from(message) : message);
+        server.send(message);
+      });
     });
     return page;
   };
@@ -39,6 +44,9 @@ try {
   const rows = async () => (await page.locator("#list span").allTextContents()).map((row) => Number(row.replace("row ", ""))).join(",");
   const shown = (want: string) => until(async () => (await rows()) === want);
   await shown("1,2,3,4,5");
+  // The message of its own names its kind and its list, `heard` twice; a call that carries the list names it once.
+  const heard = () => sent.some((frame) => frame.toString("latin1").split("heard").length > 2);
+  report.check("a window says which answers it heard, by themselves a second after the last", await until(async () => heard()));
 
   await page.locator("#list button").nth(2).click();
   report.check("a control of a row of s-scroll is pressed by the mouse", await shows("#pressed", "row 3"));

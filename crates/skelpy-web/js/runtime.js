@@ -261,6 +261,9 @@
           console[level](text());
           break;
         }
+        case 24:
+          hearSoon();
+          break;
         case 25: {
           const el = nodes.get(int());
           live.set(el, int());
@@ -493,6 +496,16 @@
     };
     if (slow) setTimeout(go, 250);
     else requestAnimationFrame(go);
+  }
+
+  // The window says which answers it heard with the next thing it says, so the server lets go of those calls. When it
+  // says nothing for a second, it is asked to say so by itself: one small message after the last of a burst of calls.
+  let hearing = 0;
+  function hearSoon() {
+    hearing ||= setTimeout(() => {
+      hearing = 0;
+      call(() => w.heard());
+    }, 1000);
   }
 
   function paint() {

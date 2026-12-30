@@ -499,7 +499,7 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `released` | What each delivery let go of, a map of lists of lists of texts |
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
 | `marks` | Where each person's values are in the events before it that the archive did not hold when it was written, `log:<seq>` and the rows under it, a map by the hex of the person: a `forget` clears those of the archive by deleting the person's keys, and `archive/kept` says which of its segments a retention looks at again |
-| `answered` | The event that answered each call by its key, a map, of the calls answered in the thirty days before it; one before that is let go of |
+| `answered` | The event that answered each call by its key, a map, of the calls answered in the thirty days before it whose window has not said it heard the answer ([protocols](protocols.md#what-a-window-sends)); one before that, or heard, is let go of |
 | `answeredHours` | The hours those calls were answered in, each a list of its start, a multiple of 3600000, and the `seq` of the first event that answered one in it, in order, so a reader lets an id go thirty days after it was answered, within the hour, and not thirty days after it read the checkpoint. Without it, as in a format before 6, each is taken as answered at the checkpoint's `time` |
 | `everyLast` | When the clock last ran each job of `every`, by `job:` and its key, and each effect that no event says a job of, by `clock:` and its name, a map |
 

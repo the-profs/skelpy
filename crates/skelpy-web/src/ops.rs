@@ -53,6 +53,9 @@ pub const RELOAD: u8 = 21;
 pub const ARRIVED: u8 = 22;
 /// A line for the console: its level, `info`, `warn`, or `error`, and the line.
 pub const LOG: u8 = 23;
+/// The window heard the answer of a call, which it says with the next thing it says: the page calls `heard` once a
+/// moment passed, so it is said then if nothing else was.
+pub const HEARD: u8 = 24;
 /// An input whose calls as it is typed wait for a pause: the element, and the pause in milliseconds.
 pub const LIVE: u8 = 25;
 /// The window is to be told again where it is, as when its socket opened.
@@ -202,6 +205,8 @@ pub enum Op {
     Arrived(String, String),
     /// [`LOG`]: the level, and the line.
     Log(String, String),
+    /// [`HEARD`].
+    Heard,
     /// [`LIVE`].
     Live(u32, u32),
     /// [`AGAIN`].
@@ -273,6 +278,7 @@ pub fn read(bytes: &[u8]) -> Option<Vec<Op>> {
             RELOAD => Op::Reload(r.raw()?),
             ARRIVED => Op::Arrived(r.text()?, r.text()?),
             LOG => Op::Log(r.text()?, r.text()?),
+            HEARD => Op::Heard,
             LIVE => Op::Live(r.int()?, r.int()?),
             AGAIN => Op::Again,
             MISTAKE => Op::Mistake(r.text()?),

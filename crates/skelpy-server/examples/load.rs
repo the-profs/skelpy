@@ -1,7 +1,8 @@
 //! Calls through windows' sockets to a server that runs: `cargo run --release -p skelpy-server --example load -- <port>
-//! <windows> <calls> <effect>`. Each window sends its calls one after another, each once the one before is answered,
-//! and the line says how many were answered in a second, and the median and the slowest answer. Every window is a new
-//! person from this machine's address, which brings at most 100 new people an hour.
+//! <windows> <calls> <effect>`. Each window sends its calls one after another, each once the one before is answered
+//! and saying it heard that answer, as a window does, and the line says how many were answered in a second, and the
+//! median and the slowest answer. Every window is a new person from this machine's address, which brings at most 100
+//! new people an hour.
 
 use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
@@ -28,6 +29,8 @@ async fn window(port: u16, calls: usize, effect: String) -> Vec<Duration> {
         .expect("sent");
     let mut took = Vec::with_capacity(calls);
     let mut lost = Vec::new();
+    // The answers heard and not said yet: said with the next call, and by themselves after the last.
+    let mut heard: Vec<Value> = Vec::new();
     for n in 0..calls {
         let id = format!("c{n}");
         let started = Instant::now();
@@ -36,6 +39,7 @@ async fn window(port: u16, calls: usize, effect: String) -> Vec<Duration> {
             ("name", Value::text(effect.as_str())),
             ("args", Value::List(Vec::new().into())),
             ("id", Value::text(id.as_str())),
+            ("heard", Value::List(std::mem::take(&mut heard).into())),
         ]))
         .await
         .expect("sent");
@@ -62,7 +66,10 @@ async fn window(port: u16, calls: usize, effect: String) -> Vec<Duration> {
             continue;
         }
         took.push(started.elapsed());
+        heard.push(Value::text(id.as_str()));
     }
+    ws.send(frame(vec![("k", Value::text("heard")), ("heard", Value::List(heard.into()))])).await.expect("sent");
+    let _ = ws.close(None).await;
     took
 }
 

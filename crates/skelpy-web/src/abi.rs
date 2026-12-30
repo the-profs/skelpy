@@ -114,6 +114,12 @@ pub extern "C" fn visible(shown: u32) {
     with(|window| window.visible(shown != 0));
 }
 
+/// A moment passed since the window heard an answer.
+#[unsafe(no_mangle)]
+pub extern "C" fn heard() {
+    with(Window::say_heard);
+}
+
 /// The browser moved through its history: the address, the trail, and whether back.
 #[unsafe(no_mangle)]
 pub extern "C" fn visit(len: u32, back: u32) {

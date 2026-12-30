@@ -590,6 +590,112 @@ effect add() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// The newest checkpoint of a log, by its size.
+fn last_checkpoint(path: &std::path::Path) -> u64 {
+    let mut files: Vec<std::path::PathBuf> = std::fs::read_dir(path.join("checkpoints"))
+        .expect("the checkpoints")
+        .map(|entry| entry.expect("an entry").path())
+        .collect();
+    files.sort();
+    std::fs::metadata(files.last().expect("a checkpoint")).expect("its size").len()
+}
+
+// A window says which answers it heard, and the ids of those calls are let go of, since it does not send them again.
+// A world then holds the ids of the calls whose answers are still on their way, where it held every call of thirty
+// days: a checkpoint writes those alone, and a world opened again knows as many.
+#[test]
+fn the_id_of_a_call_is_let_go_of_once_its_window_heard_the_answer() {
+    let base = std::env::temp_dir().join(format!("skelpy-heard-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let prog = compiled(
+        "shared count = 0
+effect add() {
+  allow anyone
+  count <- count + 1
+}
+",
+        &base,
+    );
+    let call = |world: &mut World, who: &str, id: &str| {
+        let (outcome, kept) = world.window_call("add", who, Vec::new(), Some(id));
+        world.unlock(kept);
+        outcome
+    };
+    let count = |world: &World| world.read("count").cloned();
+    let opened = |name: &str| {
+        let mut world = World::open(&prog, &base.join(name), Ids::Seeded(3)).expect("made");
+        world.logs.echo = false;
+        world.checkpoint_every(1);
+        // Each is the same person in a world opened again.
+        for (name, n) in [("anna", 1), ("bruno", 2)] {
+            world.session(name, Some(Value::Id([n; 16])));
+        }
+        world
+    };
+    let mut world = opened("heard.sky.log");
+    for id in ["a1", "a2", "a3"] {
+        assert!(call(&mut world, "anna", id).ok());
+    }
+    assert!(call(&mut world, "bruno", "b1").ok());
+    // What anna heard is let go of; what she did not, and what bruno made, is answered again and not run again.
+    world.heard("anna", ["a1", "a2", "b1"]);
+    assert!(call(&mut world, "anna", "a3").ok() && call(&mut world, "bruno", "b1").ok());
+    assert_eq!(count(&world), Some(Value::Int(4)));
+    // An id let go of is a new call, which is kept until it is heard in its turn.
+    assert!(call(&mut world, "anna", "a1").ok());
+    assert_eq!(count(&world), Some(Value::Int(5)));
+    assert!(call(&mut world, "anna", "a1").ok());
+    assert_eq!(count(&world), Some(Value::Int(5)));
+    // A window that says an id no call of its person has changes nothing.
+    world.heard("anna", ["never", ""]);
+    world.heard("nobody", ["a3"]);
+    assert!(call(&mut world, "anna", "a3").ok());
+    assert_eq!(count(&world), Some(Value::Int(5)));
+    // Opened again, it knows the calls that were not heard; and one heard before the checkpoint it opens from is a
+    // new call. The calls after that checkpoint are read from their events, heard or not, since a server that stops
+    // does not write what it was told last.
+    for n in 0..40 {
+        let id = format!("later{n}");
+        assert!(call(&mut world, "bruno", &id).ok());
+        world.heard("bruno", [id.as_str()]);
+    }
+    drop(world);
+    let mut again = opened("heard.sky.log");
+    assert!(call(&mut again, "anna", "a3").ok() && call(&mut again, "bruno", "b1").ok());
+    assert_eq!(count(&again), Some(Value::Int(45)));
+    assert!(call(&mut again, "anna", "a2").ok());
+    assert_eq!(count(&again), Some(Value::Int(46)));
+    // A window that connects again says what it heard last once more, and those are let go of then.
+    assert!(call(&mut again, "bruno", "later39").ok());
+    assert_eq!(count(&again), Some(Value::Int(46)));
+    again.heard("bruno", ["later39"]);
+    assert!(call(&mut again, "bruno", "later39").ok());
+    assert_eq!(count(&again), Some(Value::Int(47)));
+    drop(again);
+
+    // Of a thousand calls, a checkpoint holds the ids of those not heard: one in a hundred of what it held.
+    let sizes: Vec<u64> = [false, true]
+        .into_iter()
+        .map(|hears| {
+            let name = if hears { "all.sky.log" } else { "none.sky.log" };
+            let mut world = opened(name);
+            for n in 0..1000 {
+                let id = format!("window-of-anna-{n}");
+                assert!(call(&mut world, "anna", &id).ok());
+                if hears {
+                    world.heard("anna", [id.as_str()]);
+                }
+            }
+            drop(world);
+            last_checkpoint(&base.join(name))
+        })
+        .collect();
+    let (none, all) = (sizes[0], sizes[1]);
+    assert!(all * 20 < none, "a checkpoint of {all} bytes with every answer heard, and of {none} with none");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // A program whose one call makes several rows, of one number each, so a flow sorted by it keeps the collection's order.
 const LINES: &str = "record Line {
   id: Id

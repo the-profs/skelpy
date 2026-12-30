@@ -289,7 +289,8 @@ impl World {
 
     // Each call that committed with an id is answered again from its event, and never run again, with when each was
     // answered: those the checkpoint stands for at the end of the hour it says, or, of a checkpoint that says none, at
-    // its time.
+    // its time. The calls of the events after the checkpoint are among them whether or not their windows had heard
+    // their answers, which no event says: a window that connects again says the last it heard once more.
     fn recall_answers(&mut self, start: Option<&CheckpointData>, events: &[Event]) {
         let mut answered: Vec<(i64, String, i64)> = start
             .map(|start| {
@@ -307,8 +308,13 @@ impl World {
                 .filter(|event| !event.call.is_empty())
                 .map(|event| (event.time, skelpy_core::log::event::call_key(&event.caller, &event.call), event.seq)),
         );
+        // Of two events of one id, a call made again once its id was let go of, the later stands.
         self.answers.answered = answered.iter().map(|(_, key, seq)| (key.clone(), *seq)).collect();
-        self.answers.answered_at = answered.into();
+        self.answers.answered_at = answered
+            .into_iter()
+            .filter(|(_, key, seq)| self.answers.answered.get(key) == Some(seq))
+            .map(|(at, key, seq)| (seq, (at, key)))
+            .collect();
         self.let_go_of_old_answers();
     }
 

@@ -122,8 +122,15 @@ pub enum Over {
     Tls(PathBuf),
 }
 
-/// A node, `a` or `b`, of a cluster of two on this machine, each listening on its port: the port of this one.
-pub fn started(prog: Arc<skelpy_core::check::program::Program>, own: &str, a: u16, b: u16, over: &Over) -> u16 {
+/// A node, `a` or `b`, of a cluster of two on this machine, each listening on its port: the port of this one. With
+/// `operated`, it takes what the operator asks on this machine, as a node that keeps a log does.
+pub fn started(
+    prog: Arc<skelpy_core::check::program::Program>,
+    own: &str,
+    (a, b): (u16, u16),
+    over: &Over,
+    operated: bool,
+) -> u16 {
     let scheme = if matches!(over, Over::Clear) { "http" } else { "https" };
     let nodes = format!("a={scheme}://127.0.0.1:{a},b={scheme}://127.0.0.1:{b}");
     let var = |name: &str| match (name, over) {
@@ -147,6 +154,7 @@ pub fn started(prog: Arc<skelpy_core::check::program::Program>, own: &str, a: u1
         operator_token: "t".into(),
         cluster: Some(cluster),
         tls,
+        log: operated.then(|| folder("operated").join("app.sky.log")),
         ..Options::default()
     };
     let server = serve(world, opts, None).expect("it listens");
@@ -248,9 +256,14 @@ impl Window {
     /// A call of an effect, and what its answer says: empty when it was done.
     pub async fn call(&mut self, effect: &str, args: Vec<Value>) -> String {
         let id = self.start(effect, args).await;
+        self.answer(&id).await
+    }
+
+    // What the answer of a call says, by the call's id.
+    async fn answer(&mut self, id: &str) -> String {
         loop {
             let frame = self.next().await.expect("an answer");
-            if frame.field("id") == Some(&Value::text(id.as_str())) {
+            if frame.field("id") == Some(&Value::text(id)) {
                 return match frame.field("failure").or_else(|| frame.field("reject")) {
                     Some(Value::Text(said)) => said.to_string(),
                     _ => String::new(),
@@ -264,14 +277,24 @@ impl Window {
         self.calls += 1;
         // Two windows of one person make two calls.
         let id = format!("{}-{}", &self.token[..8], self.calls);
-        self.send(record(vec![
-            ("k", Value::text("call")),
-            ("name", Value::text(effect)),
-            ("args", Value::List(args.into())),
-            ("id", Value::text(id.as_str())),
-        ]))
-        .await;
+        self.send(call_frame(effect, args, &id)).await;
         id
+    }
+
+    /// A call under an id the test gives, as a window sends again one it was not answered, and what its answer says.
+    /// With it the window says which answers it heard, as a window does with anything it says.
+    pub async fn call_as(&mut self, effect: &str, args: Vec<Value>, id: &str, heard: &[&str]) -> String {
+        let mut frame = vec![("heard".into(), heard_value(heard))];
+        if let Value::Rec(call) = call_frame(effect, args, id) {
+            frame.extend(call.iter().map(|(name, value)| (name.clone(), value.clone())));
+        }
+        self.send(Value::Rec(skelpy_core::value::Rec::sorted(frame))).await;
+        self.answer(id).await
+    }
+
+    /// The window says which answers it heard, by themselves.
+    pub async fn heard(&mut self, heard: &[&str]) {
+        self.send(record(vec![("k", Value::text("heard")), ("heard", heard_value(heard))])).await;
     }
 
     /// Its socket alone.
@@ -283,6 +306,19 @@ impl Window {
     pub fn socket(&mut self) -> &mut WebSocketStream<tokio::net::TcpStream> {
         &mut self.ws
     }
+}
+
+fn call_frame(effect: &str, args: Vec<Value>, id: &str) -> Value {
+    record(vec![
+        ("k", Value::text("call")),
+        ("name", Value::text(effect)),
+        ("args", Value::List(args.into())),
+        ("id", Value::text(id)),
+    ])
+}
+
+fn heard_value(heard: &[&str]) -> Value {
+    Value::List(heard.iter().map(|id| Value::text(*id)).collect::<Vec<_>>().into())
 }
 
 /// The first frame of a window.

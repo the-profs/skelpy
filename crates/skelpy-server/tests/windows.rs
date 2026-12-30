@@ -48,6 +48,38 @@ fn count_of(frame: &Value) -> Option<i64> {
     }
 }
 
+// A server kept the id of every call for thirty days, as no window said which answers it had heard: its memory and
+// each of its checkpoints grew with every call ever made.
+#[test]
+fn the_id_of_a_call_is_let_go_of_once_its_window_says_it_heard_the_answer() {
+    let (port, dir) = served(NOTES, &[("Home", VIEW)], Options::default());
+    let counts = |n: i64| assert!(count(port).contains(&format!("\"value\":{n}")), "{}", count(port));
+    runtime().block_on(async {
+        let mut window = Window::open(port, None, None).await;
+        let word = || vec![Value::text("a word")];
+        // Sent again, a call whose answer was not heard is answered, and not run again.
+        for _ in 0..2 {
+            assert_eq!(window.call_as("add", word(), "w-1", &[]).await, "");
+        }
+        counts(1);
+        // Once the window says it heard it, by itself or with another call, the id is of no call the server holds:
+        // sent again, which no window does, it is a new one.
+        window.heard(&["w-1", "never"]).await;
+        assert_eq!(window.call_as("add", word(), "w-1", &[]).await, "");
+        counts(2);
+        assert_eq!(window.call_as("add", word(), "w-2", &["w-1"]).await, "");
+        assert_eq!(window.call_as("add", word(), "w-2", &[]).await, "");
+        counts(3);
+        assert_eq!(window.call_as("add", word(), "w-1", &[]).await, "");
+        counts(4);
+        // What says it heard an answer in the message of the call itself has not, and is answered as before.
+        assert_eq!(window.call_as("add", word(), "w-3", &["w-3"]).await, "");
+        assert_eq!(window.call_as("add", word(), "w-3", &[]).await, "");
+        counts(5);
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
 // Every patch waited in the server's memory for a window that read none of them.
 #[test]
 fn a_window_that_does_not_read_is_kept_no_more_than_a_bound_and_is_sent_its_screen_whole_once_it_reads() {

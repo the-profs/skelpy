@@ -7,6 +7,7 @@ use crate::Options;
 use crate::cluster::Link;
 use crate::live::{Line, Out, Received};
 use crate::page::{self, Sheet, digest};
+use skelpy_core::bounds::{HEARD_AT_ONCE, HEARD_AWAY_MOST};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
@@ -110,6 +111,9 @@ struct Window {
     greeted: bool,
     /// Where its browser is: the address of the screen it was last sent whole, and how many were behind it.
     at: (String, usize),
+    /// The calls of its that ran on other nodes, by their ids, each with its node and who made it, until the window says
+    /// it heard the answer and that node is told: `HEARD_AWAY_MOST` of them, and none of a server that is no node.
+    away: Map<String, (String, Value)>,
 }
 
 /// The world, with the windows of the server and what it works out once for each version of the program.
@@ -549,6 +553,7 @@ impl Host {
             waiting: VecDeque::new(),
             greeted: false,
             at: Default::default(),
+            away: Map::default(),
         };
         self.windows.insert(name.clone(), window);
         self.order.push(name.clone());
@@ -633,6 +638,11 @@ impl Host {
         // it, and older than what it sets meanwhile.
         if let Some(Value::Int(set)) = msg.field("set") {
             self.world.taken(name, *set, &list(msg, "untold"), kind == "assign");
+        }
+        // The answers the window heard since it last said so, with anything it says or by themselves, `heard`: it sends
+        // none of those calls again. Read before what the message asks, which may make the window another person.
+        if let Some(heard) = msg.field("heard") {
+            self.heard(name, heard);
         }
         match kind {
             "hello" => self.hello(name, msg)?,
@@ -726,6 +736,26 @@ impl Host {
         Ok(())
     }
 
+    // The answers a window says it heard: the ids of those calls are let go of, here and on the node each ran on, so a
+    // server holds the ids of the calls whose answers are on their way, and not of every call of thirty days.
+    fn heard(&mut self, name: &Arc<str>, heard: &Value) {
+        let Some(window) = self.windows.get_mut(name) else { return };
+        let (mut here, mut away) = (Vec::new(), Vec::new());
+        for id in heard.items().iter().take(HEARD_AT_ONCE) {
+            let Value::Text(id) = id else { continue };
+            match window.away.remove(&**id) {
+                Some((node, caller)) => away.push((node, caller, id.to_string())),
+                None => here.push(&**id),
+            }
+        }
+        self.world.heard(name, here);
+        if let Some(link) = &self.cluster
+            && !away.is_empty()
+        {
+            link.say_heard(&self.net, away);
+        }
+    }
+
     // Whether a window is where it was when it sent a message, by the address the message says.
     fn is_at(&self, name: &str, msg: &Value) -> bool {
         let at = text(msg, "at");
@@ -811,6 +841,13 @@ impl Host {
             && let Some(away) = self.world.route_of(effect, name, &args, None)
         {
             let link = link.clone();
+            // Where it runs is kept until the window says it heard the answer, which that node is told then.
+            if !id.is_empty()
+                && let Some(window) = self.windows.get_mut(name)
+                && window.away.len() < HEARD_AWAY_MOST
+            {
+                window.away.insert(id.to_string(), (away.node.clone(), away.caller.clone()));
+            }
             let forwarded =
                 Forwarded { effect: effect.to_string(), away, args, id: id.to_string(), _taken: self.room.take() };
             self.forward(&link, name, forwarded);

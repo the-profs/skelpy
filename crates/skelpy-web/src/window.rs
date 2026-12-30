@@ -99,6 +99,11 @@ impl Window {
         self.session.visible(shown);
     }
 
+    /// A moment passed since the window heard an answer: it says so now, if nothing it said since did.
+    pub fn say_heard(&mut self) {
+        self.session.say_heard();
+    }
+
     /// The browser moved through its history.
     pub fn visit(&mut self, path: &str, trail: &[String], back: bool) {
         self.session.visit(path, trail, back);
@@ -156,6 +161,7 @@ impl Window {
                         self.page.form_out(form, false);
                     }
                 }
+                Happened::Heard => self.ops.bare(ops::HEARD),
                 Happened::Log { level, line } => self.ops.texts(ops::LOG, &[level, &line]),
             }
         }

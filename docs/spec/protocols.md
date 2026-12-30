@@ -112,6 +112,7 @@ no longer.
 | `call` | `name`, `args`, `id`, `field`, `gen` | To call an effect; `id` is the window's own for the call, which the server keeps so that a call sent again is answered once; `field` and `gen`, of an input that calls as it is typed, the input and the turn of what was typed |
 | `assign` | `at`, `name`, `value` | To set a value its screen keeps that the server reads, one of `tells` |
 | `audit` | `lines` | Under `skelpy dev`, what the window found wrong with its page |
+| `heard` | `heard` | Nothing: it says which answers the window heard, when nothing else it said did |
 
 `hello` is the first a window says on a socket, and once more after `again`: until it does it is sent nothing of its
 screen, what it sends is not run, and it is not there for the others. What changed since `seq` is found when `hello` is
@@ -122,6 +123,16 @@ says so, and is answered as any other, and is then sent nothing until its `resum
 Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
 
 A value of `keeps` is the window's, and changes there: the server is told it as it changes only when it reads it, and else once, in the `kept` of a `hello`. A `call`, a `go`, a `visit`, a `back`, and an `assign` say in `set` how many values the window set by then, when it set one since it last said, and in `untold` the names of those the server is not told: what the program set of them before is older, and is let go of when the window was not sent it yet. The next frame the window is sent says that `set`, and until one does, what a frame says of a value the window set is older than what the window holds.
+
+A `call`, a `go`, a `visit`, a `back`, an `assign`, and a `heard` say in `heard` the ids of the calls whose answers the
+window heard since it last said so, 64 at most in one message and the others in the next. It sends none of those calls
+again, so the server lets go of their ids, which it keeps to answer a call sent again without running it twice: a
+server holds the ids of the calls whose answers are on their way, and not of every call it answered. A window says
+them with the next thing it says; in a `heard` of their own a second after an answer, when it said nothing since;
+before a `suspend`, as a tab that is hidden may say nothing more; and after a `hello`, with the calls it sends again
+or by themselves, those it heard as the connection was lost and, once more, the last 64 it said: a server that stopped
+reads the calls since its last checkpoint from their events, their ids with them. The server reads `heard` before
+what the message asks. An id no window says it heard is let go of thirty days after its call was answered.
 
 ### What a window is sent
 
@@ -350,6 +361,7 @@ number of one opening says nothing of another, and a copy of another opening is 
 | `/cluster/join` | `{code, address}`: a code of `/account` and the address that gave it, asked of the node that counts for the address, the one the address falls on; or `{code}`, asked by that node of the one the code is on | Some person, none, or `busy` |
 | `/cluster/devices` | `{id}` | JSON: the person's devices |
 | `/cluster/gate` | `{gate, effect, args, key}`: a gate's message another node took, whose effect's domain this node holds | `{ok, failure, reject, result, duplicate}` |
+| `/cluster/heard` | `{calls}`, each `{caller, id}`: calls the sender sent here by `/cluster/call` whose answers were heard, by the window that made each, or by the sender itself for a call it gave the `callId`; their ids are let go of here | |
 
 `told`, of a call that was done, is what it tells the window that made it, in order, each `{op, arg, args, tenant}`: a gesture, `go` and
 `back` among them, or `set`, a value the window keeps, named by `arg`, with its value in `args`. The node of that window does

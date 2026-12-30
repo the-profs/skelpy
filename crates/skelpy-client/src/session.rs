@@ -4,13 +4,13 @@
 //! sends on its connection; what a client draws is its own.
 
 use crate::calls::{Calls, Pending};
-use skelpy_core::bounds::{MESSAGE_BYTES, WINDOW_VALUE_MOST};
+use skelpy_core::bounds::{HEARD_AT_ONCE, MESSAGE_BYTES, WINDOW_VALUE_MOST};
 use skelpy_core::log::event::record;
 use skelpy_core::map::Map;
 use skelpy_core::sentences::{NO_PAGE, sentence};
 use skelpy_core::value::delta::{apply_delta, is_delta};
 use skelpy_core::value::{Rec, Value, codec};
-use std::collections::{BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 
 /// What the server says of the window: that it is served slowly, that it checks its page, and that its caller was
@@ -98,6 +98,9 @@ pub enum Happened {
         /// What the client sent it from.
         from: Option<u32>,
     },
+    /// The window heard the answer of a call: it says so with the next thing it says, or by `say_heard` once a moment
+    /// passed with nothing said.
+    Heard,
     /// A line for the console: its level, and the line.
     Log {
         /// `info`, `warn`, or `error`.
@@ -167,6 +170,11 @@ pub struct Session {
     typed: i64,
     made: u64,
     seed: String,
+    /// The ids of the calls whose answers it heard and has not said so: it sends none of them again, so the server lets
+    /// go of each once it is told. And the last of those it said, which it says again when it connects: a server that
+    /// stopped reads the calls since its last checkpoint from their events, their ids with them.
+    heard: Vec<String>,
+    said_heard: VecDeque<String>,
     sent: Vec<Vec<u8>>,
 }
 
@@ -273,6 +281,8 @@ impl Session {
             typed: 0,
             made: 0,
             seed: seed.to_string(),
+            heard: Vec::new(),
+            said_heard: VecDeque::new(),
             sent: Vec::new(),
         }
     }
@@ -362,6 +372,8 @@ impl Session {
         self.offline = false;
         self.link.connected = true;
         self.languages = languages.to_vec();
+        // What it said it heard is said again, to a server that may be another since.
+        self.heard.splice(0..0, self.said_heard.drain(..));
         let kept = self.give_kept();
         let scrolls = self.flows.iter().map(|(flow, at)| (Arc::from(flow.as_str()), Value::Int(*at))).collect();
         let hello = record(vec![
@@ -390,6 +402,8 @@ impl Session {
         if let Some(went) = self.went.take() {
             self.say(went);
         }
+        // What it heard as the connection was lost, when nothing above said it.
+        self.say_heard();
     }
 
     /// The connection closed: whether the window is to say so, the first time.
@@ -404,6 +418,8 @@ impl Session {
         if !self.link.connected {
             return;
         }
+        // A page that is hidden may never say another thing: it says what it heard now.
+        self.say_heard();
         let message = if shown {
             record(vec![("k", Value::text("resume")), ("seq", Value::Int(self.seq))])
         } else {
@@ -449,6 +465,11 @@ impl Session {
             "ok" | "fail" => {
                 let ok = kind == "ok";
                 let id = text_of(msg.field("id"));
+                // Answered, a call is never sent again, also one a newer call of its input overtook here meanwhile.
+                if !id.is_empty() {
+                    self.heard.push(id.to_string());
+                    happened.push(Happened::Heard);
+                }
                 if let Some(at) = self.calls.pending.iter().position(|item| item.id == id) {
                     let done = self.calls.pending.remove(at);
                     happened.push(Happened::Answered { ok, from: done.from });
@@ -825,6 +846,8 @@ impl Session {
 
     // A message the program answers, with how many values the window set before it, when it did since it last said, and
     // which of them the server is not told: what the program set of them before is older, and what it sets then newer.
+    // And with the answers the window heard since it last said so, while there is a connection to say it over: the
+    // server lets go of the ids of those calls.
     fn say(&mut self, mut fields: Vec<(&str, Value)>) -> bool {
         if self.sets > self.said_sets {
             fields.push(("set", Value::Int(self.sets)));
@@ -833,12 +856,30 @@ impl Session {
             let names = self.untold.iter().map(|name| Value::text(name.as_str())).collect();
             fields.push(("untold", Value::List(names)));
         }
+        let heard = if self.link.connected { self.heard.len().min(HEARD_AT_ONCE) } else { 0 };
+        if heard > 0 {
+            let ids = self.heard[..heard].iter().map(|id| Value::text(id.as_str())).collect();
+            fields.push(("heard", Value::List(ids)));
+        }
         let sent = self.send(&record(fields));
         if sent {
             self.said_sets = self.sets;
             self.untold.clear();
+            self.said_heard.extend(self.heard.drain(..heard));
+            let over = self.said_heard.len().saturating_sub(HEARD_AT_ONCE);
+            self.said_heard.drain(..over);
         }
         sent
+    }
+
+    /// The answers the window heard, said by themselves: when a moment passed since it heard one and it said nothing
+    /// that carried them, and before it may say nothing more.
+    pub fn say_heard(&mut self) {
+        while self.link.connected && !self.heard.is_empty() {
+            if !self.say(vec![("k", Value::text("heard"))]) {
+                break;
+            }
+        }
     }
 
     /// A call of an effect with its arguments: `live` names the input it is typed into, whose newer call overtakes it,
@@ -1011,7 +1052,10 @@ mod tests {
                 && !session.calls.pending("other", &[])
         );
         let ok = codec::encode(&record(vec![("k", Value::text("ok")), ("id", Value::text("s-3"))])).unwrap();
-        assert_eq!(session.receive(&ok), vec![Happened::Answered { ok: true, from: Some(7) }, Happened::Changed]);
+        assert_eq!(
+            session.receive(&ok),
+            vec![Happened::Heard, Happened::Answered { ok: true, from: Some(7) }, Happened::Changed]
+        );
         assert!(!session.calls.pending("add", &[]));
         assert_eq!(session.calls.refusal("add", &[]), Value::None);
     }
@@ -1042,6 +1086,110 @@ mod tests {
 
     fn receive(session: &mut Session, fields: Vec<(&str, Value)>) {
         session.receive(&codec::encode(&record(fields)).unwrap());
+    }
+
+    // No window said which answers it had heard, so a server kept the id of every call for thirty days.
+    #[test]
+    fn a_window_says_which_answers_it_heard_with_the_next_thing_it_says_or_by_themselves() {
+        let none = || Value::List(Vec::new().into());
+        let sent = |session: &mut Session| -> Vec<Value> {
+            session.take_sent().iter().map(|bytes| codec::decode(bytes).unwrap()).collect()
+        };
+        let heard = |frame: &Value| -> Vec<String> {
+            frame
+                .field("heard")
+                .map(|ids| ids.items().iter().map(|id| text_of(Some(id)).to_string()).collect())
+                .unwrap_or_default()
+        };
+        let answer = |session: &mut Session, kind: &str, id: &str| {
+            receive(session, vec![("k", Value::text(kind)), ("id", Value::text(id))]);
+        };
+        let mut session = Session::new(&[], "s");
+        session.opened("/", &[], &[]);
+        session.call("add", none(), None, None);
+        session.call("add", none(), None, None);
+        assert!(sent(&mut session).iter().all(|frame| heard(frame).is_empty()));
+        answer(&mut session, "ok", "s-1");
+        answer(&mut session, "fail", "s-2");
+        // The next thing it says carries them, once.
+        session.call("add", none(), None, None);
+        session.call("add", none(), None, None);
+        let frames = sent(&mut session);
+        assert_eq!((heard(&frames[0]), heard(&frames[1])), (vec!["s-1".to_string(), "s-2".to_string()], Vec::new()));
+        // With nothing to say, they are said by themselves, once.
+        answer(&mut session, "ok", "s-3");
+        answer(&mut session, "ok", "s-4");
+        session.say_heard();
+        let frames = sent(&mut session);
+        assert_eq!(frames.len(), 1);
+        assert_eq!((text_of(frames[0].field("k")), heard(&frames[0])), ("heard", vec!["s-3".into(), "s-4".into()]));
+        session.say_heard();
+        assert!(sent(&mut session).is_empty());
+        // As many in a message as a server reads of one, and the others in the next; also the answer of a call the
+        // window holds no more, as one a newer call of its input overtook.
+        for n in 0..HEARD_AT_ONCE + 5 {
+            answer(&mut session, "ok", &format!("x-{n}"));
+        }
+        session.say_heard();
+        let frames = sent(&mut session);
+        assert_eq!(frames.iter().map(|frame| heard(frame).len()).collect::<Vec<_>>(), [HEARD_AT_ONCE, 5]);
+        // A page that is hidden says what it heard before it says that it is, as it may say nothing more.
+        session.call("add", none(), None, None);
+        sent(&mut session);
+        answer(&mut session, "ok", "s-5");
+        session.visible(false);
+        let frames = sent(&mut session);
+        assert_eq!(frames.iter().map(|frame| text_of(frame.field("k"))).collect::<Vec<_>>(), ["heard", "suspend"]);
+        assert_eq!(heard(&frames[0]), ["s-5"]);
+    }
+
+    // A server that stopped reads the calls since its last checkpoint from their events, with their ids, whatever their
+    // windows had said: it kept those thirty days.
+    #[test]
+    fn a_window_that_connects_says_again_the_last_answers_it_heard_and_those_it_heard_meanwhile() {
+        let none = || Value::List(Vec::new().into());
+        let sent = |session: &mut Session| -> Vec<(String, Vec<String>)> {
+            let frame = |bytes: &Vec<u8>| {
+                let frame = codec::decode(bytes).unwrap();
+                let heard = frame.field("heard").map(|ids| ids.items().iter().map(|id| text_of(Some(id)).to_string()));
+                (text_of(frame.field("k")).to_string(), heard.map(Iterator::collect).unwrap_or_default())
+            };
+            session.take_sent().iter().map(frame).collect()
+        };
+        let answer = |session: &mut Session, id: &str| {
+            receive(session, vec![("k", Value::text("ok")), ("id", Value::text(id))]);
+        };
+        let ids = |ids: &[&str]| ids.iter().map(ToString::to_string).collect::<Vec<_>>();
+        let mut session = Session::new(&[], "s");
+        session.opened("/", &[], &[]);
+        answer(&mut session, "a");
+        session.say_heard();
+        assert_eq!(sent(&mut session), [("hello".into(), ids(&[])), ("heard".into(), ids(&["a"]))]);
+        // While the server is lost nothing says what it heard, as nothing said then is sent.
+        answer(&mut session, "b");
+        session.closed();
+        session.call("add", none(), None, None);
+        session.say_heard();
+        assert_eq!(sent(&mut session), [("call".into(), ids(&[]))]);
+        // Once it is back, the call it sends again says it, with what it said before.
+        session.opened("/", &[], &[]);
+        assert_eq!(sent(&mut session), [("hello".into(), ids(&[])), ("call".into(), ids(&["a", "b"]))]);
+        // With no call to send again, it is said by itself.
+        answer(&mut session, "s-1");
+        session.closed();
+        session.opened("/", &[], &[]);
+        assert_eq!(sent(&mut session), [("hello".into(), ids(&[])), ("heard".into(), ids(&["a", "b", "s-1"]))]);
+        // It says again as many as go in one message, the last it heard.
+        for n in 0..HEARD_AT_ONCE {
+            answer(&mut session, &format!("x-{n}"));
+        }
+        session.say_heard();
+        sent(&mut session);
+        session.closed();
+        session.opened("/", &[], &[]);
+        let frames = sent(&mut session);
+        assert_eq!(frames.len(), 2);
+        assert_eq!((frames[1].1.len(), frames[1].1[0].as_str()), (HEARD_AT_ONCE, "x-0"));
     }
 
     #[test]

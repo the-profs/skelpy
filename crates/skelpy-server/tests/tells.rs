@@ -180,7 +180,7 @@ fn a_window_is_told_what_its_call_says_on_the_node_of_its_domain() {
     let source = source();
     let holder = node_of(&["a".to_string(), "b".to_string()], "group:opened").to_string();
     let (a, b) = (free_port(), free_port());
-    let node = |own: &str| started(viewed(&folder("tells"), &source, &VIEWS), own, a, b, &Over::Clear);
+    let node = |own: &str| started(viewed(&folder("tells"), &source, &VIEWS), own, (a, b), &Over::Clear, false);
     let ports = [node("a"), node("b")];
     tells(ports[usize::from(holder == "a")], None);
 }

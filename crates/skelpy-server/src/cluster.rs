@@ -22,7 +22,7 @@ use skelpy_core::value::{Value, codec};
 use skelpy_runtime::cluster::{Node, Placed, parse_nodes};
 use skelpy_runtime::world::serve::{GateAway, Joined, code_key, is_token, new_token, token_key, wall_clock};
 use skelpy_runtime::world::{Elsewhere, Outcome, Tell, UpTo};
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -35,6 +35,7 @@ const JOIN: &str = "/cluster/join";
 const DEVICES: &str = "/cluster/devices";
 const PRESENCE: &str = "/cluster/presence";
 const GATE: &str = "/cluster/gate";
+const HEARD: &str = "/cluster/heard";
 /// Where the routes between nodes are.
 pub(crate) const ROUTES: &str = "/cluster/";
 
@@ -377,18 +378,38 @@ impl Link {
         }
     }
 
+    /// The answers heard of calls this node sent to others, each its node, who made it, and its id: each node is told of
+    /// its own, and lets go of their ids. A node that is not reached keeps them their thirty days.
+    pub(crate) fn say_heard(self: &Arc<Self>, net: &tokio::runtime::Handle, heard: Vec<(String, Value, String)>) {
+        let mut of_node: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        for (node, caller, id) in heard {
+            let call = record(vec![("caller", caller), ("id", Value::text(id.as_str()))]);
+            of_node.entry(node).or_default().push(call);
+        }
+        for (node, calls) in of_node {
+            let Ok(body) = codec::encode(&record(vec![("calls", Value::List(calls.into()))])) else { continue };
+            let link = self.clone();
+            net.spawn(async move {
+                let _ = link.to_node(&node, HEARD, body).await;
+            });
+        }
+    }
+
     /// A call sent to the node of its domain: the outcome there, once this node's copy holds the commit it made, so the
     /// window that made it sees what it did, and what the call told that window.
     pub(crate) async fn forward(
-        &self,
+        self: &Arc<Self>,
         handle: &Handle,
         effect: &str,
         away: Elsewhere,
         args: Vec<Value>,
         id: &str,
     ) -> (Outcome, Vec<Tell>) {
-        // A call its window gave no id, as one of the operator, is given one here, so it runs once though it is sent again.
-        let id = if id.is_empty() { new_token() } else { id.to_string() };
+        // A call its window gave no id, as one of the operator, is given one here, so it runs once though it is sent again;
+        // and this node, which then sends it no more, says it heard the answer, as a window says of its own.
+        let made = id.is_empty().then(new_token);
+        let id = made.clone().unwrap_or_else(|| id.to_string());
+        let caller = made.as_ref().map(|_| away.caller.clone());
         let asked = record(vec![
             ("effect", Value::text(effect)),
             ("caller", away.caller),
@@ -420,6 +441,9 @@ impl Link {
                 return unavailable();
             }
         };
+        if let Some(caller) = caller {
+            self.say_heard(&tokio::runtime::Handle::current(), vec![(node.clone(), caller, id)]);
+        }
         if let (Some(Value::Int(opened)), Some(Value::Int(seq))) = (answer.field("opened"), answer.field("seq")) {
             self.copy_holds(handle, &node, UpTo { opened: *opened, seq: *seq }).await;
         }
@@ -668,7 +692,8 @@ impl Taken {
 /// What another node sends: a message it hands this one, answered with what this node did with it, done, duplicate,
 /// held, or retry; a copy of its state, answered with the number of its commit this node's copy holds; its windows; a
 /// call of a domain this node holds, run as the person who made it and answered with its outcome and the number of the
-/// commit it made; and what the accounts of devices on this node are asked.
+/// commit it made; the calls it sent here whose answers were heard, whose ids are let go of; and what the accounts of
+/// devices on this node are asked.
 pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<Incoming>) -> Answer {
     let path = req.uri().path().to_string();
     let (from, value) = match link.read_signed(req).await {
@@ -728,6 +753,24 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             let Some(answered) = handle.ask(move |host| host.gate_from(away)).await else { return stopped() };
             let Ok((Ended { outcome, .. }, duplicate, _)) = answered.await else { return stopped() };
             ended(&outcome, vec![("duplicate", Value::Bool(duplicate))])
+        }
+        HEARD => {
+            let calls: Vec<(Value, String)> = value
+                .field("calls")
+                .map(|calls| {
+                    let call = |call: &Value| match (call.field("caller"), call.field("id")) {
+                        (Some(caller), Some(Value::Text(id))) => Some((caller.clone(), id.to_string())),
+                        _ => None,
+                    };
+                    calls.items().iter().filter_map(call).collect()
+                })
+                .unwrap_or_default();
+            handle.tell(move |host| {
+                for (caller, id) in &calls {
+                    host.world.heard_by(caller, [id.as_str()]);
+                }
+            });
+            plain(String::new())
         }
         CALL => {
             let (Some(effect), Some(caller), Some(Value::List(args))) =

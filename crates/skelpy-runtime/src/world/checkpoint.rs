@@ -118,12 +118,9 @@ impl World {
         let base = self.base.clone().unwrap_or_default();
         // The calls answered in the last `CALL_IDS_KEPT_MS`, which the world keeps, those before the checkpoint it stands on
         // and those of its events alike.
-        let mut answered: Vec<(String, i64)> =
-            self.answers.answered.iter().map(|(key, seq)| (key.clone(), *seq)).collect();
-        answered.sort_unstable_by_key(|(_, seq)| *seq);
         let mut answers = Ordered::default();
-        for (key, seq) in answered {
-            answers.insert(key, seq);
+        for (seq, (_, key)) in &self.answers.answered_at {
+            answers.insert(key.clone(), *seq);
         }
         let mut shared = Ordered::default();
         for (at, name) in self.c.shared.iter().enumerate().filter(|(at, _)| self.st.written[*at]) {
@@ -131,7 +128,7 @@ impl World {
         }
         // The hours the calls were answered in, each with its first event: the calls are in the order of both.
         let mut answered_hours: Vec<(i64, i64)> = Vec::new();
-        for (at, _, seq) in &self.answers.answered_at {
+        for (seq, (at, _)) in &self.answers.answered_at {
             let start = at.div_euclid(GATE_HOUR_MS) * GATE_HOUR_MS;
             if answered_hours.last().is_none_or(|(held, _)| *held < start) {
                 answered_hours.push((start, *seq));

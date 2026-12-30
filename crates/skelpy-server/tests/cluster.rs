@@ -24,7 +24,21 @@ use std::sync::Arc;
 use std::time::Duration;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 
-const PROGRAM: &str = "shared opened = 0\n\neffect count_open() {\n  allow anyone\n  opened <- opened + 1\n}\n";
+const PROGRAM: &str = "shared opened = 0
+
+effect count_open() {
+  allow anyone
+  opened <- opened + 1
+}
+
+effect open_once() {
+  allow anyone
+  if opened > 0 {
+    reject \"open\"
+  }
+  opened <- 1
+}
+";
 
 // A node of the cluster, listening on its port.
 fn node(own: &str, a: u16, b: u16) -> u16 {
@@ -32,7 +46,7 @@ fn node(own: &str, a: u16, b: u16) -> u16 {
 }
 
 fn node_over(own: &str, a: u16, b: u16, over: &Over) -> u16 {
-    started(program(&folder("cluster"), PROGRAM), own, a, b, over)
+    started(program(&folder("cluster"), PROGRAM), own, (a, b), over, false)
 }
 
 // A token whose account is on a node.
@@ -276,6 +290,87 @@ fn a_call_a_node_took_and_did_not_answer_is_sent_again_by_its_id_and_answered() 
         asked.iter().all(|id| id == &asked[0] && matches!(id, Some(Value::Text(id)) if !id.is_empty())),
         "{asked:?}"
     );
+}
+
+// A call of the operator that runs on another node is given an id by the node that took it, which sends it again by it
+// until it is answered: that node kept the id thirty days, as nothing said the answer had come.
+#[test]
+fn a_node_that_gave_a_call_its_id_says_it_heard_the_answer() {
+    let said = Arc::new(std::sync::Mutex::new((Vec::new(), Vec::new())));
+    let seen = said.clone();
+    let holder = node_of(&["a".to_string(), "b".to_string()], "group:opened").to_string();
+    let other = if holder == "a" { "b" } else { "a" };
+    let there = service(move |request| {
+        let mut said = seen.lock().expect("unpoisoned");
+        let body = codec::decode(&request.body).ok()?;
+        match request.path.as_str() {
+            "/cluster/call" => {
+                said.0.push(body.field("callId").cloned());
+                let answer = codec::encode(&record(vec![
+                    ("ok", Value::Bool(true)),
+                    ("failure", Value::text("")),
+                    ("reject", Value::text("")),
+                    ("result", Value::None),
+                    ("opened", Value::Int(0)),
+                    ("seq", Value::Int(0)),
+                ]));
+                Some(Answer::fine(answer.expect("an answer")))
+            }
+            "/cluster/heard" => {
+                said.1.extend(body.field("calls").map(|calls| calls.items().to_vec()).unwrap_or_default());
+                Some(Answer::fine(Vec::new()))
+            }
+            _ => None,
+        }
+    });
+    let here = free_port();
+    let ports = if holder == "a" { (there, here) } else { (here, there) };
+    started(program(&folder("cluster"), PROGRAM), other, ports, &Over::Clear, true);
+    let call = record(vec![("effect", Value::text("count_open")), ("args", Value::List(Vec::new().into()))]);
+    let answer = common::operator(here, &call);
+    assert!(answer.contains("\"ok\":true"), "{answer}");
+    let began = std::time::Instant::now();
+    while said.lock().expect("unpoisoned").1.is_empty() && began.elapsed() < Duration::from_secs(10) {
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let said = said.lock().expect("unpoisoned");
+    let (calls, heard) = (&said.0, &said.1);
+    assert!(matches!(calls.as_slice(), [Some(Value::Text(id))] if !id.is_empty()), "{calls:?}");
+    assert_eq!(heard.len(), 1, "{heard:?}");
+    assert_eq!(heard[0].field("id"), calls[0].as_ref());
+    assert!(matches!(heard[0].field("caller"), Some(Value::Id(_))), "{heard:?}");
+}
+
+// The node a call ran on kept its id for thirty days whatever the window heard, as nothing told it: the window is of
+// another node.
+#[test]
+fn the_node_a_call_ran_on_is_told_its_window_heard_the_answer_and_lets_go_of_its_id() {
+    let holder = node_of(&["a".to_string(), "b".to_string()], "group:opened").to_string();
+    let other = if holder == "a" { "b" } else { "a" };
+    let (a, b) = (free_port(), free_port());
+    node("a", a, b);
+    node("b", a, b);
+    let here = if other == "a" { a } else { b };
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut window = common::Window::open(here, Some(&token_on(other)), None).await;
+        // It runs on the node that holds the program, once, though it is sent again.
+        for _ in 0..2 {
+            assert_eq!(window.call_as("open_once", Vec::new(), "w-1", &[]).await, "");
+        }
+        // The window heard the answer, and its node tells the other: there the id is of no call any more, so sent
+        // again, which no window does, it is a new call, and is refused as one made twice is.
+        window.heard(&["w-1"]).await;
+        let mut said = String::new();
+        for _ in 0..400 {
+            said = window.call_as("open_once", Vec::new(), "w-1", &[]).await;
+            if !said.is_empty() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+        assert_eq!(said, "open");
+    });
 }
 
 #[test]

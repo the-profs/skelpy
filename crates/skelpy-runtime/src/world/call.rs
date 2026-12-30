@@ -323,16 +323,17 @@ pub(crate) struct Ended {
 }
 
 /// The answers of the calls a window gave an id, by who made each and its id, with when each was kept, the oldest first
-/// in `order`; the event of each that committed, so a call is never run twice; and the key and the id of the window's
-/// call now running.
+/// in `order`; the event of each that committed and whose window has not said it heard the answer, so a call is never
+/// run twice; and the key and the id of the window's call now running.
 #[derive(Default)]
 pub(crate) struct Answers {
     memo: HashMap<String, (u64, Outcome)>,
     order: BTreeMap<u64, String>,
     stamp: u64,
     pub(crate) answered: HashMap<String, i64>,
-    // When each call was answered, the oldest first, so the ids of calls older than `CALL_IDS_KEPT_MS` are let go of.
-    pub(crate) answered_at: std::collections::VecDeque<(i64, String, i64)>,
+    // Each of them by its event, with when it was answered, the oldest first, so the ids of calls older than
+    // `CALL_IDS_KEPT_MS` are let go of: one for each of `answered`.
+    pub(crate) answered_at: BTreeMap<i64, (i64, String)>,
     key: Option<String>,
     id: Option<String>,
 }
@@ -1134,12 +1135,31 @@ impl World {
     /// The ids of the calls answered more than `CALL_IDS_KEPT_MS` ago let go of.
     pub(crate) fn let_go_of_old_answers(&mut self) {
         let old = self.st.time - skelpy_core::bounds::CALL_IDS_KEPT_MS;
-        while let Some((at, _, _)) = self.answers.answered_at.front()
-            && *at < old
+        while let Some(oldest) = self.answers.answered_at.first_entry()
+            && oldest.get().0 < old
         {
-            let Some((_, key, seq)) = self.answers.answered_at.pop_front() else { break };
-            if self.answers.answered.get(&key) == Some(&seq) {
-                self.answers.answered.remove(&key);
+            let (_, key) = oldest.remove();
+            self.answers.answered.remove(&key);
+        }
+    }
+
+    /// A window says it heard the answers of calls it made, by their ids: it does not send those again, so their ids
+    /// are let go of, and a server holds the ids of the calls whose answers are still on their way, and not of every
+    /// call of thirty days.
+    pub fn heard<'i>(&mut self, as_: &str, ids: impl IntoIterator<Item = &'i str>) {
+        let Some(caller) = self.st.sessions.get(as_).map(|window| window.id.clone()) else { return };
+        self.heard_by(&caller, ids);
+    }
+
+    /// The same of the calls of a person, as another node says it of a window of its own.
+    pub fn heard_by<'i>(&mut self, caller: &Value, ids: impl IntoIterator<Item = &'i str>) {
+        for id in ids {
+            let key = call_key(caller, id);
+            if let Some(seq) = self.answers.answered.remove(&key) {
+                self.answers.answered_at.remove(&seq);
+            }
+            if let Some((stamp, _)) = self.answers.memo.remove(&key) {
+                self.answers.order.remove(&stamp);
             }
         }
     }
@@ -1779,8 +1799,10 @@ impl World {
             self.surf.inside.note(self.st.seq, organisation);
         }
         if let Some(key) = self.answers.key.clone() {
-            self.answers.answered.insert(key.clone(), self.st.seq);
-            self.answers.answered_at.push_back((self.st.time, key, self.st.seq));
+            if let Some(before) = self.answers.answered.insert(key.clone(), self.st.seq) {
+                self.answers.answered_at.remove(&before);
+            }
+            self.answers.answered_at.insert(self.st.seq, (self.st.time, key));
             self.let_go_of_old_answers();
         }
         // What the windows are sent of it: each name it wrote, and each a forget cleared.
@@ -1808,8 +1830,10 @@ impl World {
         self.note_event(Some(if forgets.is_empty() { &rewritten } else { &[] }));
         // A commit the disk refused is not one: its caller is not told it was done, and the log takes no more.
         if self.disk_failed.is_some() {
-            if let Some(key) = &self.answers.key {
-                self.answers.answered.remove(key);
+            if let Some(key) = &self.answers.key
+                && let Some(seq) = self.answers.answered.remove(key)
+            {
+                self.answers.answered_at.remove(&seq);
             }
             return Outcome::Failed("unavailable".into());
         }

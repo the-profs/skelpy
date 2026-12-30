@@ -1677,6 +1677,11 @@ impl Shop {
                 let untold = msg.field("untold").map(|names| names.items().to_vec()).unwrap_or_default();
                 self.world.taken(&name, *set, &untold, kind == "assign");
             }
+            if let Some(heard) = msg.field("heard") {
+                let id = |id: &'_ Value| if let Value::Text(id) = id { Some(id.to_string()) } else { None };
+                let ids: Vec<String> = heard.items().iter().filter_map(id).collect();
+                self.world.heard(&name, ids.iter().map(String::as_str));
+            }
             let args = || msg.field("args").unwrap().items().to_vec();
             match kind.as_str() {
                 "hello" => self.hello(at, &name, &msg),
@@ -1687,6 +1692,7 @@ impl Shop {
                 }
                 "go" => self.go(at, &field_text(&msg, "name"), args()),
                 "suspend" => self.world.suspend(&name),
+                "heard" => {}
                 "resume" => {
                     let screen = self.world.screen_name(&name);
                     self.world.presence_moved(&[screen.as_str().into()]);

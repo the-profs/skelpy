@@ -32,9 +32,10 @@ impl Draw {
     }
 }
 
-const KINDS: [&str; 13] =
-    ["hello", "go", "visit", "back", "call", "assign", "scroll", "audit", "suspend", "resume", "", "k", "snap"];
-const FIELDS: [&str; 20] = [
+const KINDS: [&str; 14] = [
+    "hello", "go", "visit", "back", "call", "assign", "scroll", "audit", "suspend", "resume", "heard", "", "k", "snap",
+];
+const FIELDS: [&str; 21] = [
     "k",
     "name",
     "args",
@@ -55,6 +56,7 @@ const FIELDS: [&str; 20] = [
     "languages",
     "drawn",
     "set",
+    "heard",
 ];
 const WORDS: [&str; 16] = [
     "Home",
