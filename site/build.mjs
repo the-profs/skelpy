@@ -152,13 +152,20 @@ function races() {
   return `<div class="scroll"><table class="table"><thead><tr><th>Piece</th><th>Beside</th><th>What is measured</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div><p class="fine">Same machine, same load, the method and every number published, the ones we lose too. <a href="${BASE}roadmap/#stage-e">Stage E of the roadmap</a>.</p>`
 }
 
-const time = (micros) => (micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
+const time = (micros) => (micros >= 1e6 ? `${+(micros / 1e6).toPrecision(3)} s` : micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
 
 // What Skelpy measured of itself, before a change and after it, as the changelog says it. Each pair is drawn to its
-// own scale: the long bar is the time before. A page asks for all of them, the first few, or some from one to another.
-function measured(from, to) {
-  return `<ol class="bars" aria-label="Skelpy measured against itself, before and after a change">${compare.measured
-    .slice(from, to)
+// own scale: the long bar is the time before. A page asks for all of them, or for some by their place in the list,
+// `2`, `3-4`, or `6,4,8-9`, in the order it names them.
+function measured(which) {
+  const all = compare.measured
+  const places = (which ?? `1-${all.length}`).split(',').flatMap((part) => {
+    const [from, to = from] = part.split('-').map(Number)
+    if (!(from >= 1 && to >= from && to <= all.length)) throw new Error(`no measure ${part} among ${all.length}`)
+    return Array.from({ length: to - from + 1 }, (_, at) => from + at)
+  })
+  return `<ol class="bars" aria-label="Skelpy measured against itself, before and after a change">${places
+    .map((place) => all[place - 1])
     .map(({ what, before, now, under }) => {
       const times = Math.round(before / now)
       return `<li data-lit style="--to:${+((now / before) * 100).toPrecision(2)}%;--k:${+(now / before).toPrecision(2)}"><i class="node"></i><p class="bars__what">${escape(what)}</p><div class="bars__was"><i></i><span>${time(before)} before</span></div><div class="bars__now"><i></i><span>${under ? 'under ' : ''}${time(now)} now</span></div><p class="bars__x">${under ? 'over ' : ''}<b data-count="${times}">${times.toLocaleString('en')}</b>× faster</p></li>`
@@ -173,7 +180,7 @@ function fill(html) {
     .replace(/\{\{tally:(\w+)\}\}/g, (_, piece) => tally(piece))
     .replace(/\{\{record:(\w+)\}\}/g, (_, part) => record(part))
     .replace(/\{\{races\}\}/g, races)
-    .replace(/\{\{measured(?::(\d+)(?:-(\d+))?)?\}\}/g, (_, a, b) => (b ? measured(Number(a) - 1, Number(b)) : measured(0, a ? Number(a) : undefined)))
+    .replace(/\{\{measured(?::([\d,-]+))?\}\}/g, (_, which) => measured(which))
     .replace(/\{\{(coming|state):(\w+)\}\}/g, (_, how, piece) => {
       if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
       // `coming` is a tag until the piece is built and nothing after; `state` says which of the two it is

@@ -51,6 +51,11 @@
     { "what": "A sum over the 1,000 rows of one order", "before": 137, "now": 6 },
     { "what": "A commit, with 3,400 segments in the archive", "before": 6300, "now": 120 },
     { "what": "Opening a log with 16,000 archived segments", "before": 417000, "now": 100, "under": true },
-    { "what": "Presence set on a screen that 400 windows share", "before": 125000, "now": 5500 }
+    { "what": "Presence set on a screen that 400 windows share", "before": 125000, "now": 5500 },
+    { "what": "Adding a row to a list that holds 100,000", "before": 15000, "now": 6 },
+    { "what": "Putting a row in the middle of a list of 100,000", "before": 15000, "now": 12 },
+    { "what": "Six reads of a service that answers in 0.6 s", "before": 3600000, "now": 610000 },
+    { "what": "The longest stop of a server for a checkpoint, with 100,000 rows or more", "before": 248000, "now": 10000 },
+    { "what": "The same stop, with the values of 200,000 people in the log", "before": 384000, "now": 31000 }
   ]
 }

@@ -78,9 +78,9 @@
         <p class="lead rise__b">The next stage of the roadmap is called "A fast runtime", and it ends with a public comparison. From here the line is pale: this stage is under way, not finished.</p>
       </div>
       <ol class="steps steps--next">
-        <li data-lit><i class="node"></i><h3>Persistent collections {{state:e1}}</h3><span class="tag">E1</span><p>A write makes a new version that shares what did not change, so a call that changes one row copies one row.</p></li>
-        <li data-lit><i class="node"></i><h3>A thread for each core {{state:e2}}</h3><span class="tag">E2</span><p>Domains placed on cores as on nodes, with nothing locked between them.</p></li>
-        <li data-lit><i class="node"></i><h3>The disk, directly {{state:e3}}</h3><span class="tag">E3</span><p><code>io_uring</code> on Linux, and values read without copying their bytes.</p></li>
+        <li data-lit><i class="node"></i><h3>Persistent collections {{state:e1}}</h3><span class="tag">E1</span><p>A write makes a new version that shares what did not change, so a call that changes one row copies one row. Adding a row to 100,000 took 15 ms. It takes 0.006 ms.</p></li>
+        <li data-lit><i class="node"></i><h3>A thread for each core {{state:e2}}</h3><span class="tag">E2</span><p>Domains placed on cores as on nodes, with nothing locked between them. Calls that compute before they write: 12,900 a second on one core, 23,900 on four.</p></li>
+        <li data-lit><i class="node"></i><h3>A disk that never stops the server {{state:e3}}</h3><span class="tag">E3</span><p>Measured first: <code>io_uring</code> is not faster for a log, so it is not built. Built so far: a log that opens in a fifth less time, and checkpoints written while calls go on, so the longest stop went from 248 ms to 10 ms.</p></li>
         <li data-lit><i class="node"></i><h3>Machine code {{state:machine}}</h3><span class="tag">J1</span><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></li>
       </ol>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
