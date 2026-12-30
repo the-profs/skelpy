@@ -1,71 +1,141 @@
 <!--{"path":"install/","crumb":"Install","title":"Install Skelpy on Linux, macOS and Windows in one command","description":"Install the Skelpy programming language with one command. One binary, nothing else to set up. Run your first live program in two windows in a minute."}-->
-<section class="hero small split">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Install Skelpy</span>One command. <span class="grad">One file.</span></h1>
-  <p class="lead reveal" style="--i:1">The whole of Skelpy, the compiler, the server, the store, and the tools, is a single binary. Nothing else to install, nothing to configure.</p>
-  <div class="install reveal" style="--i:2"><code>curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh</code><button class="copy" type="button">Copy</button></div>
-  <div class="install win reveal" style="--i:3"><code>irm https://raw.githubusercontent.com/the-profs/skelpy/main/install.ps1 | iex</code><button class="copy" type="button">Copy</button></div>
-  <p class="lead reveal" style="--i:4">The first line is for Linux and macOS, the second for Windows, in PowerShell. Each fetches the <a href="{{repo}}/releases/latest">latest release</a> and checks it against the sums the release publishes.</p>
-  </div>
-  <div class="fig typed" aria-hidden="true"><p style="--i:0;--c:31">$ curl -fsSL .../install.sh | sh</p><p style="--i:1;--c:39">$ skelpy dev examples/bistro/bistro.sky</p><p class="out" style="--i:2;--c:25">-&gt; http://localhost:4173</p><p class="out" style="--i:3;--c:36">open it in two windows. change one.</p></div>
-</section>
-
-<section class="prose" id="minute">
-  <div class="center reveal"><span class="eyebrow">Start to live</span><h2>About a minute. Three steps.</h2></div>
-  <ol class="minute reveal"><li style="--i:0"><b>0:00</b><h3>Paste one line</h3><p>The installer fetches one file and checks it against the sums of the release.</p></li><li style="--i:1"><b>0:20</b><h3>Start the example</h3><p><code>skelpy dev example</code>, and it serves itself.</p></li><li style="--i:2"><b>1:00</b><h3>Open two windows</h3><p>Press buy in one. Watch the other. That is all of it.</p></li></ol>
-</section>
-
-<section class="prose">
-  <div class="two topped">
-    <div class="stack reveal">
-      <span class="eyebrow">Your first minute</span>
-      <h2>Run a program in two windows.</h2>
-      <ul class="ticks">
-        <li><b>Get the examples.</b> They are in the repository, each with its tests.</li>
-        <li><b>Run one.</b> <code>skelpy dev</code> compiles the program and serves its screens while you write it.</li>
-        <li><b>Open two windows</b> at <code>localhost:4173</code>, or two devices with <code>--host 0.0.0.0</code>. Change something in one. Watch the other.</li>
-      </ul>
+<!-- The idea of this page: the line is a minute. It leaves the install command at 0:00, the bead on it is a stopwatch,
+     and at 1:00 it reaches two windows that share a value. -->
+<section class="hero hero--page hero--install">
+  <div class="wrap">
+    <div class="in">
+      <div class="hero__say">
+        <h1 class="rise is-in"><span class="rise__l">One command.</span> <span class="rise__l">One file.</span></h1>
+        <p class="lead rise__b">The whole of Skelpy, the compiler, the server, the store, and the tools, is a single binary. <strong>Nothing else to install, nothing to configure.</strong></p>
+      </div>
+      <div class="getit">
+        <p class="fig__cap ind">Linux and macOS</p>
+        <div class="prompt" data-lit="10">
+          <div class="prompt__card">
+            <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--prompt-y)"></i>
+            <p class="prompt__line"><span class="prompt__s" aria-hidden="true">$</span><code>curl -fsSL https://raw.githubusercontent.com/<wbr>the-profs/skelpy/main/install.sh | sh</code><i class="caret" aria-hidden="true"></i></p>
+            <button class="copy copy--on-ink" type="button" data-copy="curl -fsSL https://raw.githubusercontent.com/the-profs/skelpy/main/install.sh | sh">Copy</button>
+          </div>
+          <i class="wa wa--l" data-wire="main" style="top:var(--prompt-y)"></i>
+        </div>
+        <p class="fig__cap ind">Windows, in PowerShell</p>
+        <div class="prompt" data-lit="10">
+          <div class="prompt__card">
+            <p class="prompt__line"><span class="prompt__s" aria-hidden="true">&gt;</span><code>irm https://raw.githubusercontent.com/<wbr>the-profs/skelpy/main/install.ps1 | iex</code></p>
+            <button class="copy copy--on-ink" type="button" data-copy="irm https://raw.githubusercontent.com/the-profs/skelpy/main/install.ps1 | iex">Copy</button>
+          </div>
+        </div>
+        <p class="fine ind">Each fetches the <a href="{{repo}}/releases/latest">latest release</a> and checks it against the sums the release publishes.</p>
+      </div>
     </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="sh" title="terminal">
+  </div>
+</section>
+
+<section class="sec" id="minute">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">About a minute. Three steps.</h2>
+        <p class="lead rise__b">Scroll, and the clock on the line runs. It stops at two windows that share one value, on your own machine.</p>
+      </div>
+      <ol class="minute">
+        <li data-lit data-clock="0">
+          <i class="node"></i>
+          <p class="minute__t">0:00</p>
+          <div class="minute__say">
+            <h3>Paste one line</h3>
+            <p>The installer fetches one file and checks it against the sums of the release. That file is the compiler, the server, the store, and the tools.</p>
+          </div>
+        </li>
+        <li data-lit data-clock="20">
+          <i class="node"></i>
+          <p class="minute__t">0:20</p>
+          <div class="minute__say">
+            <h3>Start the example</h3>
+            <p>The examples are in the repository, each with its tests. <code>skelpy dev</code> compiles the program and serves its screens while you write it.</p>
+            <code-block lang="sh" title="terminal">
 git clone https://github.com/the-profs/skelpy.git
 cd skelpy
 skelpy dev examples/bistro/bistro.sky
-      </code-block>
+            </code-block>
+          </div>
+        </li>
+        <li data-lit data-clock="60">
+          <i class="node"></i>
+          <p class="minute__t">1:00</p>
+          <div class="minute__say">
+            <h3>Open two windows</h3>
+            <p>At <code>localhost:4173</code>, or on two devices with <code>--host 0.0.0.0</code>. Change something in one. Watch the other. That is all of it.</p>
+            <div class="twins" data-shows-value>
+              <div class="dev dev--web">
+                <p class="dev__bar"><i></i><i></i><i></i><span>localhost:4173</span></p>
+                <small>in stock</small>
+                <b class="num" data-stock>5</b>
+                <button type="button" data-buy="the first window">Buy one</button>
+              </div>
+              <div class="dev dev--web">
+                <p class="dev__bar"><i></i><i></i><i></i><span>localhost:4173</span></p>
+                <small>in stock</small>
+                <b class="num" data-stock>5</b>
+                <button type="button" data-buy="the second window">Buy one</button>
+              </div>
+            </div>
+            <p class="fine">A drawing of two windows, running in your browser. Yours will be the real ones. <button class="again again--always" type="button" data-reset>Start again</button></p>
+          </div>
+        </li>
+      </ol>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="prose">
-  <div class="reveal"><span class="eyebrow">The commands you will use most</span><h2>Everything is <code>skelpy</code>.</h2></div>
-  <div class="scroll reveal" style="--i:1">
-  <table class="table">
-    <thead><tr><th>Command</th><th>What it does</th></tr></thead>
-    <tbody>
-      <tr><td><code>skelpy dev</code></td><td>Run the program and serve its screens while you write it.</td></tr>
-      <tr><td><code>skelpy check</code></td><td>Compile and list every mistake. <code>--fix</code> applies the edits the compiler is sure of, <code>--db</code> asks the databases too.</td></tr>
-      <tr><td><code>skelpy test</code></td><td>Run the tests. <code>--simulate</code> runs them with a network that misbehaves.</td></tr>
-      <tr><td><code>skelpy map</code></td><td>Print the rules of the program in plain words.</td></tr>
-      <tr><td><code>skelpy explain</code></td><td>Print the page of a kind of mistake, with the program fixed.</td></tr>
-      <tr><td><code>skelpy build</code></td><td>Write a standalone server for each system.</td></tr>
-      <tr><td><code>skelpy mcp</code></td><td>Serve the language to an AI agent.</td></tr>
-    </tbody>
-  </table>
+<section class="sec" id="commands">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two two--top ind">
+        <div class="say rise">
+          <h2 class="rise__l">Everything is <code>skelpy</code>.</h2>
+          <p class="lead rise__b"><code>skelpy --help</code> lists every command, and the <a href="{{docs}}/reference.md#commands">reference</a> explains each one.</p>
+          <ul class="ticks rise__b">
+            <li><strong>Where it runs.</strong> Linux with glibc 2.28 or later, on x64 and ARM. macOS, on Intel and on Apple's chips. Windows, on x64.</li>
+            <li><strong>A version you choose.</strong> <code>SKELPY_VERSION</code> installs the release you name, and <code>SKELPY_INSTALL</code> names the folder it goes into.</li>
+            <li><strong>From source.</strong> Skelpy is written in Rust. <code>cargo build --release -p skelpy</code> in the repository writes the command, with all that is on <code>main</code>.</li>
+          </ul>
+        </div>
+        <ul class="cmds cmds--wide" data-lit="40">
+          <li><code>skelpy dev</code><span>Run the program and serve its screens while you write it.</span></li>
+          <li><code>skelpy check</code><span>Compile and list every mistake. <code>--fix</code> applies the edits the compiler is sure of, <code>--db</code> asks the databases too.</span></li>
+          <li><code>skelpy test</code><span>Run the tests. <code>--simulate</code> runs them with a network that misbehaves.</span></li>
+          <li><code>skelpy map</code><span>Print the rules of the program in plain words.</span></li>
+          <li><code>skelpy explain</code><span>Print the page of a kind of mistake, with the program fixed.</span></li>
+          <li><code>skelpy build</code><span>Write a standalone server for each system.</span></li>
+          <li><code>skelpy mcp</code><span>Serve the language to an AI agent.</span></li>
+        </ul>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
   </div>
-  <p class="lead reveal"><code>skelpy --help</code> lists all of them, and the <a href="{{docs}}/reference.md#commands">reference</a> explains each one.</p>
 </section>
 
-<section class="prose">
-  <div class="cards">
-    <div class="card reveal"><span class="ico">▣</span><h3>Where it runs</h3><p>Linux with glibc 2.28 or later, on x64 and ARM. macOS, on Intel and on Apple's chips. Windows, on x64.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">#</span><h3>A version you choose</h3><p><code>SKELPY_VERSION</code> installs the release you name, and <code>SKELPY_INSTALL</code> names the folder it goes into.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">λ</span><h3>From source</h3><p>Skelpy is written in Rust. <code>cargo build --release -p skelpy</code> in the repository writes the command, with all that is on <code>main</code>.</p></div>
+<section class="sec onward">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="next" data-lit="30">
+        <i class="wa wa--l" data-wire="main" style="top:var(--next-y)"></i>
+        <a class="next__card" href="{{docs}}/guide.md">
+          <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
+          <b>Installed? Learn it in an evening.</b>
+          <span>Read the guide →</span>
+        </a>
+      </div>
+      <div class="acts ind">
+        <a class="btn btn--ghost" href="{{base}}language/">The language</a>
+        <a class="btn btn--ghost" href="{{base}}roadmap/">The roadmap</a>
+        <a class="btn btn--ghost" href="{{repo}}">Star it on GitHub</a>
+      </div>
+    </div>
   </div>
-</section>
-
-<section class="cta">
-  <div class="glow" aria-hidden="true"></div>
-  <h2 class="reveal">Installed? <span class="grad">Learn it in an evening.</span></h2>
-  <div class="acts reveal" style="--i:1"><a class="btn" href="{{docs}}/guide.md">Read the guide →</a><a class="btn ghost" href="{{base}}language/">The language</a></div>
 </section>

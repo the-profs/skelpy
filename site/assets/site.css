@@ -852,7 +852,7 @@ html:not(.js) .offline__ctl, html:not(.js) .offline__log, html:not(.js) .offline
 .wire path.seal { stroke: var(--paper); stroke-width: 3; stroke-linecap: butt; }
 .wire path.sealed, .wire path.seal { transition: stroke .7s var(--ease); }
 html.is-forgotten .wire path.sealed, html.is-forgotten .wire path.seal { stroke: var(--ink); }
-.wbead--tag { display: flex; justify-content: center; }
+.wbead--tag { display: flex; justify-content: center; z-index: 3; }
 .wbead--tag b { position: static; flex: none; width: auto; height: 30px; margin-top: -15px; padding: 0 12px; border-radius: 15px; white-space: nowrap; display: flex; align-items: center; transition: background-color .5s, color .5s, border-color .5s; }
 html.is-forgotten .wbead--tag b { background: var(--ink); border-color: var(--ink); color: var(--ink); }
 .born { --bx: 50%; --kx: 50%; display: grid; justify-items: center; gap: 56px; }
@@ -983,6 +983,35 @@ html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"]
 .doors code { font-size: .8125rem; color: var(--blue-ink); }
 .doors strong { color: var(--ink); }
 .specs .more { justify-self: start; font-weight: 600; }
+
+/* ---------- Install: the line is a minute, and the bead on it is a stopwatch ---------- */
+.wbead--clock b { font-variant-numeric: tabular-nums; }
+.hero--install { display: block; min-height: 0; padding-bottom: 24px; }
+.hero--install .hero__say { padding: clamp(40px, 9vh, 96px) 0 44px var(--indent); max-width: 60em; }
+.hero--page.hero--install h1 { font-size: clamp(3rem, 8.4vw, 7.6rem); }
+.hero--install .lead { max-width: 34em; }
+.getit { display: grid; gap: 10px; }
+.getit .fig__cap { margin-top: 12px; }
+.getit .prompt__card { min-height: 92px; }
+.getit .fine { margin-top: 12px; }
+#minute { padding-bottom: 36px; }
+.minute { display: grid; }
+.minute > li { position: relative; display: grid; grid-template-columns: clamp(7.5rem, 15vw, 13rem) minmax(0, 1fr); column-gap: clamp(20px, 3vw, 48px); align-items: start; padding: 34px 0 44px var(--indent); border-top: 1px solid var(--line); }
+.minute > li > .node { top: 68px; }
+.minute__t { font: 800 clamp(2.8rem, 5.4vw, 4.8rem)/1 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; color: var(--blue); transition: color .4s; }
+html.wired .minute > li:not(.is-on) .minute__t { color: #c3cee6; }
+html.wired .minute > li:not(.is-on) > .node { background: var(--paper); }
+.minute__say { display: grid; gap: 14px; padding-top: 10px; min-width: 0; }
+.minute__say h3 { font: 700 1.7rem/1.15 var(--display); letter-spacing: -.015em; }
+.minute__say > p { color: var(--ink-2); font-size: 1.0625rem; max-width: 36em; }
+.minute__say > p code { color: var(--ink); font-weight: 500; }
+.minute__say .code { margin: 6px 0 0; max-width: 620px; }
+.twins { display: grid; grid-template-columns: repeat(2, minmax(0, 300px)); gap: 20px; margin-top: 10px; }
+html.wired .minute .dev:not(.is-on) { transform: none; }
+html.wired .minute > li:not(.is-on) .dev { transform: translateY(14px); }
+html.wired .minute > li:not(.is-on) .dev:last-child { transform: translateY(26px); }
+.cmds--wide li { grid-template-columns: 9.2em minmax(0, 1fr); gap: 16px; align-items: baseline; }
+.say h2 code { font-size: .86em; color: var(--blue); }
 
 /* The line ends in the page that comes next */
 .onward { padding-bottom: clamp(72px, 10vh, 120px); }
@@ -1230,6 +1259,20 @@ html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"]
   .layer .swap { justify-self: start; width: min(100%, 360px); }
   .layer dl { grid-column: 1; grid-row: auto; }
   .layer dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
+  /* install */
+  .wbead--clock b { font-size: .62rem; letter-spacing: -.02em; }
+  .wbead--clock b span { display: inline; }
+  .hero--install .hero__say { padding: 20px 0 28px; }
+  .getit .prompt__card { flex-wrap: wrap; padding: 16px; }
+  .getit .prompt__line code { white-space: normal; overflow-wrap: anywhere; }
+  .minute > li { grid-template-columns: minmax(0, 1fr); row-gap: 4px; padding: 26px 0 34px; }
+  .minute > li > .node { left: -24px; top: 52px; }
+  .minute__say { padding-top: 0; }
+  .minute__say h3 { font-size: 1.35rem; }
+  .twins { gap: 10px; }
+  .twins .dev { min-height: 200px; }
+  .twins .dev .num { font-size: 3.2rem; }
+  .cmds--wide li { grid-template-columns: minmax(0, 1fr); gap: 4px; }
   /* shared by the pages of the pieces */
   .hero--page { min-height: 0; }
   .hero--page .hero__grid { grid-template-columns: minmax(0, 1fr); }
