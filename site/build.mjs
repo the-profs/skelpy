@@ -301,7 +301,7 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <div class="wrap">
 <div class="foot__cols">
 <div class="foot__about"><a class="brand" href="${BASE}">${mark(28)}<span>Skelpy</span></a><p>One program for the screen, the server, the data, and the device. Open source, under the MIT licence.</p></div>
-<div><h2>Pieces</h2>${links}</div>
+<div class="foot__pieces"><h2>Pieces</h2><div class="foot__two">${links}</div></div>
 <div><h2>Learn</h2><a href="${BASE}install/">Install</a><a href="${DOCS}/guide.md">Guide</a><a href="${DOCS}/reference.md">Reference</a><a href="${DOCS}/errors.md">Every mistake, fixed</a><a href="${DOCS}/spec/grammar.md">Grammar</a></div>
 <div><h2>Project</h2><a href="${REPO}">GitHub</a><a href="${REPO}/releases/latest">Release ${version}</a><a href="${REPO}/blob/main/CHANGELOG.md">Changelog</a><a href="${BASE}roadmap/">Roadmap</a><a href="${REPO}/blob/main/CONTRIBUTING.md">Contribute</a></div>
 </div>

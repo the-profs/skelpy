@@ -552,7 +552,9 @@ html.m .caret { animation: caret 1.1s steps(2, jump-none) infinite; }
 .prompt__card > .wa { margin-left: -17px; }
 
 .foot { border-top: 1px solid var(--line); padding-block: 56px 110px; font-size: .9375rem; color: var(--ink-2); }
-.foot__cols { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(3, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 64px); margin-bottom: 40px; }
+.foot__cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 64px); margin-bottom: 40px; }
+.foot__two { columns: 2; column-gap: 24px; }
+.foot__two a { break-inside: avoid; }
 .foot__about p { margin-top: 14px; max-width: 26em; }
 .foot h2 { font: 600 .8125rem/1.3 var(--mono); letter-spacing: 0; color: var(--ink); margin-bottom: 10px; }
 .foot__cols a:not(.brand) { display: block; padding: 5px 0; color: var(--ink-2); text-decoration: none; }
@@ -1001,7 +1003,7 @@ html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"]
 .minute > li { position: relative; display: grid; grid-template-columns: clamp(7.5rem, 15vw, 13rem) minmax(0, 1fr); column-gap: clamp(20px, 3vw, 48px); align-items: start; padding: 34px 0 44px var(--indent); border-top: 1px solid var(--line); }
 .minute > li > .node { top: 68px; }
 .minute__t { font: 800 clamp(2.8rem, 5.4vw, 4.8rem)/1 var(--display); letter-spacing: -.035em; font-variant-numeric: tabular-nums; color: var(--blue); transition: color .4s; }
-html.wired .minute > li:not(.is-on) .minute__t { color: #c3cee6; }
+html.wired .minute > li:not(.is-on) .minute__t { color: #6f86c4; }
 html.wired .minute > li:not(.is-on) > .node { background: var(--paper); }
 .minute__say { display: grid; gap: 14px; padding-top: 10px; min-width: 0; }
 .minute__say h3 { font: 700 1.7rem/1.15 var(--display); letter-spacing: -.015em; }
@@ -1026,7 +1028,7 @@ html.wired .minute > li:not(.is-on) .dev:last-child { transform: translateY(26px
 .plan__st { display: grid; gap: 10px; color: var(--ink); text-decoration: none; border-radius: 8px; transition: transform .35s var(--ease); }
 .plan__st:hover { transform: translateY(-4px); }
 .plan__st b { font: 800 1.7rem/1 var(--display); letter-spacing: -.02em; color: var(--blue); }
-.plan__st--todo b { color: #a9b4cc; }
+.plan__st--todo b { color: #7f8cab; }
 .plan__st span { display: flex; gap: 6px; }
 .plan__st i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid #a9bbe8; background: var(--paper); animation: bead .5s var(--ease) both; animation-delay: calc(var(--i) * 26ms + .25s); }
 .plan__st i.done { background: var(--blue); border-color: var(--blue); }
@@ -1061,7 +1063,7 @@ html.wired .minute > li:not(.is-on) .dev:last-child { transform: translateY(26px
 .steps--road .done .tag { border-color: #a9bbe8; color: var(--blue-ink); }
 html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
 .steps--road .todo h4 { color: var(--ink-2); }
-.steps--road .todo h4 b { color: #8d9ab8; }
+.steps--road .todo h4 b { color: #5f6c8a; }
 .steps--road .todo .node, .steps--road li.todo.is-on .node { background: var(--paper); border-color: #a9bbe8; }
 .steps--road .up { padding-block: 30px; }
 .steps--road .up::before { content: ""; display: block; position: absolute; left: calc(var(--indent) + var(--colw) + var(--colg) - 22px); right: -22px; top: 8px; bottom: 9px; border-radius: var(--r); background: var(--tint); z-index: -1; counter-increment: none; }
@@ -1097,7 +1099,7 @@ html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
 .lost__say .acts { margin-top: 30px; }
 .lost__fig { position: relative; }
 .lost .dev { width: 100%; min-height: 250px; border-style: dashed; border-color: #a9bbe8; background: transparent; box-shadow: none; }
-.lost .dev .num { color: #a9b4cc; }
+.lost .dev .num { color: #7f8cab; }
 .lost .dev small { color: var(--ink-2); }
 .lost__fig { --gap: clamp(90px, 9vw, 150px); width: min(100%, 320px); justify-self: end; margin-top: -84px; }
 .lost__to { left: calc(0px - var(--gap)); top: 50%; }
@@ -1409,7 +1411,7 @@ html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
   .next__card { min-height: 112px; padding: 20px; }
   .foot { padding-bottom: 96px; }
   .foot__cols { grid-template-columns: 1fr 1fr; }
-  .foot__about { grid-column: 1 / -1; }
+  .foot__about, .foot__pieces { grid-column: 1 / -1; }
   .foot__cols a:not(.brand) { padding: 9px 0; }
 }
 @media (max-width: 420px) {
