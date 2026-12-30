@@ -205,7 +205,8 @@
       return {
         x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2,
         mode: a.dataset.mode || 'vhv', at: parseFloat(a.dataset.at) || 0.5,
-        cut: a.hasAttribute('data-cut') || a.hasAttribute('data-gate') || a.hasAttribute('data-seal'), gate: a.hasAttribute('data-gate'),
+        cut: a.hasAttribute('data-cut') || a.hasAttribute('data-gate') || a.hasAttribute('data-seal') || a.hasAttribute('data-seg'), gate: a.hasAttribute('data-gate'),
+        seg: a.dataset.seg || '',
         gateEnd: a.dataset.gate === 'end', seal: a.hasAttribute('data-seal') ? a.dataset.seal || 'on' : '',
         start: a.hasAttribute('data-run-start'), node: a
       };
@@ -226,14 +227,14 @@
         else { var my = Math.round(a.y + dy * b.at); out.push({ x: a.x, y: my }, { x: b.x, y: my }); }
         end = { x: b.x, y: b.y };
       }
-      end.cut = b.cut; end.gate = b.gate; end.gateEnd = b.gateEnd; end.seal = b.seal;
+      end.cut = b.cut; end.gate = b.gate; end.gateEnd = b.gateEnd; end.seal = b.seal; end.seg = b.seg;
       out.push(end);
     }
     // drop a point that repeats, and a point in the middle of a straight stretch, unless the line is cut there
     var tidy = [];
     out.forEach(function (p) {
       var q = tidy[tidy.length - 1];
-      if (q && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) { q.cut = q.cut || p.cut; q.gate = q.gate || p.gate; q.gateEnd = q.gateEnd || p.gateEnd; q.seal = q.seal || p.seal; return; }
+      if (q && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) { q.cut = q.cut || p.cut; q.gate = q.gate || p.gate; q.gateEnd = q.gateEnd || p.gateEnd; q.seal = q.seal || p.seal; q.seg = q.seg || p.seg; return; }
       tidy.push(p);
     });
     return tidy.filter(function (p, i) {
@@ -280,7 +281,7 @@
     W.segs = []; W.ys = []; W.ls = []; W.total = 0; W.gapAt = -1;
 
     // the main line: one run, or two with the knot between them
-    var runs = [], run = null, after = false, sealed = false;   // after: past a gate, where the line is pale while the gate is shut
+    var runs = [], run = null, after = false, sealed = false, name = '';   // after: past a gate, where the line is pale while the gate is shut
     readAnchors('[data-wire]').forEach(function (a) {
       if (!run || a.start) { run = []; runs.push(run); }
       run.push(a);
@@ -291,7 +292,8 @@
       for (var i = 1; i < cs.length; i++) {
         piece.push(cs[i]);
         if (cs[i].cut || i === cs.length - 1) {
-          addSeg(piece, after, sealed); piece = [cs[i]];
+          addSeg(piece, after, sealed, name); piece = [cs[i]];
+          if (cs[i].seg) name = cs[i].seg === 'off' ? '' : cs[i].seg;   // a stretch with a name: a layer of a stack
           if (cs[i].gate) after = !cs[i].gateEnd;
           if (cs[i].seal) sealed = cs[i].seal !== 'off';
         }
@@ -327,9 +329,10 @@
   }
 
   /* One piece of the main line. A sealed piece is a tube: the same path twice, a wide one and a core of paper on it. */
-  function addSeg(pts, after, sealed) {
+  function addSeg(pts, after, sealed, name) {
     var dstr = pathOf(pts), p = svg('path', { d: dstr });
-    if (after || sealed) p.setAttribute('class', (after ? 'after ' : '') + (sealed ? 'sealed' : ''));
+    var cls = (after ? 'after ' : '') + (sealed ? 'sealed ' : '') + (name ? 'seg seg--' + name : '');
+    if (cls) p.setAttribute('class', cls.trim());
     W.gMain.appendChild(p);
     var len = p.getTotalLength();
     if (len < 0.5) { W.gMain.removeChild(p); return; }
@@ -881,31 +884,41 @@
       replay(Number(range.value));
     }
 
-    // the pieces
-    var plugs = $$('.plug'), sum = $('#stack-sum'), lastOn = 'front';
+    // the pieces: a layer is yours or Skelpy's, and every button of a layer says the same
+    var plugs = $$('button[data-piece]'), sum = $('#stack-sum'), lastOn = 'front', layers = [];
+    plugs.forEach(function (p) { if (layers.indexOf(p.dataset.piece) < 0) layers.push(p.dataset.piece); });
+    function one(piece) { return plugs.filter(function (p) { return p.dataset.piece === piece; })[0]; }
+    function taken(piece) { return one(piece).getAttribute('aria-pressed') === 'true'; }
     function stack() {
-      var on = plugs.filter(function (p) { return p.getAttribute('aria-pressed') === 'true'; });
-      if (on.length === plugs.length) sum.innerHTML = '<b>All of it is Skelpy.</b> One program, one compiler, one binary.';
+      var on = layers.filter(taken);
+      if (on.length === layers.length) sum.innerHTML = '<b>All of it is Skelpy.</b> One program, one compiler, one binary.';
       else if (!on.length) sum.textContent = 'Your whole stack, exactly as it is. Skelpy waits beside it.';
       else {
-        var parts = plugs.map(function (p) {
-          return p.getAttribute('aria-pressed') === 'true' ? '<b>' + $('.plug__s', p).textContent + '</b>' : $('.plug__y', p).textContent;
+        var parts = layers.map(function (n) {
+          return taken(n) ? '<b>' + $('.plug__s', one(n)).textContent + '</b>' : $('.plug__y', one(n)).textContent;
         });
         var s = parts.join(', ') + '.';
         sum.innerHTML = s.charAt(0) === '<' ? s : s.charAt(0).toUpperCase() + s.slice(1);
       }
-      var show = on.some(function (p) { return p.dataset.piece === lastOn; }) ? lastOn : (on[0] ? on[0].dataset.piece : 'none');
+      var show = on.indexOf(lastOn) >= 0 ? lastOn : (on[0] || 'none');
       $$('[data-note]').forEach(function (n) { n.hidden = n.dataset.note !== show; });
+      mark();
     }
-    function setPlug(p, on) { p.setAttribute('aria-pressed', on ? 'true' : 'false'); if (on) lastOn = p.dataset.piece; }
+    // what is still yours, for the stretches of the line and the layers that are drawn by it
+    function mark() { root.setAttribute('data-yours', layers.filter(function (n) { return !taken(n); }).join(' ')); }
+    function setPlug(piece, on) {
+      plugs.forEach(function (p) { if (p.dataset.piece === piece) p.setAttribute('aria-pressed', on ? 'true' : 'false'); });
+      if (on) lastOn = piece;
+    }
     plugs.forEach(function (p) {
-      p.addEventListener('click', function () { setPlug(p, p.getAttribute('aria-pressed') !== 'true'); stack(); });
+      p.addEventListener('click', function () { setPlug(p.dataset.piece, !taken(p.dataset.piece)); stack(); pulse(true); });
     });
     var all = $('#take-all'), none = $('#take-none');
     if (all) all.addEventListener('click', function () {
-      plugs.forEach(function (p, i) { setTimeout(function () { setPlug(p, true); lastOn = 'rules'; stack(); }, motion ? i * 90 : 0); });
+      layers.forEach(function (n, i) { setTimeout(function () { setPlug(n, true); lastOn = 'rules'; stack(); }, motion ? i * 90 : 0); });
     });
-    if (none) none.addEventListener('click', function () { plugs.forEach(function (p) { setPlug(p, false); }); stack(); });
+    if (none) none.addEventListener('click', function () { layers.forEach(function (n) { setPlug(n, false); }); stack(); });
+    if (layers.length) mark();
 
     // the exchange between an agent and the compiler
     var again = $('#term-again');

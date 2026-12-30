@@ -946,6 +946,44 @@ html.wired .pairs li:not(.is-on) .node { background: var(--paper); }
 .tallies .tally strong small { display: none; }
 .coda__acts { margin-top: 28px; }
 
+/* ---------- Adopt: the line is your stack, grey where a layer is yours and blue where it is Skelpy's ---------- */
+.wire path.seg { transition: stroke .5s var(--ease); }
+html[data-yours~="front"] .wire path.seg--front, html[data-yours~="back"] .wire path.seg--back, html[data-yours~="data"] .wire path.seg--data, html[data-yours~="devices"] .wire path.seg--devices, html[data-yours~="rules"] .wire path.seg--rules { stroke: #aab5cf; }
+html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"] [data-layer="back"] > .node, html[data-yours~="data"] [data-layer="data"] > .node, html[data-yours~="devices"] [data-layer="devices"] > .node, html[data-yours~="rules"] [data-layer="rules"] > .node { background: var(--paper); border-color: #aab5cf; }
+[data-layer] > .node { transition: background-color .4s, border-color .4s; }
+/* a layer's switch: both names in sight, the one that holds is filled */
+.swap { position: relative; z-index: 2; display: inline-grid; grid-template-columns: 1fr 1fr; align-items: stretch; min-height: 46px; padding: 3px; border: 1.5px solid var(--line); border-radius: 999px; background: var(--paper); font: 600 .9375rem/1.1 var(--body); color: var(--ink-2); transition: border-color .2s; }
+.swap:hover { border-color: var(--blue); }
+.swap span { display: grid; place-items: center; padding: 0 16px; border-radius: 999px; white-space: nowrap; transition: background-color .3s, color .3s; }
+.swap .plug__s { display: grid; }
+.swap[aria-pressed="false"] .plug__y { background: #e6ebf5; color: var(--ink); }
+.swap[aria-pressed="true"] .plug__y { display: grid; }
+.swap[aria-pressed="true"] .plug__s { background: var(--blue); color: #fff; }
+.mine { --mx: 11px; display: grid; gap: 18px; }
+.mine__stack { display: grid; }
+.mine__stack li { position: relative; padding: 7px 0 7px 40px; }
+.mine__stack .node { left: var(--mx); top: 50%; }
+.mine__stack .swap { width: min(100%, 400px); }
+.mine .edge__sum { font-size: clamp(1.2rem, 1.9vw, 1.55rem); min-height: 3.9em; margin-top: 6px; }
+.mine .edge__sum, .mine .edge__acts, .mine .fig__cap { padding-left: 40px; }
+.steps--path li { grid-template-columns: minmax(0, 4.4fr) minmax(0, 5.6fr); }
+.steps--path p { margin-top: 0; }
+.layers { display: grid; }
+.layer { position: relative; display: grid; grid-template-columns: minmax(0, 400px) minmax(0, 1fr); column-gap: clamp(28px, 4vw, 64px); row-gap: 14px; align-items: start; padding: 30px 0 34px var(--indent); border-top: 1px solid var(--line); }
+.layer:last-child { border-bottom: 1px solid var(--line); }
+.layer > .node { top: 53px; }
+.layer .swap { grid-column: 1; }
+.layer dl { grid-column: 2; grid-row: 1 / span 2; display: grid; gap: 14px; }
+.layer dl > div { display: grid; grid-template-columns: 7.6em minmax(0, 1fr); gap: 14px; align-items: baseline; }
+.layer dt { font: 400 .8125rem/1.3 var(--mono); color: var(--ink-2); }
+.layer dd { font-size: 1.0625rem; color: var(--ink-2); }
+.layer dd code { color: var(--ink); font-weight: 500; }
+.layer > .more { grid-column: 1; justify-self: start; margin-left: 4px; }
+.doors li, .specs li { gap: 6px; padding: 18px 0; }
+.doors code { font-size: .8125rem; color: var(--blue-ink); }
+.doors strong { color: var(--ink); }
+.specs .more { justify-self: start; font-weight: 600; }
+
 /* The line ends in the page that comes next */
 .onward { padding-bottom: clamp(72px, 10vh, 120px); }
 .next { position: relative; --next-y: 70px; padding-left: var(--indent); }
@@ -1180,6 +1218,18 @@ html.wired .pairs li:not(.is-on) .node { background: var(--paper); }
   .lap__track { height: 220px; }
   .lap > .fine { max-width: 44%; }
   .tallies { grid-template-columns: minmax(0, 1fr); gap: 36px; }
+  /* adopt */
+  .swap { font-size: .8125rem; min-height: 44px; }
+  .swap span { padding: 0 9px; }
+  .mine__stack li { padding-left: 34px; }
+  .mine .edge__sum, .mine .edge__acts, .mine .fig__cap { padding-left: 34px; }
+  .steps--path li { grid-template-columns: minmax(0, 1fr); }
+  .mine__stack .swap { width: 100%; }
+  .layer { grid-template-columns: minmax(0, 1fr); padding: 24px 0 26px; }
+  .layer > .node { left: -24px; top: 47px; }
+  .layer .swap { justify-self: start; width: min(100%, 360px); }
+  .layer dl { grid-column: 1; grid-row: auto; }
+  .layer dl > div { grid-template-columns: minmax(0, 1fr); gap: 2px; }
   /* shared by the pages of the pieces */
   .hero--page { min-height: 0; }
   .hero--page .hero__grid { grid-template-columns: minmax(0, 1fr); }
