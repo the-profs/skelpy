@@ -21,7 +21,12 @@ use std::sync::{Arc, Mutex, PoisonError};
 /// The keys of the people of a log, each as 64 small hex digits, by its subject: the 32 small hex digits of a
 /// person's `Id`, or, for a value the program keeps for a time, those digits, `@`, and the end of its day.
 pub struct Keys {
-    by_subject: Map<String, Key>,
+    // The keys, as whoever was given them to seal a checkpoint with holds them too, without a copy of them. While it
+    // does, what this world changes of them is kept beside them in `since`, by subject: the key made or changed, and
+    // none for one let go of. So nothing this world does with its keys costs every key, and who holds them sees
+    // them as they were given.
+    by_subject: Arc<Map<String, Key>>,
+    since: Map<String, Option<Key>>,
     // The name of a world that is the same on every machine, whose keys are made from it.
     origin: Option<String>,
     // The subjects whose keys were made since they were last taken, which a store writes before the events sealed
@@ -51,7 +56,8 @@ struct Key {
 impl Default for Keys {
     fn default() -> Keys {
         Keys {
-            by_subject: Map::default(),
+            by_subject: Arc::default(),
+            since: Map::default(),
             origin: None,
             fresh: Vec::new(),
             gone: Vec::new(),
@@ -63,9 +69,18 @@ impl Default for Keys {
 }
 
 impl Clone for Keys {
+    // A copy of each key: what holds it is to change its keys as it likes, for as long as it likes.
     fn clone(&self) -> Keys {
+        let mut all = (*self.by_subject).clone();
+        for (subject, key) in &self.since {
+            match key {
+                Some(key) => all.insert(subject.clone(), key.clone()),
+                None => all.remove(subject),
+            };
+        }
         Keys {
-            by_subject: self.by_subject.clone(),
+            by_subject: Arc::new(all),
+            since: Map::default(),
             origin: self.origin.clone(),
             fresh: self.fresh.clone(),
             gone: self.gone.clone(),
@@ -111,17 +126,77 @@ impl Keys {
         Ok(keys)
     }
 
+    /// The keys as they are now, for a thread that seals a checkpoint with them while the world goes on: held as the
+    /// world holds them and not copied, however many they are, and none of them to be written as made since they were
+    /// last taken, which are the world's to write.
+    #[must_use]
+    pub fn held(&mut self) -> Keys {
+        self.alone();
+        Keys {
+            by_subject: self.by_subject.clone(),
+            since: self.since.clone(),
+            origin: self.origin.clone(),
+            fresh: Vec::new(),
+            gone: Vec::new(),
+            days: self.days.clone(),
+            ended: self.ended,
+            sealers: Mutex::default(),
+        }
+    }
+
+    fn key(&self, subject: &str) -> Option<&Key> {
+        match self.since.get(subject) {
+            Some(changed) => changed.as_ref(),
+            None => self.by_subject.get(subject),
+        }
+    }
+
+    fn all(&self) -> impl Iterator<Item = (&String, &Key)> {
+        let as_held = self.by_subject.iter().filter(|(subject, _)| !self.since.contains_key(*subject));
+        as_held.chain(self.since.iter().filter_map(|(subject, key)| Some((subject, key.as_ref()?))))
+    }
+
+    // The keys, when they are this world's alone, with what changed while they were not put among them; none while
+    // a thread holds them too.
+    fn alone(&mut self) -> Option<&mut Map<String, Key>> {
+        let all = Arc::get_mut(&mut self.by_subject)?;
+        // What held the changes is given back with them: it was as large as the most that changed at once.
+        for (subject, key) in std::mem::take(&mut self.since) {
+            match key {
+                Some(key) => all.insert(subject, key),
+                None => all.remove(&subject),
+            };
+        }
+        Some(all)
+    }
+
+    // The keys of some subjects from now on, none for one that is let go of: changed among the keys when they are
+    // this world's alone, and kept beside them while a thread holds them too.
+    fn change(&mut self, changes: impl IntoIterator<Item = (String, Option<Key>)>) {
+        match self.alone() {
+            Some(all) => {
+                for (subject, key) in changes {
+                    match key {
+                        Some(key) => all.insert(subject, key),
+                        None => all.remove(&subject),
+                    };
+                }
+            }
+            None => self.since.extend(changes),
+        }
+    }
+
     /// The key of a subject.
     #[must_use]
     pub fn get(&self, subject: &str) -> Option<&str> {
-        self.by_subject.get(subject).map(|key| key.hex.as_str())
+        self.key(subject).map(|key| key.hex.as_str())
     }
 
     /// The first event the key of a subject seals a value of: a value of one before it was sealed with a key deleted
     /// since. 0 for a key that was never made again, and for one of a log that did not say it.
     #[must_use]
     pub fn from(&self, subject: &str) -> i64 {
-        self.by_subject.get(subject).map_or(0, |key| key.from)
+        self.key(subject).map_or(0, |key| key.from)
     }
 
     /// The first event each person's keys seal a value of: of a person who has none, nothing opens, and nothing of an
@@ -129,7 +204,7 @@ impl Keys {
     #[must_use]
     pub fn first_sealed(&self) -> HashMap<&str, i64> {
         let mut first: HashMap<&str, i64> = HashMap::new();
-        for (subject, key) in &self.by_subject {
+        for (subject, key) in self.all() {
             let from = first.entry(person_of(subject)).or_insert(key.from);
             *from = (*from).min(key.from);
         }
@@ -145,21 +220,20 @@ impl Keys {
         if day_of(subject).is_some_and(|day| day <= self.ended) {
             return None;
         }
-        if !self.by_subject.contains_key(subject) {
+        if self.key(subject).is_none() {
+            let hex = if let Some(origin) = &self.origin {
+                sha256_hex(format!("{origin}:{subject}"))
+            } else {
+                let mut bytes = [0u8; 32];
+                ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+                    .expect("the system's randomness");
+                skelpy_core::value::hex(&bytes)
+            };
             self.fresh.push(subject.to_string());
             self.count_day(subject, true);
+            self.change([(subject.to_string(), Some(Key { hex, from: at }))]);
         }
-        let origin = self.origin.as_deref();
-        let key = self.by_subject.entry(subject.to_string()).or_insert_with(|| {
-            if let Some(origin) = origin {
-                return Key { hex: sha256_hex(format!("{origin}:{subject}")), from: at };
-            }
-            let mut bytes = [0u8; 32];
-            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
-                .expect("the system's randomness");
-            Key { hex: skelpy_core::value::hex(&bytes), from: at }
-        });
-        Some(&key.hex)
+        self.get(subject)
     }
 
     /// The keys of people forgotten deleted, with the keys of their values kept for a time.
@@ -176,7 +250,7 @@ impl Keys {
             let old = (1..=by).contains(&key.from) && forgotten.iter().any(|person| person == person_of(subject));
             old.then(|| subject.clone())
         };
-        if forgotten.is_empty() { Vec::new() } else { self.by_subject.iter().filter_map(back).collect() }
+        if forgotten.is_empty() { Vec::new() } else { self.all().filter_map(back).collect() }
     }
 
     /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone, and what of
@@ -192,7 +266,8 @@ impl Keys {
 
     // The key of a subject taken away, and nothing said of it: another takes its place.
     pub(crate) fn drop_one(&mut self, subject: &str) {
-        if self.by_subject.remove(subject).is_some() {
+        if self.key(subject).is_some() {
+            self.change([(subject.to_string(), None)]);
             self.count_day(subject, false);
             self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner).remove(subject);
         }
@@ -200,17 +275,13 @@ impl Keys {
 
     // The keys of the subjects that go deleted, with what was worked out of them, and kept to be deleted on disk.
     fn let_go(&mut self, goes: impl Fn(&str) -> bool) {
+        let went: Vec<String> =
+            self.all().map(|(subject, _)| subject).filter(|subject| goes(subject)).cloned().collect();
+        self.change(went.iter().map(|subject| (subject.clone(), None)));
         let sealers = self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner);
-        let mut went = Vec::new();
-        self.by_subject.retain(|subject, _| {
-            if goes(subject) {
-                sealers.remove(subject.as_str());
-                went.push(subject.clone());
-                false
-            } else {
-                true
-            }
-        });
+        for subject in &went {
+            sealers.remove(subject);
+        }
         for subject in &went {
             self.count_day(subject, false);
         }
@@ -235,8 +306,8 @@ impl Keys {
 
     /// A key brought from elsewhere, kept unless the subject has one, with the first event it seals.
     pub fn adopt(&mut self, subject: &str, key: &str, from: i64) {
-        if !self.by_subject.contains_key(subject) {
-            self.by_subject.insert(subject.to_string(), Key { hex: key.to_string(), from });
+        if self.key(subject).is_none() {
+            self.change([(subject.to_string(), Some(Key { hex: key.to_string(), from }))]);
             self.count_day(subject, true);
         }
     }
@@ -244,14 +315,13 @@ impl Keys {
     /// The keys of a log whose last event is `last` taken as sealing from the next at the latest: one made after it, in a
     /// log a copy was then put back in place of, seals what comes next. The subjects of those that changed.
     pub fn from_the_next(&mut self, last: i64) -> Vec<String> {
-        let mut changed = Vec::new();
-        for (subject, key) in &mut self.by_subject {
-            if key.from > last + 1 {
-                key.from = last + 1;
-                changed.push(subject.clone());
-            }
-        }
-        changed
+        let later = |(subject, key): (&String, &Key)| {
+            (key.from > last + 1).then(|| (subject.clone(), Some(Key { hex: key.hex.clone(), from: last + 1 })))
+        };
+        let changed: Vec<(String, Option<Key>)> = self.all().filter_map(later).collect();
+        let subjects = changed.iter().map(|(subject, _)| subject.clone()).collect();
+        self.change(changed);
+        subjects
     }
 
     // A key of a day, counted when it comes and when it goes.
@@ -277,7 +347,7 @@ impl Keys {
     /// The subjects that have a key, in their order.
     #[must_use]
     pub fn subjects(&self) -> Vec<&str> {
-        let mut subjects: Vec<&str> = self.by_subject.keys().map(String::as_str).collect();
+        let mut subjects: Vec<&str> = self.all().map(|(subject, _)| subject.as_str()).collect();
         subjects.sort_unstable();
         subjects
     }
@@ -475,4 +545,88 @@ fn opened(value: &Value, keys: &Keys, at: i64, failed: &mut Option<Sealed>) -> O
         },
         other => opened(other, keys, at, failed),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skelpy_core::value::personal::DAY;
+
+    #[test]
+    fn the_keys_a_thread_holds_are_not_copied_and_are_as_they_were_whatever_the_world_does_with_its_own() {
+        let mut keys = Keys::seeded("a world");
+        let (anna, bruno, carla) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        let annas = keys.make(&anna, 1).map(str::to_string);
+        let kept = format!("{bruno}@{}", 5 * DAY);
+        keys.make(&kept, 2);
+
+        // Held, they are the keys the world has, with no copy made of them, and none of them is to be written.
+        let mut held = keys.held();
+        assert!(Arc::ptr_eq(&keys.by_subject, &held.by_subject));
+        assert!(held.take_fresh().is_empty());
+        assert_eq!(keys.take_fresh(), [anna.clone(), kept.clone()]);
+        assert_eq!((held.get(&anna), held.from(&kept)), (annas.as_deref(), 2));
+
+        // A key the world makes while they are held is the world's alone, at the cost of that key; and one made by
+        // who holds them is theirs alone.
+        keys.make(&carla, 3);
+        assert!(Arc::ptr_eq(&keys.by_subject, &held.by_subject) && keys.since.len() == 1);
+        assert!(held.get(&carla).is_none() && keys.get(&carla).is_some() && keys.from(&carla) == 3);
+        let later = format!("{carla}@{}", 9 * DAY);
+        assert!(held.make(&later, 3).is_some() && keys.get(&later).is_none());
+        assert_eq!(held.take_fresh(), std::slice::from_ref(&later));
+        // Every key of the world is found, the one made since among them, and a copy of them has each.
+        assert_eq!(keys.subjects(), [anna.as_str(), kept.as_str(), carla.as_str()]);
+        assert_eq!(keys.first_sealed().get(carla.as_str()), Some(&3));
+        assert_eq!(keys.clone().subjects(), keys.subjects());
+
+        // A key the world lets go of while they are held is still held, and gone for the world, at the cost of that
+        // key: no copy of the others is made for it, nor for one made since that is let go of.
+        keys.drop_people(&["d".repeat(32)]);
+        assert!(Arc::ptr_eq(&keys.by_subject, &held.by_subject) && keys.since.len() == 1);
+        keys.expire(5 * DAY);
+        assert!(Arc::ptr_eq(&keys.by_subject, &held.by_subject) && keys.since.len() == 2);
+        assert!(keys.get(&kept).is_none() && held.get(&kept).is_some());
+        assert_eq!((keys.take_gone(), keys.next_day(), held.next_day()), (vec![kept.clone()], None, Some(5 * DAY)));
+        assert_eq!((keys.from(&kept), keys.first_sealed().get(bruno.as_str())), (0, None));
+        keys.drop_people(std::slice::from_ref(&carla));
+        assert!(keys.get(&carla).is_none() && keys.get(&anna) == annas.as_deref());
+        assert_eq!(keys.take_gone(), std::slice::from_ref(&carla));
+        assert_eq!((keys.subjects(), keys.clone().subjects()), (vec![anna.as_str()], vec![anna.as_str()]));
+        assert_eq!(held.subjects(), [anna.as_str(), kept.as_str(), later.as_str()]);
+
+        // One let go of who comes back while they are held has a key made then, and the one held is the old; no key
+        // is made for a day that ended, held or not.
+        assert!(keys.make(&kept, 2).is_none() && held.get(&kept).is_some());
+        keys.drop_people(std::slice::from_ref(&anna));
+        assert!(keys.subjects().is_empty() && keys.from(&anna) == 0 && held.from(&anna) == 1);
+        assert!(keys.make(&anna, 6).is_some());
+        assert_eq!((keys.from(&anna), held.from(&anna), keys.subjects()), (6, 1, vec![anna.as_str()]));
+        assert!(Arc::ptr_eq(&keys.by_subject, &held.by_subject));
+        assert_eq!((keys.take_gone(), keys.take_fresh()), (vec![anna.clone()], vec![carla.clone(), anna.clone()]));
+
+        // A key brought from elsewhere while they are held, and what is changed or taken of it after; one that is
+        // held is changed beside the others, and stays as it was for who holds it.
+        keys.adopt(&bruno, &"0".repeat(64), 7);
+        let mut changed = keys.from_the_next(3);
+        changed.sort_unstable();
+        assert_eq!(changed, [anna.clone(), bruno.clone()]);
+        assert_eq!((keys.from(&bruno), held.get(&bruno), keys.from(&anna), held.from(&anna)), (4, None, 4, 1));
+        assert!(Arc::ptr_eq(&keys.by_subject, &held.by_subject));
+        keys.drop_one(&bruno);
+        assert!(keys.get(&bruno).is_none() && keys.subjects() == [anna.as_str()]);
+
+        // Held once more while they are held, they are as the world has them now.
+        let other = keys.held();
+        assert!(Arc::ptr_eq(&other.by_subject, &held.by_subject));
+        assert_eq!((other.subjects(), other.from(&anna), other.get(&anna)), (vec![anna.as_str()], 4, keys.get(&anna)));
+
+        // Once no one else holds them, what changed is among the keys again, and nothing is beside them.
+        drop((held, other));
+        keys.make(&bruno, 9);
+        let again = keys.held();
+        assert!(keys.since.is_empty() && Arc::ptr_eq(&keys.by_subject, &again.by_subject));
+        assert_eq!(again.subjects(), [anna.as_str(), bruno.as_str()]);
+        assert_eq!((again.from(&anna), keys.by_subject.len(), again.get(&kept), again.get(&carla)), (4, 2, None, None));
+    }
 }

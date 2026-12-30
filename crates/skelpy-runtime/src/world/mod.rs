@@ -18,6 +18,7 @@ mod flow;
 pub mod forget;
 mod gatekeys;
 mod journal;
+mod marks;
 mod network;
 mod node;
 pub mod operator;
@@ -61,7 +62,7 @@ use skelpy_core::log::event::{Event, args_hash};
 use skelpy_core::log::jobs::Jobs;
 use skelpy_core::log::outbox::Outbox;
 use skelpy_core::log::sent::Sent;
-use skelpy_core::value::personal::{Forgotten, Marks, people_of};
+use skelpy_core::value::personal::{Forgotten, people_of};
 use skelpy_core::value::{Value, codec};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -241,7 +242,7 @@ pub(crate) struct State {
     pub(crate) pending: Jobs,
     pub(crate) outbox: Outbox,
     /// Where each person's values are, and the people whose forget is done.
-    pub(crate) marks: Marks,
+    pub(crate) marks: marks::Marks,
     pub(crate) forget_done: Forgotten,
     pub(crate) clock_id: Value,
     pub(crate) operator_id: Value,
@@ -305,7 +306,7 @@ impl State {
             turn_time: None,
             pending: Jobs::default(),
             outbox: Outbox::default(),
-            marks: Marks::default(),
+            marks: marks::Marks::default(),
             forget_done: Forgotten::default(),
             clock_id: numbered_id(0),
             operator_id: Value::Id(operator),

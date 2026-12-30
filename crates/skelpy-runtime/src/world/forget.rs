@@ -1,16 +1,15 @@
-//! A person taken away (docs/design/personal-data.md): where each person's values are is kept as the state and the
-//! log change, so a `forget` clears them where they are, in the events that hold them, the rows of the state, and the
+//! A person taken away (docs/design/personal.md): where each person's values are is kept as the state and the log
+//! change, so a `forget` clears them where they are, in the events that hold them, the rows of the state, and the
 //! messages that carry them, and reads nothing else.
 
 use super::call::Rewritten;
-use super::checkpoint::log_seq;
 use super::{State, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, ERASE, record};
 use skelpy_core::log::items::parts;
 use skelpy_core::value::Value;
 use skelpy_core::value::list::List;
-use skelpy_core::value::personal::{clear_ended, holds_personal, index_marks, redact, unindex_marks};
+use skelpy_core::value::personal::{clear_ended, holds_personal, redact};
 use std::collections::BTreeSet;
 
 /// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
@@ -21,7 +20,7 @@ pub(crate) fn is_forgotten(st: &State, who: &Value) -> bool {
         return false;
     }
     let key = who.key();
-    if !st.forget_done.contains(&key) || st.marks.get(&key).is_some_and(|places| !places.is_empty()) {
+    if !st.forget_done.contains(&key) || st.marks.holds(&key) {
         return false;
     }
     let carries = |job: &Crossing| job.args.iter().any(|arg| matches!(arg, Value::Id(_)) && arg.key() == key);
@@ -106,13 +105,10 @@ impl World {
                 self.remark_shared(write);
             }
         } else {
-            for places in self.st.marks.values_mut() {
-                places.retain(|place| !place.starts_with("name:"));
-            }
-            self.st.marks.retain(|_, places| !places.is_empty());
-            for at in 0..self.st.shared.len() {
-                let domain = format!("name:{}", self.c.shared[at]);
-                index_marks(&mut self.st.marks, &mut self.st.forget_done, &self.st.shared[at], &domain);
+            let st = &mut self.st;
+            st.marks.clear_state();
+            for (at, value) in st.shared.iter().enumerate() {
+                st.marks.add(&mut st.forget_done, value, &format!("name:{}", self.c.shared[at]));
             }
         }
         self.index_last_event();
@@ -121,33 +117,26 @@ impl World {
 
     /// The marks found again from the whole of the state, the log, and the outbox, as after a log was read.
     pub(crate) fn reindex(&mut self) {
-        self.st.marks.clear();
-        if !self.declares_personal() {
+        let personal = self.declares_personal();
+        let st = &mut self.st;
+        // The marks of the events before a checkpoint are the checkpoint's, as the world kept them since: those events
+        // are not in memory to be looked through, and a person they hold is not yet forgotten.
+        let before = self.base.as_ref().map(|base| base.seq).filter(|_| personal);
+        st.marks.keep_log_up_to(before, &mut st.forget_done);
+        if !personal {
             return;
         }
-        // The marks of the events before a checkpoint are the checkpoint's: a person they hold is not yet forgotten.
-        if let Some(base) = &self.base {
-            for (subject, places) in &base.marks {
-                self.st.marks.entry(subject.clone()).or_default().extend(places.iter().cloned());
-                self.st.forget_done.remove(subject);
-            }
-        }
-        let st = &mut self.st;
         for (at, value) in st.shared.iter().enumerate() {
-            index_marks(&mut st.marks, &mut st.forget_done, value, &format!("name:{}", self.c.shared[at]));
+            st.marks.add(&mut st.forget_done, value, &format!("name:{}", self.c.shared[at]));
         }
         for event in &st.log {
-            let domain = format!("log:{}", event.seq);
-            for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers]
-            {
-                index_marks(&mut st.marks, &mut st.forget_done, value, &domain);
-            }
+            st.marks.add_event(&mut st.forget_done, event);
         }
         st.outbox.take_changes();
         for (_, job) in st.outbox.iter() {
             let domain = format!("msg:{}", job.key);
             for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
-                index_marks(&mut st.marks, &mut st.forget_done, arg, &domain);
+                st.marks.add(&mut st.forget_done, arg, &domain);
             }
         }
     }
@@ -184,28 +173,26 @@ impl World {
                 && !parts(items).any(|(_, before, _)| before.iter().any(personal))
             {
                 for (_, _, after) in parts(items) {
-                    index_marks(&mut st.marks, &mut st.forget_done, &Value::List(after.clone()), &domain);
+                    st.marks.add(&mut st.forget_done, &Value::List(after.clone()), &domain);
                 }
                 return;
             }
-            unindex_marks(&mut st.marks, &write.before, &domain);
-            index_marks(&mut st.marks, &mut st.forget_done, &write.after, &domain);
+            st.marks.take(&write.before, &domain);
+            st.marks.add(&mut st.forget_done, &write.after, &domain);
             return;
         };
         for item in rows.iter() {
             let id = item.field("id").map_or_else(String::new, Value::key);
             let domain = format!("name:{name}:{id}");
-            unindex_marks(&mut st.marks, item.field("before").unwrap_or(&Value::None), &domain);
-            index_marks(&mut st.marks, &mut st.forget_done, item.field("after").unwrap_or(&Value::None), &domain);
+            st.marks.take(item.field("before").unwrap_or(&Value::None), &domain);
+            st.marks.add(&mut st.forget_done, item.field("after").unwrap_or(&Value::None), &domain);
         }
     }
 
     fn index_last_event(&mut self) {
         let st = &mut self.st;
-        let Some(event) = st.log.last() else { return };
-        let domain = format!("log:{}", event.seq);
-        for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers] {
-            index_marks(&mut st.marks, &mut st.forget_done, value, &domain);
+        if let Some(event) = st.log.last() {
+            st.marks.add_event(&mut st.forget_done, event);
         }
     }
 
@@ -216,13 +203,13 @@ impl World {
         for job in &removed {
             let domain = format!("msg:{}", job.key);
             for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
-                unindex_marks(&mut st.marks, arg, &domain);
+                st.marks.take(arg, &domain);
             }
         }
         for job in &added {
             let domain = format!("msg:{}", job.key);
             for arg in job.args.iter().chain(&job.else_args).chain(&job.then_args) {
-                index_marks(&mut st.marks, &mut st.forget_done, arg, &domain);
+                st.marks.add(&mut st.forget_done, arg, &domain);
             }
         }
     }
@@ -233,19 +220,8 @@ impl World {
     pub(crate) fn drop_archived_marks(&mut self) {
         let held_from = self.base.as_ref().map_or(0, |base| base.seq);
         let until = self.archived_until().min(held_from);
-        if until <= 0 {
-            return;
-        }
-        let archived = |place: &String| log_seq(place).is_some_and(|seq| seq <= until);
-        for places in self.st.marks.values_mut() {
-            places.retain(|place| !archived(place));
-        }
-        self.st.marks.retain(|_, places| !places.is_empty());
-        if let Some(base) = &mut self.base {
-            for places in base.marks.values_mut() {
-                places.retain(|place| !archived(place));
-            }
-            base.marks.retain(|_, places| !places.is_empty());
+        if let Some(let_go) = self.st.marks.drop_log_up_to(until) {
+            self.free(let_go);
         }
     }
 
@@ -253,7 +229,7 @@ impl World {
     fn marked_names(&self, ids: &[Value]) -> Vec<String> {
         let mut names: Vec<String> = Vec::new();
         for id in ids {
-            for place in self.st.marks.get(&id.key()).into_iter().flatten() {
+            for place in self.st.marks.held(&id.key()) {
                 let Some(rest) = place.strip_prefix("name:") else { continue };
                 let name = rest.split(':').next().unwrap_or(rest).to_string();
                 if !names.contains(&name) {
@@ -299,17 +275,12 @@ impl World {
 
     fn redact_id(&mut self, id: &Value) {
         let key = id.key();
-        let places: Vec<String> =
-            self.st.marks.get(&key).map(|places| places.iter().cloned().collect()).unwrap_or_default();
+        let places: Vec<String> = self.st.marks.held(&key).map(str::to_string).collect();
         let named = |prefix: &str| -> Vec<String> {
             places.iter().filter_map(|place| place.strip_prefix(prefix)).map(str::to_string).collect()
         };
         let walk = |value: &Value| redact(value.clone(), id);
-        // A collection inside a value adds `:<id>` to a place, so the seq is what stands before the first colon.
-        let mut seqs: Vec<i64> =
-            named("log:").iter().filter_map(|place| place.split(':').next()?.parse().ok()).collect();
-        seqs.sort_unstable();
-        seqs.dedup();
+        let seqs: Vec<i64> = self.st.marks.events(&key).collect();
         for seq in seqs {
             let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) else {
                 // An event before the checkpoint the world opened from is on the store alone, and is cleared there.
@@ -357,11 +328,8 @@ impl World {
             }
         }
         self.st.pending.change_args(&mut |arg| holds_personal(arg).then(|| walk(arg)));
-        self.st.forget_done.insert(key.clone());
-        self.st.marks.remove(&key);
-        if let Some(base) = &mut self.base {
-            base.marks.remove(&key);
-        }
+        self.st.marks.forget(&key);
+        self.st.forget_done.insert(key);
         self.st.outbox.take_changes();
     }
 }

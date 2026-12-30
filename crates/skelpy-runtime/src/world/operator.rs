@@ -405,7 +405,7 @@ impl World {
     #[must_use]
     pub fn holds_data_of(&self, id: &Value) -> bool {
         let key = id.key();
-        self.st.marks.contains_key(&key) || self.keys.subjects().into_iter().any(|subject| person_of(subject) == key)
+        self.st.marks.holds(&key) || self.keys.subjects().into_iter().any(|subject| person_of(subject) == key)
     }
 
     /// Who has not yet said they deleted a person this log forgot: each service that is sent people's data, by its name,

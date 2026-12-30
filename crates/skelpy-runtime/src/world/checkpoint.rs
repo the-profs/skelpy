@@ -3,6 +3,7 @@
 //! one keeps the events before it on its store, and reads them when something asks for the whole history.
 
 use super::World;
+use super::marks::LogMarks;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::earlier::Earlier;
@@ -15,20 +16,41 @@ use skelpy_core::value::Value;
 use std::collections::HashMap;
 
 /// What a world opened from a checkpoint keeps of the events before it, which are on its store and not in memory: how
-/// many they are and the last of them, where each person's values are in them, and when each effect and job last ran;
-/// the calls they answered are the world's, with the others.
+/// many they are and the last of them, and when each effect and job last ran; the calls they answered, and where each
+/// person's values are in them, are the world's, with the others.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Base {
     pub(crate) count: i64,
     pub(crate) seq: i64,
-    pub(crate) marks: HashMap<String, Vec<String>>,
     pub(crate) every_last: HashMap<String, i64>,
 }
 
-/// The event a place of a person's value in the log is in, `log:<seq>` and the rows under it; none for a place that is
-/// not in the log.
-pub(crate) fn log_seq(place: &str) -> Option<i64> {
-    place.strip_prefix("log:")?.split(':').next()?.parse().ok()
+/// What a checkpoint keeps, as the world holds it when the checkpoint is taken: what is written of it is worked out by
+/// whoever writes it, the world's thread or another, since what it says of where people's values are in the log is as
+/// long as the events the archive does not hold yet.
+pub(crate) struct Kept {
+    data: CheckpointData,
+    marks: LogMarks,
+    archived: i64,
+}
+
+impl Kept {
+    /// What a world that stands on the checkpoint keeps of the events before it.
+    pub(crate) fn base(&self) -> Base {
+        Base {
+            count: self.data.events,
+            seq: self.data.seq,
+            every_last: self.data.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
+        }
+    }
+
+    /// What the checkpoint says. The places in the log that hold each person's values are of the events the archive
+    /// did not hold when it was taken: a forget clears those it holds by deleting the people's keys, so the checkpoint
+    /// does not grow with the history.
+    pub(crate) fn written(mut self) -> CheckpointData {
+        self.data.marks = self.marks.after(self.archived);
+        self.data
+    }
 }
 
 /// A checkpoint's state under the names the program gives now, each job and message renamed with what it calls, with the
@@ -114,8 +136,8 @@ pub(crate) fn note_runs(event: &Event, note: &mut impl FnMut(String)) {
 
 impl World {
     /// What a checkpoint keeps now: what the world works out from its events, at its last.
-    pub(crate) fn checkpoint_data(&self) -> CheckpointData {
-        let base = self.base.clone().unwrap_or_default();
+    pub(crate) fn checkpoint_kept(&self) -> Kept {
+        let before = self.base.as_ref().map_or(0, |base| base.count);
         // The calls answered in the last `CALL_IDS_KEPT_MS`, which the world keeps, those before the checkpoint it stands on
         // and those of its events alike.
         let mut answers = Ordered::default();
@@ -150,12 +172,12 @@ impl World {
         for (name, keys) in self.sent.entries() {
             sent.insert(name, keys);
         }
-        CheckpointData {
+        let data = CheckpointData {
             format: LOG_FORMAT,
             seq: self.st.seq,
             time: self.st.time,
             next_id: i64::from(self.next_id),
-            events: base.count + i64::try_from(self.st.log.len()).unwrap_or(i64::MAX),
+            events: before + i64::try_from(self.st.log.len()).unwrap_or(i64::MAX),
             schema: Ordered::default(),
             shared,
             accounts: account_ids,
@@ -170,32 +192,12 @@ impl World {
             gate_keys: Vec::new(),
             released: self.released_rows(),
             deliveries: self.deliveries.clone(),
-            marks: self.log_marks(),
+            marks: Ordered::default(),
             answered: answers,
             answered_hours,
-            every_last: self.last_times(&base),
-        }
-    }
-
-    // The places in the log that hold each person's values, of the events the archive does not hold: a forget clears
-    // those it holds by deleting the people's keys, so the checkpoint does not grow with the history.
-    fn log_marks(&self) -> Ordered<Vec<String>> {
-        let archived = self.archived_until();
-        let mut marks = Ordered::default();
-        let mut subjects: Vec<&String> = self.st.marks.keys().collect();
-        subjects.sort_unstable();
-        for subject in subjects {
-            let mut in_log: Vec<String> = self.st.marks[subject]
-                .iter()
-                .filter(|place| log_seq(place).is_some_and(|seq| seq > archived))
-                .cloned()
-                .collect();
-            in_log.sort_unstable();
-            if !in_log.is_empty() {
-                marks.insert(subject.as_str(), in_log);
-            }
-        }
-        marks
+            every_last: self.last_times(),
+        };
+        Kept { data, marks: self.st.marks.log(), archived: self.archived_until() }
     }
 
     // The rows each release let out.
@@ -218,8 +220,9 @@ impl World {
     }
 
     // The last time of each effect the clock ran with no job of `every` said, and of each job by its mark.
-    fn last_times(&self, base: &Base) -> Ordered<i64> {
-        let mut every_last: Vec<(String, i64)> = base.every_last.iter().map(|(key, at)| (key.clone(), *at)).collect();
+    fn last_times(&self) -> Ordered<i64> {
+        let mut every_last: Vec<(&String, i64)> =
+            self.base.iter().flat_map(|base| &base.every_last).map(|(key, at)| (key, *at)).collect();
         every_last.sort_unstable();
         let mut last = Ordered::default();
         for (key, at) in every_last {

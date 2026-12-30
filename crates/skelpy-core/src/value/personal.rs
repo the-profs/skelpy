@@ -2,7 +2,7 @@
 //! `forget`, found by their person wherever they are, and sealed for a window that is not theirs.
 
 use super::{Personal, Rec, Value};
-use crate::map::{Map, Set};
+use crate::map::Set;
 use std::sync::Arc;
 
 /// A day, in milliseconds: a value kept for a time is cleared at the end of a day.
@@ -310,15 +310,17 @@ pub fn holds_personal(value: &Value) -> bool {
     value.any(&|item| matches!(item, Value::Personal(_) | Value::Sealed))
 }
 
-/// Where each person's values are: by the hex of their `Id`, the places, each a domain and the `Id`s of the rows down
-/// to it, `orders:0123...`.
-pub type Marks = Map<String, Set<String>>;
-
 /// The people whose forget is done, by the hex of their `Id`.
 pub type Forgotten = Set<String>;
 
-// Each mark of a value, with the place it is at: a row of a list that has an `id` is a place under the place of its
-// list. A place is written out only when a mark is found in it, since most rows hold none.
+/// Each mark of a value kept at a domain, as whose it is, by the hex of their `Id`, and the place it is at: the
+/// domain and the `Id`s of the rows down to it, `orders:0123...`, since a row of a list that has an `id` is a place
+/// under the place of its list. What keeps where each person's values are is told each one.
+pub fn each_mark(value: &Value, domain: &str, visit: &mut impl FnMut(String, String)) {
+    walk_marks(value, &mut Vec::new(), domain, visit);
+}
+
+// A place is written out only when a mark is found in it, since most rows hold none.
 fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, visit: &mut impl FnMut(String, String)) {
     match value {
         Value::Personal(personal) => {
@@ -358,26 +360,6 @@ fn walk_marks<'a>(value: &'a Value, rows: &mut Vec<&'a Value>, domain: &str, vis
         Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => walk_marks(inner, rows, domain, visit),
         _ => {}
     }
-}
-
-/// Adds the marks of a value at a domain to the index; a person found again is no longer one whose forget is done.
-pub fn index_marks(index: &mut Marks, forgotten: &mut Forgotten, value: &Value, domain: &str) {
-    walk_marks(value, &mut Vec::new(), domain, &mut |person, place| {
-        forgotten.remove(&person);
-        index.entry(person).or_default().insert(place);
-    });
-}
-
-/// Takes the marks of a value at a domain out of the index, as `index_marks` put them in.
-pub fn unindex_marks(index: &mut Marks, value: &Value, domain: &str) {
-    walk_marks(value, &mut Vec::new(), domain, &mut |person, place| {
-        if let Some(places) = index.get_mut(&person) {
-            places.remove(&place);
-            if places.is_empty() {
-                index.remove(&person);
-            }
-        }
-    });
 }
 
 #[cfg(test)]
@@ -435,14 +417,23 @@ mod tests {
     }
 
     #[test]
-    fn the_marks_are_indexed_by_person_and_row() {
-        let sealed = seal_value(Value::List(vec![note(ANNA, Value::text("hi"))].into()), &marks, None);
-        let (mut index, mut forgotten) = (Marks::default(), Forgotten::from_iter([Value::Id(ANNA).key()]));
-        index_marks(&mut index, &mut forgotten, &sealed, "notes");
-        let place = format!("notes:{}", Value::Id([9; 16]).key());
-        assert_eq!(index[&Value::Id(ANNA).key()], Set::from_iter([place]));
-        assert!(forgotten.is_empty());
-        unindex_marks(&mut index, &sealed, "notes");
-        assert!(index.is_empty());
+    fn each_mark_of_a_value_is_told_with_its_person_and_its_row() {
+        let both = Value::List(vec![note(ANNA, Value::text("hi")), Value::Int(3)].into());
+        let sealed = seal_value(both, &marks, None);
+        let mut told = Vec::new();
+        each_mark(&sealed, "notes", &mut |person, place| told.push((person, place)));
+        assert_eq!(told, [(Value::Id(ANNA).key(), format!("notes:{}", Value::Id([9; 16]).key()))]);
+        // A value several people have is at its place for each of them, and what it holds is looked through.
+        let inner = Personal { subject: Value::Id(ANNA), value: Value::Int(1), until: None, readers: Vec::new() };
+        let shared = Value::Personal(Arc::new(Personal {
+            subject: Value::List(vec![Value::Id(ANNA), Value::Id(BRUNO)].into()),
+            value: Value::Personal(Arc::new(inner)),
+            until: None,
+            readers: Vec::new(),
+        }));
+        told.clear();
+        each_mark(&shared, "log:7", &mut |person, place| told.push((person, place)));
+        let at = |who: [u8; 16]| (Value::Id(who).key(), "log:7".to_string());
+        assert_eq!(told, [at(ANNA), at(BRUNO), at(ANNA)]);
     }
 }

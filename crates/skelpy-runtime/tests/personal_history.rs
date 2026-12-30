@@ -219,6 +219,50 @@ fn a_forget_of_a_person_with_events_in_the_archive_and_after_it_clears_both() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A person's value in an event that a checkpoint stands for and the archive does not hold: a world opened from the
+// checkpoint does not hold the event, and each checkpoint it writes says the place still, as one opened from that one
+// does; so a forget, however many checkpoints later, clears the event.
+#[test]
+fn a_place_in_an_event_before_a_checkpoint_is_said_by_each_checkpoint_after_it() {
+    let base = folder("carried");
+    let path = base.join("app.sky.log");
+    let prog = compiled(PROGRAM);
+    let again = |path: &Path| {
+        let mut world = World::open(&prog, path, Ids::Seeded(5)).expect("the log opens");
+        world.logs.echo = false;
+        world.checkpoint_every(20);
+        world
+    };
+    let mut world = again(&path);
+    let anna = world.session("anna", None);
+    assert!(world.call("keep", "anna", vec![Value::text("anna's note")], None).ok());
+    let first = world.seq();
+    let mut last = None;
+    for _ in 0..3 {
+        for _ in 0..45 {
+            assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+        }
+        let (file, marked) = newest_marks(&path).expect("a checkpoint");
+        assert!(last.as_ref() != Some(&file), "a checkpoint was written since");
+        // The event holds the note twice, as what the call was given and as what it wrote.
+        assert_eq!(marked, [first, first], "the newest checkpoint says the places of the event, and no other");
+        last = Some(file);
+        drop(world);
+        world = again(&path);
+        assert!(!world.log().iter().any(|event| event.seq == first), "the note's event is not in memory");
+    }
+    assert_eq!(archived(&path), 0, "no event is archived");
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
+    assert!(world.forgotten(&anna));
+    assert_eq!(newest_marks(&path).expect("a checkpoint").1, [0i64; 0], "the forget's checkpoint says no place");
+    drop(world);
+    let looked = World::reading(&prog, &path).expect("it reads");
+    let history = looked.history().expect("the history");
+    let event = history.iter().find(|event| event.seq == first).expect("the note's event");
+    assert_eq!(event.args.items().first(), Some(&Value::Forgotten), "{}", event.args.show());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // What `why` and `person` say of a log, looked up, and as the log read whole says it: each must be the same.
 fn looked_up_as_read_whole(prog: &Arc<Program>, path: &Path, people: &[Value]) {
     let whole = World::reading(prog, path).expect("it reads whole");

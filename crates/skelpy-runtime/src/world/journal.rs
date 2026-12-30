@@ -249,9 +249,17 @@ impl World {
         self.base = start.map(|start| Base {
             count: start.events,
             seq: start.seq,
-            marks: self.opening_marks(start),
             every_last: start.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
         });
+        // Where each person's values are in the events before a checkpoint, of those a key still opens: one written
+        // before a forget, or in a copy put back after it, says where values are that no longer open, which are no one's.
+        let first = self.keys.first_sealed();
+        let opens = |person: &str, place: &str| {
+            first.get(person).is_some_and(|from| super::marks::in_log(place).is_some_and(|(seq, _)| seq >= *from))
+        };
+        let said = start.into_iter().flat_map(|start| start.marks.iter());
+        let places = said.flat_map(|(person, places)| places.iter().map(move |place| (person, place.as_str())));
+        self.st.marks.read_log(places.filter(|(person, place)| opens(person, place)));
         self.st.log = events;
         self.reindex();
         self.recall_every(root);
@@ -316,22 +324,6 @@ impl World {
             .map(|(at, key, seq)| (seq, (at, key)))
             .collect();
         self.let_go_of_old_answers();
-    }
-
-    // Where each person's values are in the events before a checkpoint, of those a key still opens: one written before a
-    // forget, or in a copy put back after it, says where values are that no longer open, which are no one's.
-    fn opening_marks(&self, start: &CheckpointData) -> HashMap<String, Vec<String>> {
-        let first = self.keys.first_sealed();
-        let mut marks = HashMap::new();
-        for (person, places) in start.marks.iter() {
-            let Some(from) = first.get(person) else { continue };
-            let opens = |place: &&String| super::checkpoint::log_seq(place).is_none_or(|seq| seq >= *from);
-            let places: Vec<String> = places.iter().filter(opens).cloned().collect();
-            if !places.is_empty() {
-                marks.insert(person.to_string(), places);
-            }
-        }
-        marks
     }
 
     /// The state as it was at an instant: what the events up to it fold to, from what each name starts with, for a

@@ -1,6 +1,6 @@
 # What the disk costs
 
-Status: built in part, on main and not released yet, step E3 of the [foundation roadmap](../foundation-roadmap.md): what reading costs and what the world's thread is spared are built, and [what still costs](#what-still-costs-the-worlds-thread) says what is left of the step. The bytes of the log are in [its specification](../spec/log.md#the-store), and the figures are in [the limits](../limits.md#reading-the-log).
+Status: built in part, on main and not released yet, step E3 of the [foundation roadmap](../foundation-roadmap.md): what reading costs, what the world's thread is spared, and where the people's values are kept are built, and [what still costs](#what-still-costs-the-worlds-thread) says what is left of the step. The bytes of the log are in [its specification](../spec/log.md#the-store), and the figures are in [the limits](../limits.md#reading-the-log).
 
 The roadmap said two things of this step: the log written through `io_uring` on Linux, and values read without copying their bytes. Both were measured before anything was built, and neither is where the time goes. What the measure found instead is what this step does: a log costs less to read, and the thread of a world does not stop for the slow work of its log.
 
@@ -79,8 +79,43 @@ The same world and the same turns, with the threads and without, run in turn:
 | 100,000 to 200,000 rows of plain values | 248 ms | 10 ms |
 | the same rows, each with a person's value | 700 to 920 ms | 115 to 150 ms |
 
+The 115 to 150 ms of the second row were not the checkpoint: they were what the next part takes away.
+
+## Where the people's values are
+
+A world keeps, for each person, the places of their values: a `forget` goes to those and reads nothing else. The places in the events of the log are among them, `log:<seq>` and the rows under it, and a checkpoint writes the ones in the events the archive does not hold, so a log opens without reading its events for them. They were kept as texts in a set for each person, in no order. Three things read every one of them, on the thread that runs the calls:
+
+| With 200,000 events that each hold a person's value | Read every place |
+| --- | --- |
+| choosing those a checkpoint writes | 30 to 48 ms |
+| copying them to the checkpoint the world moves to | 16 to 45 ms |
+| letting go of those of a segment the archive took | 26 to 45 ms |
+
+The places in the log are now kept apart from the others, twice. For each person they are a list in the order of the events, which is the order they are made in, so a new one goes at the end. And for the log as a whole they are a persistent tree in the same order, the event first; the two hold one text for a place. What each of the three costs is then what changed:
+
+- **A checkpoint takes the tree as it is**, which copies nothing, as it takes the state. The thread that writes the checkpoint makes of it what the file says, the people in order and the places of each in order, the same bytes as before.
+- **Moving to a checkpoint copies none.** The checkpoint a world stands on kept a copy of its places, to say again in the next one those of the events it no longer held. The tree holds them, so that copy is gone.
+- **Letting go of a segment's places is cutting the tree** where the segment ends, and dropping the same events from the front of each person's list. When the people are fewer than the places to drop, the people are looked through; when they are more, as with 200,000 people of one value each, the part of the tree that goes says whose they are. A person with nothing left is let go of whole.
+
+Two more things were found by timing what was left, and neither was the disk's:
+
+- **Waiting for a thread to end.** The world asked the thread that wrote a checkpoint for its answer by joining it. A thread that ends gives back to the allocator what it held, and the join waited for that: 18 to 27 ms after a large checkpoint. The thread now says its answer through a channel and then ends by itself.
+- **Freeing.** Of the 20 ms that letting go of a segment's places took once nothing was read, 13 were freeing them. What the world lets go of, events or places, is freed by a thread.
+
+The keys of the people are taken for a checkpoint too, since the thread seals with them. They were copied, each one, at every checkpoint. They are now shared: the world and the thread hold the same map, and what the world does with a key meanwhile, making it, changing it, or deleting it as a `forget` does, is said beside the map until the thread is done, and put in it then. A thread never sees a key change under it, 200,000 keys cost a checkpoint nothing, and a key deleted while a checkpoint is written costs that key.
+
+A world of 200,000 rows and then 10,000 turns of 25 commits, 450,000 events that each hold a person's value, the build before and this one run in turn, four times each, on two occasions:
+
+| The worst end of a turn | Before | Now |
+| --- | --- | --- |
+| the values of 500 people | 88 to 153 ms | 17 to 30 ms |
+| the values of 200,000 people | 384 to 578 ms | 17 to 31 ms |
+
+No turn ends in more than 100 ms, where up to six did. Opening the log takes the same as before: the places a checkpoint says are sorted once as they are read.
+
 ## What still costs the world's thread
 
-- **Where the people's values are, read whole.** A world keeps, for each person, the places of their values, those in the events of the log among them, and a checkpoint writes the places in the events the archive does not hold. They are kept as texts in no order, so a checkpoint reads every one to choose them, moving to a newer checkpoint reads every one again, and so does letting go of those the archive took: the 115 to 150 ms above, with 200,000 events that each hold a person's value. They will be kept in the order of their events, which makes each of the three cost what changed. That is the next part of this step.
-- **The wait for the disk.** The commits of a turn are written and made durable by the world's thread, 0.3 to 0.6 ms a turn, and nothing runs meanwhile. On one core that is an eighth of the thread under load; with the log on a disk that does not wait, a server on four cores answered 15% more calls. A turn will be made durable by a thread while the next one runs, with what it sends held until it is. That is the last part of this step.
+- **The wait for the disk.** The commits of a turn are written and made durable by the world's thread, 0.3 to 0.6 ms a turn, and nothing runs meanwhile. On one core that is an eighth of the thread under load; with the log on a disk that does not wait, a server on four cores answered 15% more calls. The wait is also what the 17 to 31 ms above are: while a thread writes a checkpoint to the same disk, the sync of a turn takes 8 to 41 ms now and then. A turn will be made durable by a thread while the next one runs, with what it sends held until it is. That is the last part of this step.
 - **Taking the state.** What a checkpoint is of is taken in a moment, but the calls answered lately and the last times of the jobs of `every` are read for it: up to 2 ms with 200,000 rows.
+- **Moving to a checkpoint.** The events a world keeps in memory are moved to the front of their list when the ones before a checkpoint are let go of, 3 to 8 ms for 10,000 events once every thousand or more.
+- **The keys that change while a checkpoint is written.** They are kept beside the shared map and put in it at the first change after: 3 ms for some tens of thousands of new people between two checkpoints.
