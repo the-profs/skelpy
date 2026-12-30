@@ -9,7 +9,7 @@ use super::tenant::Given;
 use super::test::{AtOnce, Called, Items, Named, Posed, Ready, was_done};
 use super::{Tell, Thrown, Touched, World};
 use crate::outside::stand_in::Reply;
-use skelpy_core::bounds::{COMMIT_BYTES_MOST, GIVEN_BYTES_MOST};
+use skelpy_core::bounds::GIVEN_BYTES_MOST;
 use skelpy_core::log::event::{crossing_text, record};
 use skelpy_core::value::list::{List, same_row};
 use skelpy_core::value::personal::{Mark, day_after, note_filed, seal_value};
@@ -21,10 +21,14 @@ use std::sync::Arc;
 fn given(value: Value) -> Result<Value, Thrown> {
     match codec::size_within(&value, GIVEN_BYTES_MOST) {
         Some(_) => Ok(value),
-        None => Err(Thrown::Halt {
-            failure: "unavailable".into(),
-            detail: Some(format!("a value it gives is above {GIVEN_BYTES_MOST} bytes")),
-        }),
+        None => Err(too_large()),
+    }
+}
+
+fn too_large() -> Thrown {
+    Thrown::Halt {
+        failure: "unavailable".into(),
+        detail: Some(format!("a value it gives is above {GIVEN_BYTES_MOST} bytes")),
     }
 }
 
@@ -606,15 +610,13 @@ impl World {
         self.st.in_domain[at] = std::cell::OnceCell::new();
     }
 
-    // Whether a write is of a whole collection, map, or set that is larger than it was by no more than a commit writes:
-    // what changed in one is what is written, and is no less than what it grew by.
-    fn grew_little(&self, write: &Write, value: &Value) -> bool {
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        const MOST: usize = COMMIT_BYTES_MOST as usize;
-        matches!(write.shape, Shape::Whole)
-            && (value.is_table() || self.c.collection[write.root])
-            && codec::size(self.st.read(write.root))
-                .is_ok_and(|before| codec::size_within(value, before.saturating_add(MOST)).is_some())
+    // A value written whole over the one there, when what it gives it is one a call may give: of a list, a map, or a
+    // set, the rows or the entries that are not those of the one there, which is then of any size, and is not read.
+    fn given_over(&self, at: usize, value: Value) -> Result<Value, Thrown> {
+        match codec::size_apart(&value, self.st.read(at), GIVEN_BYTES_MOST) {
+            Some(_) => Ok(value),
+            None => Err(too_large()),
+        }
     }
 
     fn write(&mut self, write: &Write, frame: &[Value], caller: &Value, mode: Mode) -> Result<(), Thrown> {
@@ -622,8 +624,7 @@ impl World {
         let root = write.root;
         let name = self.c.shared[root].clone();
         // Its size is asked before anything reads it whole.
-        let value = given(value.clone())
-            .or_else(|large| if self.grew_little(write, &value) { Ok(value) } else { Err(large) })?;
+        let value = if matches!(write.shape, Shape::Whole) { self.given_over(root, value)? } else { given(value)? };
         match &write.shape {
             Shape::RowField { key, field } => {
                 let key = self.eval(key, frame, mode, caller)?;

@@ -6,8 +6,10 @@ use crate::check::given::Said;
 use crate::check::program::Program;
 use crate::log::entries::{entries, is_entry_patch};
 use crate::log::event::Event;
+use crate::log::items::{is_item_patch, parts};
 use crate::syntax::ast::{Field, SType};
 use crate::value::Value;
+use crate::value::list::List;
 use crate::zones::iso_instant;
 
 /// A value of the program as a person writes it, `stock`, `orders[<id>]`, `orders[<id>].qty`, or `prices[tea]`: the stored
@@ -230,9 +232,23 @@ fn change_of(written: &Value) -> Change {
     Some((written.field("before")?.clone(), written.field("after")?.clone()))
 }
 
+// The items of one side of a part of a list, as a change says them: the one item, nothing, or the items.
+fn items_of(items: &List) -> Value {
+    match items.len() {
+        0 => Value::None,
+        1 => items[0].clone(),
+        _ => Value::List(items.clone()),
+    }
+}
+
 // What an event wrote of a value asked for whole: the value written whole, or each row of a collection it wrote, by the
-// hex of its id, or each entry of a map or a set, by its key.
+// hex of its id, each part of a list it wrote by its items, by its place, or each entry of a map or a set, by its key.
 fn row_changes(written: &Value) -> Vec<(String, Change)> {
+    if is_item_patch(written) {
+        return parts(written)
+            .map(|(at, before, after)| (at.to_string(), Some((items_of(before), items_of(after)))))
+            .collect();
+    }
     if is_entry_patch(written) {
         // An entry that holds nothing is there, and says so.
         let side = |held: Option<&Value>| match held {
@@ -258,6 +274,13 @@ fn row_changes(written: &Value) -> Vec<(String, Change)> {
 fn row_change(written: &Value, id: &str) -> Change {
     if is_entry_patch(written) {
         return row_changes(written).into_iter().find(|(key, _)| key == id)?.1;
+    }
+    // A collection written by its items, as one whose rows a write moved: the row is among those of a part.
+    if is_item_patch(written) {
+        let is_row = |row: &&Value| row.field("id").is_some_and(|key| key.key() == id);
+        let before = parts(written).find_map(|(_, before, _)| before.iter().find(is_row).cloned());
+        let after = parts(written).find_map(|(_, _, after)| after.iter().find(is_row).cloned());
+        return Some((before.unwrap_or_default(), after.unwrap_or_default()));
     }
     let Some(Value::List(rows)) = written.field("rows") else {
         let (before, after) = change_of(written)?;

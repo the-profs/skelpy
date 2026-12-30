@@ -10,6 +10,7 @@ use crate::operate::id_from_hex;
 use crate::site::Site;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::Event;
+use skelpy_core::log::items::{is_item_patch, parts};
 use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, Private, json_of};
@@ -101,6 +102,12 @@ fn earlier(event: &Event, id: &Value, now: &[(String, Json)]) -> Vec<Json> {
                 for row in rows.iter() {
                     let where_ = format!("{name}[{}]", row.field("id").map_or_else(String::new, Value::key));
                     out.extend(row.field("after").filter(|row| holds(row, id)).map(|row| (where_, json(row, id))));
+                }
+            } else if is_item_patch(written) {
+                // Of a list written by its items, each item it put there.
+                for (_, _, after) in parts(written) {
+                    let theirs = after.iter().filter(|item| holds(item, id));
+                    out.extend(theirs.map(|item| (name.to_string(), json(item, id))));
                 }
             } else {
                 let after = written.field("after").unwrap_or(written);

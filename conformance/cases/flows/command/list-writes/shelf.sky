@@ -1,0 +1,77 @@
+// A shelf of jars, each known by its id, and the labels on its edge, a list of texts. Each effect writes its list
+// whole, made from the one there, and its event holds what it changed.
+record Jar {
+  id: Id
+  grams: Int
+}
+
+shared jars: List[Jar] = []
+shared labels: List[Text] = []
+
+effect shelve(id: Id, grams: Int) locks jars {
+  allow anyone
+  jars <- jars + [Jar { id: id, grams: grams }]
+}
+
+effect shelve_first(id: Id, grams: Int) locks jars {
+  allow anyone
+  jars <- [Jar { id: id, grams: grams }] + jars
+}
+
+effect refill(id: Id, grams: Int) locks jars {
+  allow anyone
+  jars <- jars.map(|jar| if jar.id == id { Jar { ..jar, grams: grams } } else { jar })
+}
+
+effect label(name: Text) locks labels {
+  allow anyone
+  labels <- labels + [name]
+}
+
+effect relabel(at: Int, name: Text) locks labels {
+  allow anyone
+  labels <- labels.with(at, name)
+}
+
+effect unlabel(name: Text) locks labels {
+  allow anyone
+  labels <- labels.filter(|held| held != name)
+}
+
+effect both_ends(first: Text, last: Text) locks labels {
+  allow anyone
+  labels <- [first] + labels.skip(1) + [last]
+}
+
+// As many labels as an event of this effect holds twenty times over.
+effect many(n: Int) locks labels commits 1.mib {
+  allow anyone
+  labels <- labels + (0..n).map(|at| "a label of some length, number {at}")
+}
+
+test "a list is what its writes made of it" {
+  label("sage") as anna
+  label("mint") as anna
+  label("thyme") as anna
+  relabel(1, "basil") as anna
+  unlabel("sage") as anna
+  both_ends("bay", "dill") as anna
+  expect labels == ["bay", "thyme", "dill"]
+}
+
+test "one label more is written among thirty thousand" {
+  many(15000) as anna
+  many(15000) as anna
+  label("one more") as anna
+  expect labels.length() == 30001
+  expect labels.last() == some("one more")
+}
+
+test "a jar is refilled where it stands, and one comes first" {
+  let a = Id.new()
+  let b = Id.new()
+  shelve(a, 500) as anna
+  shelve_first(b, 200) as anna
+  refill(a, 450) as anna
+  expect jars.map(|jar| jar.grams) == [200, 450]
+}

@@ -1,0 +1,82 @@
+about = "a list written whole, made from the one there: its event holds the items the write changed, or the rows of a collection, `why` says each by its place or its id, and one label more is written among thirty thousand"
+
+[[step]]
+run = ["test","shelf.sky"]
+stdout = "shelf.sky: ok\n3 tests in 1 program\n"
+
+[[step]]
+run = ["test","shelf.sky","--simulate","--runs","20"]
+stdout = "shelf.sky: \"a list is what its writes made of it\" holds in 20 runs\nshelf.sky: \"one label more is written among thirty thousand\" holds in 20 runs\nshelf.sky: \"a jar is refilled where it stands, and one comes first\" holds in 20 runs\n3 tests in 1 program\n"
+
+[[step]]
+run = ["call","shelf.sky","label","sage"]
+stdout = "ok\n"
+stderr = "skelpy: shelf.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["call","shelf.sky","label","mint"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","label","thyme"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","relabel","1","basil"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","unlabel","sage"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","unlabel","no such label"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","both_ends","bay","dill"]
+stdout = "ok\n"
+
+[[step]]
+run = ["why","shelf.sky","labels"]
+stdout = "#1 {{time}} label, called by the operator: labels[0] nothing -> sage\n#2 {{time}} label, called by the operator: labels[1] nothing -> mint\n#3 {{time}} label, called by the operator: labels[2] nothing -> thyme\n#4 {{time}} relabel, called by the operator: labels[1] mint -> basil\n#5 {{time}} unlabel, called by the operator: labels[0] sage -> nothing\n#6 {{time}} both_ends, called by the operator: labels[0] [basil, thyme] -> [bay, thyme, dill]\n"
+
+[[step]]
+run = ["call","shelf.sky","shelve","000000000000000000000000000000a1","500"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","shelve_first","000000000000000000000000000000b2","200"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","refill","000000000000000000000000000000a1","450"]
+stdout = "ok\n"
+
+[[step]]
+run = ["why","shelf.sky","jars"]
+stdout = "#7 {{time}} shelve, called by the operator: jars[000000000000000000000000000000a1] nothing -> { grams: 500, id: 000000000000000000000000000000a1 }\n#8 {{time}} shelve_first, called by the operator: jars[0] nothing -> { grams: 200, id: 000000000000000000000000000000b2 }\n#9 {{time}} refill, called by the operator: jars[000000000000000000000000000000a1] { grams: 500, id: 000000000000000000000000000000a1 } -> { grams: 450, id: 000000000000000000000000000000a1 }\n"
+
+[[step]]
+run = ["why","shelf.sky","jars[000000000000000000000000000000b2]"]
+stdout = "#8 {{time}} shelve_first, called by the operator: nothing -> { grams: 200, id: 000000000000000000000000000000b2 }\n"
+
+[[step]]
+run = ["why","shelf.sky","jars[000000000000000000000000000000a1].grams"]
+stdout = "#7 {{time}} shelve, called by the operator: nothing -> 500\n#9 {{time}} refill, called by the operator: 500 -> 450\n"
+
+[[step]]
+run = ["call","shelf.sky","many","15000"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","many","15000"]
+stdout = "ok\n"
+
+[[step]]
+run = ["call","shelf.sky","label","one more"]
+stdout = "ok\n"
+
+[[step]]
+run = ["why","shelf.sky","labels[000000000000000000000000000000a1]"]
+stdout = "no event of the log changed labels[000000000000000000000000000000a1]\n"

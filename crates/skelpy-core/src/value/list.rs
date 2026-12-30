@@ -18,6 +18,14 @@ const FIRST: u64 = 1 << 40;
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
 
+// A list is followed row by row from an earlier one while no more than one row in so many, and a few, are not the
+// same ones: past that, reading both whole costs no more than what changed.
+const APART: usize = 4;
+
+// The indexes of a list go on to a list made from it by the rows that changed while those are no more than one row in
+// so many, and a few: past that, making them again when they are asked for costs less.
+const CARRIED: usize = 16;
+
 /// What a row answers to, as the index keeps it: a hash of an `Id`, a number, a time, a text, an amount, a truth, or a tag,
 /// each of a kind of its own, so the text `"7"` and the number 7 are two keys. Two keys may share a hash, so a hash only
 /// says where to look: each row the index has under it is read back and compared with the key.
@@ -427,6 +435,46 @@ impl List {
         Some(changed.into_iter().map(|(number, was, now)| (Slot(number), was, now)).collect())
     }
 
+    /// The slots whose rows are not the same ones as in an earlier version of this list, or are in one of the two alone,
+    /// found through what the two do not share and without reading a row, so they cost the rows a write touched and not
+    /// the rows there are: none when they are more than a part of the list, which is then not followed row by row. A row
+    /// that is not the same one may still be equal to the one before, as `Value::same` says.
+    #[must_use]
+    pub fn apart_from(&self, earlier: &List) -> Option<Vec<Slot>> {
+        let most = self.len().max(earlier.len()) / APART + SMALL;
+        let mut slots = Vec::new();
+        let whole = self.0.rows.differs_from(&earlier.0.rows, Value::same, |number, _, _| {
+            let room = slots.len() < most;
+            if room {
+                slots.push(Slot(*number));
+            }
+            room
+        });
+        whole.then_some(slots)
+    }
+
+    /// This list as one made from an earlier version of it, when the slots given are those of the rows that are not
+    /// the same ones in both: the list itself when it has each index the earlier one has, and else the earlier one with
+    /// those rows put in, replaced, or taken away, which carries them. A program makes a list from another in ways that
+    /// carry no index, a part of it joined to another part, or made before the index was; the list a write leaves is
+    /// then still found in, and read in each order, at the cost of the rows written, as one written by a key is. The
+    /// list itself too when the rows are so many that the indexes cost less to make again.
+    #[must_use]
+    pub fn following(self, earlier: &List, slots: &[Slot]) -> List {
+        let (now, was) = (&self.0, &earlier.0);
+        let behind = (was.index.get().is_some() && now.index.get().is_none())
+            || (was.fields.get().is_some() && now.fields.get().is_none())
+            || (was.orders.get().is_some() && now.orders.get().is_none());
+        if !behind || slots.len() > earlier.len() / CARRIED + SMALL {
+            return self;
+        }
+        let row = |list: &List, slot: &Slot| list.0.rows.get(&slot.0).cloned();
+        slots.iter().fold(earlier.clone(), |list, slot| {
+            let was = row(&list, slot);
+            list.with_row(slot.0, was.as_ref(), row(&self, slot))
+        })
+    }
+
     /// The first rows, at most `most`, whose field holds a value, in their order: of a long list through its index of
     /// the field, so they cost the rows found and not the rows there are.
     #[must_use]
@@ -727,6 +775,37 @@ impl List {
         Some(self)
     }
 
+    /// This list with the values at so many places from one on replaced by others, as a write of items says: a value that
+    /// takes the place of another goes in its slot, those left without one are taken away, and those there is no place
+    /// for are put after them, at the end of the list as `push` puts them, and anywhere else between the rows before
+    /// and the rows after, joined again.
+    #[must_use]
+    pub fn spliced(&self, at: usize, gone: usize, came: &[Value]) -> List {
+        let at = at.min(self.len());
+        let gone = gone.min(self.len() - at);
+        let kept = gone.min(came.len());
+        let mut next = self.clone();
+        for (place, value) in (at..).zip(&came[..kept]) {
+            if let Some(slot) = next.slot_at(place) {
+                next = next.set(slot, value.clone());
+            }
+        }
+        for _ in kept..gone {
+            if let Some(slot) = next.slot_at(at + kept) {
+                next = next.remove(slot);
+            }
+        }
+        let more = &came[kept..];
+        if more.is_empty() {
+            return next;
+        }
+        if at + kept == next.len() {
+            return more.iter().fold(next, |list, value| list.pushed(value.clone()));
+        }
+        let after = next.slice(at + kept, next.len());
+        next.slice(0, at + kept).concat(&more.iter().cloned().collect()).concat(&after)
+    }
+
     /// The values from a place to the one before another, of those that are there, as a list of their own, which shares
     /// with this one all but the few next to the two places.
     #[must_use]
@@ -787,6 +866,25 @@ impl List {
     }
 }
 
+/// How many values two runs share at the start and, of those after them, at the end, `same` saying of two that they are
+/// one. A write copies a list and replaces, adds, or takes away the values it touches, so what lies between is what it
+/// wrote.
+#[must_use]
+pub fn shared_ends<T>(prev: &[T], next: &[T], same: impl Fn(&T, &T) -> bool) -> (usize, usize) {
+    let mut head = 0;
+    while head < prev.len() && head < next.len() && same(&prev[head], &next[head]) {
+        head += 1;
+    }
+    let mut tail = 0;
+    while tail < prev.len() - head
+        && tail < next.len() - head
+        && same(&prev[prev.len() - 1 - tail], &next[next.len() - 1 - tail])
+    {
+        tail += 1;
+    }
+    (head, tail)
+}
+
 // The rows of the parts of a joined list are numbered apart, each part's from its place times two to this many: a list
 // gives its next row the next number, and one given a row each microsecond reaches the end of them in nine years.
 const PART_BITS: u32 = 48;
@@ -816,7 +914,7 @@ impl Joined {
     // The list brought to what the parts are now, by the rows that changed: false when they are so many that making it
     // again costs less.
     fn follow(&mut self, parts: &[&List]) -> bool {
-        let most = self.list.len() / 16 + SMALL;
+        let most = self.list.len() / CARRIED + SMALL;
         let mut changes: Vec<(u64, Option<Value>, Option<Value>)> = Vec::new();
         for (at, (was, now)) in self.parts.iter().zip(parts).enumerate() {
             if was.same(now) {
@@ -899,7 +997,7 @@ impl<'a> IntoIterator for &'a List {
 
 #[cfg(test)]
 mod tests {
-    use super::{Joined, List, same_row};
+    use super::{Joined, List, same_row, shared_ends};
     use crate::value::{Rec, Value};
 
     fn row(id: i64, n: i64) -> Value {
@@ -1055,6 +1153,96 @@ mod tests {
         let again = List::from(vec![Value::Int(-1)]).concat(&rest);
         assert_eq!((again.len(), again.first()), (100_000, Some(&Value::Int(-1))));
         assert_eq!(again.changes_from(&rest, 1).map(|changed| changed.len()), Some(1));
+    }
+
+    // The rows a write touched are found without reading the others: of a list of a hundred thousand, the one row put
+    // in, changed, or taken away, and no row of a list that is the one before.
+    #[test]
+    fn the_rows_apart_from_an_earlier_list_are_those_a_write_touched() {
+        let list: List = (0..100_000).map(|n| row(n, n)).collect();
+        assert_eq!(list.apart_from(&list.clone()), Some(Vec::new()));
+        let pushed = list.push(row(-1, 0));
+        assert_eq!(pushed.apart_from(&list), Some(vec![pushed.slot_at(100_000).expect("a slot")]));
+        let slot = list.slot_at(70_000).expect("a slot");
+        assert_eq!(list.set(slot, row(70_000, 1)).apart_from(&list), Some(vec![slot]));
+        assert_eq!(list.remove(slot).apart_from(&list), Some(vec![slot]));
+        // A row made again with what it held is not the same one, and is one a write touched: who reads it tells.
+        assert_eq!(list.set(slot, row(70_000, 70_000)).apart_from(&list), Some(vec![slot]));
+        // A list made again holds its rows in the slots a list made whole gives them, so the rows it kept as they
+        // were are the same ones in the same slots, and those apart are the ones it changed.
+        let again: List = list.iter().map(|held| if *held == row(5, 5) { row(5, 6) } else { held.clone() }).collect();
+        assert_eq!(again.apart_from(&list), Some(vec![list.slot_at(5).expect("a slot")]));
+        // One that shares too little with the one before is not followed row by row.
+        let other: List = (0..100_000).map(|n| row(n, n)).collect();
+        assert_eq!(other.apart_from(&list), None);
+        let few: List = (0..10).map(|n| row(n, n)).collect();
+        let fresh: List = (0..10).map(|n| row(n, n)).collect();
+        assert_eq!(fresh.apart_from(&few).map(|slots| slots.len()), Some(10));
+    }
+
+    // A list made from another in a way that carries no index is, by the rows the two do not share, one that has
+    // them: a row of it is found without reading the others, and its rows by a field and in an order as well. One that
+    // shares too little with the other is left as it is.
+    #[test]
+    fn a_list_made_from_another_follows_it_with_its_indexes() {
+        let list: List = (0..10_000).map(|n| row(n, n % 9)).collect();
+        // What makes each index: a write that asks for a row, a reader of the rows a field holds, and one of an order.
+        assert_eq!(list.find_to_write(&Value::Int(77)), list.slot_at(77));
+        assert_eq!(list.many("n", &Value::Int(4)), 1111);
+        let order = list.in_order("n", &[], false, 0, 3);
+        assert_eq!(order.len(), 3);
+        // A part joined to another part, each made by a slice, has none of the three.
+        let made = list.slice(0, 500).concat(&[row(-5, 4)].into_iter().collect()).concat(&list.slice(500, 10_000));
+        assert_eq!(made.look_for(&Value::Int(9_000)).1, 9_002);
+        assert!(made.stamp("n", &Value::Int(4)).is_none());
+        // The rows before the one put in are each in the slot of the one after, and are apart with it.
+        let slots = made.apart_from(&list).expect("the slots apart");
+        assert_eq!(slots.len(), 501);
+        let next = made.clone().following(&list, &slots);
+        assert_eq!(next.to_vec(), made.to_vec());
+        assert_eq!(next.look_for(&Value::Int(9_000)), (next.slot_at(9_001), 0));
+        assert_eq!(next.look_for(&Value::Int(-5)), (next.slot_at(500), 0));
+        assert_eq!(next.look_for(&Value::Int(3)), (next.slot_at(3), 0));
+        assert!(next.stamp("n", &Value::Int(4)).is_some());
+        assert_eq!(next.many("n", &Value::Int(4)), 1112);
+        assert_eq!(next.in_order("n", &[], false, 0, 3).len(), 3);
+        // A list that has them is the list itself, and so is one with more rows apart than making them again costs.
+        assert!(next.clone().following(&list, &slots).same(&next));
+        let far = list.slice(0, 1_000).concat(&[row(-5, 4)].into_iter().collect()).concat(&list.slice(1_000, 10_000));
+        let slots = far.apart_from(&list).expect("the slots apart");
+        assert_eq!(slots.len(), 1_001);
+        assert_eq!(far.clone().following(&list, &slots).look_for(&Value::Int(9_000)).1, 9_002);
+    }
+
+    #[test]
+    fn a_list_with_values_put_in_the_place_of_others_is_the_vector_with_them() {
+        let mut numbers = numbers(3);
+        let mut draw = |below: usize| usize::try_from(numbers(below as u64)).expect("a number");
+        for size in [0, 1, 7, 40, 300] {
+            let mut list: List = (0..size).map(Value::Int).collect();
+            let mut held: Vec<Value> = list.to_vec();
+            for step in 0..300 {
+                let at = draw(held.len() + 1);
+                let gone = draw(held.len() - at + 1).min(4);
+                let came: Vec<Value> = (0..draw(4)).map(|n| Value::text(format!("{step} {n}"))).collect();
+                list = list.spliced(at, gone, &came);
+                held.splice(at..at + gone, came);
+                assert_eq!(list.to_vec(), held, "size {size}, step {step}");
+            }
+            // Places past the end are its end.
+            assert_eq!(list.spliced(held.len() + 5, 9, &[Value::Int(1)]).len(), held.len() + 1);
+        }
+    }
+
+    #[test]
+    fn the_ends_two_runs_share_are_counted_from_the_start_first() {
+        let run = |values: &[i64]| values.iter().copied().map(Value::Int).collect::<Vec<_>>();
+        let same = |a: &Value, b: &Value| a == b;
+        assert_eq!(shared_ends(&run(&[1, 2, 3, 4]), &run(&[1, 2, 9, 4]), same), (2, 1));
+        assert_eq!(shared_ends(&run(&[1, 1]), &run(&[1]), same), (1, 0));
+        assert_eq!(shared_ends(&run(&[1, 2]), &run(&[1, 2, 3]), same), (2, 0));
+        assert_eq!(shared_ends(&run(&[]), &run(&[3]), same), (0, 0));
+        assert_eq!(shared_ends(&run(&[5, 6]), &run(&[5, 6]), same), (2, 0));
     }
 
     #[test]

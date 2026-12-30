@@ -275,6 +275,10 @@ fn same_bytes(a: &[u8], b: &[u8], left: &mut usize) -> Option<bool> {
     Some(a == b)
 }
 
+// A text or bytes no longer than this are read to tell whether two are the same: a longer one is the same as another
+// only when both are the one thing.
+const SAME_BYTES: usize = 64;
+
 /// The letters a short `Id` is written in: Crockford's base 32, without I, L, O, and U.
 const SHORT: &[u8; 32] = b"0123456789ABCDEFGHJKMNPQRSTVWXYZ";
 
@@ -329,6 +333,55 @@ impl Value {
             (Value::Locked(a), Value::Locked(b)) => a == b,
             _ => false,
         })
+    }
+
+    /// Whether two values are one and the same, which makes them equal without reading what they hold: a record, a list,
+    /// or anything else that holds values is the same as another when both are the one thing, as a row a write did not
+    /// touch is in the list before it and in the list after; and a value that holds none when the two are equal. Two
+    /// that are not the same may still be equal, as a row made again with what it held is.
+    #[must_use]
+    pub fn same(&self, other: &Value) -> bool {
+        match (self, other) {
+            (Value::Rec(a), Value::Rec(b)) => Rec::ptr_eq(a, b),
+            (Value::Held(a), Value::Held(b)) => Held::ptr_eq(a, b),
+            (Value::Tuple(a), Value::Tuple(b)) => Arc::ptr_eq(a, b),
+            (Value::List(a), Value::List(b)) => a.same(b),
+            (Value::Map(a), Value::Map(b)) => a.same(b),
+            (Value::Set(a), Value::Set(b)) => a.same(b),
+            (Value::Some(a), Value::Some(b)) | (Value::Ok(a), Value::Ok(b)) | (Value::Err(a), Value::Err(b)) => {
+                Arc::ptr_eq(a, b) || a.same(b)
+            }
+            (Value::Personal(a), Value::Personal(b)) => Arc::ptr_eq(a, b),
+            (Value::Locked(a), Value::Locked(b)) => Arc::ptr_eq(a, b),
+            (Value::Func(a), Value::Func(b)) => Arc::ptr_eq(a, b),
+            (Value::Bytes(a), Value::Bytes(b)) => Arc::ptr_eq(a, b) || (a.len() <= SAME_BYTES && a == b),
+            (Value::Text(a), Value::Text(b)) => {
+                a.len() == b.len() && (a.as_ptr() == b.as_ptr() || (a.len() <= SAME_BYTES && a == b))
+            }
+            // What holds nothing is compared as it is, at the cost of a few bytes.
+            (a, b) => !a.holds_values() && !b.holds_values() && a == b,
+        }
+    }
+
+    // Whether a value is of a kind that holds others, or bytes of any length.
+    fn holds_values(&self) -> bool {
+        matches!(
+            self,
+            Value::Rec(_)
+                | Value::Held(_)
+                | Value::Tuple(_)
+                | Value::List(_)
+                | Value::Map(_)
+                | Value::Set(_)
+                | Value::Some(_)
+                | Value::Ok(_)
+                | Value::Err(_)
+                | Value::Personal(_)
+                | Value::Locked(_)
+                | Value::Func(_)
+                | Value::Bytes(_)
+                | Value::Text(_)
+        )
     }
 
     /// A text.
@@ -982,6 +1035,25 @@ pub fn unbase64_url(text: &str) -> Option<Vec<u8>> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // Two values are the same when they are one thing, or hold nothing and are equal: told without reading them.
+    #[test]
+    fn the_same_value_is_told_without_reading_what_it_holds() {
+        let row = |n: i64| Value::Rec(Rec::sorted(vec![("n".into(), Value::Int(n))]));
+        let held = row(1);
+        assert!(held.same(&held.clone()) && !held.same(&row(1)) && held == row(1));
+        let list = Value::List((0..100).map(row).collect());
+        assert!(list.same(&list.clone()) && !list.same(&Value::List((0..100).map(row).collect())));
+        let some = Value::Some(Arc::new(held.clone()));
+        assert!(some.same(&Value::Some(Arc::new(held.clone()))) && !some.same(&Value::Some(Arc::new(row(1)))));
+        // What holds nothing is the same as its equal, and a short text too, but not a long one made twice.
+        assert!(Value::Int(4).same(&Value::Int(4)) && !Value::Int(4).same(&Value::Int(5)));
+        assert!(Value::None.same(&Value::None) && !Value::None.same(&Value::Int(0)));
+        assert!(Value::text("tea").same(&Value::text("tea")) && !Value::text("tea").same(&Value::text("sea")));
+        let long = Value::text("a".repeat(200));
+        assert!(long.same(&long.clone()) && !long.same(&Value::text("a".repeat(200))));
+        assert!(!Value::Int(1).same(&Value::text("1")));
+    }
 
     #[test]
     fn base64_goes_there_and_back() {

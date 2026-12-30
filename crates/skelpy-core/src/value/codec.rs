@@ -2,6 +2,7 @@
 
 use super::held::Held;
 use super::key::Key;
+use super::list::shared_ends;
 use super::number::{Decimal, Fixed, Float, Width};
 use super::time::{Date, TimeOfDay, Zoned};
 use super::tree::Tree;
@@ -150,6 +151,48 @@ pub fn size_within(value: &Value, most: usize) -> Option<usize> {
     let mut count = Count { bytes: 0, most };
     write(value, &mut count).ok()?;
     Some(count.bytes).filter(|bytes| *bytes <= most)
+}
+
+/// How many bytes a value written over an earlier one gives it, when they are no more than `most`, as `size_within`
+/// counts them. Of a list, a map, or a set written over another, they are those of the rows or the entries that are not
+/// the same ones as the earlier one's, found through what the two do not share: a list made again by the places of its
+/// rows, from both ends. So a row put in a collection of any size is measured as one row, and what a write leaves as it
+/// was, which the state holds already, is not read. Of any other value they are all its bytes.
+#[must_use]
+pub fn size_apart(value: &Value, earlier: &Value, most: usize) -> Option<usize> {
+    let mut left = most;
+    let mut count = |part: &Value| {
+        left -= size_within(part, left)?;
+        Some(())
+    };
+    match (earlier, value) {
+        (Value::List(was), Value::List(now)) => {
+            if let Some(slots) = now.apart_from(was) {
+                slots.into_iter().filter_map(|slot| now.row(slot)).try_for_each(&mut count)?;
+            } else {
+                let (prev, next): (Vec<&Value>, Vec<&Value>) = (was.iter().collect(), now.iter().collect());
+                let (head, tail) = shared_ends(&prev, &next, |a, b| a.same(b));
+                next[head..next.len() - tail].iter().copied().try_for_each(&mut count)?;
+            }
+        }
+        // An entry that is there after the write is counted, its key and what it holds, and the walk ends at the bound.
+        (Value::Map(was), Value::Map(now)) => {
+            let within = now.differs_from(was, Value::same, |key, _, held| {
+                held.is_none_or(|held| count(key.value()).and_then(|()| count(held)).is_some())
+            });
+            if !within {
+                return None;
+            }
+        }
+        (Value::Set(was), Value::Set(now)) => {
+            let member = |key: &Key, _, held: Option<&()>| held.is_none() || count(key.value()).is_some();
+            if !now.differs_from(was, |(), ()| true, member) {
+                return None;
+            }
+        }
+        _ => return size_within(value, most),
+    }
+    Some(most - left)
 }
 
 /// The one value the bytes hold.
@@ -753,5 +796,58 @@ impl<'a> Reader<'a> {
             }
             other => return Err(NotAValue(format!("no kind is the byte {other}"))),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{size, size_apart, size_within};
+    use crate::value::Value;
+    use crate::value::key::{Key, map_of, set_of};
+    use crate::value::list::List;
+
+    fn key(n: i64) -> Key {
+        Key::of(Value::Int(n)).expect("a key")
+    }
+
+    // What a write gives a list, a map, or a set is what it changes of the one there, whatever both hold.
+    #[test]
+    fn a_value_written_over_another_is_measured_by_what_it_does_not_share_with_it() {
+        let text = |n: i64| Value::text(format!("a label of some length, number {n}"));
+        let list: List = (0..50_000).map(text).collect();
+        let (was, whole) = (Value::List(list.clone()), size(&Value::List(list.clone())).expect("bytes"));
+        assert!(whole > 1_000_000);
+        // One put after the last, one changed, and the list without its first: each the bytes of what was written.
+        let one = size(&text(-1)).expect("bytes");
+        assert_eq!(size_apart(&Value::List(list.push(text(-1))), &was, 100), Some(one));
+        let set = list.set(list.slot_at(9).expect("a slot"), text(-1));
+        assert_eq!(size_apart(&Value::List(set), &was, 100), Some(one));
+        assert_eq!(size_apart(&Value::List(list.slice(1, usize::MAX)), &was, 100), Some(0));
+        assert_eq!(size_apart(&was, &was, 0), Some(0));
+        // A list made again without one of its values, as a `filter` makes it, shares its ends with the one before.
+        let without: List = list.iter().filter(|held| **held != text(700)).cloned().collect();
+        assert_eq!(size_apart(&Value::List(without), &was, 100), Some(0));
+        // One that shares nothing with it is the bytes of each of its values, and above a bound it is none.
+        let other: List = (0..50_000).map(|n| text(n + 1)).collect();
+        let each: usize = other.iter().map(|held| size(held).expect("bytes")).sum();
+        assert_eq!(size_apart(&Value::List(other.clone()), &was, usize::MAX), Some(each));
+        assert_eq!(size_apart(&Value::List(other), &was, whole / 2), None);
+        // An entry of a map and a member of a set.
+        let map = map_of((0..50_000).map(|n| (key(n), text(n))).collect());
+        let mut next = map.clone();
+        next.put(key(7), text(-1));
+        next.put(key(60_000), text(-1));
+        let entry = one + size(&Value::Int(60_000)).expect("bytes");
+        let over = size_apart(&Value::Map(next.remove(&key(9))), &Value::Map(map.clone()), 200);
+        assert_eq!(over, Some(entry + one + size(&Value::Int(7)).expect("bytes")));
+        let members = set_of((0..50_000).map(key).collect());
+        let mut more = members.clone();
+        more.put(key(-3), ());
+        let member = size(&Value::Int(-3)).expect("bytes");
+        assert_eq!(size_apart(&Value::Set(more), &Value::Set(members), 100), Some(member));
+        // Anything else, and a value written over one of another kind, is all its bytes.
+        assert_eq!(size_apart(&text(1), &text(1), 1_000), size_within(&text(1), 1_000));
+        assert_eq!(size_apart(&was, &Value::None, usize::MAX), Some(whole));
+        assert_eq!(size_apart(&Value::Map(map), &Value::None, 1_000), None);
     }
 }

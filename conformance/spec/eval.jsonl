@@ -821,6 +821,8 @@
 {"file":"flows/command/let-else/app.sky","pure":"smallest","args":["060100000009029cffffffffffffff"],"value":"029cffffffffffffff"}
 {"file":"flows/command/let-else/app.sky","pure":"smallest","args":["06020000000000"],"value":"02e803000000000000"}
 {"file":"flows/command/lines/lines.sky","shared":"orders","value":"0600000000"}
+{"file":"flows/command/list-writes/shelf.sky","shared":"jars","value":"0600000000"}
+{"file":"flows/command/list-writes/shelf.sky","shared":"labels","value":"0600000000"}
 {"file":"flows/command/lists/lists.sky","shared":"pages","value":"0600000000"}
 {"file":"flows/command/lists/lists.sky","pure":"place","args":["0805000000436c756273"],"value":"020000000000000000"}
 {"file":"flows/command/lists/lists.sky","pure":"place","args":["0806000000486561727473"],"value":"020100000000000000"}

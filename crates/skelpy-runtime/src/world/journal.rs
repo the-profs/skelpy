@@ -23,6 +23,7 @@ use skelpy_core::log::event::{
     CROSS, Event, LOG_FORMAT, carried_key, event_from, foreign_deliveries, forgotten_by, int_of, text_of, texts_of,
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
+use skelpy_core::log::items::{apply_items, is_item_patch};
 use skelpy_core::log::jobs::Jobs;
 use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::outbox::{Outbox, fold_crossings};
@@ -77,14 +78,12 @@ fn unlike_record(prog: &Program, kind: &SType, row: &Value) -> Option<String> {
         .map(|(key, _)| format!("{key} is not a field of {}", kind.name))
 }
 
-/// A write of an event as the state takes it: the value after, of a write that says what was before and after.
-fn committed(value: &Value) -> &Value {
+/// The value after a write of the whole of a name, which says what was before and after it; none of a patch, which
+/// says what it changed, and of a write of a log written before a write said both.
+fn committed(value: &Value) -> Option<&Value> {
     match value {
-        Value::Rec(rec) if rec.len() == 2 => match (rec.get("before"), rec.get("after")) {
-            (Some(_), Some(after)) => after,
-            _ => value,
-        },
-        _ => value,
+        Value::Rec(rec) if rec.len() == 2 && rec.get("before").is_some() => rec.get("after"),
+        _ => None,
     }
 }
 
@@ -384,7 +383,15 @@ impl World {
                 }
                 let Some(&at) = self.c.shared_at.get(&**name) else { continue };
                 self.st.written[at] = true;
-                let value = self.migrate(committed(value).clone(), &of);
+                let whole = committed(value);
+                let value = self.migrate(whole.unwrap_or(value).clone(), &of);
+                // A value written whole is what the name holds, whatever its fields are named: a record of a program
+                // may have those of a patch.
+                if whole.is_some() {
+                    folds.remove(&at);
+                    self.st.shared[at] = value;
+                    continue;
+                }
                 // The first patch the log holds of a name says what it is a patch of.
                 if let Some(from) = value.field("from") {
                     folds.remove(&at);
@@ -395,9 +402,19 @@ impl World {
                     folds.entry(at).or_insert_with(|| RowFold::new(Some(&shared[at]))).apply(&value);
                     continue;
                 }
-                folds.remove(&at);
-                self.st.shared[at] =
-                    if is_entry_patch(&value) { apply_entries(&self.st.shared[at], &value) } else { value };
+                // The items of a list are written of its rows as the patches before them left them.
+                if let Some(fold) = folds.remove(&at)
+                    && is_item_patch(&value)
+                {
+                    self.st.shared[at] = fold.finish();
+                }
+                self.st.shared[at] = if is_entry_patch(&value) {
+                    apply_entries(&self.st.shared[at], &value)
+                } else if is_item_patch(&value) {
+                    apply_items(&self.st.shared[at], &value)
+                } else {
+                    value
+                };
             }
         }
         for (at, fold) in folds {

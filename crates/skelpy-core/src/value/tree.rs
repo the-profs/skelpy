@@ -600,29 +600,26 @@ impl<'a, K: Ord + Clone, V: Clone> Rest<'a, K, V> {
 }
 
 impl<K: Ord + Clone, V: Clone> Tree<K, V> {
-    /// The entries that differ from an earlier version of this tree, in the order of their keys, found through the nodes
-    /// the two do not share, so they cost what changed and not what there is: none when there are more than `most`.
-    /// Two entries of one key differ when `same` says so of their values.
-    pub fn changes_from(
-        &self,
-        earlier: &Tree<K, V>,
-        most: usize,
+    /// Each entry that differs from an earlier version of this tree, in the order of their keys, given to `found` with
+    /// what it was and what it is, none where it was not there: found through the nodes the two do not share, so the
+    /// walk costs what changed and not what there is, and copies nothing. Two entries of one key differ when `same`
+    /// says so of their values. The walk ends where `found` says to stop, and says whether it went to the end.
+    pub fn differs_from<'a>(
+        &'a self,
+        earlier: &'a Tree<K, V>,
         same: impl Fn(&V, &V) -> bool,
-    ) -> Option<Vec<Change<K, V>>> {
-        let mut out: Vec<Change<K, V>> = Vec::new();
+        mut found: impl FnMut(&'a K, Option<&'a V>, Option<&'a V>) -> bool,
+    ) -> bool {
         let mut was = Rest(earlier.root.iter().map(|root| (root, 0)).collect());
         let mut now = Rest(self.root.iter().map(|root| (root, 0)).collect());
         loop {
-            if out.len() > most {
-                return None;
-            }
             let order = match (was.min(), now.min()) {
-                (None, None) => return Some(out),
+                (None, None) => return true,
                 (Some(_), None) => Ordering::Less,
                 (None, Some(_)) => Ordering::Greater,
                 (Some(a), Some(b)) => a.cmp(b),
             };
-            match order {
+            let goes_on = match order {
                 Ordering::Equal => {
                     let shared = match (was.0.last(), now.0.last()) {
                         (Some((a, from)), Some((b, other))) => Arc::ptr_eq(a, b) && from == other,
@@ -631,29 +628,41 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
                     if shared {
                         was.0.pop();
                         now.0.pop();
+                        true
                     } else if !(was.open() | now.open())
                         && let (Some((key, a)), Some((_, b))) = (was.take(), now.take())
-                        && !same(a, b)
                     {
-                        out.push((key.clone(), Some(a.clone()), Some(b.clone())));
+                        same(a, b) || found(key, Some(a), Some(b))
+                    } else {
+                        true
                     }
                 }
-                Ordering::Less => {
-                    if !was.open()
-                        && let Some((key, a)) = was.take()
-                    {
-                        out.push((key.clone(), Some(a.clone()), None));
-                    }
-                }
-                Ordering::Greater => {
-                    if !now.open()
-                        && let Some((key, b)) = now.take()
-                    {
-                        out.push((key.clone(), None, Some(b.clone())));
-                    }
-                }
+                Ordering::Less => was.open() || was.take().is_none_or(|(key, a)| found(key, Some(a), None)),
+                Ordering::Greater => now.open() || now.take().is_none_or(|(key, b)| found(key, None, Some(b))),
+            };
+            if !goes_on {
+                return false;
             }
         }
+    }
+
+    /// The entries that differ from an earlier version of this tree, as `differs_from` finds them, each with what it
+    /// was and what it is: none when there are more than `most`.
+    pub fn changes_from(
+        &self,
+        earlier: &Tree<K, V>,
+        most: usize,
+        same: impl Fn(&V, &V) -> bool,
+    ) -> Option<Vec<Change<K, V>>> {
+        let mut out: Vec<Change<K, V>> = Vec::new();
+        let whole = self.differs_from(earlier, same, |key, was, now| {
+            let room = out.len() < most;
+            if room {
+                out.push((key.clone(), was.cloned(), now.cloned()));
+            }
+            room
+        });
+        whole.then_some(out)
     }
 }
 

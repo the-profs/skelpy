@@ -2,13 +2,13 @@
 //! falls due as it moves runs, each as one event of the clock: a job of `after`, a job of `every`, and the clearing of
 //! a person's values the program keeps for a time.
 
-use super::call::{Asked, Origin, Rewritten};
+use super::call::{Asked, Origin, Rewritten, rows_touched};
 use super::compile::Compiled;
 use super::scope::Mode;
 use super::{Outcome, Thrown, World};
 use skelpy_core::log::event::{Event, PendingJob, logged_write, ran_mark, record};
+use skelpy_core::log::items::is_item_patch;
 use skelpy_core::log::jobs::JobId;
-use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::value::personal::{clear_ended, redact};
 use skelpy_core::value::time::write_duration;
 use skelpy_core::value::{Rec, Value};
@@ -577,18 +577,14 @@ impl World {
     pub(crate) fn clock_event(&mut self, name: &str, args: Vec<Value>, after: Vec<super::tenant::Cleared>) {
         let mut logged: Vec<(Arc<str>, Value)> = Vec::new();
         let mut rewritten = Vec::new();
-        for (at, value, slots) in after {
+        for (at, mut value, slots) in after {
             let before = self.st.shared[at].clone();
-            let rows = match (&before, &value, slots) {
-                (Value::List(was), Value::List(now), Some(slots)) => {
-                    let known = *self.st.keyed[at].get_or_insert_with(|| rows_known(was));
-                    if known { row_patch_at(was, now, &slots) } else { None }
-                }
-                _ => row_patch(&before, &value),
-            };
-            let entry = logged_write(rows.as_ref(), &before, &value, !self.st.written[at]);
+            let slots = rows_touched(&before, &value, slots);
+            let (rows, patch) = self.patches(at, &before, &mut value, slots.as_deref());
+            let entry = logged_write(patch.as_ref(), &before, &value, !self.st.written[at]);
             logged.push((self.c.shared[at].clone(), entry));
-            rewritten.push(Rewritten { at, before, after: value, rows });
+            let items = patch.filter(is_item_patch);
+            rewritten.push(Rewritten { at, before, after: value, rows, items });
         }
         self.st.seq += 1;
         let event = Event {
@@ -611,8 +607,7 @@ impl World {
         for item in &rewritten {
             self.st.shared[item.at] = item.after.clone();
             self.st.written[item.at] = true;
-            // The rows of a collection patched are each known by an id still, as a commit's are.
-            self.st.keyed[item.at] = item.rows.is_some().then_some(true);
+            self.st.keyed[item.at] = item.rows_known(self.st.keyed[item.at]);
         }
         self.st.log.push(event);
         self.note_event(Some(&rewritten));

@@ -4,7 +4,7 @@
 use super::event::record;
 use crate::map::{Map, Set};
 use crate::text;
-use crate::value::list::{List, Slot};
+use crate::value::list::{List, Slot, shared_ends};
 use crate::value::{Text, Value};
 use std::collections::hash_map::Entry;
 
@@ -26,24 +26,6 @@ fn written_id(row: &Value) -> Option<&Value> {
     }
 }
 
-/// How many rows two lists share at the start and at the end. A write copies the list and replaces, adds, or drops the
-/// rows it touches, so what lies between is the rows written.
-#[must_use]
-pub fn shared_ends(prev: &[Value], next: &[Value]) -> (usize, usize) {
-    let mut head = 0;
-    while head < prev.len() && head < next.len() && prev[head] == next[head] {
-        head += 1;
-    }
-    let mut tail = 0;
-    while tail < prev.len() - head
-        && tail < next.len() - head
-        && prev[prev.len() - 1 - tail] == next[next.len() - 1 - tail]
-    {
-        tail += 1;
-    }
-    (head, tail)
-}
-
 /// The rows a write of a collection changed, from its rows before to its rows after; none when a row of either is not
 /// known by an `id`, or when the patch, applied to the rows before, would not give the rows after in their order, as
 /// when a write moves a row: the collection is then written whole.
@@ -55,13 +37,15 @@ pub fn row_patch(before: &Value, after: &Value) -> Option<Value> {
         Value::None => List::empty(),
         _ => return None,
     };
-    let (prev, next_rows) = (held.to_vec(), next.to_vec());
-    let (start, end) = shared_ends(&prev, &next_rows);
+    // A row that is the same one is not read to tell, and only the rows between the ends the two share are copied.
+    let (prev, next_rows): (Vec<&Value>, Vec<&Value>) = (held.iter().collect(), next.iter().collect());
+    let (start, end) = shared_ends(&prev, &next_rows, |a, b| a.same(b) || a == b);
     if !prev.iter().all(|row| written_id(row).is_some()) {
         return None;
     }
-    let (gone, fresh) = (&prev[start..prev.len() - end], &next_rows[start..next_rows.len() - end]);
-    let matched = Matched::of(gone, fresh)?;
+    let between = |rows: &[&Value]| rows[start..rows.len() - end].iter().copied().cloned().collect::<Vec<_>>();
+    let (gone, fresh) = (between(&prev), between(&next_rows));
+    let matched = Matched::of(&gone, &fresh)?;
     // The rows kept are in their order before, and the rows made after them all, and after every row of the list,
     // where a patch puts them.
     let mut last = None;

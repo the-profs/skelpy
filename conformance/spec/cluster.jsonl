@@ -556,6 +556,24 @@
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":1,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"509b8518065ac2b54ebb381e"}
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":2,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"5914e62b0b5a201c58e47e75"}
 {"file":"flows/command/lines/lines.sky","test":"an expect of a field of a row that is not there fails","nodes":3,"seed":3,"broken":"expected orders[nowhere].state == Open: orders[nowhere] is not there","steps":8,"trace":"c43c79e0a5c839a08fd91a26"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a list is what its writes made of it","nodes":2,"seed":1,"broken":null,"steps":21,"trace":"5135fbd66bc4df28ec448004"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a list is what its writes made of it","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"9f713d6d000d8b495d263ca4"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a list is what its writes made of it","nodes":2,"seed":3,"broken":null,"steps":27,"trace":"c7a49dfc533e2315fa0efb43"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a list is what its writes made of it","nodes":3,"seed":1,"broken":null,"steps":24,"trace":"83a579c9aba53f319686fa7a"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a list is what its writes made of it","nodes":3,"seed":2,"broken":null,"steps":29,"trace":"abb6870bfc9faa67826efd53"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a list is what its writes made of it","nodes":3,"seed":3,"broken":null,"steps":28,"trace":"4d64c494848cff989aa58c65"}
+{"file":"flows/command/list-writes/shelf.sky","test":"one label more is written among thirty thousand","nodes":2,"seed":1,"broken":null,"steps":14,"trace":"509af39ab1c7685ef3cdfd3c"}
+{"file":"flows/command/list-writes/shelf.sky","test":"one label more is written among thirty thousand","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"6cfda0322b1a5a6523756f44"}
+{"file":"flows/command/list-writes/shelf.sky","test":"one label more is written among thirty thousand","nodes":2,"seed":3,"broken":null,"steps":17,"trace":"0f801a2c743ba9155cf2aba0"}
+{"file":"flows/command/list-writes/shelf.sky","test":"one label more is written among thirty thousand","nodes":3,"seed":1,"broken":null,"steps":17,"trace":"3ca88c67c0dfad569f238e23"}
+{"file":"flows/command/list-writes/shelf.sky","test":"one label more is written among thirty thousand","nodes":3,"seed":2,"broken":null,"steps":15,"trace":"b26beb86ea0fdb3099b55e4f"}
+{"file":"flows/command/list-writes/shelf.sky","test":"one label more is written among thirty thousand","nodes":3,"seed":3,"broken":null,"steps":21,"trace":"a3435edc124402bc24307bf6"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a jar is refilled where it stands, and one comes first","nodes":2,"seed":1,"broken":null,"steps":18,"trace":"72cf882f3c77c4a8863ee3fa"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a jar is refilled where it stands, and one comes first","nodes":2,"seed":2,"broken":null,"steps":15,"trace":"c8875de2348b5c40b0102bec"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a jar is refilled where it stands, and one comes first","nodes":2,"seed":3,"broken":null,"steps":12,"trace":"75cda1d52f8066f8c493966e"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a jar is refilled where it stands, and one comes first","nodes":3,"seed":1,"broken":null,"steps":26,"trace":"9e76b805a27f5164065089d2"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a jar is refilled where it stands, and one comes first","nodes":3,"seed":2,"broken":null,"steps":23,"trace":"573304cf6e37849d2480c7e8"}
+{"file":"flows/command/list-writes/shelf.sky","test":"a jar is refilled where it stands, and one comes first","nodes":3,"seed":3,"broken":null,"steps":19,"trace":"188b3683ad7279db630b4321"}
 {"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":2,"seed":1,"broken":null,"steps":11,"trace":"83f873603554b55d8a9b272a"}
 {"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":2,"seed":2,"broken":null,"steps":11,"trace":"ff3939c38d1daae3780ea0ec"}
 {"file":"flows/command/lists/lists.sky","test":"a hand of cards","nodes":2,"seed":3,"broken":null,"steps":11,"trace":"ff3939c38d1daae3780ea0ec"}

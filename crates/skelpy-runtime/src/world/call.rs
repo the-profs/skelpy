@@ -14,11 +14,12 @@ use skelpy_core::log::entries::entry_patch;
 use skelpy_core::log::event::{
     CROSS, Crossing, Event, call_key, foreign_deliveries, logged_write, record, set_field, text_of,
 };
+use skelpy_core::log::items::{is_item_patch, item_patch, item_patch_at, parts};
 use skelpy_core::log::jobs::JobId;
 use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::{ItemKind, Source};
-use skelpy_core::value::list::List;
+use skelpy_core::value::list::{List, Slot};
 use skelpy_core::value::personal::{Filed, Mark, is_of, redact, seal_value, sealed};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use std::collections::{BTreeMap, HashMap};
@@ -53,20 +54,49 @@ impl Outcome {
     }
 }
 
-/// A write of a call, planned: the name, what it was, and what it will be, sealed.
+/// A write of a call, planned: the name, what it was, what it will be, sealed, and, of a list written over a list, the
+/// slots of the rows it changed, when they are known.
 struct Planned {
     at: usize,
     before: Value,
     sealed: Value,
-    touched: Option<Touched>,
+    slots: Option<Vec<Slot>>,
 }
 
-/// A write a commit makes: the name, what it was, what it is, and the rows it changed when it is a collection's.
+/// The slots of the rows a write of a list over a list changed: those the write says it touched, or those found through
+/// what the two lists do not share, so a list written whole that was made from the one there, as `rows <- rows + [row]`
+/// writes it, costs the rows it changed. None of anything else, and of a list that shares too little with the one
+/// before, which is read whole.
+pub(crate) fn rows_touched(before: &Value, after: &Value, said: Option<Vec<Slot>>) -> Option<Vec<Slot>> {
+    match (before, after, said) {
+        (Value::List(_), Value::List(_), Some(slots)) => Some(slots),
+        (Value::List(was), Value::List(now), None) => now.apart_from(was),
+        _ => None,
+    }
+}
+
+/// A write a commit makes: the name, what it was, what it is, and the rows it changed when it is a collection's, or the
+/// items when it is another list's.
 pub(crate) struct Rewritten {
     pub(crate) at: usize,
     pub(crate) before: Value,
     pub(crate) after: Value,
     pub(crate) rows: Option<Value>,
+    pub(crate) items: Option<Value>,
+}
+
+impl Rewritten {
+    /// Whether each row of a collection is known by an `id` after the write, when that is known of it before: a write
+    /// of rows says each by its id, and a write of items leaves them known when each item it put there is, so a
+    /// collection whose rows a write moves is not read again to tell.
+    pub(crate) fn rows_known(&self, before: Option<bool>) -> Option<bool> {
+        let known = match &self.items {
+            _ if self.rows.is_some() => true,
+            Some(items) => before == Some(true) && parts(items).all(|(_, _, after)| rows_known(after)),
+            None => false,
+        };
+        known.then_some(true)
+    }
 }
 
 /// How a window makes a call: with the id it gave it, by which the call is answered again and never run twice, and
@@ -1563,32 +1593,31 @@ impl World {
             }
         }
         let now = self.st.turn_time.unwrap_or(self.st.time);
-        let planned: Vec<Planned> = last
+        let mut planned: Vec<Planned> = last
             .into_iter()
             .map(|(name, value)| {
                 let before = self.st.shared[name].clone();
-                let touched = self.touched[name].take();
-                let sealed = self.seal_against(&before, value, touched.as_ref(), now);
-                Planned { at: name, before, sealed, touched }
+                let said = match self.touched[name].take() {
+                    Some(Touched::Rows(slots)) => Some(slots),
+                    _ => None,
+                };
+                let slots = rows_touched(&before, &value, said);
+                let sealed = self.seal_against(&before, value, slots.as_deref(), now);
+                Planned { at: name, before, sealed, slots }
             })
             .collect();
         let mut logged: Vec<(Arc<str>, Value)> = Vec::new();
         let mut written: Vec<(Arc<str>, Value)> = Vec::new();
         let mut rewritten: Vec<Rewritten> = Vec::new();
-        let mut patched: Vec<usize> = Vec::new();
         // How deep each value written may nest.
         let mut deep: Vec<usize> = Vec::new();
-        for item in &planned {
+        for item in &mut planned {
             let name = c.shared[item.at].clone();
-            let rows = if c.collection[item.at] { self.patch(item) } else { None };
-            if rows.is_some() {
-                patched.push(item.at);
-            }
-            // A collection is written by its rows, and a map and a set by their entries.
-            let patch = rows.clone().or_else(|| entry_patch(&item.before, &item.sealed));
+            // A collection is written by its rows, any other list by its items, and a map and a set by their entries.
+            let (rows, patch) = self.patches(item.at, &item.before, &mut item.sealed, item.slots.as_deref());
             // A value written as it was is no change, and the log holds changes.
             let changes = match &patch {
-                Some(patch) => ["rows", "keys"]
+                Some(patch) => ["rows", "at", "keys"]
                     .iter()
                     .any(|part| patch.field(part).is_some_and(|changed| !changed.items().is_empty())),
                 None => item.before != item.sealed,
@@ -1599,8 +1628,10 @@ impl World {
             let first = !self.st.written[item.at];
             logged.push((name.clone(), logged_write(patch.as_ref(), &item.before, &item.sealed, first)));
             deep.push(if patch.is_some() { codec::VALUE_DEPTH + 3 } else { codec::VALUE_DEPTH });
+            let items = patch.clone().filter(is_item_patch);
             written.push((name, patch.unwrap_or_else(|| item.sealed.clone())));
-            rewritten.push(Rewritten { at: item.at, before: item.before.clone(), after: item.sealed.clone(), rows });
+            let (before, after) = (item.before.clone(), item.sealed.clone());
+            rewritten.push(Rewritten { at: item.at, before, after, rows, items });
         }
         // A value of the state is no deeper than a log, a window, and a checkpoint read, with what carries it: a value
         // written whole, or each row or entry a patch writes, three deeper than the patch, under its rows and its change.
@@ -1650,9 +1681,10 @@ impl World {
         }
         for item in &planned {
             self.st.shared[item.at] = item.sealed.clone();
-            self.st.written[item.at] |= rewritten.iter().any(|written| written.at == item.at);
-            // A collection written by its rows was known by its ids before, and its new rows are too.
-            self.st.keyed[item.at] = patched.contains(&item.at).then_some(true);
+        }
+        for write in &rewritten {
+            self.st.written[write.at] = true;
+            self.st.keyed[write.at] = write.rows_known(self.st.keyed[write.at]);
         }
         if no_event {
             if !self.carrying {
@@ -1863,13 +1895,14 @@ impl World {
         }
     }
 
-    // A value sealed as the state keeps it: of a collection whose write says which rows it touched, those rows alone.
-    fn seal_against(&self, before: &Value, value: Value, touched: Option<&Touched>, now: i64) -> Value {
+    // A value sealed as the state keeps it: of a list whose write changed rows that are known, those rows alone, since
+    // the others are the state's own, sealed when they were written.
+    fn seal_against(&self, before: &Value, value: Value, slots: Option<&[Slot]>, now: i64) -> Value {
         let c = &self.c;
         let mark = |record: &str, field: &str| -> Mark { c.mark(record, field) };
-        match (before, &value, touched) {
+        match (before, &value, slots) {
             (_, table, _) if table.is_table() => value,
-            (Value::List(_), Value::List(rows), Some(Touched::Rows(slots))) => {
+            (Value::List(_), Value::List(rows), Some(slots)) => {
                 let mut rows = rows.clone();
                 for slot in slots {
                     // A row sealed already, as a row of a record without a person's field is, stays where it is.
@@ -1883,19 +1916,41 @@ impl World {
         }
     }
 
-    // The rows a write of a collection changed: from the rows it touched when it says them and the rows were all known
-    // by their ids, and from the whole of both lists when not.
-    fn patch(&mut self, item: &Planned) -> Option<Value> {
-        if let (Value::List(before), Value::List(after), Some(Touched::Rows(slots))) =
-            (&item.before, &item.sealed, &item.touched)
-        {
-            let known = *self.st.keyed[item.at].get_or_insert_with(|| rows_known(before));
-            if !known {
-                return None;
+    /// What an event holds of a write of a name, which is one rule for a call and for the clock: of a collection whose
+    /// rows are each known by an id, the rows it changed, from the slots of the rows changed when they are known, and
+    /// from the whole of both lists when not; of any other list, the items it changed, found in the same way; and of a
+    /// map or a set, its entries. The first is the patch of rows, when the write is one, and the second what the
+    /// event holds, none of a value written whole. A list whose rows changed are known is left as one made from the
+    /// list there by those rows, with the indexes of that one, the index a patch of rows finds its rows through among
+    /// them: however the program made the list, the next write to it costs its own rows.
+    pub(crate) fn patches(
+        &mut self,
+        at: usize,
+        before: &Value,
+        after: &mut Value,
+        slots: Option<&[Slot]>,
+    ) -> (Option<Value>, Option<Value>) {
+        let lists = match (before, &*after, slots) {
+            (Value::List(was), Value::List(now), Some(slots)) => Some((was, now, slots)),
+            _ => None,
+        };
+        let rows = match lists {
+            _ if !self.c.collection[at] => None,
+            Some((was, now, slots)) => {
+                let known = *self.st.keyed[at].get_or_insert_with(|| rows_known(was));
+                if known { row_patch_at(was, now, slots) } else { None }
             }
-            return row_patch_at(before, after, slots);
+            None => row_patch(before, after),
+        };
+        let patch = match lists {
+            _ if rows.is_some() => rows.clone(),
+            Some((was, now, slots)) => Some(item_patch_at(was, now, slots)),
+            None => item_patch(before, after).or_else(|| entry_patch(before, after)),
+        };
+        if let Some((was, now, slots)) = lists {
+            *after = Value::List(now.clone().following(was, slots));
         }
-        row_patch(&item.before, &item.sealed)
+        (rows, patch)
     }
 
     // The arguments as the log keeps them: a secret not at all, and, of a call that wrote, sent, or gave back anything as a

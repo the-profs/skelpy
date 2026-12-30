@@ -143,7 +143,8 @@ one read.
 
 ### A write
 
-A value of the state that is not a collection is written as `{before, after}`, the value before the event and after it.
+A value of the state that is not a list, a map, or a set is written as `{before, after}`, the value before the event and
+after it.
 A collection whose rows each have an `id` is written as the rows that changed, `{k: "rows", rows}`: each is `{id,
 before, after}`, with `before` none for a row made and `after` none for a row taken away: first each row changed or
 taken away, in the order of the hex of their `id`, then each row made, in the order the collection holds them after the
@@ -152,19 +153,30 @@ changed keeps its place, a row taken away leaves the others in theirs, and a row
 are in the order they were in when the event was written, and a server started again holds the rows in the order it
 held them, which a flow keeps for rows of one value, and `from end` and a `for` read. A write whose rows a patch would
 not put in their order, as one that moves a row, puts a row with another `id` in another's place, makes a row before
-others, or leaves two rows of one `id`, is written whole. A log an earlier build wrote put the rows made among the
+others, or leaves two rows of one `id`, is written by its items, as below. A log an earlier build wrote put the rows made among the
 others, in the order of the hex of their `id`, and they are read back in that order: the order they were made in is
 not in it. A row put in
-the place of another, as such a log may say, keeps its place. A collection whose rows do not each have an `id` is
-written whole, as a value that is not one.
+the place of another, as such a log may say, keeps its place.
+
+Any other list, when what was before is a list too, is written as the items that changed, `{k: "items", at, before,
+after}`: three lists of one length, one place for each part of the list that changed. `at` is where the part begins in the
+list before the event, counted from 0, the parts in the order of their places and none next to another; `before` is the
+list of the items that were there, and `after` the list of those that are there after the event, either of which may be
+empty: an item put after the last of 3 is `at` 3, `before` `[]`, and `after` the item. The patch is applied to the list as
+it is, from its last part to its first, so each place is still the one the list before had: the items of `before` leave
+it, and those of `after` take their place in their order. So a list of texts, of numbers, or of records without an `id`,
+and a collection one of whose writes a patch of rows does not say, as one that moves a row, costs in the log what
+changed of it. A list that shares nothing with the one before, as one sorted another way, is one part from its first item
+that changed to its last. Two writes of the same lists may say their parts differently, as one made by taking an item
+away and one made again without it do: each gives the list after from the list before.
 
 A map and a set are written, when what was before is a map or a set too, as the entries that changed, `{k: "entries",
 keys, before, after}`: three lists of one length, the keys in their order, and in the place of each what it held before
 and what it holds after, `some` of it, `some(true)` in a set, and none where it is not there, since an entry of a map may
 hold none.
 
-The first event the log holds of a name says the value it began from: one that writes rows or entries has `from` beside
-them, the value before the event, and one written whole has it as `before`. So what the log holds stays as it was when the
+The first event the log holds of a name says the value it began from: one that writes rows, items, or entries has
+`from` beside them, the value before the event, and one written whole has it as `before`. So what the log holds stays as it was when the
 program gives the name another start, and is held to its kind when it gives it another kind. A log of a format before 6 has
 no `from`, and its rows are applied to the start the program gives the name now.
 
@@ -588,4 +600,4 @@ took over a lock whose process was gone.
 | 3 | The salt, which makes a frame sum right in its place only; the people's keys kept in the log, and their values as they are |
 | 4 | Each person's value sealed with their key, which is kept apart, in the keys; a value kept for a time sealed with the key of its day |
 | 5 | The archive of a store, sealed by its chain, which the root anchors |
-| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27, 31, and 32: a `Time`, a `Duration`, a `Date`, a `Zoned`, a `TimeOfDay`, a `Zone`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-and-the-options-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); the job each event of the clock ran; the entries a write of a map or a set changed; and an event without the versions of the records, nor what holds nothing. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |
+| 6 | The numbers of the kinds besides `Int`, bytes 17 to 19 of [a value](values.md), and the kinds of time and of data, bytes 20 to 27, 31, and 32: a `Time`, a `Duration`, a `Date`, a `Zoned`, a `TimeOfDay`, a `Zone`, `Bytes`, a tuple, a map, and a set, whose earlier times are whole numbers ([how they are read](#the-times-and-the-options-of-a-log-written-before)); the people of the devices as frames; the kinds in the root; the first event a key seals; and what a checkpoint says of its format, of the hours calls were answered in, and of the messages sent; what a call was given, gave back, and was answered kept as the values of the people it wrote of, which a log written before is written again for ([how](#a-call-kept-as-it-was)); the job each event of the clock ran; the entries a write of a map or a set changed, and the items a write of a list changed; and an event without the versions of the records, nor what holds nothing. A build writes a log in it from the first event it writes there, and a build of an earlier format then refuses the log as newer |

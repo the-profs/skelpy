@@ -7,6 +7,7 @@ use super::checkpoint::log_seq;
 use super::{State, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, ERASE, record};
+use skelpy_core::log::items::parts;
 use skelpy_core::value::Value;
 use skelpy_core::value::list::List;
 use skelpy_core::value::personal::{clear_ended, holds_personal, index_marks, redact, unindex_marks};
@@ -175,6 +176,18 @@ impl World {
         let st = &mut self.st;
         let Some(rows) = rows else {
             let domain = format!("name:{name}");
+            // Of a list written by its items, those it put there are marked, each as a row of a list is. What those it
+            // took away held of a person is told from what the others hold only by reading them all, so the list is
+            // read whole when one of them held anything, as few do.
+            let personal = |item: &Value| item.any(&|held| matches!(held, Value::Personal(_)));
+            if let Some(items) = &write.items
+                && !parts(items).any(|(_, before, _)| before.iter().any(personal))
+            {
+                for (_, _, after) in parts(items) {
+                    index_marks(&mut st.marks, &mut st.forget_done, &Value::List(after.clone()), &domain);
+                }
+                return;
+            }
             unindex_marks(&mut st.marks, &write.before, &domain);
             index_marks(&mut st.marks, &mut st.forget_done, &write.after, &domain);
             return;

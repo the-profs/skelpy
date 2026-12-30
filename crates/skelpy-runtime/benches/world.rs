@@ -230,6 +230,99 @@ effect price(product: Int, cents: Int) {
     bench.ratio("an entry of a map got slower to write and send as the map grew", large / small.max(0.05), 4.0);
 }
 
+// One thing written to what holds many: a row put after the rows of a collection and one put before them, a text after
+// the texts of a list, a member in a set, and an entry in a map, each by a write of the whole, as
+// `stones <- stones + [stone]` is, when there are a thousand and when there are a hundred thousand. Each is held to the
+// cost of what it changes.
+fn writes(bench: &mut Bench) {
+    println!("writes");
+    let source = "record Stone {
+  id: Id
+  weight: Int
+  name: Text
+}
+shared stones: List[Stone] = []
+shared labels: List[Text] = []
+shared seen: Set[Int] = Set.of([])
+shared heaps: Map[Int, Int] = [:]
+pure stone(at: Int) -> List[Stone] {
+  let some(id) = Id.parse(\"{at}\".pad_start(32, \"0\")) else { return [] }
+  [Stone { id: id, weight: at, name: \"stone {at}\" }]
+}
+effect fill(from: Int, to: Int) locks stones locks labels commits 1.mib {
+  allow anyone
+  stones <- stones + (from..to).flat_map(|at| stone(at))
+  labels <- labels + (from..to).map(|at| \"label {at}\")
+  seen <- (from..to).fold(seen, |all, at| all.with(at))
+  heaps <- (from..to).fold(heaps, |all, at| all.with(at, 5))
+}
+effect add(weight: Int) locks stones {
+  allow anyone
+  let id = Id.new()
+  stones <- stones + [Stone { id: id, weight: weight, name: \"new\" }]
+}
+effect front(weight: Int) locks stones {
+  allow anyone
+  let id = Id.new()
+  stones <- [Stone { id: id, weight: weight, name: \"new\" }] + stones
+}
+effect label(name: Text) locks labels {
+  allow anyone
+  labels <- labels + [name]
+}
+effect see(n: Int) {
+  allow anyone
+  seen <- seen.with(n)
+}
+effect put(heap: Int, n: Int) {
+  allow anyone
+  heaps[heap] <- n
+}
+";
+    let kinds = [
+        ("add", "a row put after those of a collection"),
+        ("front", "a row put before those of a collection"),
+        ("label", "a text put after those of a list"),
+        ("see", "a member put in a set"),
+        ("put", "an entry of a map written"),
+    ];
+    // What each is given at a turn, no two of which are one, so that every call writes: a weight, a text, a number
+    // not seen yet, or a heap and how many it holds.
+    let turns = std::cell::Cell::new(0_i64);
+    let given = |effect: &str| {
+        let turn = turns.replace(turns.get() + 1);
+        match effect {
+            "label" => vec![Value::text(format!("new {turn}"))],
+            "see" => vec![Value::Int(-1 - turn)],
+            "put" => vec![Value::Int(turn % 1_000), Value::Int(turn + 6)],
+            _ => vec![Value::Int(turn)],
+        }
+    };
+    let held = |many: i64| {
+        let mut world = world(with_page("writes", source, "<p>x</p>"));
+        for from in (0..many).step_by(2_000) {
+            call(&mut world, "fill", "anna", vec![Value::Int(from), Value::Int((from + 2_000).min(many))]);
+        }
+        // What a server works out once of a collection, the first time it writes it, is not what a write costs.
+        for (effect, _) in kinds {
+            call(&mut world, effect, "anna", given(effect));
+        }
+        world
+    };
+    let sizes = [1_000, 100_000];
+    let mut worlds = sizes.map(held);
+    let costs = in_turns(kinds.len() * sizes.len(), |at| {
+        let ((effect, _), world) = (kinds[at / sizes.len()], &mut worlds[at % sizes.len()]);
+        let sample = (0..101).map(|_| given(effect)).map(|args| timed(|| call(world, effect, "bruno", args)));
+        median(sample.collect())
+    });
+    for ((_, what), cost) in kinds.iter().zip(costs.chunks(sizes.len())) {
+        let (small, large) = (cost[0], cost[1]);
+        println!("  {what}, with 1000: {small:.4} ms\n  {what}, with 100000: {large:.4} ms");
+        bench.ratio(&format!("{what} got dearer as what holds it grew"), large / small.max(0.002), 4.0);
+    }
+}
+
 fn outbox(bench: &mut Bench) {
     println!("outbox");
     let source = "record Line {
@@ -1102,10 +1195,11 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 17] = [
+    let all: [Named; 18] = [
         ("commit", commit),
         ("fanout", fanout),
         ("table", table),
+        ("writes", writes),
         ("outbox", outbox),
         ("tenant", tenant),
         ("domains", domains),
