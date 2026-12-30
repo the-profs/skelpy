@@ -308,7 +308,7 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <p class="fine">Skelpy ${version}. A piece marked <span class="coming">Coming</span> is a step of the <a href="${BASE}roadmap/">roadmap</a> that is not built yet.</p>
 </div>
 </footer>
-<div class="pill" id="pill" role="group" aria-label="The value every page of this site shares"><code>stock = <b class="num" data-stock>5</b></code><button type="button" data-buy="the pill">buy</button></div>
+<div class="pill" id="pill" role="group" aria-label="The value every page of this site shares"><code>stock = <b class="num" data-stock>5</b></code><button type="button" data-buy="the pill">buy</button><button type="button" data-reset hidden>start again</button></div>
 <p class="toast" id="toast" role="status" aria-live="polite" hidden></p>
 </body>
 </html>

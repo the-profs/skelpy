@@ -73,6 +73,9 @@
       b.textContent = out ? 'sold out' : b.dataset.label;
     });
     $$('[data-reset]').forEach(function (b) { if (!b.classList.contains('again--always')) b.hidden = !out; });
+    // the pill follows to every page, so at zero it is the way back: its one button changes place with the other
+    var held = d.activeElement && d.activeElement.closest('#pill');
+    if (held && held.querySelector(out ? '[data-reset]' : '[data-buy]') !== d.activeElement) held.querySelector(out ? '[data-reset]' : '[data-buy]').focus();
     $$('[data-events]').forEach(function (n) { n.textContent = state.events; });
     $$('[data-events-word]').forEach(function (n) { n.textContent = state.events === 1 ? 'event' : 'events'; });
     // the log of this visit, a bead for each event
