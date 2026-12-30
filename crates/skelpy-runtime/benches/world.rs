@@ -230,13 +230,9 @@ effect price(product: Int, cents: Int) {
     bench.ratio("an entry of a map got slower to write and send as the map grew", large / small.max(0.05), 4.0);
 }
 
-// One thing written to what holds many: a row put after the rows of a collection and one put before them, a text after
-// the texts of a list, a member in a set, and an entry in a map, each by a write of the whole, as
-// `stones <- stones + [stone]` is, when there are a thousand and when there are a hundred thousand. Each is held to the
-// cost of what it changes.
-fn writes(bench: &mut Bench) {
-    println!("writes");
-    let source = "record Stone {
+// A shelf of stones, each known by its id, their labels, the weights seen, and how many stones are in each heap, with
+// an effect for each way one thing is written to one of them.
+const SHELF: &str = "record Stone {
   id: Id
   weight: Int
   name: Text
@@ -266,9 +262,25 @@ effect front(weight: Int) locks stones {
   let id = Id.new()
   stones <- [Stone { id: id, weight: weight, name: \"new\" }] + stones
 }
+effect among(weight: Int) locks stones {
+  allow anyone
+  let id = Id.new()
+  let at = stones.length() / 2
+  stones <- stones.slice(0, at) + [Stone { id: id, weight: weight, name: \"new\" }] + stones.skip(at)
+}
 effect label(name: Text) locks labels {
   allow anyone
   labels <- labels + [name]
+}
+effect between(name: Text) locks labels {
+  allow anyone
+  let at = labels.length() / 2
+  labels <- labels.slice(0, at) + [name] + labels.skip(at)
+}
+effect out(many: Int) locks labels {
+  allow anyone
+  let at = labels.length() / 2
+  labels <- labels.slice(0, at) + labels.skip(at + many)
 }
 effect see(n: Int) {
   allow anyone
@@ -279,10 +291,21 @@ effect put(heap: Int, n: Int) {
   heaps[heap] <- n
 }
 ";
+
+// One thing written to what holds many: a row put after the rows of a collection, one put before them, and one put in
+// the middle of them, between its two parts; a text after the texts of a list, one in the middle of them, and one
+// taken out of the middle; a member in a set; and an entry in a map. Each is a write of the whole, as
+// `stones <- stones + [stone]` is, when there are a thousand and when there are a hundred thousand, the calls of each
+// kind one after another on the same state, as a server gets them. Each is held to the cost of what it changes.
+fn writes(bench: &mut Bench) {
+    println!("writes");
     let kinds = [
         ("add", "a row put after those of a collection"),
         ("front", "a row put before those of a collection"),
+        ("among", "a row put in the middle of a collection"),
         ("label", "a text put after those of a list"),
+        ("between", "a text put in the middle of a list"),
+        ("out", "a text taken out of the middle of a list"),
         ("see", "a member put in a set"),
         ("put", "an entry of a map written"),
     ];
@@ -292,14 +315,15 @@ effect put(heap: Int, n: Int) {
     let given = |effect: &str| {
         let turn = turns.replace(turns.get() + 1);
         match effect {
-            "label" => vec![Value::text(format!("new {turn}"))],
+            "label" | "between" => vec![Value::text(format!("new {turn}"))],
+            "out" => vec![Value::Int(1)],
             "see" => vec![Value::Int(-1 - turn)],
             "put" => vec![Value::Int(turn % 1_000), Value::Int(turn + 6)],
             _ => vec![Value::Int(turn)],
         }
     };
     let held = |many: i64| {
-        let mut world = world(with_page("writes", source, "<p>x</p>"));
+        let mut world = world(with_page("writes", SHELF, "<p>x</p>"));
         for from in (0..many).step_by(2_000) {
             call(&mut world, "fill", "anna", vec![Value::Int(from), Value::Int((from + 2_000).min(many))]);
         }

@@ -11,9 +11,26 @@ use super::tree::{Cursor, Tree};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
-/// The number of the first row of a list made whole. The one after a row has the next, and one put before the first the
-/// number before, so there is room for them on either side.
-const FIRST: u64 = 1 << 40;
+/// The number of the first row of a list made whole, in the middle of the numbers a row may have, so there is room for
+/// rows before it and after the last.
+const FIRST: u64 = 1 << 47;
+
+/// How far the number of a row put after another, or before it, is from that one's: there is room between the two for
+/// rows put there later, so a value put in the middle of a list, or a list joined to another, gives numbers to the
+/// rows that are put and leaves every other row its own.
+const STEP: u64 = 1 << 12;
+
+/// One more than the last number a row may have: the rows of the parts of a joined list are numbered apart above it.
+const END: u64 = 1 << PART_BITS;
+
+// When the rows around the place where two lists meet are numbered again to make room, they are left this far apart
+// at least, so the next values put there find room without numbering them once more.
+const SPREAD: u64 = 64;
+
+// Numbers from one on, each so far after the one before.
+fn numbers(first: u64, step: u64) -> impl Iterator<Item = u64> {
+    (0..).map(move |at| first + at * step)
+}
 
 /// Below this many rows a list is read row by row rather than through an index, which costs more to make.
 const SMALL: usize = 32;
@@ -713,11 +730,19 @@ impl List {
         Some(came.map_or_else(|| left.clone(), |key| left.insert((key, number), ())))
     }
 
+    // The number of a row put after the last: none when the numbers above it are used up, as they are for a list
+    // given a row each millisecond for a year, which is then numbered again.
+    fn after_last(&self) -> Option<u64> {
+        self.0.rows.last().map_or(Some(FIRST), |(number, _)| Some(number + STEP).filter(|next| *next < END))
+    }
+
     /// The list with a value after its last.
     #[must_use]
     pub fn push(&self, value: Value) -> List {
-        let number = self.0.rows.last().map_or(FIRST, |(number, _)| number + 1);
-        self.with_row(number, None, Some(value))
+        match self.after_last() {
+            Some(number) => self.with_row(number, None, Some(value)),
+            None => self.iter().cloned().chain([value]).collect(),
+        }
     }
 
     /// This list with a value after its last, as `push` makes one: one nothing else holds, and that no index of a field
@@ -725,10 +750,10 @@ impl List {
     /// nothing.
     #[must_use]
     pub fn pushed(mut self, value: Value) -> List {
+        let number = self.after_last();
         let plain =
             Arc::get_mut(&mut self.0).filter(|inner| inner.fields.get().is_none() && inner.orders.get().is_none());
-        let Some(inner) = plain else { return self.push(value) };
-        let number = inner.rows.last().map_or(FIRST, |(number, _)| number + 1);
+        let (Some(inner), Some(number)) = (plain, number) else { return self.push(value) };
         if let Some(index) = inner.index.get_mut()
             && let Some(key) = RowKey::of_row(&value)
         {
@@ -825,8 +850,13 @@ impl List {
         count.min(2 * SMALL)
     }
 
-    /// This list and then another: the values of a short one put after a long one, or before it, and two alike copied into
-    /// one.
+    /// This list and then another, which shares with the two all but where they meet. The rows of a list are in the
+    /// order of their numbers, so the two are joined as they are when every number of this one is below every number of
+    /// the other, as the parts of one list are, `rows.slice(0, 3) + rows.skip(4)`. When they are not, the fewest rows
+    /// that stand in the way are numbered again, into the room between the rows before them and after them: the value
+    /// put after a long list, the value put before one, and the value put between two parts of one,
+    /// `rows.slice(0, 3) + [row] + rows.skip(3)`, each alone. A few values put after a long list, or before one, are
+    /// put in it one by one, and it keeps its indexes.
     #[must_use]
     pub fn concat(self, other: &List) -> List {
         if other.is_empty() {
@@ -835,34 +865,139 @@ impl List {
         if self.is_empty() {
             return other.clone();
         }
-        if self.takes_in(other.len()) {
-            return other.iter().fold(self, |list, value| list.pushed(value.clone()));
+        match self.meeting(other) {
+            Meeting::Apart => List::of(self.0.rows.join(&other.0.rows), None),
+            Meeting::First(moved) if moved.rows == other.len() && self.takes_in(moved.rows) => {
+                other.iter().fold(self, |list, value| list.pushed(value.clone()))
+            }
+            Meeting::Last(moved) if moved.rows == self.len() && other.takes_in(moved.rows) => {
+                let rows = numbers(moved.first, moved.step).zip(self.iter());
+                rows.fold(other.clone(), |list, (number, value)| list.with_row(number, None, Some(value.clone())))
+            }
+            Meeting::First(moved) => {
+                let again = numbers(moved.first, moved.step).zip(other.iter().take(moved.rows).cloned());
+                let rest = other.0.rows.slice(moved.rows, other.len());
+                List::of(self.0.rows.join(&Tree::from_sorted(again)).join(&rest), None)
+            }
+            Meeting::Last(moved) => {
+                let kept = self.len() - moved.rows;
+                let last = self.0.rows.iter_from(kept).map(|(_, value)| value.clone());
+                let again = Tree::from_sorted(numbers(moved.first, moved.step).zip(last));
+                List::of(self.0.rows.slice(0, kept).join(&again).join(&other.0.rows), None)
+            }
+            Meeting::Both => self.iter().chain(other.iter()).cloned().collect(),
         }
-        if let Some(first) = self.before(other) {
-            let rows = (first..).zip(self.iter());
-            return rows.fold(other.clone(), |list, (number, value)| list.with_row(number, None, Some(value.clone())));
-        }
-        self.iter().chain(other.iter()).cloned().collect()
     }
 
-    /// How many values `concat` goes through to put this list before another.
+    /// How many values `concat` gives another number to put this list before another: one when it gives none.
     #[must_use]
     pub fn joined(&self, other: &List) -> usize {
-        if self.before(other).is_some() { self.len() } else { other.len() }
+        if self.is_empty() || other.is_empty() {
+            return 0;
+        }
+        match self.meeting(other) {
+            Meeting::Apart => 1,
+            Meeting::Last(moved) | Meeting::First(moved) => moved.rows,
+            Meeting::Both => self.len() + other.len(),
+        }
     }
 
-    // Whether so many values are few enough to be put in this list one by one, and not copied with its own into another.
-    // One with an index of a field or of an order makes it again for each value put, which costs more than a copy of many
-    // rows.
+    // Whether so many values are few enough to be put in this list one by one, which keeps its indexes, and not joined
+    // to it, which makes them again when they are asked for. One with an index of a field or of an order brings it on
+    // for each value put, which costs more than making it again for many.
     fn takes_in(&self, many: usize) -> bool {
         let indexed = self.0.fields.get().is_some() || self.0.orders.get().is_some();
         many <= self.len() / if indexed { 64 } else { 4 }
     }
 
-    // The number of the first row of this list put before another, when it is, one row after another.
-    fn before(&self, other: &List) -> Option<u64> {
-        let (first, _) = other.0.rows.nth(0).filter(|_| other.takes_in(self.len()))?;
-        first.checked_sub(self.len() as u64)
+    // How this list is put before another: which rows are numbered again, the fewest there is room for.
+    fn meeting(&self, other: &List) -> Meeting {
+        let (Some((last, _)), Some((first, _))) = (self.0.rows.last(), other.0.rows.nth(0)) else {
+            return Meeting::Apart;
+        };
+        if last < first {
+            return Meeting::Apart;
+        }
+        // The rows of each that stand among the rows of the other.
+        let tail = self.len() - self.0.rows.rank(first);
+        let head = other.0.rows.rank(&(last + 1));
+        let below = widened(tail, self.len(), |rows| self.room_below(rows, *first));
+        let above = widened(head, other.len(), |rows| other.room_above(rows, *last));
+        match (below, above) {
+            // Of as many on either side, a whole list put after the other keeps the other as it is, as a push does.
+            (Some(below), Some(above)) if above.rows < below.rows => Meeting::First(above),
+            (Some(below), Some(above)) if above.rows == below.rows && above.rows == other.len() => {
+                Meeting::First(above)
+            }
+            (Some(below), _) => Meeting::Last(below),
+            (None, Some(above)) => Meeting::First(above),
+            (None, None) => Meeting::Both,
+        }
+    }
+
+    // The numbers of the last so many rows of this list, given again below a number: spread between the row before
+    // them and that number, or, of the whole list, a step apart down from it. None when there is no room.
+    fn room_below(&self, rows: usize, bound: u64) -> Option<Moved> {
+        let many = u64::try_from(rows).ok()?;
+        let Some(before) = (self.len() - rows).checked_sub(1) else {
+            let first = bound.checked_sub(STEP.checked_mul(many)?)?;
+            return Some(Moved { rows, first, step: STEP });
+        };
+        let (low, _) = self.0.rows.nth(before)?;
+        let step = (bound.checked_sub(*low)? / (many + 1)).min(STEP);
+        (step > 0).then_some(Moved { rows, first: low + step, step })
+    }
+
+    // The numbers of the first so many rows of this list, given again above a number: spread between that number and
+    // the row after them, or, of the whole list, a step apart up from it. None when there is no room.
+    fn room_above(&self, rows: usize, bound: u64) -> Option<Moved> {
+        let many = u64::try_from(rows).ok()?;
+        let Some((high, _)) = self.0.rows.nth(rows) else {
+            let last = bound.checked_add(STEP.checked_mul(many)?)?;
+            return (last < END).then_some(Moved { rows, first: bound + STEP, step: STEP });
+        };
+        let step = (high.checked_sub(bound)? / (many + 1)).min(STEP);
+        (step > 0).then_some(Moved { rows, first: bound + step, step })
+    }
+}
+
+// How a list is put before another, as `List::meeting` finds.
+enum Meeting {
+    // Every number of the first is below every number of the second: nothing is numbered again.
+    Apart,
+    // The last rows of the first are numbered again, below the first number of the second.
+    Last(Moved),
+    // The first rows of the second are numbered again, above the last number of the first.
+    First(Moved),
+    // There is no room on either side: the rows of both are numbered again.
+    Both,
+}
+
+// Rows numbered again: how many, the number of the first, and how far each is from the one before.
+#[derive(Clone, Copy)]
+struct Moved {
+    rows: usize,
+    first: u64,
+    step: u64,
+}
+
+// The fewest rows at an end of a list that there is room to number again: those that must be, `must`, and, when the
+// room they have is used up, as many more of the rows next to them as it takes to leave them all `SPREAD` apart, twice
+// as many at each try, so a place where values are put again and again is given room less and less often.
+fn widened(must: usize, len: usize, room: impl Fn(usize) -> Option<Moved>) -> Option<Moved> {
+    if let Some(moved) = room(must) {
+        return Some(moved);
+    }
+    let mut more = 16;
+    loop {
+        let rows = (must + more).min(len);
+        if let Some(moved) = room(rows).filter(|moved| moved.step >= SPREAD) {
+            return Some(moved);
+        }
+        if rows == len {
+            return None;
+        }
+        more *= 2;
     }
 }
 
@@ -885,8 +1020,9 @@ pub fn shared_ends<T>(prev: &[T], next: &[T], same: impl Fn(&T, &T) -> bool) -> 
     (head, tail)
 }
 
-// The rows of the parts of a joined list are numbered apart, each part's from its place times two to this many: a list
-// gives its next row the next number, and one given a row each microsecond reaches the end of them in nine years.
+// The rows of the parts of a joined list are numbered apart, each part's from its place times two to this many. A list
+// numbers its rows below that, `STEP` apart from the middle on: one given a row each millisecond reaches the end of
+// the numbers in a year, and is then numbered again.
 const PART_BITS: u32 = 48;
 
 /// Several lists read as one, the rows of the first and then those of the next, as a window of a node of a cluster reads
@@ -972,13 +1108,13 @@ impl From<Vec<Value>> for List {
         if values.is_empty() {
             return EMPTY.clone();
         }
-        List::of(Tree::from_vec(values, FIRST), None)
+        List::of(Tree::from_vec(values, FIRST, STEP), None)
     }
 }
 
 impl FromIterator<Value> for List {
     fn from_iter<I: IntoIterator<Item = Value>>(values: I) -> List {
-        let tree = Tree::from_sorted((FIRST..).zip(values));
+        let tree = Tree::from_sorted(numbers(FIRST, STEP).zip(values));
         if tree.is_empty() {
             return EMPTY.clone();
         }
@@ -997,7 +1133,7 @@ impl<'a> IntoIterator for &'a List {
 
 #[cfg(test)]
 mod tests {
-    use super::{Joined, List, same_row, shared_ends};
+    use super::{END, Joined, List, STEP, Tree, same_row, shared_ends};
     use crate::value::{Rec, Value};
 
     fn row(id: i64, n: i64) -> Value {
@@ -1195,9 +1331,9 @@ mod tests {
         let made = list.slice(0, 500).concat(&[row(-5, 4)].into_iter().collect()).concat(&list.slice(500, 10_000));
         assert_eq!(made.look_for(&Value::Int(9_000)).1, 9_002);
         assert!(made.stamp("n", &Value::Int(4)).is_none());
-        // The rows before the one put in are each in the slot of the one after, and are apart with it.
+        // The row put in is the one row apart: every other is in the slot it had.
         let slots = made.apart_from(&list).expect("the slots apart");
-        assert_eq!(slots.len(), 501);
+        assert_eq!(slots, [made.slot_at(500).expect("a slot")]);
         let next = made.clone().following(&list, &slots);
         assert_eq!(next.to_vec(), made.to_vec());
         assert_eq!(next.look_for(&Value::Int(9_000)), (next.slot_at(9_001), 0));
@@ -1208,10 +1344,148 @@ mod tests {
         assert_eq!(next.in_order("n", &[], false, 0, 3).len(), 3);
         // A list that has them is the list itself, and so is one with more rows apart than making them again costs.
         assert!(next.clone().following(&list, &slots).same(&next));
-        let far = list.slice(0, 1_000).concat(&[row(-5, 4)].into_iter().collect()).concat(&list.slice(1_000, 10_000));
+        let parts = list.slice(0, 5_000).concat(&list.slice(5_000, 10_000));
+        let far = (0..1_001).fold(parts, |far, at| far.set(far.slot_at(at).expect("a slot"), row(-5, 4)));
         let slots = far.apart_from(&list).expect("the slots apart");
         assert_eq!(slots.len(), 1_001);
-        assert_eq!(far.clone().following(&list, &slots).look_for(&Value::Int(9_000)).1, 9_002);
+        assert_eq!(far.clone().following(&list, &slots).look_for(&Value::Int(9_000)).1, 9_001);
+    }
+
+    // A value put anywhere in a list, or taken out of it, by its parts joined again, makes the list a vector with the
+    // same done to it is, and gives a few rows other slots, and not the rows on either side: three thousand changes of
+    // one value, a quarter of them at one place, give fewer than three rows another slot each.
+    #[test]
+    fn a_list_joined_from_its_parts_leaves_the_other_rows_their_slots() {
+        let mut numbers = numbers(9);
+        let mut draw =
+            |below: usize| usize::try_from(numbers(u64::try_from(below).expect("a size"))).expect("a number");
+        let one = |value: &Value| List::from(vec![value.clone()]);
+        let mut list: List = (0..2_000).map(Value::Int).collect();
+        let mut held: Vec<Value> = list.to_vec();
+        let mut apart = 0;
+        for step in 0..3_000 {
+            let (at, fresh, was) = (draw(held.len() + 1), Value::Int(10_000 + step), list.clone());
+            let (before, after) = (list.slice(0, at), list.slice(at, list.len()));
+            match draw(4) {
+                // Put between two parts, after the first or before the second.
+                0 => {
+                    list = before.concat(&one(&fresh)).concat(&after);
+                    held.insert(at, fresh);
+                }
+                1 => {
+                    list = before.concat(&one(&fresh).concat(&after));
+                    held.insert(at, fresh);
+                }
+                // Taken out.
+                2 if at < held.len() => {
+                    list = before.concat(&list.slice(at + 1, list.len()));
+                    held.remove(at);
+                }
+                // Put after the value that was put at one place the last time, as lines are typed.
+                _ => {
+                    let at = held.iter().rposition(|value| matches!(value, Value::Text(_))).map_or(1_000, |at| at + 1);
+                    let typed = Value::text(format!("line {step}"));
+                    list = list.slice(0, at).concat(&one(&typed)).concat(&list.slice(at, list.len()));
+                    held.insert(at, typed);
+                }
+            }
+            assert_eq!(list.to_vec(), held, "step {step}");
+            apart += list.apart_from(&was).map_or(held.len(), |slots| slots.len());
+        }
+        assert!(apart < 9_000, "{apart} rows were given a slot by 3000 changes of one value");
+        // The rows are found by their keys and their places as those of a list made whole are.
+        let again: List = held.iter().cloned().collect();
+        for at in (0..held.len()).step_by(17) {
+            let slot = list.slot_at(at).expect("a slot");
+            assert_eq!((list.place(slot), list.row(slot)), (at, again.get(at)));
+            assert_eq!(list.find_all(&held[at]).first().copied(), again.find(&held[at]).map(|_| slot));
+        }
+    }
+
+    // Values put one after another at a place that goes on, as lines are typed, and at one place that stays, as a
+    // stack is filled from below, use up the room there: the rows next to it are then numbered again, more of them
+    // each time, so twenty thousand values among a hundred thousand number again fewer than ten rows each, the two
+    // joins of each counted, and never more than a thousand at once.
+    #[test]
+    fn values_put_at_one_place_again_and_again_number_again_a_few_rows_each() {
+        let one = |at: i64| List::from(vec![Value::Int(at)]);
+        for goes_on in [true, false] {
+            let mut list: List = (0..100_000).map(Value::Int).collect();
+            let (mut again, mut most) = (0, 0);
+            for turn in 0..20_000_usize {
+                let at = if goes_on { 50_000 + turn } else { 50_000 };
+                let (before, after) = (list.slice(0, at), list.slice(at, list.len()));
+                let first = before.joined(&one(-1));
+                let put = before.concat(&one(-1));
+                let moved = first + put.joined(&after);
+                (again, most) = (again + moved, most.max(moved));
+                list = put.concat(&after);
+            }
+            assert!(again < 200_000 && most < 1_000, "{again} rows were numbered again, {most} at once");
+            assert_eq!(list.len(), 120_000);
+            assert_eq!((list.get(49_999), list.get(50_000)), (Some(&Value::Int(49_999)), Some(&Value::Int(-1))));
+            assert_eq!(list.get(70_000), Some(&Value::Int(50_000)));
+        }
+    }
+
+    // A list whose rows have the last numbers there are, or the first, is numbered again by the value put after it,
+    // or before it, and two lists with no room on either side are numbered again together: each is the values in
+    // their order, found by their places, and takes values at both ends and in the middle after that.
+    #[test]
+    fn a_list_at_the_end_of_the_numbers_is_numbered_again() {
+        let ints = |from: i64, to: i64| (from..to).map(Value::Int).collect::<Vec<_>>();
+        let high = List::of(Tree::from_vec(ints(0, 40), END - 41 * STEP, STEP), None);
+        let low = List::of(Tree::from_vec(ints(100, 140), 0, 1), None);
+        let one = |at: i64| List::from(vec![Value::Int(at)]);
+        // One more has room after the last, and the next has none.
+        let more = high.push(Value::Int(40)).push(Value::Int(41));
+        assert_eq!(more.to_vec(), ints(0, 42));
+        assert_eq!(high.clone().pushed(Value::Int(40)).pushed(Value::Int(41)), more);
+        assert_eq!(high.clone().concat(&one(40)).concat(&one(41)), more);
+        // A value before the first of a list that begins at the first number, and a list before it.
+        let before = one(99).concat(&low);
+        assert_eq!(before.to_vec(), ints(99, 140));
+        assert_eq!(more.clone().concat(&low).to_vec(), [ints(0, 42), ints(100, 140)].concat());
+        // Neither has room for the other: both are numbered again.
+        let (first, last) = (List::of(Tree::from_vec(ints(0, 40), 0, 1), None), high.push(Value::Int(40)));
+        assert_eq!(last.joined(&first), 81);
+        let both = last.concat(&first);
+        assert_eq!(both.to_vec(), [ints(0, 41), ints(0, 40)].concat());
+        for list in [more, before, both] {
+            let at = list.len() / 2;
+            let next = list.slice(0, at).concat(&one(-1)).concat(&list.slice(at, list.len()));
+            let next = one(-2).concat(&next).push(Value::Int(-3));
+            let mut held = list.to_vec();
+            held.insert(at, Value::Int(-1));
+            held.insert(0, Value::Int(-2));
+            held.push(Value::Int(-3));
+            assert_eq!(next.to_vec(), held);
+            assert!((0..held.len()).all(|at| next.slot_at(at).and_then(|slot| next.row(slot)) == Some(&held[at])));
+        }
+    }
+
+    // What putting a list before another costs is the rows it gives another number: one for a value at either end
+    // of a long list or between two parts of one, none for the parts of a list as they were, and the rows of the
+    // shorter of two lists that were made apart.
+    #[test]
+    fn a_list_put_before_another_costs_the_rows_it_numbers_again() {
+        let long: List = (0..50_000).map(Value::Int).collect();
+        let one = List::from(vec![Value::Int(-1)]);
+        assert_eq!((long.joined(&one), one.joined(&long)), (1, 1));
+        assert_eq!(long.slice(0, 700).joined(&long.slice(900, 50_000)), 1);
+        let (before, after) = (long.slice(0, 20_000), long.slice(20_000, 50_000));
+        assert_eq!(before.clone().concat(&one).joined(&after), 1);
+        assert_eq!(before.joined(&one.clone().concat(&after)), 1);
+        let other: List = (0..300).map(Value::Int).collect();
+        assert_eq!((long.joined(&other), other.joined(&long)), (300, 300));
+        assert_eq!((long.joined(List::empty()), List::empty().joined(&long)), (0, 0));
+        // More values than there is room for between two rows take some of the rows next to them along.
+        let many: List = (0..10_000).map(Value::Int).collect();
+        let moved = before.clone().concat(&many).joined(&after);
+        assert!((10_000..10_400).contains(&moved), "{moved}");
+        let all = before.concat(&many).concat(&after);
+        assert_eq!(all.len(), 60_000);
+        assert!(all.iter().eq(long.iter().take(20_000).chain(many.iter()).chain(long.iter().skip(20_000))));
     }
 
     #[test]

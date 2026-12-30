@@ -63,6 +63,14 @@ effect front(weight: Int) locks stones {
   allow anyone
   stones <- stone(weight) + stones
 }
+effect among(at: Int, weight: Int) locks stones {
+  allow anyone
+  stones <- stones.slice(0, at) + stone(weight) + stones.skip(at)
+}
+effect out(at: Int) locks stones {
+  allow anyone
+  stones <- stones.slice(0, at) + stones.skip(at + 1)
+}
 effect weigh(at: Int, weight: Int) locks stones {
   allow anyone
   stones <- stones.map(|held| if held.weight == at { Stone { ..held, weight: weight } } else { held })
@@ -74,6 +82,18 @@ effect label(name: Text) locks labels {
 effect label_first(name: Text) locks labels {
   allow anyone
   labels <- [name] + labels
+}
+effect label_at(at: Int, name: Text) locks labels {
+  allow anyone
+  labels <- labels.slice(0, at) + [name] + labels.skip(at)
+}
+effect label_before(at: Int, name: Text) locks labels {
+  allow anyone
+  labels <- labels.slice(0, at) + ([name] + labels.skip(at))
+}
+effect unlabel_at(at: Int) locks labels {
+  allow anyone
+  labels <- labels.slice(0, at) + labels.skip(at + 1)
 }
 effect relabel(at: Int, name: Text) locks labels {
   allow anyone
@@ -210,6 +230,74 @@ fn a_collection_written_whole_is_found_in_without_reading_its_rows() {
     read_back(&world, "written whole in each way");
 }
 
+// A value put in the middle of a long list, by its two parts joined around it, and one taken out of the middle, write
+// that value and move no other: the event holds it alone, a row of a collection taken out is written by its id, and
+// the list the state keeps is still found in without reading its rows. The bench of the world, `writes`, measures it.
+#[test]
+fn a_value_in_the_middle_of_a_list_is_written_alone() {
+    let mut world = shelf(20_000);
+    done(&mut world, "add", ints(&[30_000]));
+    let (made, out) = ("00000000000000000000000000040000", "00000000000000000000000000009000");
+    let stone = |id: &str, weight: i64| format!("{{ id: {id}, weight: {weight} }}");
+    for (effect, args, wrote) in [
+        (
+            "label_at",
+            vec![Value::Int(9_000), Value::text("nine thousand")],
+            "{ labels: { after: [[nine thousand]], at: [9000], before: [[]], k: items } }".to_string(),
+        ),
+        (
+            "label_before",
+            vec![Value::Int(15_000), Value::text("before")],
+            "{ labels: { after: [[before]], at: [15000], before: [[]], k: items } }".to_string(),
+        ),
+        (
+            "unlabel_at",
+            ints(&[9_000]),
+            "{ labels: { after: [[]], at: [9000], before: [[nine thousand]], k: items } }".to_string(),
+        ),
+        (
+            "among",
+            ints(&[12_000, 40_000]),
+            format!("{{ stones: {{ after: [[{}]], at: [12000], before: [[]], k: items }} }}", stone(made, 40_000)),
+        ),
+        (
+            "out",
+            ints(&[9_000]),
+            format!("{{ stones: {{ k: rows, rows: [{{ after: none, before: {}, id: {out} }}] }} }}", stone(out, 9_000)),
+        ),
+    ] {
+        done(&mut world, effect, args);
+        let (shown, bytes) = written(&world);
+        assert_eq!(shown, wrote, "{effect}");
+        assert!(bytes < 200, "{effect} wrote {bytes} bytes");
+    }
+    // Values put at one place again and again use up the numbers between its rows, and the rows next to it are given
+    // others: each event holds its one value all the same.
+    for turn in 0..40_i64 {
+        done(&mut world, "label_at", vec![Value::Int(5_000), Value::text(format!("line {turn}"))]);
+        let (shown, bytes) = written(&world);
+        assert_eq!(shown, format!("{{ labels: {{ after: [[line {turn}]], at: [5000], before: [[]], k: items }} }}"));
+        assert!(bytes < 200, "the label of turn {turn} wrote {bytes} bytes");
+        done(&mut world, "among", ints(&[5_000, 50_000 + turn]));
+        let (shown, bytes) = written(&world);
+        let put = stone(&format!("{:032}", 50_000 + turn), 50_000 + turn);
+        assert_eq!(shown, format!("{{ stones: {{ after: [[{put}]], at: [5000], before: [[]], k: items }} }}"));
+        assert!(bytes < 200, "the stone of turn {turn} wrote {bytes} bytes");
+    }
+    // The row put among the others is found through the index the list had before it, and so is every other.
+    match world.read("stones") {
+        Some(Value::List(stones)) => {
+            assert_eq!(stones.len(), 20_041);
+            for at in [0, 4_999, 5_000, 5_020, 5_040, 12_039, 12_040, 12_041, 20_040] {
+                let id = stones.get(at).and_then(|stone| stone.field("id")).expect("a stone");
+                assert_eq!(stones.look_for(id), (stones.slot_at(at), 0), "the stone at {at}");
+            }
+        }
+        other => panic!("stones are {other:?}"),
+    }
+    read_back(&world, "values put in the middle and taken out of it");
+}
+
 #[test]
 fn a_list_is_written_by_each_part_a_write_changed() {
     let mut world = shelf(4_000);
@@ -321,7 +409,10 @@ fn what_any_writes_leave_is_read_back_from_the_log() {
             2 => ("label_first", vec![Value::text(format!("first {step}"))]),
             3 if many > 0 => ("relabel", vec![Value::Int(draw(many)), Value::text(format!("again {step}"))]),
             4 => ("unlabel", vec![Value::text(format!("label {}", draw(400)))]),
-            5 => ("skip_labels", ints(&[draw(4)])),
+            5 if draw(2) == 0 => ("label_at", vec![Value::Int(draw(many + 1)), Value::text(format!("at {step}"))]),
+            5 => ("label_before", vec![Value::Int(draw(many + 1)), Value::text(format!("before {step}"))]),
+            6 if many > 0 && draw(2) == 0 => ("unlabel_at", ints(&[draw(many)])),
+            7 if draw(2) == 0 => ("skip_labels", ints(&[draw(4)])),
             6 => ("take_labels", ints(&[many - draw(4).min(many)])),
             7 if draw(8) == 0 => ("sort_labels", Vec::new()),
             7 if draw(8) == 0 => ("turn_labels", Vec::new()),
@@ -333,6 +424,11 @@ fn what_any_writes_leave_is_read_back_from_the_log() {
                 next += 1;
                 ("front", ints(&[next]))
             }
+            11 if draw(3) == 0 => {
+                next += 1;
+                ("among", ints(&[draw(300), next]))
+            }
+            11 if draw(2) == 0 => ("out", ints(&[draw(300)])),
             10 | 11 => ("weigh", ints(&[draw(300), draw(9)])),
             12 => ("see", ints(&[draw(600)])),
             13 => ("unsee", ints(&[draw(600)])),

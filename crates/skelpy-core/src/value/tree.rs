@@ -1,7 +1,8 @@
 //! A persistent B-tree: a sorted map whose every change makes a new tree that shares with the old one all it did not
 //! change, so a change costs the nodes on one path, a copy costs a count, and any number of versions are kept at once,
 //! as the state, a call that runs on it, and a window's copy each keep theirs. Each node knows how many entries are
-//! under it, so the entry at a place is found as fast as one by its key.
+//! under it, so the entry at a place is found as fast as one by its key. Every leaf is as far from the root as every
+//! other, so the way to an entry is as long as the entries ask, whatever was put in and taken out before.
 
 use std::borrow::Borrow;
 use std::cmp::Ordering;
@@ -9,6 +10,10 @@ use triomphe::Arc;
 
 /// The most entries a node holds; a node that would hold more is split in two.
 const B: usize = 32;
+// A node that an entry taken out leaves with so few is put together with one beside it, when the two hold together no
+// more than `ROOMY`, which leaves the node room to grow before it is split again.
+const FEW: usize = B / 4;
+const ROOMY: usize = B * 3 / 4;
 
 #[derive(Clone, Debug)]
 enum Node<K, V> {
@@ -42,6 +47,14 @@ impl<K, V> Node<K, V> {
         match self {
             Node::Leaf { keys, .. } => &keys[0],
             Node::Branch { mins, .. } => &mins[0],
+        }
+    }
+
+    // How many entries a leaf holds, or how many children a branch.
+    fn held(&self) -> usize {
+        match self {
+            Node::Leaf { keys, .. } => keys.len(),
+            Node::Branch { children, .. } => children.len(),
         }
     }
 }
@@ -154,7 +167,8 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
     }
 
     // The entries of a node from a place to the one before another, of which there is one at least: the node itself when
-    // they are all of it, and what is whole under it shared.
+    // they are all of it, and what is whole under it shared. A node as tall as the one it is a part of, so its leaves
+    // stay as far down as the others'.
     fn part(node: &Arc<Node<K, V>>, from: usize, to: usize) -> Arc<Node<K, V>> {
         if from == 0 && to == node.count() {
             return Arc::clone(node);
@@ -166,13 +180,11 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
             Node::Branch { children, mins, ends } => {
                 let (first, before) = Self::child_at(ends, from);
                 let (last, before_last) = Self::child_at(ends, to - 1);
-                // A branch of one child is that child, as where an entry is taken out.
-                if first == last {
-                    return Self::part(&children[first], from - before, to - before);
-                }
                 let mut children = children[first..=last].to_vec();
-                children[0] = Self::part(&children[0], from - before, ends[first] - before);
-                children[last - first] = Self::part(&children[last - first], 0, to - before_last);
+                children[0] = Self::part(&children[0], from - before, to.min(ends[first]) - before);
+                if first < last {
+                    children[last - first] = Self::part(&children[last - first], 0, to - before_last);
+                }
                 let mut mins = mins[first..=last].to_vec();
                 mins[0] = children[0].min().clone();
                 let ends = ends[first..=last].iter().map(|end| (*end).min(to) - from).collect();
@@ -309,33 +321,122 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
             }
             Node::Branch { children, mins, ends } => {
                 let at = Self::child_of(mins, key);
-                let child = children[at].remove(key);
+                let child = match children[at].remove(key) {
+                    Removed::Absent => return Removed::Absent,
+                    Removed::Emptied if children.len() == 1 => return Removed::Emptied,
+                    child => child,
+                };
                 let mut children = children.clone();
                 let mut mins = mins.clone();
                 let mut ends = ends.clone();
-                match child {
-                    Removed::Absent => return Removed::Absent,
-                    Removed::Node(child) => {
-                        mins[at] = child.min().clone();
-                        children[at] = child;
-                    }
-                    Removed::Emptied => {
-                        children.remove(at);
-                        mins.remove(at);
-                        ends.remove(at);
-                    }
-                }
                 // One entry less under each from there.
                 ends[at..].iter_mut().for_each(|end| *end -= 1);
-                // A branch of one child is that child, so the tree does not grow tall as it empties.
-                match children.len() {
-                    0 => Removed::Emptied,
-                    1 => Removed::Node(children.pop().expect("a child")),
-                    _ => Removed::Node(Arc::new(Node::Branch { children, mins, ends })),
+                if let Removed::Node(child) = child {
+                    mins[at] = child.min().clone();
+                    children[at] = child;
+                    // A child left with few is put together with one beside it, so a tree that empties is not left
+                    // with a node for each few entries, and one that holds a single child goes when there is room.
+                    if let Some(first) = Self::beside(&children, at) {
+                        children[first] = Arc::new(children[first].both(&children[first + 1]));
+                        children.remove(first + 1);
+                        mins.remove(first + 1);
+                        ends.remove(first);
+                    }
+                } else {
+                    children.remove(at);
+                    mins.remove(at);
+                    ends.remove(at);
                 }
+                Removed::Node(Arc::new(Node::Branch { children, mins, ends }))
             }
         }
     }
+
+    // Where a child left with few is put together with one beside it: the first of the two, when there is one that
+    // leaves the node they make room to grow.
+    fn beside(children: &[Arc<Node<K, V>>], at: usize) -> Option<usize> {
+        let held = children[at].held();
+        if held > FEW {
+            return None;
+        }
+        let fits = |other: usize| children.get(other).is_some_and(|other| other.held() + held <= ROOMY);
+        if at > 0 && fits(at - 1) { Some(at - 1) } else { fits(at + 1).then_some(at) }
+    }
+
+    // A node and the one after it, of the same height, as one.
+    fn both(&self, after: &Node<K, V>) -> Node<K, V> {
+        match (self, after) {
+            (Node::Leaf { keys, values }, Node::Leaf { keys: more_keys, values: more_values }) => Node::Leaf {
+                keys: keys.iter().chain(more_keys).cloned().collect(),
+                values: values.iter().chain(more_values).cloned().collect(),
+            },
+            (
+                Node::Branch { children, mins, ends },
+                Node::Branch { children: more, mins: more_mins, ends: more_ends },
+            ) => {
+                let before = self.count();
+                Node::Branch {
+                    children: children.iter().chain(more).cloned().collect(),
+                    mins: mins.iter().chain(more_mins).cloned().collect(),
+                    ends: ends.iter().copied().chain(more_ends.iter().map(|end| end + before)).collect(),
+                }
+            }
+            _ => unreachable!("two nodes of one height"),
+        }
+    }
+
+    // How many branches are on the way from a node to a leaf, which is as long by any child.
+    fn tall(&self) -> usize {
+        let mut node = self;
+        let mut tall = 0;
+        while let Node::Branch { children, .. } = node {
+            node = &children[0];
+            tall += 1;
+        }
+        tall
+    }
+
+    // A node and then another, whose every key comes after every key of the first, each given with how tall it is: the
+    // taller is gone down, by the side where the two meet, to where the other is as tall, and from there the two are
+    // put together level by level, two nodes that fit in one made one, so what is cut in two and joined again is as it
+    // was. The node, as tall as the taller, and the one split off after it when the two do not fit in one.
+    fn joined(left: &Arc<Node<K, V>>, tall: usize, right: &Arc<Node<K, V>>, right_tall: usize) -> Grown<K, V> {
+        match (&**left, &**right) {
+            (Node::Branch { children, .. }, _) if tall > right_tall => {
+                let last = children.len() - 1;
+                let (child, sibling) = Self::joined(&children[last], tall - 1, right, right_tall);
+                over(children[..last].iter().cloned().chain([child]).chain(sibling).collect())
+            }
+            (_, Node::Branch { children, .. }) if tall < right_tall => {
+                let (child, sibling) = Self::joined(left, tall, &children[0], right_tall - 1);
+                over([child].into_iter().chain(sibling).chain(children[1..].iter().cloned()).collect())
+            }
+            (Node::Branch { children, .. }, Node::Branch { children: after, .. }) => {
+                let last = children.len() - 1;
+                let (child, sibling) = Self::joined(&children[last], tall - 1, &after[0], right_tall - 1);
+                let before = children[..last].iter().cloned();
+                over(before.chain([child]).chain(sibling).chain(after[1..].iter().cloned()).collect())
+            }
+            (Node::Leaf { keys, .. }, Node::Leaf { keys: more, .. }) if keys.len() + more.len() <= B => {
+                (Arc::new(left.both(right)), None)
+            }
+            _ => (Arc::clone(left), Some(Arc::clone(right))),
+        }
+    }
+}
+
+// A branch over children in their order, split in two when they are more than `B`.
+fn over<K: Clone, V: Clone>(children: Vec<Arc<Node<K, V>>>) -> Grown<K, V> {
+    let mins = children.iter().map(|child| child.min().clone()).collect();
+    let mut before = 0;
+    let ends = children
+        .iter()
+        .map(|child| {
+            before += child.count();
+            before
+        })
+        .collect();
+    split_branch(children, mins, ends, false)
 }
 
 // A leaf, split in two when it holds more than `B`: a leaf that grew at its end, as a list does, keeps `B` and gives one
@@ -365,6 +466,18 @@ fn split_branch<K: Clone, V: Clone>(
     let after = ends.split_off(at).into_iter().map(|end| end - before).collect();
     let right = Node::Branch { children: children.split_off(at), mins: mins.split_off(at), ends: after };
     (Arc::new(Node::Branch { children, mins, ends }), Some(Arc::new(right)))
+}
+
+// The node that holds what a node does with the fewest branches over it: a branch of one child is that child, at the
+// root, where it makes every way one shorter.
+fn lowered<K, V>(mut node: Arc<Node<K, V>>) -> Arc<Node<K, V>> {
+    loop {
+        let only = match &*node {
+            Node::Branch { children, .. } if children.len() == 1 => Arc::clone(&children[0]),
+            _ => return node,
+        };
+        node = only;
+    }
 }
 
 // The root over a node and the one split off after it, when there is one.
@@ -517,7 +630,7 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
         match self.root.as_ref().map_or(Removed::Absent, |root| root.remove(key)) {
             Removed::Absent => self.clone(),
             Removed::Emptied => Tree { root: None, len: 0 },
-            Removed::Node(root) => Tree { root: Some(root), len: self.len - 1 },
+            Removed::Node(root) => Tree { root: Some(lowered(root)), len: self.len - 1 },
         }
     }
 
@@ -526,10 +639,29 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     #[must_use]
     pub fn slice(&self, from: usize, to: usize) -> Tree<K, V> {
         let to = to.min(self.len);
-        match &self.root {
-            Some(root) if from < to => Tree { root: Some(Node::part(root, from, to)), len: to - from },
-            _ => Tree::default(),
+        let Some(mut node) = self.root.as_ref().filter(|_| from < to) else { return Tree::default() };
+        // The root of the part is the lowest node that holds all of it.
+        let (mut from, mut to) = (from, to);
+        while let Node::Branch { children, ends, .. } = &**node {
+            let (first, before) = Node::<K, V>::child_at(ends, from);
+            if to > ends[first] {
+                break;
+            }
+            (node, from, to) = (&children[first], from - before, to - before);
         }
+        Tree { root: Some(Node::part(node, from, to)), len: to - from }
+    }
+
+    /// This tree and then another, whose every key comes after every key of this one: a tree that shares with the two
+    /// all but the nodes where they meet, so it costs the way down to there and not the entries of either.
+    #[must_use]
+    pub fn join(&self, other: &Tree<K, V>) -> Tree<K, V> {
+        let (Some(left), Some(right)) = (&self.root, &other.root) else {
+            return if self.root.is_some() { self.clone() } else { other.clone() };
+        };
+        debug_assert!(self.last().map(|(key, _)| key) < other.nth(0).map(|(key, _)| key));
+        let (node, sibling) = Node::joined(left, left.tall(), right, right.tall());
+        Tree { root: Some(rooted(node, sibling)), len: self.len + other.len }
     }
 
     /// The entries in the order of their keys.
@@ -696,18 +828,19 @@ impl<K: Ord + Clone, V: Clone> Cursor<K, V> {
 }
 
 impl<V: Clone> Tree<u64, V> {
-    /// The values of a vector, numbered from `first`: a short one is the vector itself, kept as a leaf, with no copy of
-    /// what it holds.
+    /// The values of a vector, numbered from `first`, each so far after the one before: a short one is the vector
+    /// itself, kept as a leaf, with no copy of what it holds.
     #[must_use]
-    pub fn from_vec(values: Vec<V>, first: u64) -> Tree<u64, V> {
+    pub fn from_vec(values: Vec<V>, first: u64, step: u64) -> Tree<u64, V> {
+        let numbers = (0..).map(|at| first + at * step);
         if values.len() > B {
-            return Tree::from_sorted((first..).zip(values));
+            return Tree::from_sorted(numbers.zip(values));
         }
         if values.is_empty() {
             return Tree::default();
         }
         let len = values.len();
-        Tree { root: Some(Arc::new(Node::Leaf { keys: (first..).take(len).collect(), values })), len }
+        Tree { root: Some(Arc::new(Node::Leaf { keys: numbers.take(len).collect(), values })), len }
     }
 }
 
@@ -836,8 +969,38 @@ impl<'a, K, V> Iterator for Leaves<'a, K, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::Tree;
+    use super::{B, Node, Tree};
     use std::collections::BTreeMap;
+
+    // How many branches are over the leaves of a tree and how many leaves it has, having seen that every leaf is as
+    // far down as every other, that no node is empty or holds more than it may, that each branch says of each child
+    // its least key and the entries up to it, and that no root has one child alone.
+    fn shape(tree: &Tree<u64, u64>) -> (usize, usize) {
+        fn of(node: &Node<u64, u64>) -> (usize, usize) {
+            match node {
+                Node::Leaf { keys, values } => {
+                    assert!(!keys.is_empty() && keys.len() <= B && keys.len() == values.len() && keys.is_sorted());
+                    (0, 1)
+                }
+                Node::Branch { children, mins, ends } => {
+                    assert!(!children.is_empty() && children.len() <= B);
+                    let (mut before, mut leaves, mut tall) = (0, 0, None);
+                    for (at, child) in children.iter().enumerate() {
+                        before += child.count();
+                        assert_eq!((child.min(), before), (&mins[at], ends[at]));
+                        let (under, more) = of(child);
+                        assert_eq!(*tall.get_or_insert(under), under, "leaves at two depths");
+                        leaves += more;
+                    }
+                    (tall.expect("a child") + 1, leaves)
+                }
+            }
+        }
+        let Some(root) = &tree.root else { return (0, 0) };
+        assert!(root.held() > 1 || matches!(**root, Node::Leaf { .. }), "a root of one child");
+        assert_eq!(root.count(), tree.len());
+        of(root)
+    }
 
     // Numbers from a seed, the same each run.
     fn numbers(seed: u64) -> impl FnMut(u64) -> u64 {
@@ -906,6 +1069,7 @@ mod tests {
         }
         for (tree, model) in versions.iter().chain([(tree.clone(), model.clone())].iter()) {
             assert_eq!(tree.len(), model.len());
+            shape(tree);
             assert!(tree.iter().map(|(k, v)| (*k, *v)).eq(model.iter().map(|(k, v)| (*k, *v))));
             for (at, (key, value)) in model.iter().enumerate().step_by(37) {
                 assert_eq!(tree.get(key), Some(value));
@@ -916,6 +1080,109 @@ mod tests {
             }
             assert_eq!(tree.get(&5_000), None);
         }
+    }
+
+    // A tree cut in parts that are joined again, some of them left out and others put between, is the map of what was
+    // kept, found in by key and by place as any tree is; the parts are shared, and it grows no taller than its
+    // entries ask however often it is cut and joined.
+    #[test]
+    fn trees_joined_are_the_entries_of_one_and_then_of_the_other() {
+        let mut draw = numbers(11);
+        let mut below = |n: usize| usize::try_from(draw(n as u64)).expect("a number");
+        for size in [0_u64, 1, 5, 33, 200, 5_000] {
+            let mut tree: Tree<u64, u64> = Tree::from_sorted((0..size).map(|n| (n * 1_000, n)));
+            let mut model: Vec<(u64, u64)> = tree.iter().map(|(key, value)| (*key, *value)).collect();
+            for step in 0..400_u64 {
+                let from = below(model.len() + 1);
+                let to = from + below(model.len() - from + 1).min(3);
+                let (left, right) = (tree.slice(0, from), tree.slice(to, model.len()));
+                // What is put between: nothing, the part that was there, or entries whose keys fall between the two.
+                let (low, high) =
+                    (from.checked_sub(1).map_or(0, |at| model[at].0 + 1), model.get(to).map(|next| next.0));
+                let fresh: Vec<(u64, u64)> =
+                    (low..high.unwrap_or(low + 3).min(low + 3)).map(|key| (key, step)).collect();
+                let between = match below(3) {
+                    0 => Vec::new(),
+                    1 => model[from..to].to_vec(),
+                    _ => fresh,
+                };
+                tree = left.join(&Tree::from_sorted(between.iter().copied())).join(&right);
+                model.splice(from..to, between);
+                assert_eq!(tree.len(), model.len(), "size {size}, step {step}");
+                assert!(tree.iter().map(|(key, value)| (*key, *value)).eq(model.iter().copied()), "{size}, {step}");
+                shape(&tree);
+                for (at, (key, value)) in model.iter().enumerate().step_by(41) {
+                    assert_eq!((tree.get(key), tree.nth(at), tree.rank(key)), (Some(value), Some((key, value)), at));
+                }
+            }
+            let (tall, _) = shape(&tree);
+            assert!(tall <= 3, "a tree of {} entries is {tall} tall", tree.len());
+        }
+        // Joined to an empty tree, a tree is itself.
+        let tree: Tree<u64, u64> = Tree::from_sorted((0..100).map(|n| (n, n)));
+        assert!(tree.join(&Tree::new()).same(&tree) && Tree::new().join(&tree).same(&tree));
+    }
+
+    // Entries put one after another at a place that goes on, each between two parts of the tree, and then taken out
+    // one by one, leave a tree as tall as one made whole of as many, with about as many leaves.
+    #[test]
+    fn a_tree_cut_and_joined_many_times_stays_as_shallow_as_one_made_whole() {
+        let mut tree: Tree<u64, u64> = Tree::from_sorted((0..100_000).map(|n| (n << 20, n)));
+        let whole = shape(&tree);
+        for turn in 0..20_000_usize {
+            let at = 50_000 + turn;
+            let key = (49_999 << 20) + u64::try_from(turn).expect("a number") + 1;
+            let one = Tree::from_sorted([(key, 0)]);
+            tree = tree.slice(0, at).join(&one).join(&tree.slice(at, tree.len()));
+        }
+        let (tall, leaves) = shape(&tree);
+        assert_eq!(tree.len(), 120_000);
+        assert!(tall <= whole.0 && leaves <= whole.1 * 3 / 2, "{tall} tall with {leaves} leaves, of {whole:?}");
+        assert!(tree.iter().map(|(key, _)| *key).is_sorted());
+        for turn in 0..110_000_usize {
+            let at = (turn * 7_919) % tree.len();
+            tree = tree.slice(0, at).join(&tree.slice(at + 1, tree.len()));
+        }
+        let (tall, leaves) = shape(&tree);
+        assert_eq!(tree.len(), 10_000);
+        assert!(tall <= whole.0 && leaves <= whole.1, "{tall} tall with {leaves} leaves, of {whole:?}");
+        assert!(tree.iter().map(|(key, _)| *key).is_sorted());
+    }
+
+    // Entries put after the last and taken away again, over and over, as a stack is filled and emptied, leave the
+    // tree as tall as it was: a branch that is left one child keeps it under it, so what is put next is as far down
+    // as the rest. And a tree most of whose entries were taken out, here and there, is held in few nodes again.
+    #[test]
+    fn a_tree_filled_and_emptied_at_its_end_stays_as_tall_and_one_emptied_is_held_in_few_nodes() {
+        // More put than taken away each time, about as many, and one more: with a branch of one child made that
+        // child wherever it was, the first of these left a quarter of a million entries 31 branches deep.
+        for (put, taken) in [(1_100_u64, 500_u64), (1_100, 1_080), (2_100, 2_090), (40, 39)] {
+            let mut tree: Tree<u64, u64> = Tree::from_sorted((0..8_192).map(|n| (n, n)));
+            let mut next = 8_192;
+            for _ in 0..400 {
+                tree = (next..next + put).fold(tree, |tree, n| tree.insert(n, n));
+                tree = (next + put - taken..next + put).rev().fold(tree, |tree, n| tree.remove(&n));
+                next += put - taken;
+            }
+            let whole: Tree<u64, u64> = Tree::from_sorted((0..next).map(|n| (n, n)));
+            let ((tall, leaves), (least, fewest)) = (shape(&tree), shape(&whole));
+            assert!(
+                tall == least && leaves <= fewest + 1,
+                "{tall} tall with {leaves} leaves, not {least} and {fewest}"
+            );
+            assert!(tree.iter().map(|(key, value)| (*key, *value)).eq((0..next).map(|n| (n, n))));
+        }
+        let mut tree: Tree<u64, u64> = Tree::from_sorted((0..40_000).map(|n| (n, n)));
+        // Nineteen of each twenty taken out: what is left is in leaves that hold eight at least on average.
+        let mut draw = numbers(13);
+        for key in 0..40_000 {
+            if draw(20) != 0 {
+                tree = tree.remove(&key);
+            }
+        }
+        let (tall, leaves) = shape(&tree);
+        assert!(tall <= 2 && leaves * 8 <= tree.len(), "{} entries in {leaves} leaves, {tall} tall", tree.len());
+        assert!(tree.iter().all(|(key, value)| key == value) && tree.iter().map(|(key, _)| *key).is_sorted());
     }
 
     #[test]

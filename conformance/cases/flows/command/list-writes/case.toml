@@ -39,7 +39,7 @@ stdout = "ok\n"
 
 [[step]]
 run = ["why","shelf.sky","labels"]
-stdout = "#1 {{time}} label, called by the operator: labels[0] nothing -> sage\n#2 {{time}} label, called by the operator: labels[1] nothing -> mint\n#3 {{time}} label, called by the operator: labels[2] nothing -> thyme\n#4 {{time}} relabel, called by the operator: labels[1] mint -> basil\n#5 {{time}} unlabel, called by the operator: labels[0] sage -> nothing\n#6 {{time}} both_ends, called by the operator: labels[0] [basil, thyme] -> [bay, thyme, dill]\n"
+stdout = "#1 {{time}} label, called by the operator: labels[0] nothing -> sage\n#2 {{time}} label, called by the operator: labels[1] nothing -> mint\n#3 {{time}} label, called by the operator: labels[2] nothing -> thyme\n#4 {{time}} relabel, called by the operator: labels[1] mint -> basil\n#5 {{time}} unlabel, called by the operator: labels[0] sage -> nothing\n#6 {{time}} both_ends, called by the operator: labels[0] basil -> bay\n#6 {{time}} both_ends, called by the operator: labels[2] nothing -> dill\n"
 
 [[step]]
 run = ["call","shelf.sky","shelve","000000000000000000000000000000a1","500"]
