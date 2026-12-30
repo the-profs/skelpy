@@ -453,7 +453,7 @@ html.wired .leak:not(.is-on) .o { opacity: 0; transform: translateX(-8px); }
 .copies small { font: 400 .78rem/1.3 var(--mono); color: var(--ink-2); }
 .copies p { display: grid; gap: 5px; justify-items: start; font-size: .9375rem; line-height: 1.3; }
 .pd { position: relative; font-weight: 600; }
-.pd::after { content: ""; position: absolute; inset: -1px -3px; border-radius: 3px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .55s var(--ease) calc(var(--i) * 110ms); }
+.pd::after { content: ""; position: absolute; inset: -1px -3px; border-radius: 3px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .55s var(--ease) calc(var(--i, 0) * 110ms); }
 .is-gone .pd::after { transform: scaleX(1); }
 
 /* 4f. AI */
@@ -573,9 +573,9 @@ html.js .pill.is-away { transform: translateY(90px); opacity: 0; pointer-events:
 .more { white-space: nowrap; font-weight: 600; }
 
 /* Code the build colours: c a comment, s a text, n a number, k a word of the language, t a kind, o an arrow. */
-.c { color: var(--ink-2); }
-.s, .n { color: var(--ink); font-weight: 600; }
-.o { color: var(--blue); font-weight: 600; }
+pre .c { color: var(--ink-2); }
+pre .s, pre .n { color: var(--ink); font-weight: 600; }
+pre .o:not(.ln) { color: var(--blue); font-weight: 600; }
 .lang-sky .t { color: var(--ink); }
 .lang-skyview .k { color: var(--ink-2); font-weight: 400; }
 .lang-skyview .t { color: var(--blue-ink); font-weight: 600; }
@@ -844,6 +844,33 @@ html.wired .hang > li:not(.is-on) h3 { color: var(--ink-2); }
 .hang > li.is-off > .node { border-color: var(--red); background: var(--paper); }
 html:not(.js) .offline__ctl, html:not(.js) .offline__log, html:not(.js) .offline__q { display: none; }
 
+/* ---------- Privacy: the line carries one person's name, sealed, and the last button forgets her ---------- */
+.wire path.sealed { stroke-width: 9; }
+.wire path.seal { stroke: var(--paper); stroke-width: 3; stroke-linecap: butt; }
+.wire path.sealed, .wire path.seal { transition: stroke .7s var(--ease); }
+html.is-forgotten .wire path.sealed, html.is-forgotten .wire path.seal { stroke: var(--ink); }
+.wbead--tag { display: flex; justify-content: center; }
+.wbead--tag b { position: static; flex: none; width: auto; height: 30px; margin-top: -15px; padding: 0 12px; border-radius: 15px; white-space: nowrap; display: flex; align-items: center; transition: background-color .5s, color .5s, border-color .5s; }
+html.is-forgotten .wbead--tag b { background: var(--ink); border-color: var(--ink); color: var(--ink); }
+.born { --bx: 50%; --kx: 50%; display: grid; justify-items: center; gap: 56px; }
+.born__form { position: relative; z-index: 2; width: min(100%, 400px); background: var(--paper); border: 1px solid var(--line); border-radius: var(--r); padding: 16px 20px 6px; box-shadow: 0 26px 46px -32px rgba(10, 15, 31, .4); }
+.born__form dl { margin-top: 10px; }
+.born__form dl > div { display: grid; grid-template-columns: 4.4em minmax(0, 1fr); gap: 12px; align-items: baseline; padding: 12px 0; border-top: 1px solid var(--line); }
+.born__form dt { font: 400 .8125rem/1.3 var(--mono); color: var(--ink-2); }
+.born__form dd { font-weight: 600; }
+.born__kind { position: relative; z-index: 2; }
+.born__fine { margin-top: 44px; padding-left: calc(50% + 28px); }
+.words { display: grid; gap: 14px; align-content: start; }
+.words h3 { font: 700 1.45rem/1.2 var(--display); letter-spacing: -.01em; }
+.leak .code { margin: 0; }
+.viewer--wide { gap: clamp(36px, 5vw, 80px); align-items: center; }
+.viewer--wide .say { gap: 20px; }
+.steps--law h3 code { font: 600 1.0625rem/1.3 var(--mono); }
+.forget__say h2 { font-size: clamp(2rem, 3.1vw, 2.9rem); }
+.forget__count { font-size: 1rem; color: var(--ink-2); min-height: 3.2em; }
+.forget__count b { font: 700 1.0625rem/1 var(--mono); color: var(--ink); }
+.coda { margin-top: clamp(64px, 10vh, 112px); font: 800 clamp(1.9rem, 3.6vw, 3.3rem)/1.06 var(--display); letter-spacing: -.03em; max-width: 17em; text-wrap: balance; }
+
 /* The line ends in the page that comes next */
 .onward { padding-bottom: clamp(72px, 10vh, 120px); }
 .next { position: relative; --next-y: 70px; padding-left: var(--indent); }
@@ -1044,6 +1071,12 @@ html:not(.js) .offline__ctl, html:not(.js) .offline__log, html:not(.js) .offline
   .hang__dev::after { display: none; }
   .hang__say h3 { font-size: 1.25rem; }
   .hang__fine { margin-top: 36px; text-align: left; }
+  /* privacy */
+  .wbead--tag b { width: 30px; padding: 0; justify-content: center; }
+  .wbead--tag b span { display: none; }
+  .born { --bx: 28px; --kx: 28px; gap: 44px; justify-items: start; }
+  .born__fine { margin-top: 0; padding-left: 52px; }
+  .words h3 { font-size: 1.25rem; }
   /* shared by the pages of the pieces */
   .hero--page { min-height: 0; }
   .hero--page .hero__grid { grid-template-columns: minmax(0, 1fr); }

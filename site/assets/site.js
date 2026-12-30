@@ -182,7 +182,7 @@
   /* ---------- 2. The wire ---------- */
 
   var W = {
-    svg: null, gMain: null, gBr: null, gPulse: null,
+    svg: null, gMain: null, gSeal: null, gBr: null, gPulse: null,
     segs: [],          // pieces of the main line, in order: { el, d, len, start, v }
     ys: [], ls: [],    // the height of the line against its length, sampled
     total: 0,
@@ -205,7 +205,8 @@
       return {
         x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2,
         mode: a.dataset.mode || 'vhv', at: parseFloat(a.dataset.at) || 0.5,
-        cut: a.hasAttribute('data-cut') || a.hasAttribute('data-gate'), gate: a.hasAttribute('data-gate'),
+        cut: a.hasAttribute('data-cut') || a.hasAttribute('data-gate') || a.hasAttribute('data-seal'), gate: a.hasAttribute('data-gate'),
+        seal: a.hasAttribute('data-seal') ? a.dataset.seal || 'on' : '',
         start: a.hasAttribute('data-run-start'), node: a
       };
     });
@@ -225,14 +226,14 @@
         else { var my = Math.round(a.y + dy * b.at); out.push({ x: a.x, y: my }, { x: b.x, y: my }); }
         end = { x: b.x, y: b.y };
       }
-      end.cut = b.cut; end.gate = b.gate;
+      end.cut = b.cut; end.gate = b.gate; end.seal = b.seal;
       out.push(end);
     }
     // drop a point that repeats, and a point in the middle of a straight stretch, unless the line is cut there
     var tidy = [];
     out.forEach(function (p) {
       var q = tidy[tidy.length - 1];
-      if (q && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) { q.cut = q.cut || p.cut; q.gate = q.gate || p.gate; return; }
+      if (q && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) { q.cut = q.cut || p.cut; q.gate = q.gate || p.gate; q.seal = q.seal || p.seal; return; }
       tidy.push(p);
     });
     return tidy.filter(function (p, i) {
@@ -259,20 +260,27 @@
   function buildWire() {
     if (!W.svg) {
       W.svg = svg('svg', { 'class': 'wire', 'aria-hidden': 'true', focusable: 'false', height: 1 });
-      W.gBr = svg('g', {}); W.gMain = svg('g', {}); W.gPulse = svg('g', { 'class': 'wire__pulse' });
-      W.svg.appendChild(W.gBr); W.svg.appendChild(W.gMain); W.svg.appendChild(W.gPulse);
+      W.gBr = svg('g', {}); W.gMain = svg('g', {}); W.gSeal = svg('g', {}); W.gPulse = svg('g', { 'class': 'wire__pulse' });
+      W.svg.appendChild(W.gBr); W.svg.appendChild(W.gMain); W.svg.appendChild(W.gSeal); W.svg.appendChild(W.gPulse);
       d.body.appendChild(W.svg);
       W.bead = el('span', 'wbead'); W.bead.setAttribute('aria-hidden', 'true');
-      W.bead.innerHTML = '<b><span class="num" data-stock></span></b>';
+      // what rides the line: the shared value, or on a page that says so, a name
+      var tag = $('[data-bead]');
+      if (tag) {
+        var name = tag.dataset.bead, b = el('b', '', name.charAt(0));
+        b.appendChild(el('span', '', name.slice(1)));
+        W.bead.appendChild(b); W.bead.classList.add('wbead--tag');
+      } else W.bead.innerHTML = '<b><span class="num" data-stock></span></b>';
       W.bead.hidden = true;
       d.body.appendChild(W.bead);
     }
     while (W.gMain.firstChild) W.gMain.removeChild(W.gMain.firstChild);
+    W.gSeal.textContent = '';
     W.gPulse.textContent = '';
     W.segs = []; W.ys = []; W.ls = []; W.total = 0; W.gapAt = -1;
 
     // the main line: one run, or two with the knot between them
-    var runs = [], run = null, after = false;   // after: past a gate, where the line is pale while the gate is shut
+    var runs = [], run = null, after = false, sealed = false;   // after: past a gate, where the line is pale while the gate is shut
     readAnchors('[data-wire]').forEach(function (a) {
       if (!run || a.start) { run = []; runs.push(run); }
       run.push(a);
@@ -282,7 +290,11 @@
       var cs = corners(pts), piece = [cs[0]];
       for (var i = 1; i < cs.length; i++) {
         piece.push(cs[i]);
-        if (cs[i].cut || i === cs.length - 1) { addSeg(piece, after); piece = [cs[i]]; if (cs[i].gate) after = true; }
+        if (cs[i].cut || i === cs.length - 1) {
+          addSeg(piece, after, sealed); piece = [cs[i]];
+          if (cs[i].gate) after = true;
+          if (cs[i].seal) sealed = cs[i].seal !== 'off';
+        }
       }
       if (ri === 0 && runs.length > 1) W.gapAt = W.total;
     });
@@ -313,14 +325,18 @@
     W.built = true;
   }
 
-  function addSeg(pts, after) {
+  /* One piece of the main line. A sealed piece is a tube: the same path twice, a wide one and a core of paper on it. */
+  function addSeg(pts, after, sealed) {
     var dstr = pathOf(pts), p = svg('path', { d: dstr });
-    if (after) p.setAttribute('class', 'after');
+    if (after || sealed) p.setAttribute('class', (after ? 'after ' : '') + (sealed ? 'sealed' : ''));
     W.gMain.appendChild(p);
     var len = p.getTotalLength();
     if (len < 0.5) { W.gMain.removeChild(p); return; }
-    var seg = { el: p, d: dstr, len: len, start: W.total, v: -1, after: after };
-    if (motion) { p.style.strokeDasharray = (len + 1) + ' ' + (len + 1); p.style.strokeDashoffset = len + 1; p.style.visibility = 'hidden'; }
+    var core = sealed ? W.gSeal.appendChild(svg('path', { d: dstr, 'class': 'seal' })) : null;
+    var seg = { el: p, core: core, d: dstr, len: len, start: W.total, v: -1, after: after };
+    if (motion) [p, core].forEach(function (q) {
+      if (q) { q.style.strokeDasharray = (len + 1) + ' ' + (len + 1); q.style.strokeDashoffset = len + 1; q.style.visibility = 'hidden'; }
+    });
     for (var l = 0, last = -1; ; l += 8) {
       if (l > len) l = len;
       var y = p.getPointAtLength(l).y;
@@ -358,6 +374,7 @@
       s.v = v;
       s.el.style.strokeDashoffset = r1(s.len + 1 - v);
       s.el.style.visibility = v < 0.5 ? 'hidden' : 'visible';
+      if (s.core) { s.core.style.strokeDashoffset = s.el.style.strokeDashoffset; s.core.style.visibility = s.el.style.visibility; }
     }
   }
 
@@ -753,6 +770,8 @@
     if (fb) fb.addEventListener('click', function () {
       var gone = copies.classList.toggle('is-gone');
       fb.textContent = gone ? fb.dataset.back : fb.dataset.go;
+      if (fb.dataset.scope === 'page') root.classList.toggle('is-forgotten', gone);
+      $$('[data-gone]').forEach(function (n) { n.hidden = !gone; });
       $$('[data-copies]').forEach(function (n) { n.textContent = gone ? 0 : $$('.pd', copies).length; });
     });
     $$('[data-copies]').forEach(function (n) { n.textContent = $$('.pd', copies).length; });

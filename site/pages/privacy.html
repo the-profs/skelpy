@@ -1,63 +1,144 @@
 <!--{"path":"privacy/","crumb":"Privacy","title":"Privacy by design, enforced by the compiler | Skelpy","description":"Skelpy tracks personal data as a type. The compiler stops data leaks before the program runs, erases a person with one word, and writes your GDPR records for you."}-->
-<section class="hero small flip">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Privacy by compiler</span>Privacy is not a policy. <span class="grad">It is a type.</span></h1>
-  <p class="lead reveal" style="--i:1">Every data breach started as a line of code that somebody thought was fine. In Skelpy that line does not compile. The compiler knows whose data each value is, follows it through every function, list, and copy, and <b>stops it before it goes where it must not.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/design/personal.md">The design</a></div>
-  </div>
-  <div class="fig gate" aria-hidden="true"><p>// who may see it</p><div class="lane"><span class="chip">seats: Int</span><i></i><span class="chip">every window</span></div><div class="lane no"><span class="chip">name: Personal[Text]</span><i></i><span class="chip">every window</span></div><p class="err">error: a personal value needs a personal field</p></div>
-</section>
-
-<section class="prose" id="who">
-  <div class="center reveal"><span class="eyebrow">One row, three readers</span><h2>Who is looking?</h2><p class="lead">The same row of the same table. Choose who opens the screen. What they may not see is not hidden, blurred, or filtered in the browser. <b>It never leaves the server.</b></p></div>
-  <div class="viewer reveal" data-pick>
-    <div class="picks" role="group" aria-label="Choose who is looking"><button type="button" data-key="self">The member herself</button><button type="button" data-key="staff">The librarian</button><button type="button" data-key="any">Anyone else</button></div>
-    <dl class="row">
-      <div><dt>title</dt><dd>The Left Hand of Darkness</dd></div>
-      <div><dt>due</dt><dd>14 January</dd></div>
-      <div class="p staff"><dt>member <em>personal</em></dt><dd><span>Ada Marchetti</span><i>not sent</i></dd></div>
-      <div class="p"><dt>email <em>personal</em></dt><dd><span>ada@example.org</span><i>not sent</i></dd></div>
-      <div class="p"><dt>address <em>personal</em></dt><dd><span>Via Roma 12, Turin</span><i>not sent</i></dd></div>
-    </dl>
-    <p class="note" data-for="self">Five fields arrive. They are about her, so they are hers to read.</p>
-    <p class="note" data-for="staff">Three fields arrive. The librarian learns who has the book, and nothing else about her.</p>
-    <p class="note" data-for="any">Two fields arrive. The other three were never in the answer: there is nothing to find in the network tab.</p>
-  </div>
-</section>
-
-<section class="prose">
-  <div class="two topped">
-    <div class="stack reveal">
-      <h2>Try to leak a name. Go on.</h2>
-      <p>Copy a guest's name into a value every window receives. The compiler follows the kind, not the name of the variable, so a <code>let</code>, a list, or a function called on it does not get it past the check.</p>
-      <ul class="ticks">
-        <li><b><code>personal name of id</code></b>: the name belongs to a person. It never reaches another person's window.</li>
-        <li><b><code>view</code></b>: a window receives only the fields a view lists. What is not listed, no screen can show.</li>
-        <li><b><code>note to id</code></b>: the note reaches the person who wrote it. Everyone else gets an empty slot.</li>
-        <li><b><code>declassify</code></b> publishes a sum, a count, or a mean only of enough people, never fewer than three.</li>
-        <li><b><code>secret</code></b>: a key or a connection is never stored, shown, or sent.</li>
-        <li><b><code>forget caller</code></b> erases a person. Their data was sealed with their own key, and the key is deleted.</li>
-      </ul>
+<!-- The idea of this page: the line carries one person's name. Once the compiler knows whose it is the line is sealed,
+     and the last button forgets her: the line and every copy of her data on the page go dark. -->
+<section class="hero hero--page">
+  <div class="wrap">
+    <div class="in hero__grid">
+      <div class="hero__say">
+        <h1 class="rise is-in"><span class="rise__l">Privacy is not a policy.</span> <span class="rise__l">It is a type.</span></h1>
+        <p class="lead rise__b">Every data breach started as a line of code that somebody thought was fine. In Skelpy that line does not compile. The compiler knows whose data each value is, follows it through every function, list, and copy, and <strong>stops it before it goes where it must not.</strong></p>
+        <div class="acts rise__b">
+          <a class="btn" href="{{base}}install/">Install Skelpy</a>
+          <a class="btn btn--ghost" href="{{docs}}/design/personal.md">The design</a>
+        </div>
+      </div>
+      <div class="fig born" role="group" aria-label="A name is typed into a form. The program says whose it is, and from there the line that carries it is sealed." data-bead="Ada">
+        <div class="born__form">
+          <p class="fig__cap">a form, on the site of a library</p>
+          <dl>
+            <div><dt>name</dt><dd><span class="pd">Ada Marchetti</span></dd></div>
+            <div><dt>email</dt><dd><span class="pd">ada@example.org</span></dd></div>
+            <div><dt>book</dt><dd>The Left Hand of Darkness</dd></div>
+          </dl>
+          <i class="wa" data-wire="main" data-m="k" style="left:var(--bx);top:100%"></i>
+        </div>
+        <p class="born__kind">
+          <span class="chip chip--p">personal name of caller: Text<i class="wa" data-wire="main" data-m="k" style="left:var(--kx);top:0"></i><i class="wa" data-wire="main" data-m="k" data-seal style="left:var(--kx);top:100%"></i></span>
+        </p>
+        <p class="fine born__fine">A drawing, with an invented person. Places on this page where her data can be read: <b data-copies>13</b>. It is sealed from this line on, and the last button of the page forgets her.</p>
+      </div>
     </div>
-    <div class="reveal term" style="--i:1">
-      <code-block lang="sky" title="leak.sky">
+  </div>
+</section>
+
+<section class="sec" id="leak">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">Try to leak a name. Go on.</h2>
+        <p class="lead rise__b">Copy a member's name into a value every window receives. The compiler follows the kind, not the name of the variable, so a <code>let</code>, a list, or a function called on it does not get it past the check.</p>
+      </div>
+
+      <div class="lanes" aria-label="Where three values may go">
+        <div class="lane-row" data-lit>
+          <i class="node"></i>
+          <span class="chip">seats: Int</span>
+          <i class="lane-row__w"></i>
+          <span class="chip chip--to">every window</span>
+        </div>
+        <div class="lane-row lane-row--cut" data-lit>
+          <i class="node"></i>
+          <span class="chip chip--p">name: Personal[Text]</span>
+          <i class="lane-row__w"></i>
+          <svg class="cut" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg>
+          <i class="lane-row__w lane-row__w--dead"></i>
+          <span class="chip chip--to chip--no">every window</span>
+          <code class="lane-row__err">error: a personal value needs a personal field</code>
+        </div>
+        <div class="lane-row lane-row--sealed" data-lit>
+          <i class="node"></i>
+          <span class="chip chip--p">name: Personal[Text]</span>
+          <i class="lane-row__w"></i>
+          <span class="chip chip--to">her own window</span>
+        </div>
+      </div>
+
+      <div class="two two--top priv__two">
+        <div class="leak" data-lit>
+          <code-block lang="sky" title="leak.sky" note="does not compile" bad="5">
 shared last_name = ""
 
 effect book(personal name of caller: Text, seats: Int) {
   allow anyone
   last_name <- name
 }
-      </code-block>
-      <figure class="code"><figcaption><i></i><i></i><i></i><span>skelpy check</span></figcaption><pre><code class="lang-text"><span class="line k" style="--i:0">error: a personal value needs a personal field</span><span class="line t" style="--i:1"> --&gt; leak.sky:5:13</span><span class="line" style="--i:2">5 |   last_name &lt;- name</span><span class="line o" style="--i:3">  |             ^</span><span class="line t" style="--i:4">  = see: skelpy explain personal-leak</span></code></pre></figure>
+          </code-block>
+          <figure class="code code--out">
+            <figcaption><b>skelpy check</b></figcaption>
+<pre><code><span class="ln o o--e" style="--i:0">error: a personal value needs a personal field</span>
+<span class="ln o" style="--i:1"> --&gt; leak.sky:5:13</span>
+<span class="ln o" style="--i:2">  |</span>
+<span class="ln o" style="--i:3">5 |   last_name &lt;- name</span>
+<span class="ln o o--e" style="--i:4">  |             ^</span>
+<span class="ln o" style="--i:5">  = see: skelpy explain personal-leak</span></code></pre>
+          </figure>
+        </div>
+        <div class="words rise">
+          <h3 class="rise__l">Six words do the guarding.</h3>
+          <ul class="cmds rise__b">
+            <li><code>personal name of id</code><span>The name belongs to a person. It never reaches another person's window.</span></li>
+            <li><code>view</code><span>A window receives only the fields a view lists. What is not listed, no screen can show.</span></li>
+            <li><code>note to id</code><span>The note reaches the person who wrote it. Everyone else gets an empty slot.</span></li>
+            <li><code>declassify</code><span>Publishes a sum, a count, or a mean only of enough people, never fewer than three.</span></li>
+            <li><code>secret</code><span>A key or a connection is never stored, shown, or sent.</span></li>
+            <li><code>forget caller</code><span>Erases a person. Their data was sealed with their own key, and the key is deleted.</span></li>
+          </ul>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="prose">
-  <div class="two topped">
-    <div class="reveal">
-      <code-block lang="text" title="skelpy map bistro.sky">
+<section class="sec" id="who">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two ind viewer viewer--wide" id="viewer" data-who="staff" data-lit="40">
+        <div class="say rise">
+          <h2 class="rise__l">Who is looking?</h2>
+          <p class="lead rise__b">The same row of the same table. Choose who opens the screen. What they may not see is not hidden, blurred, or filtered in the browser. <strong>It never leaves the server.</strong></p>
+          <div class="picks rise__b" role="group" aria-label="Choose who is looking">
+            <button type="button" data-who="self" aria-pressed="false">The member herself</button>
+            <button type="button" data-who="staff" aria-pressed="true">The librarian</button>
+            <button type="button" data-who="any" aria-pressed="false">Anyone else</button>
+          </div>
+          <p class="viewer__note" aria-live="polite" id="viewer-note">Three fields arrive. The librarian learns who has the book, and nothing else about her.</p>
+        </div>
+        <div class="stack">
+          <dl class="row">
+            <div><dt>title</dt><dd><span>The Left Hand of Darkness</span></dd></div>
+            <div><dt>due</dt><dd><span>14 January</span></dd></div>
+            <div class="p p--staff"><dt>member <em>personal</em></dt><dd><span><span class="pd">Ada Marchetti</span></span><i>not sent</i></dd></div>
+            <div class="p"><dt>email <em>personal</em></dt><dd><span><span class="pd">ada@example.org</span></span><i>not sent</i></dd></div>
+            <div class="p"><dt>address <em>personal</em></dt><dd><span><span class="pd">Via Roma 12, Turin</span></span><i>not sent</i></dd></div>
+          </dl>
+          <p class="fine">A drawing of one row and three readers, running in your browser.</p>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="map">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two two--flip ind">
+        <div class="stack" data-lit="60">
+          <code-block lang="text" title="skelpy map bistro.sky">
 Who sees each field
 - Booking.id: seen by anyone, through view Table
   and flow tonight on Home
@@ -65,39 +146,81 @@ Who sees each field
 - Booking.seats: seen by anyone, as the sum of tonight
   on Home, and not row by row
 - Booking.note: seen by only the person id names
-      </code-block>
+          </code-block>
+        </div>
+        <div class="say rise">
+          <h2 class="rise__l">Hand your auditor a page, not a codebase.</h2>
+          <p class="lead rise__b"><code>skelpy map</code> prints the rules of a program in plain words: who may call each effect, what it changes, and who sees each field. It is worked out from the program, so it cannot be out of date.</p>
+          <ul class="ticks rise__b">
+            <li><strong><code>map --field Booking.note</code></strong> answers "who can see this?" in one line.</li>
+            <li><strong><code>map --diff old.sky</code></strong> prints what a change did, so a pull request that widens who sees a field says so in the review.</li>
+          </ul>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
-    <div class="stack reveal" style="--i:1">
-      <span class="eyebrow">Rules you can read</span>
-      <h2>Hand your auditor a page, not a codebase.</h2>
-      <p><code>skelpy map</code> prints the rules of a program in plain words: who may call each effect, what it changes, and who sees each field. It is worked out from the program, so it cannot be out of date.</p>
-      <ul class="ticks">
-        <li><b><code>map --field Booking.note</code></b> answers "who can see this?" in one line.</li>
-        <li><b><code>map --diff old.sky</code></b> prints what a change did, so a pull request that widens who sees a field says so in the review.</li>
-      </ul>
+  </div>
+</section>
+
+<section class="sec" id="law">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">The paperwork writes itself.</h2>
+        <p class="lead rise__b">The compiler already knows what personal data a program holds, where it goes, and who sees it. So it writes the documents the law asks for.</p>
+      </div>
+      <ol class="steps steps--law">
+        <li data-lit><i class="node"></i><h3><code>skelpy processing</code></h3><span class="tag">GDPR, article 30</span><p>Prints the record of processing, from the program itself.</p></li>
+        <li data-lit><i class="node"></i><h3><code>skelpy person</code></h3><span class="tag">Right of access</span><p>Prints as JSON everything held about one person.</p></li>
+        <li data-lit><i class="node"></i><h3><code>skelpy forget</code></h3><span class="tag">Right to erasure</span><p>Clears everything personal about one person, in the log and in every copy of it.</p></li>
+        <li data-lit><i class="node"></i><h3><code>skelpy security</code></h3><span class="tag">Cyber Resilience Act</span><p>Writes the security report the act asks for, and the software bill of materials.</p></li>
+      </ol>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="prose" id="forget">
-  <div class="two">
-    <div class="stack reveal"><span class="eyebrow">The right to be forgotten</span><h2>One word. Every copy.</h2><p>What is personal is sealed with a key that belongs to the person it is about. <b>Forgetting destroys the key.</b> The store, the log, last night's backup and the one from two years ago go dark in the same instant, and the rest of every row stays readable.</p><p><button type="button" class="btn" data-flip="copies" data-go="Forget Ada" data-back="Put the drawing back">Forget Ada</button></p></div>
-    <div class="copies reveal" id="copies" style="--i:1"><div style="--i:0"><small>the store</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:1"><small>the log</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:2"><small>last night's backup</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div><div style="--i:3"><small>a backup from 2024</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div></div>
+<section class="sec" id="forget">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="forget" data-lit="40">
+        <div class="forget__say rise">
+          <h2 class="rise__l">One word. Every copy.</h2>
+          <p class="rise__b">What is personal is sealed with a key that belongs to the person it is about. <strong>Forgetting destroys the key.</strong> The store, the log, last night's backup and the one from two years ago go dark in the same instant, and the rest of every row stays readable.</p>
+          <p class="forget__act rise__b"><code>forget caller</code><button class="btn btn--s" type="button" id="forget-btn" data-scope="page" data-go="Forget Ada" data-back="Put the drawing back">Forget Ada</button></p>
+          <p class="forget__count rise__b" aria-live="polite">Copies of her data you can read on this page: <b data-copies>13</b>. <span data-gone hidden>The line that carried them went dark too. Scroll up and look.</span></p>
+        </div>
+        <div class="copies">
+          <div style="--i:0"><small>the store</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div>
+          <div style="--i:1"><small>the log</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div>
+          <div style="--i:2"><small>last night's backup</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div>
+          <div style="--i:3"><small>a backup from 2024</small><p><span class="pd">Ada Marchetti</span><span class="pd">ada@example.org</span><span>The Left Hand of Darkness</span><span>due 14 January</span></p></div>
+        </div>
+      </div>
+      <p class="coda ind rise"><span class="rise__l">A leak you cannot write is a leak you never have.</span></p>
+      <i class="wa wa--l" data-wire="main" data-seal="off" style="top:100%"></i>
+    </div>
   </div>
 </section>
 
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">Compliance</span><h2>The paperwork writes itself.</h2><p class="lead">The compiler already knows what personal data a program holds, where it goes, and who sees it. So it writes the documents the law asks for.</p></div>
-  <div class="cards checks">
-    <div class="card reveal"><span class="ico">§</span><h3>GDPR, article 30</h3><p><code>skelpy processing</code> prints the record of processing, from the program itself.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">⤓</span><h3>Right of access</h3><p><code>skelpy person</code> prints as JSON everything held about one person.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">⌫</span><h3>Right to erasure</h3><p><code>skelpy forget</code> clears everything personal about one person, in the log and in every copy of it.</p></div>
-    <div class="card reveal"><span class="ico">⛨</span><h3>Cyber Resilience Act</h3><p><code>skelpy security</code> writes the security report the act asks for, and the software bill of materials.</p></div>
+<section class="sec onward">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="next" data-lit="30">
+        <i class="wa wa--l" data-wire="main" style="top:var(--next-y)"></i>
+        <a class="next__card" href="{{base}}ai/">
+          <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
+          <b>Next: the language your agent gets right.</b>
+          <span>Skelpy for AI agents →</span>
+        </a>
+      </div>
+      <div class="acts ind">
+        <a class="btn btn--ghost" href="{{base}}database/">The database</a>
+        <a class="btn btn--ghost" href="{{docs}}/design/personal.md">The design of personal data</a>
+      </div>
+    </div>
   </div>
-</section>
-
-<section class="cta">
-  <div class="glow" aria-hidden="true"></div>
-  <h2 class="reveal">A leak you cannot write is <span class="grad">a leak you never have.</span></h2>
-  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}ai/">Skelpy for AI agents</a></div>
 </section>
