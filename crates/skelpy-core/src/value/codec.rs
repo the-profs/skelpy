@@ -6,7 +6,7 @@ use super::list::shared_ends;
 use super::number::{Decimal, Fixed, Float, Width};
 use super::time::{Date, TimeOfDay, Zoned};
 use super::tree::Tree;
-use super::{Currency, Locked, Personal, Rec, Value};
+use super::{Currency, Locked, Personal, Rec, Shape, Value};
 use crate::zones::Zone;
 use std::sync::Arc;
 
@@ -69,7 +69,7 @@ pub struct NotAValue(pub String);
 /// # Errors
 /// When the bytes are not a value.
 pub fn int_field(bytes: &[u8], name: &str) -> Result<Option<i64>, NotAValue> {
-    let mut reader = Reader { bytes, at: 0, depth: 0 };
+    let mut reader = Reader::of(bytes);
     if reader.u8()? != REC {
         reader.at = 0;
         reader.skip()?;
@@ -202,7 +202,7 @@ pub fn size_apart(value: &Value, earlier: &Value, most: usize) -> Option<usize> 
 /// Bytes that are not one value, as the specification says: a kind byte it does not know, a length longer than the
 /// bytes left, a text that is not UTF-8, or bytes left after the value.
 pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
-    let mut reader = Reader { bytes, at: 0, depth: 0 };
+    let mut reader = Reader::of(bytes);
     let value = reader.value()?;
     if reader.at != bytes.len() {
         return Err(NotAValue(format!("{} bytes after the value", bytes.len() - reader.at)));
@@ -214,7 +214,7 @@ pub fn decode(bytes: &[u8]) -> Result<Value, NotAValue> {
 /// bytes that are not one, and where those start: the end of the bytes when all are values.
 #[must_use]
 pub fn decode_all(bytes: &[u8]) -> (Vec<Value>, usize) {
-    let mut reader = Reader { bytes, at: 0, depth: 0 };
+    let mut reader = Reader::of(bytes);
     let mut values = Vec::new();
     while reader.at < bytes.len() {
         let start = reader.at;
@@ -462,16 +462,76 @@ const NAMES: usize = 4096;
 thread_local! {
     static READ_NAMES: std::cell::RefCell<crate::map::Map<Box<[u8]>, Arc<str>>> =
         std::cell::RefCell::new(crate::map::Map::default());
+    // The shape of the record a thread read last at each depth of a value. The rows of a list, and the events of a log
+    // one after another, have the shape of the one before them: its names are then compared with the bytes read, and
+    // none is looked up, held again, or hashed into a shape. There are at most `MAX_DEPTH` of them.
+    static READ_SHAPES: std::cell::RefCell<Vec<Option<Arc<Shape>>>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
+// A name of a field or of a record, held once by all that read it on this thread.
+fn name_of(bytes: &[u8]) -> Result<Arc<str>, NotAValue> {
+    READ_NAMES.with_borrow_mut(|names| {
+        if let Some(name) = names.get(bytes) {
+            return Ok(name.clone());
+        }
+        let name: Arc<str> = std::str::from_utf8(bytes).map_err(|_| not_utf8())?.into();
+        if names.len() >= NAMES {
+            names.clear();
+        }
+        names.insert(bytes.into(), name.clone());
+        Ok(name)
+    })
+}
+
+// What is said of a text whose bytes are not one. It is made aside, as what is said of bytes that are not there is:
+// reading a value that is one makes none of it, and stays short.
+// The map of entries read, in the order of their keys, and the set of keys read: made apart from the readers, so that
+// what making one takes of the stack is not held while the values of a map, or the keys of either, are read.
+#[inline(never)]
+fn map_read(entries: Vec<(Key, Value)>) -> Value {
+    Value::Map(Tree::from_sorted(entries))
+}
+
+#[inline(never)]
+fn set_read(keys: Vec<Key>) -> Value {
+    Value::Set(Tree::from_sorted(keys.into_iter().map(|key| (key, ()))))
+}
+
+// The shape of a record read with these names and this type, which the record read next at its depth is read by.
+#[inline(never)]
+fn shape_read(depth: usize, names: &[Arc<str>], ty: Option<&(Arc<str>, i64)>) -> Arc<Shape> {
+    let shape = Shape::of(&names.iter().collect::<Vec<_>>(), ty);
+    READ_SHAPES.with_borrow_mut(|shapes| {
+        if shapes.len() <= depth {
+            shapes.resize(depth + 1, None);
+        }
+        shapes[depth] = Some(shape.clone());
+    });
+    shape
+}
+
+#[cold]
+fn not_utf8() -> NotAValue {
+    NotAValue("a text that is not UTF-8".to_string())
+}
+
+// What reads a few bytes is always put where it is called: left to the compiler, the four bytes of a length were a
+// call each, a tenth of what opening a log takes (docs/design/disk.md, "What reading costs").
+#[allow(clippy::inline_always)]
 impl<'a> Reader<'a> {
+    fn of(bytes: &'a [u8]) -> Reader<'a> {
+        Reader { bytes, at: 0, depth: 0 }
+    }
+
+    #[inline(always)]
     fn left(&self) -> usize {
         self.bytes.len() - self.at
     }
 
+    #[inline(always)]
     fn take(&mut self, n: usize) -> Result<&'a [u8], NotAValue> {
         if n > self.left() {
-            return Err(NotAValue(format!("{n} bytes asked at {}, and {} are left", self.at, self.left())));
+            return Err(self.cut_short(n));
         }
         let bytes = self.bytes;
         let piece = &bytes[self.at..self.at + n];
@@ -479,15 +539,23 @@ impl<'a> Reader<'a> {
         Ok(piece)
     }
 
+    #[cold]
+    fn cut_short(&self, n: usize) -> NotAValue {
+        NotAValue(format!("{n} bytes asked at {}, and {} are left", self.at, self.left()))
+    }
+
+    #[inline(always)]
     fn u8(&mut self) -> Result<u8, NotAValue> {
         Ok(self.take(1)?[0])
     }
 
+    #[inline(always)]
     fn u32(&mut self) -> Result<usize, NotAValue> {
         let b = self.take(4)?;
         Ok(u32::from_le_bytes([b[0], b[1], b[2], b[3]]) as usize)
     }
 
+    #[inline(always)]
     fn i64(&mut self) -> Result<i64, NotAValue> {
         let b = self.take(8)?;
         Ok(i64::from_le_bytes([b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7]]))
@@ -502,47 +570,89 @@ impl<'a> Reader<'a> {
     }
 
     // A count of items, which cannot be more than the bytes left, as each takes one at least.
+    #[inline(always)]
     fn count(&mut self) -> Result<usize, NotAValue> {
         let n = self.u32()?;
         if n > self.left() {
-            return Err(NotAValue(format!("{n} items, and {} bytes are left", self.left())));
+            return Err(self.too_many(n));
         }
         Ok(n)
     }
 
-    fn text(&mut self) -> Result<String, NotAValue> {
+    #[cold]
+    fn too_many(&self, n: usize) -> NotAValue {
+        NotAValue(format!("{n} items, and {} bytes are left", self.left()))
+    }
+
+    // The bytes a length says, as they are in what is read: a text's, or a name's.
+    #[inline(always)]
+    fn counted(&mut self) -> Result<&'a [u8], NotAValue> {
         let n = self.u32()?;
-        let bytes = self.take(n)?;
+        self.take(n)
+    }
+
+    // A text, where it is in the bytes read: what holds it copies it once, into the place it keeps it.
+    fn text(&mut self) -> Result<&'a str, NotAValue> {
         // A byte order mark at the start is part of the text.
-        String::from_utf8(bytes.to_vec()).map_err(|_| NotAValue("a text that is not UTF-8".to_string()))
+        std::str::from_utf8(self.counted()?).map_err(|_| not_utf8())
     }
 
     // A name of a field or of a record, held once.
     fn name(&mut self) -> Result<Arc<str>, NotAValue> {
-        let n = self.u32()?;
-        let bytes = self.take(n)?;
-        READ_NAMES.with_borrow_mut(|names| {
-            if let Some(name) = names.get(bytes) {
-                return Ok(name.clone());
-            }
-            let name: Arc<str> =
-                std::str::from_utf8(bytes).map_err(|_| NotAValue("a text that is not UTF-8".to_string()))?.into();
-            if names.len() >= NAMES {
-                names.clear();
-            }
-            names.insert(bytes.into(), name.clone());
-            Ok(name)
-        })
+        name_of(self.counted()?)
     }
 
-    fn fields(&mut self) -> Result<Vec<(Arc<str>, Value)>, NotAValue> {
-        let n = self.count()?;
-        let mut fields = Vec::with_capacity(n);
-        for _ in 0..n {
-            let name = self.name()?;
-            fields.push((name, self.value()?));
+    // A record, from its type's name and version on when it is `typed`: the names and the values of its fields. One of
+    // the shape of the record read before it at its depth takes that shape, its names found the same byte for byte.
+    // A name is text, and one that is none is refused where it stands: the names of the record before were found to
+    // be, and the bytes that are theirs are not looked at again.
+    #[inline(never)]
+    fn record(&mut self, typed: bool) -> Result<Value, NotAValue> {
+        let depth = self.depth;
+        let last = READ_SHAPES.with_borrow(|shapes| shapes.get(depth).cloned().flatten());
+        let held = last.as_ref().and_then(|shape| shape.ty().as_ref());
+        // The name of the type, when it is not the one the record before has.
+        let (mut said, mut version) = (None, 0);
+        if typed {
+            let name = self.counted()?;
+            if held.is_none_or(|(held, _)| held.as_bytes() != name) {
+                said = Some(name_of(name)?);
+            }
+            version = self.i64()?;
         }
-        Ok(fields)
+        let same_type = match held {
+            Some((_, held)) => typed && said.is_none() && *held == version,
+            None => !typed,
+        };
+        let n = self.count()?;
+        let before = last.as_ref().filter(|shape| same_type && shape.names().len() == n);
+        let mut values = Vec::with_capacity(n);
+        // The names, once one is not the name the shape before has there.
+        let mut own: Option<Vec<Arc<str>>> = None;
+        for at in 0..n {
+            let name = self.counted()?;
+            if own.is_none() && before.is_none_or(|shape| shape.names()[at].as_bytes() != name) {
+                let same = before.map_or(&[][..], |shape| &shape.names()[..at]);
+                let mut names = Vec::with_capacity(n);
+                names.extend_from_slice(same);
+                own = Some(names);
+            }
+            if let Some(names) = &mut own {
+                names.push(name_of(name)?);
+            }
+            values.push(self.value()?);
+        }
+        let fits = own.is_none() && before.is_some();
+        let shape = match last {
+            Some(shape) if fits => shape,
+            last => {
+                // The type the bytes name, or the one of the record before, of another version or of other fields.
+                let held = last.as_ref().and_then(|shape| shape.ty().as_ref()).map(|(name, _)| name.clone());
+                let ty = if typed { said.or(held).map(|name| (name, version)) } else { None };
+                shape_read(depth, &own.unwrap_or_default(), ty.as_ref())
+            }
+        };
+        Ok(Value::Rec(Rec::of(shape, values.into_iter())))
     }
 
     // The next key of a map or a set, which goes after the one before.
@@ -570,10 +680,16 @@ impl<'a> Reader<'a> {
         skipped
     }
 
+    #[cold]
+    fn too_deep() -> NotAValue {
+        NotAValue(format!("a value nested deeper than {MAX_DEPTH}"))
+    }
+
     // One level deeper, refused past `MAX_DEPTH`.
+    #[inline(always)]
     fn enter(&mut self) -> Result<(), NotAValue> {
         if self.depth >= MAX_DEPTH {
-            return Err(NotAValue(format!("a value nested deeper than {MAX_DEPTH}")));
+            return Err(Reader::too_deep());
         }
         self.depth += 1;
         Ok(())
@@ -658,6 +774,11 @@ impl<'a> Reader<'a> {
         Ok(())
     }
 
+    // A value, one level deeper. What a level takes of the stack of the thread that reads is this, which waits for the
+    // value to take the level back, and the reader of what holds the value: `value_inner` is left for that reader, and
+    // is not waited in. A value nests `MAX_DEPTH` deep, and is read on a stack an eighth of a thread's
+    // (`bytes_nested_deeper_than_a_reader_walks_are_not_a_value_and_run_no_reader_out_of_its_stack`).
+    #[inline(never)]
     fn value(&mut self) -> Result<Value, NotAValue> {
         self.enter()?;
         let value = self.value_inner();
@@ -665,10 +786,22 @@ impl<'a> Reader<'a> {
         value
     }
 
-    #[allow(clippy::too_many_lines)]
+    // A value, by the byte that says its kind. One that holds values is read by a reader of its own, the last thing
+    // done here, so nothing of this one stays on the stack while the values it holds are read.
+    #[inline(never)]
     fn value_inner(&mut self) -> Result<Value, NotAValue> {
         let kind = self.u8()?;
         Ok(match kind {
+            LIST => return self.list(),
+            REC => return self.record(false),
+            TYPED => return self.record(true),
+            TUPLE => return self.tuple(),
+            MAP => return self.map(),
+            SET => return self.set(),
+            HELD => return self.held(),
+            SOME | OK | ERR => return self.wrapped(kind),
+            PERSONAL | PERSONAL_UNTIL => return self.personal(kind == PERSONAL_UNTIL),
+            LOCKED | LOCKED_UNTIL => return self.locked(kind == LOCKED_UNTIL),
             NONE => Value::None,
             // A byte other than 1 is false.
             BOOL => Value::Bool(self.u8()? == 1),
@@ -715,31 +848,6 @@ impl<'a> Reader<'a> {
                 let n = self.u32()?;
                 Value::Bytes(self.take(n)?.into())
             }
-            TUPLE => {
-                let n = self.count()?;
-                if n < 2 {
-                    return Err(NotAValue(format!("a tuple of {n}")));
-                }
-                Value::Tuple((0..n).map(|_| self.value()).collect::<Result<_, _>>()?)
-            }
-            MAP => {
-                let n = self.count()?;
-                let mut entries: Vec<(Key, Value)> = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let key = self.key(entries.last().map(|(key, _)| key))?;
-                    entries.push((key, self.value()?));
-                }
-                Value::Map(Tree::from_sorted(entries))
-            }
-            SET => {
-                let n = self.count()?;
-                let mut keys: Vec<Key> = Vec::with_capacity(n);
-                for _ in 0..n {
-                    let key = self.key(keys.last())?;
-                    keys.push(key);
-                }
-                Value::Set(Tree::from_sorted(keys.into_iter().map(|key| (key, ()))))
-            }
             TEXT => Value::Text(self.text()?.into()),
             ID => {
                 let mut bytes = [0; 16];
@@ -749,65 +857,202 @@ impl<'a> Reader<'a> {
             MONEY => {
                 let amount = self.i64()?;
                 let code = self.text()?;
-                let currency = Currency::of(&code)
+                let currency = Currency::of(code)
                     .ok_or_else(|| NotAValue(format!("a currency that is not three capital letters, {code}")))?;
                 Value::Money { amount, currency }
             }
-            LIST => {
-                let n = self.count()?;
-                let mut items = Vec::with_capacity(n);
-                for _ in 0..n {
-                    items.push(self.value()?);
-                }
-                Value::List(items.into())
-            }
-            REC => Value::Rec(Rec::new(self.fields()?, None)),
-            TYPED => {
-                let name = self.name()?;
-                let version = self.i64()?;
-                Value::Rec(Rec::new(self.fields()?, Some((name, version))))
-            }
             TAG => Value::Tag(self.name()?),
-            HELD => {
-                let tag = self.name()?;
-                let n = self.count()?;
-                if n == 0 {
-                    return Err(NotAValue(format!("a tag {tag} that holds none")));
-                }
-                let values = (0..n).map(|_| self.value()).collect::<Result<Vec<_>, _>>()?;
-                Value::Held(Held::new(tag, values.into_iter()))
-            }
-            SOME => Value::Some(Arc::new(self.value()?)),
-            OK => Value::Ok(Arc::new(self.value()?)),
-            ERR => Value::Err(Arc::new(self.value()?)),
-            PERSONAL | PERSONAL_UNTIL => {
-                let until = if kind == PERSONAL_UNTIL { Some(self.i64()?) } else { None };
-                let subject = self.value()?;
-                let value = self.value()?;
-                Value::Personal(Arc::new(Personal { subject, value, until, readers: Vec::new() }))
-            }
             FORGOTTEN => Value::Forgotten,
             SEALED => Value::Sealed,
-            LOCKED | LOCKED_UNTIL => {
-                let until = if kind == LOCKED_UNTIL { Some(self.i64()?) } else { None };
-                let subject = self.value()?;
-                let n = self.u32()?;
-                Value::Locked(Arc::new(Locked { subject, sealed: self.take(n)?.to_vec(), until }))
-            }
             other => return Err(NotAValue(format!("no kind is the byte {other}"))),
         })
+    }
+
+    // So many values, one after another.
+    #[inline(always)]
+    fn values(&mut self, n: usize) -> Result<Vec<Value>, NotAValue> {
+        let mut values = Vec::with_capacity(n);
+        for _ in 0..n {
+            values.push(self.value()?);
+        }
+        Ok(values)
+    }
+
+    #[inline(never)]
+    fn list(&mut self) -> Result<Value, NotAValue> {
+        let n = self.count()?;
+        Ok(Value::List(self.values(n)?.into()))
+    }
+
+    #[inline(never)]
+    fn tuple(&mut self) -> Result<Value, NotAValue> {
+        let n = self.count()?;
+        if n < 2 {
+            return Err(NotAValue(format!("a tuple of {n}")));
+        }
+        Ok(Value::Tuple(self.values(n)?.into()))
+    }
+
+    #[inline(never)]
+    fn map(&mut self) -> Result<Value, NotAValue> {
+        let n = self.count()?;
+        let mut entries: Vec<(Key, Value)> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let key = self.key(entries.last().map(|(key, _)| key))?;
+            entries.push((key, self.value()?));
+        }
+        Ok(map_read(entries))
+    }
+
+    #[inline(never)]
+    fn set(&mut self) -> Result<Value, NotAValue> {
+        let n = self.count()?;
+        let mut keys: Vec<Key> = Vec::with_capacity(n);
+        for _ in 0..n {
+            let key = self.key(keys.last())?;
+            keys.push(key);
+        }
+        Ok(set_read(keys))
+    }
+
+    // A tag and the values it holds.
+    #[inline(never)]
+    fn held(&mut self) -> Result<Value, NotAValue> {
+        let tag = self.name()?;
+        let n = self.count()?;
+        if n == 0 {
+            return Err(NotAValue(format!("a tag {tag} that holds none")));
+        }
+        Ok(Value::Held(Held::new(tag, self.values(n)?.into_iter())))
+    }
+
+    // The value `some`, `ok`, or `err` holds, as the byte of the kind says.
+    #[inline(never)]
+    fn wrapped(&mut self, kind: u8) -> Result<Value, NotAValue> {
+        let inner = Arc::new(self.value()?);
+        Ok(match kind {
+            SOME => Value::Some(inner),
+            OK => Value::Ok(inner),
+            _ => Value::Err(inner),
+        })
+    }
+
+    // A person's value: until when it is kept, when it is for a time, whose it is, and the value.
+    #[inline(never)]
+    fn personal(&mut self, timed: bool) -> Result<Value, NotAValue> {
+        let until = if timed { Some(self.i64()?) } else { None };
+        let subject = self.value()?;
+        let value = self.value()?;
+        Ok(Value::Personal(Arc::new(Personal { subject, value, until, readers: Vec::new() })))
+    }
+
+    // A person's value sealed with their key.
+    #[inline(never)]
+    fn locked(&mut self, timed: bool) -> Result<Value, NotAValue> {
+        let until = if timed { Some(self.i64()?) } else { None };
+        let subject = self.value()?;
+        let n = self.u32()?;
+        Ok(Value::Locked(Arc::new(Locked { subject, sealed: self.take(n)?.to_vec(), until })))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{size, size_apart, size_within};
-    use crate::value::Value;
+    use super::{decode, encode, not_utf8, size, size_apart, size_within};
     use crate::value::key::{Key, map_of, set_of};
     use crate::value::list::List;
+    use crate::value::{Rec, Value};
+    use std::sync::Arc;
 
     fn key(n: i64) -> Key {
         Key::of(Value::Int(n)).expect("a key")
+    }
+
+    // A record read after another at its depth is the record written, whatever the two have in common: the names, some
+    // of them, the type, or nothing; and those of the same names and type share them.
+    #[test]
+    fn a_record_read_after_another_is_the_one_written() {
+        let of = |ty: Option<(&str, i64)>, fields: &[(&str, i64)]| {
+            let fields = fields.iter().map(|(name, n)| (Arc::from(*name), Value::Int(*n))).collect();
+            Value::Rec(Rec::new(fields, ty.map(|(name, version)| (Arc::from(name), version))))
+        };
+        let rows = vec![
+            of(Some(("Crate", 2)), &[("id", 1), ("shelf", 4), ("qty", 9)]),
+            of(Some(("Crate", 2)), &[("id", 2), ("shelf", 4), ("qty", 3)]),
+            // The names of the one before, of another version, of another type, and of none.
+            of(Some(("Crate", 3)), &[("id", 3), ("shelf", 4), ("qty", 3)]),
+            of(Some(("Crane", 3)), &[("id", 4), ("shelf", 4), ("qty", 3)]),
+            of(None, &[("id", 5), ("shelf", 4), ("qty", 3)]),
+            // Its first names and then another, one name fewer, one more, the same in another order, and one twice.
+            of(None, &[("id", 6), ("shelf", 4), ("weight", 3)]),
+            of(None, &[("id", 7), ("shelf", 4)]),
+            of(None, &[("id", 8), ("shelf", 4), ("qty", 3), ("weight", 1)]),
+            of(None, &[("weight", 1), ("qty", 3), ("shelf", 4), ("id", 9)]),
+            of(None, &[("id", 10), ("id", 11)]),
+            of(None, &[]),
+            of(Some(("Empty", 1)), &[]),
+            of(None, &[]),
+            of(Some(("Crate", 2)), &[("id", 12), ("shelf", 4), ("qty", 9)]),
+            of(Some(("Crate", 2)), &[("id", 13), ("shelf", 4), ("qty", 9)]),
+        ];
+        // Each holds one of the same names a level deeper, where the one before it is another.
+        let nested: Vec<Value> = rows
+            .iter()
+            .map(|row| Value::Rec(Rec::new(vec![("row".into(), row.clone()), ("n".into(), Value::Int(0))], None)))
+            .collect();
+        for written in [Value::List(rows.clone().into()), Value::List(nested.into())] {
+            let bytes = encode(&written).expect("bytes");
+            // Read twice: the second time each depth begins with the shape the first left there.
+            for _ in 0..2 {
+                assert_eq!(decode(&bytes), Ok(written.clone()));
+            }
+        }
+        let Ok(Value::List(read)) = decode(&encode(&Value::List(rows.into())).expect("bytes")) else {
+            panic!("a list reads as one")
+        };
+        let shape = |at: usize| match &read[at] {
+            Value::Rec(rec) => rec.shape().clone(),
+            other => panic!("a record reads as one, not {other:?}"),
+        };
+        assert!(Arc::ptr_eq(&shape(0), &shape(1)));
+        assert!(Arc::ptr_eq(&shape(0), &shape(14)));
+        assert!(!Arc::ptr_eq(&shape(1), &shape(2)));
+        assert_eq!(shape(9).names().len(), 2);
+        // A name that is no text is refused wherever it stands, the shape before it having a name there or not.
+        let no_text = Err(not_utf8());
+        let good = encode(&Value::List(vec![of(None, &[("id", 1), ("qty", 2)]); 2].into())).expect("bytes");
+        let at = good.windows(3).rposition(|name| name == b"qty").expect("the name");
+        let mut bad = good.clone();
+        bad[at] = 0xff;
+        assert!(decode(&good).is_ok());
+        assert_eq!(decode(&bad), no_text);
+        // So is the name of a type: of a record alone, of one of no fields, and of one after a record of its fields,
+        // which leaves a shape of another type, or of none, where it is read.
+        let spoiled = |written: &Value, name: &[u8]| {
+            let mut bytes = encode(written).expect("bytes");
+            let at = bytes.windows(name.len()).rposition(|part| part == name).expect("the name");
+            bytes[at] = 0xff;
+            bytes
+        };
+        let alone = of(Some(("Crate", 2)), &[("id", 1), ("qty", 2)]);
+        let after = |ty| Value::List(vec![of(ty, &[("id", 1), ("qty", 2)]), alone.clone()].into());
+        for written in [alone.clone(), of(Some(("Crate", 2)), &[]), after(Some(("Crate", 2))), after(None)] {
+            assert_eq!(decode(&encode(&written).expect("bytes")), Ok(written.clone()));
+            assert_eq!(decode(&spoiled(&written, b"Crate")), no_text);
+        }
+        // It is refused where it stands: before what is read after it, whatever that is. Bytes that end after the name
+        // of a type that is no text are refused for the name, and those that end after one that is, for their end.
+        let whole = encode(&alone).expect("bytes");
+        let end = whole.windows(5).position(|part| part == b"Crate").expect("the name") + 5;
+        let mut cut = whole[..end].to_vec();
+        assert!(decode(&cut).is_err_and(|err| err != not_utf8()));
+        cut[end - 1] = 0xff;
+        assert_eq!(decode(&cut), Err(not_utf8()));
+        // And a name of the record before, read again, is the text it was: no other bytes pass for it.
+        let pair = Value::List(vec![alone.clone(), alone.clone()].into());
+        assert_eq!(decode(&spoiled(&pair, b"Crate")), no_text);
+        assert_eq!(decode(&spoiled(&pair, b"qty")), no_text);
+        assert_eq!(decode(&encode(&pair).expect("bytes")), Ok(pair));
     }
 
     // What a write gives a list, a map, or a set is what it changes of the one there, whatever both hold.

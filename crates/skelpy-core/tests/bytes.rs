@@ -2,8 +2,9 @@
 //! specification, read and written again to the same bytes, and every frame of the logs of the cases kept in the file
 //! form, which the releases of the TypeScript build wrote.
 
-use skelpy_core::value::Value;
 use skelpy_core::value::codec::{decode, decode_all, encode, int_field};
+use skelpy_core::value::key::{Key, map_of};
+use skelpy_core::value::{Held, Personal, Rec, Value};
 use std::path::{Path, PathBuf};
 
 fn root() -> PathBuf {
@@ -158,14 +159,19 @@ fn values_one_after_another_are_read_up_to_the_first_that_is_not_one() {
     assert_eq!(decode_all(&joined), (vec![Value::Int(1), Value::text("x")], whole));
 }
 
-// Bytes of lists one inside the other, `levels` deep, the innermost holding `none`.
-fn nested(levels: usize) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity(levels * 5 + 1);
+// Bytes of values one inside the other, `levels` deep, each begun by the bytes `open`, the innermost `none`.
+fn nested_in(open: &[u8], levels: usize) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(levels * open.len() + 1);
     for _ in 1..levels {
-        bytes.extend_from_slice(&[6, 1, 0, 0, 0]);
+        bytes.extend_from_slice(open);
     }
     bytes.push(0);
     bytes
+}
+
+// Bytes of lists one inside the other, `levels` deep, the innermost holding `none`.
+fn nested(levels: usize) -> Vec<u8> {
+    nested_in(&[6, 1, 0, 0, 0], levels)
 }
 
 #[test]
@@ -190,6 +196,43 @@ fn bytes_nested_deeper_than_a_reader_walks_are_not_a_value_and_run_no_reader_out
             assert_eq!(decode_all(&nested(1_000_000)).0, Vec::<Value>::new());
             let deeper = Value::List(vec![value].into());
             assert!(encode(&deeper).is_err() && size(&deeper).is_err());
+            // Bytes that are no value, which a reader walks as deep before it finds so: a set and a map whose key is
+            // a set or a map, and a person's value, as it is or sealed, whose subject is one.
+            for open in [&[27, 1, 0, 0, 0][..], &[26, 1, 0, 0, 0], &[10], &[14]] {
+                for levels in [MAX_DEPTH, MAX_DEPTH + 1, 1_000_000] {
+                    let bytes = nested_in(open, levels);
+                    assert!(decode(&bytes).is_err());
+                    assert!(!matches!(int_field(&bytes, "seq"), Ok(Some(_))));
+                }
+            }
+            // And so is each other value that holds values, as deep: records, one in two of a type, each read into
+            // the shape of the one read before it at its depth, tuples, maps, tags, `some`, and a person's values.
+            let holds: [fn(usize, Value) -> Value; 6] = [
+                |level, held| {
+                    Value::Rec(Rec::new(vec![("in".into(), held)], (level % 2 == 0).then(|| ("Box".into(), 1))))
+                },
+                |_, held| Value::Tuple(vec![Value::Int(0), held].into()),
+                |_, held| Value::Map(map_of(vec![(Key::of(Value::Int(0)).expect("a key"), held)])),
+                |_, held| Value::Held(Held::new("Box".into(), vec![held].into_iter())),
+                |_, held| Value::Some(held.into()),
+                |_, value| {
+                    Value::Personal(
+                        Personal { subject: Value::Id([7; 16]), value, until: None, readers: vec![] }.into(),
+                    )
+                },
+            ];
+            for hold in holds {
+                let value = (1..MAX_DEPTH).fold(Value::Int(1), |held, level| hold(level, held));
+                let bytes = encode(&value).expect("its bytes");
+                assert_eq!(size(&value), Ok(bytes.len()));
+                assert_eq!(value.depth(), MAX_DEPTH);
+                // Twice: the second time each record is read by the shape the first left at its depth.
+                for _ in 0..2 {
+                    assert_eq!(decode(&bytes).as_ref(), Ok(&value));
+                }
+                let deeper = hold(0, value);
+                assert!(encode(&deeper).is_err() && size(&deeper).is_err());
+            }
         })
         .expect("a thread")
         .join();

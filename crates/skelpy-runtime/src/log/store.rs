@@ -5,7 +5,7 @@
 //! What it `expect`s is its own: a store always has a segment, and a value of the log always has bytes.
 #![allow(clippy::missing_panics_doc)]
 
-use super::archive::{Archive, anchor_of, check_file};
+use super::archive::{Archive, Record, anchor_of, check_file, record_of};
 use super::find::{Finder, finder_bytes, terms_of};
 use super::restore::RESTORED;
 use crate::disk::{self, replace_file, sync_dir};
@@ -16,6 +16,7 @@ use skelpy_core::value::{Value, hex};
 use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 /// What a store keeps in its folder under a name a node may have, of letters, digits, and `-`
 /// ([the store](../../../../docs/spec/log.md#the-store)). The log of a node that a server keeps in a folder of the
@@ -102,6 +103,103 @@ pub struct Checkpoint {
     pub value: Value,
 }
 
+/// What a checkpoint written changed of those a store's folder holds: the frame it is of, its time, and the frames of
+/// those taken away.
+#[derive(Debug)]
+pub struct Checkpointed {
+    n: u64,
+    time: Option<i64>,
+    gone: Vec<u64>,
+}
+
+/// A checkpoint written in the folder of a store, beside the last, of which only the last two are kept. It reads
+/// nothing a store holds in memory, so a thread that does not hold the store writes it, and the store is then told
+/// (`Store::checkpointed`).
+///
+/// # Errors
+/// When the disk refuses.
+pub fn write_checkpoint(store: &Path, checkpoint: &Checkpoint) -> Result<Checkpointed, Trouble> {
+    let mut bytes = CHECKPOINT.to_vec();
+    bytes.extend_from_slice(&checkpoint.n.to_le_bytes());
+    bytes.extend_from_slice(&checkpoint.seq.to_le_bytes());
+    bytes.extend_from_slice(&framed(&checkpoint.value, None));
+    let dir = store.join("checkpoints");
+    replace_file(&dir.join(format!("{:016}.ckp", checkpoint.n)), &bytes)?;
+    let time = match checkpoint.value.field("time") {
+        Some(Value::Int(time)) => Some(*time),
+        _ => None,
+    };
+    let mut held = checkpoint_paths(&dir)?;
+    let mut gone = Vec::new();
+    while held.len() > KEPT {
+        let path = held.remove(0);
+        disk::remove(&path)?;
+        gone.extend(number_of(&path));
+    }
+    sync_dir(&dir)?;
+    Ok(Checkpointed { n: checkpoint.n, time, gone })
+}
+
+/// A full segment of a store, as what makes it ready for the archive reads it: its first frame, its file, how many
+/// frames it holds, and how many times the store had written a segment again when it was said.
+#[derive(Clone, Debug)]
+pub struct Full {
+    first: u64,
+    path: PathBuf,
+    frames: u64,
+    written_again: u64,
+}
+
+/// A full segment ready for the archive: its record, and the bytes of its index and of its finder, each when the file
+/// was not beside it. It is the store's segment for as long as the store writes no segment again.
+#[derive(Debug)]
+pub struct Ready {
+    path: PathBuf,
+    record: Record,
+    written_again: u64,
+    index: Option<Vec<u8>>,
+    finder: Option<Vec<u8>>,
+}
+
+/// A full segment made ready for the archive: its record, from its bytes, and its index and its finder where they are
+/// not beside it. It reads the segment, which is 64 MiB, and nothing a store holds in memory; it writes nothing, so a
+/// thread that does not hold the store makes a segment ready while the store reads and writes what is beside it, and
+/// the store then writes what is missing and moves the segment (`Store::archive_segments`). A full segment is written
+/// again only by a forget, and what was made ready before one is not taken.
+///
+/// # Errors
+/// When the segment does not read.
+pub fn ready_segment(full: &Full, salt: Option<&[u8]>) -> Result<Ready, Trouble> {
+    let bytes = fs::read(&full.path)?;
+    // Its index goes with it, made when it is not there.
+    let index = if full.path.with_extension("idx").exists() {
+        None
+    } else {
+        Some(index_bytes(&index_in(&bytes, &full.path, salt)?))
+    };
+    // And its finder, made when it is not there, as when the store was opened from a checkpoint inside it.
+    let finder = if Finder::open(&full.path.with_extension("find"), full.first)?.is_none() {
+        Some(finder_in(&bytes, &full.path, full.first, salt)?)
+    } else {
+        None
+    };
+    let record = record_of(full.first, &bytes, Some(full.frames), salt)?;
+    Ok(Ready { path: full.path.clone(), record, written_again: full.written_again, index, finder })
+}
+
+/// Of the full segments of a store's folder, those whose frames all come at or before its oldest checkpoint, made
+/// ready for the archive, the first of them first, up to one that could not be: the store makes that one ready
+/// itself when it moves it, and says what is wrong of it.
+#[must_use]
+pub fn ready_segments(store: &Path, full: &[Full], salt: Option<&[u8]>) -> Vec<Ready> {
+    let oldest = checkpoint_paths(&store.join("checkpoints")).ok().and_then(|paths| number_of(paths.first()?));
+    let Some(n) = oldest else { return Vec::new() };
+    full.iter()
+        .take_while(|full| full.first + full.frames <= n + 1)
+        .map_while(|full| ready_segment(full, salt).ok())
+        .collect()
+}
+
 /// What a crash cut from the end of the log, which no commit had answered.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cut {
@@ -186,6 +284,12 @@ pub struct Store {
     found_until: usize,
     // How many bytes a segment takes before the next is begun.
     segment_bytes: u64,
+    // How many times a segment was written again: what was made ready of a segment before is no longer the segment's.
+    written_again: u64,
+    // Whether the index and the finder of a segment that became full are written off the thread that appends
+    // (`write_beside_off`), and the thread that is writing them.
+    beside_off: bool,
+    beside: Mutex<Beside>,
     // The segments moved out of `segments/`, sealed in their chain.
     archive: Option<Archive>,
     // The time of each checkpoint of `checkpoints/` by its frame, as it was written or read once.
@@ -205,6 +309,35 @@ enum Trust {
     NotEnd,
     // Nothing: it was opened only to be looked at.
     Nothing,
+}
+
+// The thread that writes the index and the finder of a segment that became full, when another than the one that
+// appends does. What reads or changes what is beside a full segment waits for it first, and so does the end of the store.
+#[derive(Default)]
+struct Beside(Option<std::thread::JoinHandle<()>>);
+
+impl Beside {
+    fn wait(&mut self) {
+        if let Some(writing) = self.0.take() {
+            let _ = writing.join();
+        }
+    }
+}
+
+impl Drop for Beside {
+    fn drop(&mut self) {
+        self.wait();
+    }
+}
+
+// What is beside a full segment: its index, and its finder when the store read each of its events; otherwise the
+// finder is made when the segment is archived.
+fn write_beside(path: &Path, first: u64, index: &[(u64, u64)], finds: Option<Vec<(u64, u64)>>) -> io::Result<()> {
+    replace_file(&path.with_extension("idx"), &index_bytes(index))?;
+    if let Some(finds) = finds {
+        replace_file(&path.with_extension("find"), &finder_bytes(first, finds))?;
+    }
+    Ok(())
 }
 
 fn segment_name(first: u64) -> String {
@@ -292,6 +425,9 @@ impl Store {
             finds_whole: true,
             found_until: 0,
             segment_bytes: SEGMENT_BYTES,
+            written_again: 0,
+            beside_off: false,
+            beside: Mutex::default(),
             archive: None,
             times: std::collections::HashMap::new(),
             trust: Trust::Whole,
@@ -432,6 +568,9 @@ impl Store {
             finds_whole,
             found_until: 0,
             segment_bytes: SEGMENT_BYTES,
+            written_again: 0,
+            beside_off: false,
+            beside: Mutex::default(),
             archive,
             times,
             trust: if reading.looks() { Trust::Nothing } else { Trust::Whole },
@@ -449,6 +588,19 @@ impl Store {
     /// Segments of this many bytes from now on, as a test of many segments asks of a store that is open.
     pub fn set_segment_bytes(&mut self, bytes: u64) {
         self.segment_bytes = bytes;
+    }
+
+    /// From now on the index and the finder of a segment that became full are written by another thread than the
+    /// one that appends: putting in order what finds the events of 64 MiB of them takes tens of milliseconds, which a
+    /// server does not stop for. Neither is needed for the log to be right: one that is not there is made from its
+    /// segment when it is asked for.
+    pub fn write_beside_off(&mut self) {
+        self.beside_off = true;
+    }
+
+    // What is beside each full segment is there, or will not be: the thread that was writing it is done.
+    fn settle(&self) {
+        self.beside.lock().unwrap_or_else(std::sync::PoisonError::into_inner).wait();
     }
 
     /// Its folder.
@@ -471,11 +623,12 @@ impl Store {
 
     /// Frames appended to the last segment, one write, which is on disk when `sync` returns: the frames of a commit,
     /// or of the commits of a turn, which share it. A write the disk refuses leaves the segment as it was: what of it was
-    /// written is cut away, and where that is refused too, nothing more is appended.
+    /// written is cut away, and where that is refused too, nothing more is appended. How many bytes the frames take in
+    /// the segment.
     ///
     /// # Errors
     /// When the disk refuses, or refused to cut an earlier write away.
-    pub fn append(&mut self, values: &[Value]) -> Result<(), Trouble> {
+    pub fn append(&mut self, values: &[Value]) -> Result<u64, Trouble> {
         if matches!(self.trust, Trust::NotEnd | Trust::Nothing) {
             return damage("an earlier write was left half made, and is cut away when the log is next opened");
         }
@@ -503,7 +656,7 @@ impl Store {
         segment.len += bytes.len() as u64;
         self.unsynced += bytes.len() as u64;
         self.next += values.len() as u64;
-        Ok(())
+        Ok(bytes.len() as u64)
     }
 
     /// Whether what follows its last frame is not known, a write the disk refused having been left half made: nothing is
@@ -534,17 +687,27 @@ impl Store {
     fn begin_segment(&mut self) -> Result<(), Trouble> {
         self.sync()?;
         let full = self.segments.last().expect("a segment");
-        replace_file(&full.path.with_extension("idx"), &index_bytes(&self.index))?;
-        // Its finder, when the store read each of its events; otherwise it is made when the segment is archived.
-        if self.finds_whole {
-            replace_file(&full.path.with_extension("find"), &finder_bytes(full.first, self.finds.clone()))?;
+        let (full_path, first) = (full.path.clone(), full.first);
+        if !self.beside_off {
+            write_beside(&full_path, first, &self.index, self.finds_whole.then(|| self.finds.clone()))?;
         }
         let path = self.dir.join("segments").join(segment_name(self.next));
         replace_file(&path, &segment_head(self.next))?;
         self.last = OpenOptions::new().append(true).open(&path)?;
         self.segments.push(Segment { first: self.next, path, len: HEAD });
-        self.index.clear();
-        self.finds.clear();
+        if self.beside_off {
+            // The next segment is there, so nothing more is appended to the full one: what the store holds of it is
+            // given to a thread that writes it, one segment's at a time. Where no thread starts, it is not written.
+            self.settle();
+            let (index, finds) = (std::mem::take(&mut self.index), std::mem::take(&mut self.finds));
+            let finds = self.finds_whole.then_some(finds);
+            let write = move || drop(write_beside(&full_path, first, &index, finds));
+            let writing = std::thread::Builder::new().name("skelpy-segment".into()).spawn(write);
+            *self.beside.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Beside(writing.ok());
+        } else {
+            self.index.clear();
+            self.finds.clear();
+        }
         self.finds_whole = true;
         Ok(())
     }
@@ -637,6 +800,7 @@ impl Store {
 
     // The index of a full segment, or the one made from it when it has none.
     fn index_of(&self, segment: &Segment) -> Result<Vec<(u64, u64)>, Trouble> {
+        self.settle();
         match read_index(&segment.path.with_extension("idx")) {
             Ok(index) => Ok(index),
             Err(Trouble::Io(err)) if err.kind() == io::ErrorKind::NotFound => self.make_index(segment),
@@ -759,6 +923,7 @@ impl Store {
         } else if self.segments.last().is_some_and(|held| held.first == segment.first) {
             None
         } else {
+            self.settle();
             match Finder::open(&segment.path.with_extension("find"), segment.first)? {
                 Some(mut finder) => {
                     let mut seqs = finder.seqs(hashes)?;
@@ -851,7 +1016,7 @@ impl Store {
                         break;
                     }
                     let segment = Segment { first: one.first, path: path.clone(), len: one.bytes };
-                    replace_file(&find, &make_finder_of(&segment, self.salt.as_deref())?)?;
+                    replace_file(&find, &make_finder_of(&segment.path, segment.first, self.salt.as_deref())?)?;
                     read += one.bytes;
                     made = true;
                 }
@@ -866,25 +1031,20 @@ impl Store {
     /// # Errors
     /// When the disk refuses.
     pub fn checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<(), Trouble> {
-        let mut bytes = CHECKPOINT.to_vec();
-        bytes.extend_from_slice(&checkpoint.n.to_le_bytes());
-        bytes.extend_from_slice(&checkpoint.seq.to_le_bytes());
-        bytes.extend_from_slice(&framed(&checkpoint.value, None));
-        let dir = self.dir.join("checkpoints");
-        replace_file(&dir.join(format!("{:016}.ckp", checkpoint.n)), &bytes)?;
-        if let Some(Value::Int(time)) = checkpoint.value.field("time") {
-            self.times.insert(checkpoint.n, *time);
-        }
-        let mut held = checkpoint_paths(&dir)?;
-        while held.len() > KEPT {
-            let gone = held.remove(0);
-            disk::remove(&gone)?;
-            if let Some(n) = number_of(&gone) {
-                self.times.remove(&n);
-            }
-        }
-        sync_dir(&dir)?;
+        let written = write_checkpoint(&self.dir, checkpoint)?;
+        self.checkpointed(&written);
         Ok(())
+    }
+
+    /// A checkpoint that was written in the store's folder (`write_checkpoint`), which the store is told of: it keeps
+    /// the time of each checkpoint that is there.
+    pub fn checkpointed(&mut self, written: &Checkpointed) {
+        if let Some(time) = written.time {
+            self.times.insert(written.n, time);
+        }
+        for n in &written.gone {
+            self.times.remove(n);
+        }
     }
 
     /// The root written again, whole.
@@ -917,6 +1077,7 @@ impl Store {
         keep: Option<u64>,
         change: &mut impl FnMut(Value) -> Value,
     ) -> Result<(), Trouble> {
+        self.settle();
         let mut wanted = seqs.to_vec();
         wanted.sort_unstable();
         wanted.dedup();
@@ -974,6 +1135,7 @@ impl Store {
                 disk::remove(&idx)?;
                 sync_dir(&self.dir.join("segments"))?;
             }
+            self.written_again += 1;
             replace_file(&segment.path, &out)?;
             self.segments[at].len = out.len() as u64;
             if last {
@@ -994,19 +1156,40 @@ impl Store {
     /// # Errors
     /// When a segment does not read, or the disk refuses.
     pub fn archive_old(&mut self, keep_checkpoint: bool) -> Result<bool, Trouble> {
-        self.archive_segments(keep_checkpoint.then_some(DAY))
+        self.archive_segments(keep_checkpoint.then_some(DAY), Vec::new())
+    }
+
+    /// The full segments, each as what makes it ready for the archive reads it (`ready_segments`): all but the last,
+    /// and none of a store that archives nothing more until it is opened again.
+    #[must_use]
+    pub fn full_segments(&self) -> Vec<Full> {
+        if self.trust != Trust::Whole {
+            return Vec::new();
+        }
+        self.settle();
+        self.segments
+            .windows(2)
+            .map(|pair| Full {
+                first: pair[0].first,
+                path: pair[0].path.clone(),
+                frames: pair[1].first - pair[0].first,
+                written_again: self.written_again,
+            })
+            .collect()
     }
 
     /// The full segments before the oldest checkpoint kept moved into the archive, as `archive_old` moves them; with a
     /// spacing, that checkpoint kept in the archive too when the newest the archive keeps is at least that much older.
+    /// A segment among `ready` was made ready off the thread that holds the store, and any other is made ready here.
     /// Whether any was moved.
     ///
     /// # Errors
     /// When a segment does not read, or the disk refuses.
-    pub fn archive_segments(&mut self, spacing: Option<i64>) -> Result<bool, Trouble> {
+    pub fn archive_segments(&mut self, spacing: Option<i64>, mut ready: Vec<Ready>) -> Result<bool, Trouble> {
         if self.trust != Trust::Whole {
             return Ok(false);
         }
+        self.settle();
         let paths = checkpoint_paths(&self.dir.join("checkpoints"))?;
         let Some(oldest) = paths.first() else { return Ok(false) };
         let Some(n) = number_of(oldest) else { return Ok(false) };
@@ -1044,19 +1227,30 @@ impl Store {
         for _ in 0..moving {
             let segment = self.segments[0].clone();
             let frames = self.segments[1].first - segment.first;
-            // Its index goes with it, made when it is not there.
-            let idx = segment.path.with_extension("idx");
-            if !idx.exists() {
-                let made = make_index_of(&segment.path, self.salt.as_deref())?;
-                replace_file(&idx, &index_bytes(&made))?;
+            let made = ready.iter().position(|ready| {
+                ready.written_again == self.written_again
+                    && ready.path == segment.path
+                    && ready.record.first == segment.first
+                    && ready.record.frames == frames
+            });
+            let made = if let Some(at) = made {
+                ready.swap_remove(at)
+            } else {
+                let written_again = self.written_again;
+                let full = Full { first: segment.first, path: segment.path.clone(), frames, written_again };
+                ready_segment(&full, self.salt.as_deref())?
+            };
+            // What was not beside the segment when it was read is written now, unless it came meanwhile: it is the
+            // same bytes, the segment being as it was.
+            let (idx, find) = (segment.path.with_extension("idx"), segment.path.with_extension("find"));
+            if let Some(index) = made.index.as_ref().filter(|_| !idx.exists()) {
+                replace_file(&idx, index)?;
             }
-            // And its finder, made when it is not there, as when the store was opened from a checkpoint inside it.
-            let find = segment.path.with_extension("find");
-            if Finder::open(&find, segment.first)?.is_none() {
-                replace_file(&find, &make_finder_of(&segment, self.salt.as_deref())?)?;
+            if let Some(finder) = made.finder.as_ref().filter(|_| !find.exists()) {
+                replace_file(&find, finder)?;
             }
             let archive = self.archive.as_mut().expect("an archive");
-            if let Err(err) = archive.take(segment.first, Some(frames), &segment.path, &idx, self.salt.as_deref()) {
+            if let Err(err) = archive.take(made.record, &segment.path, &idx) {
                 // A segment moved whose record the disk refused is read where it is, and sealed when the log is next
                 // opened; nothing more is archived before then.
                 self.trust = Trust::NotArchive;
@@ -1187,6 +1381,7 @@ impl Store {
     /// # Errors
     /// When the disk refuses.
     pub fn copy_to(&self, to: &Path) -> Result<(), Trouble> {
+        self.settle();
         copy_dir(&self.dir, to)
     }
 }
@@ -1639,11 +1834,15 @@ fn frame_in(file: &mut File, place: u64, salt: Option<&[u8]>) -> Result<Option<V
 
 // The index of a segment, made from its frames.
 fn make_index_of(path: &Path, salt: Option<&[u8]>) -> Result<Vec<(u64, u64)>, Trouble> {
-    let bytes = fs::read(path)?;
+    index_in(&fs::read(path)?, path, salt)
+}
+
+// The index of a segment, from its bytes.
+fn index_in(bytes: &[u8], path: &Path, salt: Option<&[u8]>) -> Result<Vec<(u64, u64)>, Trouble> {
     let mut index = Vec::new();
     let mut place = 12;
     while place < bytes.len() {
-        let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, salt) else {
+        let Skimmed::Frame(seq, next) = skim_frame(bytes, place, salt) else {
             return damage(format!("unreadable log record at byte {place} of {}", path.display()));
         };
         if let Some(seq) = seq {
@@ -1655,20 +1854,24 @@ fn make_index_of(path: &Path, salt: Option<&[u8]>) -> Result<Vec<(u64, u64)>, Tr
 }
 
 // The finder of a segment, made from its events.
-fn make_finder_of(segment: &Segment, salt: Option<&[u8]>) -> Result<Vec<u8>, Trouble> {
-    let bytes = fs::read(&segment.path)?;
+fn make_finder_of(path: &Path, first: u64, salt: Option<&[u8]>) -> Result<Vec<u8>, Trouble> {
+    finder_in(&fs::read(path)?, path, first, salt)
+}
+
+// The finder of a segment, from its bytes.
+fn finder_in(bytes: &[u8], path: &Path, first: u64, salt: Option<&[u8]>) -> Result<Vec<u8>, Trouble> {
     let mut entries = Vec::new();
     let mut place = 12;
     while place < bytes.len() {
-        let Found::Frame(value, next) = read_frame(&bytes, place, salt) else {
-            return damage(format!("unreadable log record at byte {place} of {}", segment.path.display()));
+        let Found::Frame(value, next) = read_frame(bytes, place, salt) else {
+            return damage(format!("unreadable log record at byte {place} of {}", path.display()));
         };
         if let Some(seq) = seq_of(&value) {
             entries.extend(terms_of(&value).into_iter().map(|hash| (hash, seq)));
         }
         place = next;
     }
-    Ok(finder_bytes(segment.first, entries))
+    Ok(finder_bytes(first, entries))
 }
 
 fn index_bytes(index: &[(u64, u64)]) -> Vec<u8> {

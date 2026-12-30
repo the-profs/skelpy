@@ -511,7 +511,7 @@ impl Value {
 
     /// The value with each value it holds, in a list, a record, a tag, `some`, `ok`, `err`, or a person's value, changed as
     /// `change` says, or none when `change` changes none of them: what it did not change is shared with this value, and a
-    /// list is changed at the rows that change, at the cost of their paths.
+    /// list is changed at the rows that change (`List::with_rows`).
     #[must_use]
     pub fn map_changed(&self, change: &mut impl FnMut(&Value) -> Option<Value>) -> Option<Value> {
         // The values of what holds a few in order, with those that change, or none when none does.
@@ -535,12 +535,7 @@ impl Value {
                 if changed.is_empty() {
                     return None;
                 }
-                let mut next = items.clone();
-                for (at, value) in changed {
-                    let slot = next.slot_at(at)?;
-                    next = next.set(slot, value);
-                }
-                Some(Value::List(next))
+                Some(Value::List(items.with_rows(changed)?))
             }
             Value::Rec(rec) => few(rec.values(), change).map(|values| Value::Rec(rec.with_values(values.into_iter()))),
             Value::Held(held) => {

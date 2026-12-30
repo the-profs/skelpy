@@ -6,7 +6,7 @@
 
 use super::checkpoint::renamed;
 use super::journal::{events_of, readable};
-use super::{Ids, Outcome, World};
+use super::{Ids, LogWork, Outcome, World};
 use crate::disk;
 use crate::log::archive::Archive;
 use crate::log::before;
@@ -16,7 +16,10 @@ use crate::log::keys::{Keys, Sealed, lock_value, open_value, opens_personal};
 use crate::log::lock::{Held, Lock};
 use crate::log::lost;
 use crate::log::restore::{self, Replaced};
-use crate::log::store::{Checkpoint, Opened, Reading, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing, new_salt};
+use crate::log::store::{
+    Checkpoint, Checkpointed, Opened, Reading, Ready, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing, new_salt,
+    ready_segments, write_checkpoint,
+};
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, logged_records, schema_header};
@@ -47,12 +50,46 @@ pub struct Copied {
     pub replaced: Option<Replaced>,
 }
 
+// What the thread that writes a checkpoint off the world's thread did: the checkpoint, how many bytes the log grows
+// by before the next, and the full segments before it that it made ready for the archive.
+struct Written {
+    checkpoint: Checkpointed,
+    spacing: u64,
+    ready: Vec<Ready>,
+}
+
+/// A checkpoint being written off the world's thread, and what the world does once it is there. The thread writes
+/// none when the state holds a value of a person who has no key: the world makes the key, and writes that checkpoint
+/// itself.
+struct Aside {
+    writing: Option<std::thread::JoinHandle<Result<Option<Written>, String>>>,
+    // What the world stands on once it is old enough.
+    base: super::checkpoint::Base,
+    // How many of the events and of the bytes counted to the next checkpoint it stands for.
+    since: usize,
+    grown: u64,
+}
+
+impl Drop for Aside {
+    // One let go of before it is there is waited for: nothing writes in the folder of a log after the world that held
+    // it let go of it.
+    fn drop(&mut self) {
+        if let Some(writing) = self.writing.take() {
+            let _ = writing.join();
+        }
+    }
+}
+
 /// Where a world keeps its log, and how much of it is there.
 pub(crate) struct Disk {
+    // The checkpoint being written off the world's thread, when there is one, and the store, which may have a thread
+    // writing beside a segment: the first let go of, so each thread is done before the lock is let go of, and nothing
+    // writes in the folder of a log after another process may hold it.
+    aside: Option<Aside>,
+    store: Store,
     path: PathBuf,
     // The log's one writer: this process, until the world is dropped.
     lock: Arc<Lock>,
-    store: Store,
     keys: KeyFile,
     // How many of the world's events are on disk, and the number and the time of the last of them.
     durable: usize,
@@ -63,6 +100,9 @@ pub(crate) struct Disk {
     since: usize,
     grown: u64,
     last_checkpoint: u64,
+    // The next checkpoint is written by the world's thread, whatever the world has its threads do: the one a thread
+    // was to write needed a key made.
+    here_once: bool,
     // What the root on the disk says of the program that wrote the last event, and what it is to say once this one
     // writes one; and whether it says something else than it is to, that, its format, its gates, or the people of the
     // devices, which it held before they were frames. It is written again before the next event is.
@@ -317,7 +357,7 @@ impl World {
         // opens has them removed now: the segments whose kept events held its keys are looked at again.
         if recovered
             && world.prog.log_keep.is_some()
-            && let Err(why) = world.archive_old()
+            && let Err(why) = world.archive_old(Vec::new())
         {
             world.server_log(format!("the log's old segments could not be archived: {why}"));
         }
@@ -408,6 +448,8 @@ impl World {
 
     // A write of the log the disk refused: this world commits nothing after it, and keeps what other systems answer.
     pub(super) fn disk_refused(&mut self, why: String) {
+        // The log is read again as it is.
+        self.end_checkpoint();
         self.server_log(format!("the log could not be written: {why}"));
         self.disk_failed = Some(Refused { why, held: true });
         self.answered_meanwhile.get_or_insert_default();
@@ -445,6 +487,7 @@ impl World {
         let holding = std::mem::replace(&mut self.holding, false);
         self.persist();
         self.holding = holding;
+        self.wait_for_checkpoint();
         let disk = self.disk.take()?;
         self.answered_meanwhile.get_or_insert_default();
         Some(disk.lock)
@@ -467,6 +510,9 @@ impl World {
         let durable = self.st.log.partition_point(|event| event.seq <= last);
         let time = self.st.log[..durable].last().map_or_else(|| int_of(&opened.root, "time"), |event| event.time);
         let mut disk = Disk::new(&self.prog, path, lock, store, keys, durable, (last, time));
+        if self.log_work == LogWork::OffWorld {
+            disk.store.write_beside_off();
+        }
         disk.read_root(&opened.root, false);
         disk.since = opened.frames.len();
         disk.grown = opened.grown;
@@ -559,6 +605,20 @@ impl World {
     /// disk; the server answers none of them before.
     pub fn hold_commits(&mut self) {
         self.holding = true;
+    }
+
+    /// A server keeps the slow work of its log off the world's thread (docs/design/disk.md, "What the world's thread
+    /// is spared"). The state a checkpoint is of is held as it was at its last commit, which copies nothing: what a
+    /// later commit changes is made beside what it does not. A thread of its own seals it and writes it, and reads what
+    /// archiving the segments before it reads of them; the world goes on meanwhile, however large its state is. The
+    /// index and the finder of a segment that became full are written by a thread too, and the events a checkpoint
+    /// lets go of are freed by one. Without this each is done when the commit that made it due returns, as a command
+    /// and a test expect it.
+    pub fn log_off_world(&mut self) {
+        self.log_work = LogWork::OffWorld;
+        if let Some(disk) = &mut self.disk {
+            disk.store.write_beside_off();
+        }
     }
 
     /// The commits held since the last turn, on disk at once, with one wait for the disk; then a checkpoint, when one is
@@ -667,6 +727,13 @@ impl World {
         let forgetting = std::mem::take(&mut self.forgetting);
         let redacted = std::mem::take(&mut self.redacted);
         let redacted_base = std::mem::take(&mut self.redacted_base);
+        // A forget takes away the checkpoints, which hold what it clears: one being written off this thread is there
+        // first, and goes with them. It is not taken: the world would let go of the events before it, the cleared ones
+        // among them, which are then not written again, and would seal a root that says the person forgotten before
+        // the log holds the forget.
+        if !(forgetting.is_empty() && redacted.is_empty() && redacted_base.is_empty()) {
+            self.end_checkpoint();
+        }
         let Some(disk) = &self.disk else {
             // A world in memory keeps its keys and its people nowhere else; one that let go of its log for a new version
             // writes the keys that came and went meanwhile, and who came, when it takes the log back.
@@ -810,7 +877,60 @@ impl World {
         }
     }
 
+    // The checkpoint being written off this thread waited for, and not taken: the world does not stand on it, and
+    // archives nothing by it. It is a checkpoint of the log like another, which opens from it.
+    fn end_checkpoint(&mut self) {
+        if let Some(disk) = &mut self.disk {
+            disk.aside = None;
+        }
+    }
+
+    // The checkpoint being written off this thread waited for, and taken, before the log is let go of.
+    fn wait_for_checkpoint(&mut self) {
+        if let Err(why) = self.checkpoint_landed(true) {
+            self.server_log(format!("a checkpoint could not be written: {why}"));
+        }
+    }
+
+    // The checkpoint being written off this thread taken, once it is there: waited for when `wait` says so. Whether
+    // none is being written any more. One that could not be written is tried again after as many events as a
+    // checkpoint is taken after, and not at each commit, since each try holds the state and seals it.
+    fn checkpoint_landed(&mut self, wait: bool) -> Result<bool, String> {
+        let Some(disk) = &mut self.disk else { return Ok(true) };
+        let Some(aside) = &mut disk.aside else { return Ok(true) };
+        if !wait && aside.writing.as_ref().is_some_and(|writing| !writing.is_finished()) {
+            return Ok(false);
+        }
+        let written = aside.writing.take().map(std::thread::JoinHandle::join);
+        let base = std::mem::take(&mut aside.base);
+        let (since, grown) = (aside.since, aside.grown);
+        disk.aside = None;
+        match written {
+            Some(Ok(Ok(Some(written)))) => {
+                disk.store.checkpointed(&written.checkpoint);
+                self.checkpointed(base, written.spacing, since, grown, written.ready);
+                Ok(true)
+            }
+            Some(Ok(Ok(None))) => {
+                disk.here_once = true;
+                Ok(true)
+            }
+            Some(Ok(Err(why))) => {
+                disk.since = 0;
+                Err(why)
+            }
+            Some(Err(_)) | None => {
+                disk.since = 0;
+                Err(format!("{}: the thread that wrote it stopped", disk.path.display()))
+            }
+        }
+    }
+
     fn checkpoint(&mut self) -> Result<(), String> {
+        // One being written off this thread is waited for by no commit: the next is taken once it is there.
+        if !self.checkpoint_landed(false)? {
+            return Ok(());
+        }
         let Some(disk) = &self.disk else { return Ok(()) };
         // A checkpoint is of the commits on disk, and of no commit held; its records are those the root says.
         let held = disk.durable < self.st.log.len() || !self.devices.unsaved.is_empty() || disk.root_behind;
@@ -821,22 +941,77 @@ impl World {
         let now = self.st.now();
         self.gate_keys.let_go(now);
         let data = self.checkpoint_data();
-        let value = lock_value(&checkpoint_value(&data), &mut self.keys, self.st.seq);
-        let Some(disk) = &mut self.disk else { return Ok(()) };
-        let n = disk.store.next() - 1;
-        let seq = u64::try_from(self.st.seq).unwrap_or(0);
-        disk.store.checkpoint(&Checkpoint { n, seq, value: value.clone() }).map_err(trouble(&disk.path))?;
-        disk.since = 0;
-        disk.grown = 0;
-        disk.last_checkpoint = spacing_of(&value);
-        // The world stands from now on on the last checkpoint old enough, as one opened from it does.
-        let written = super::checkpoint::Base {
+        let base = super::checkpoint::Base {
             count: data.events,
             seq: data.seq,
             marks: std::collections::HashMap::new(),
             every_last: data.every_last.iter().map(|(key, at)| (key.to_string(), *at)).collect(),
         };
-        disk.written.push_back(written);
+        let at = self.st.seq;
+        let seq = u64::try_from(at).unwrap_or(0);
+        let Some(disk) = &mut self.disk else { return Ok(()) };
+        let n = disk.store.next() - 1;
+        let (since, grown) = (disk.since, disk.grown);
+        if self.log_work == LogWork::OffWorld && !std::mem::take(&mut disk.here_once) {
+            // The state is held as it is now, and the keys as they are: what the world changes of either from here on
+            // is not in what the thread seals and writes.
+            let mut keys = self.keys.clone();
+            // A key the world made for a call that did not commit is the world's to write, and none of the state's.
+            keys.take_fresh();
+            let (store, path) = (disk.store.dir().to_path_buf(), disk.path.clone());
+            // The full segments are as they are until a forget, which waits for this checkpoint first.
+            let (full, salt) = (disk.store.full_segments(), disk.store.salt().map(<[u8]>::to_vec));
+            let write = move || {
+                let value = lock_value(&checkpoint_value(&data), &mut keys, at);
+                // Each person of a state has the key its events were sealed with. A key made here would be one the
+                // log does not hold, and what it sealed would open for nobody: the world makes it, and keeps it.
+                if !keys.take_fresh().is_empty() {
+                    return Ok(None);
+                }
+                let spacing = spacing_of(&value);
+                let checkpoint = write_checkpoint(&store, &Checkpoint { n, seq, value }).map_err(trouble(&path))?;
+                // What archiving the segments before it reads of them is read here too, and not by the world.
+                Ok(Some(Written { checkpoint, spacing, ready: ready_segments(&store, &full, salt.as_deref()) }))
+            };
+            let writing = std::thread::Builder::new()
+                .name("skelpy-checkpoint".into())
+                .stack_size(crate::THREAD_STACK)
+                .spawn(write);
+            return match writing {
+                Ok(writing) => {
+                    disk.aside = Some(Aside { writing: Some(writing), base, since, grown });
+                    Ok(())
+                }
+                // Not tried again at each turn: after as many events as a checkpoint waits for.
+                Err(err) => {
+                    disk.since = 0;
+                    Err(format!("{}: no thread to write it: {err}", disk.path.display()))
+                }
+            };
+        }
+        let value = lock_value(&checkpoint_value(&data), &mut self.keys, at);
+        let Some(disk) = &mut self.disk else { return Ok(()) };
+        disk.store.checkpoint(&Checkpoint { n, seq, value: value.clone() }).map_err(trouble(&disk.path))?;
+        self.checkpointed(base, spacing_of(&value), since, grown, Vec::new());
+        Ok(())
+    }
+
+    // A checkpoint is there: the log counts to the next from what it stands for, the world stands from now on on the
+    // last checkpoint old enough, as one opened from it does, and the segments before it are archived, those that were
+    // made ready for it off this thread as they are.
+    fn checkpointed(
+        &mut self,
+        base: super::checkpoint::Base,
+        spacing: u64,
+        since: usize,
+        grown: u64,
+        ready: Vec<Ready>,
+    ) {
+        let Some(disk) = &mut self.disk else { return };
+        disk.since = disk.since.saturating_sub(since);
+        disk.grown = disk.grown.saturating_sub(grown);
+        disk.last_checkpoint = spacing;
+        disk.written.push_back(base);
         let old = self.st.seq - disk.kept_events;
         let mut stand = None;
         while disk.written.front().is_some_and(|base| base.seq <= old) {
@@ -848,7 +1023,7 @@ impl World {
         // The archive is never needed for the log to be right: one not written now is said, and written at the next
         // checkpoint, or finished when the log is next opened. Once its root seals what it archived, where people's
         // values are in the events archived is let go of: a forget clears them there by deleting their keys.
-        match self.archive_old() {
+        match self.archive_old(ready) {
             Ok(()) => self.drop_archived_marks(),
             Err(why) => {
                 if let Some(disk) = &mut self.disk {
@@ -857,7 +1032,6 @@ impl World {
                 self.server_log(format!("the log's old segments could not be archived: {why}"));
             }
         }
-        Ok(())
     }
 
     // The checkpoint a forget writes of the state after it, before it takes the others away: the frame it is of.
@@ -886,7 +1060,7 @@ impl World {
     // time and of those to look at again, never of the whole archive. A panic in it is said as its failure, and the
     // store archives nothing more until the log is opened again, since what it held of the archive may be half
     // changed; the log is written on.
-    fn archive_old(&mut self) -> Result<(), String> {
+    fn archive_old(&mut self, ready: Vec<Ready>) -> Result<(), String> {
         let keep = self.prog.log_keep;
         let now = self.st.now();
         let World { disk, keys, .. } = self;
@@ -895,7 +1069,7 @@ impl World {
         before::let_go(&path).map_err(io_trouble(&path))?;
         let store = &mut disk.store;
         let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Result<bool, Trouble> {
-            let mut changed = store.archive_segments(keep.map(checkpoint_spacing))?;
+            let mut changed = store.archive_segments(keep.map(checkpoint_spacing), ready)?;
             // The segments a build before finders archived are given one, a segment's worth of bytes a pass, so `why`
             // and `person` read of them only the events they look up.
             store.find_unfound(SEGMENT_BYTES)?;
@@ -949,7 +1123,12 @@ impl World {
                 base.marks.insert(subject.clone(), before);
             }
         }
-        self.st.log.drain(..gone);
+        let let_go: Vec<Event> = self.st.log.drain(..gone).collect();
+        // Of a large state they are many, and freeing what they hold takes as long as they are many: a server does it
+        // off the world's thread, as it writes the checkpoint that stands for them.
+        if self.log_work == LogWork::OffWorld {
+            let _ = std::thread::Builder::new().name("skelpy-checkpoint".into()).spawn(move || drop(let_go));
+        }
         if let Some(disk) = &mut self.disk {
             disk.durable -= gone;
         }
@@ -1124,6 +1303,7 @@ impl Disk {
         last: (i64, i64),
     ) -> Disk {
         Disk {
+            aside: None,
             path: path.to_path_buf(),
             lock,
             store,
@@ -1134,6 +1314,7 @@ impl Disk {
             since: 0,
             grown: 0,
             last_checkpoint: 0,
+            here_once: false,
             says: Says::of(prog),
             program: Says::of(prog),
             root_behind: false,
@@ -1198,10 +1379,10 @@ impl Disk {
 
     // Frames appended to the log, on the disk when it returns, and counted to its next checkpoint.
     fn append(&mut self, frames: &[Value]) -> Result<(), String> {
-        self.store.append(frames).map_err(trouble(&self.path))?;
+        let bytes = self.store.append(frames).map_err(trouble(&self.path))?;
         self.store.sync().map_err(trouble(&self.path))?;
         self.since += frames.len();
-        self.grown += frames.iter().map(|frame| codec::size(frame).map_or(0, |size| size as u64 + 8)).sum::<u64>();
+        self.grown += bytes;
         Ok(())
     }
 }

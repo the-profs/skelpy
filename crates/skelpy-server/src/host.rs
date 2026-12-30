@@ -278,9 +278,10 @@ pub(crate) fn start(
 ) -> Handle {
     let (jobs, queue) = std::sync::mpsc::channel::<Job>();
     // The commits of a turn share one wait for the disk, and nothing of them goes out before; what is asked of other
-    // systems is asked off this thread.
+    // systems is asked off this thread, and a checkpoint is written off it.
     world.hold_commits();
     world.ask_off_world();
+    world.log_off_world();
     let merging = !world.dev.causes;
     let log = opts.log_of(at);
     let host = Host {
@@ -1407,6 +1408,7 @@ impl Host {
     fn goes_on(&mut self, mut world: World) {
         world.hold_commits();
         world.ask_off_world();
+        world.log_off_world();
         world.prepare_to_leave(self.is_leaving());
         world.carry_over(&mut self.world);
         self.world = world;

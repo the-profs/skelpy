@@ -277,6 +277,10 @@ jobs:
           cargo build --locked --release -p skelpy
           cargo run --locked --release -p skelpy-release -- check
           cargo run --locked --release -p skelpy-release -- run target/release/skelpy
+      # What a value as deep as one may be takes of the stack of the thread that reads it shows only in the build that
+      # is released: the tests of every push run one that is not optimised, on a stack many times larger.
+      - name: The stack a reader of values takes
+        run: cargo test --locked --release -p skelpy-core --test bytes
 
   # The installers, on each system, from the latest release: what they download is checked against its sums, and
   # the command they install runs.

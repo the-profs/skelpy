@@ -449,6 +449,14 @@ pub struct Delivery {
     running: bool,
 }
 
+/// Who does the slow work of a world's log (docs/design/disk.md): the world's thread, each when the commit that makes
+/// it due returns, as a command and a test expect it; or threads of their own, as a server has it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LogWork {
+    OnWorld,
+    OffWorld,
+}
+
 /// A program running.
 pub struct World {
     prog: Arc<Program>,
@@ -571,6 +579,7 @@ pub struct World {
     read_from: journal::ReadFrom,
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
+    log_work: LogWork,
     // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
     forgetting: Vec<String>,
     redacted: Vec<i64>,
@@ -751,6 +760,7 @@ impl World {
             rows_said: None,
             read_from: journal::ReadFrom::default(),
             holding: false,
+            log_work: LogWork::OnWorld,
             forgetting: Vec::new(),
             redacted: Vec::new(),
             redacted_base: Vec::new(),

@@ -1,14 +1,16 @@
 //! The archive of a store driven directly (docs/spec/log.md, "The archive"), with small segments, so each state a stop
 //! can leave is made exactly: what a stop left is finished, or read as finished by what only looks; a retention looks
 //! at a segment again only when what it kept depends on changed; an archived event is found in one index; a copy made
-//! while a server archives opens; and opening a log costs the same however long its archive is.
+//! while a server archives opens; opening a log costs the same however long its archive is; and a store whose slow
+//! work is done off the thread that holds it holds the files of one that does it itself.
 
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::record;
 use skelpy_core::log::frame::frame_into;
 use skelpy_core::value::{Value, hex};
 use skelpy_runtime::log::archive::Archive;
-use skelpy_runtime::log::store::{Checkpoint, Reading, Store, copy_dir};
+use skelpy_runtime::log::find;
+use skelpy_runtime::log::store::{Checkpoint, Reading, Store, copy_dir, ready_segments};
 use std::path::{Path, PathBuf};
 use std::time::Instant;
 
@@ -482,5 +484,126 @@ fn a_root_of_a_format_that_says_its_archive_is_refused_without_it() {
     }
     drop(store);
     assert!(Store::open(&path, Reading::FromCheckpoint).is_err());
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// --- The slow work of a store, off the thread that holds it (docs/design/disk.md) -----------------------------------
+
+// An event a finder finds: who called it, and the name it wrote.
+fn called(seq: u64) -> Value {
+    let n = i64::try_from(seq).expect("a seq");
+    record(vec![
+        ("seq", Value::Int(n)),
+        ("name", Value::text("bump")),
+        ("time", Value::Int(n * 1000)),
+        ("caller", Value::text(format!("caller-{}", seq % 7).as_str())),
+        ("writes", record(vec![("count", record(vec![("value", Value::Int(n))]))])),
+    ])
+}
+
+// The files of a folder, each by its name and what it holds.
+fn held(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out: Vec<(String, Vec<u8>)> = std::fs::read_dir(dir)
+        .expect("the folder")
+        .flatten()
+        .map(|entry| (entry.file_name().to_string_lossy().into_owned(), std::fs::read(entry.path()).expect("read")))
+        .collect();
+    out.sort();
+    out
+}
+
+// A store of 200 events written as a server writes one, a checkpoint each ten events and its old segments archived
+// after each. When `off`, what is beside each full segment is written by another thread than the one that appends,
+// and the segments are made ready for the archive by another too; how many were.
+fn served(path: &Path, off: bool) -> (Store, usize) {
+    let mut store = Store::create(path, &root()).expect("created").with_segment_bytes(300);
+    if off {
+        store.write_beside_off();
+    }
+    let mut made = 0;
+    for seq in 1..=200 {
+        store.append(&[called(seq)]).expect("appended");
+        if seq % 10 != 0 {
+            continue;
+        }
+        store.sync().expect("synced");
+        let n = store.next() - 1;
+        let value = record(vec![("time", Value::Int(i64::try_from(seq * 1000).expect("a time")))]);
+        store.checkpoint(&Checkpoint { n, seq, value }).expect("a checkpoint");
+        let ready = if off {
+            let (dir, full) = (store.dir().to_path_buf(), store.full_segments());
+            std::thread::spawn(move || ready_segments(&dir, &full, None)).join().expect("made ready")
+        } else {
+            Vec::new()
+        };
+        made += ready.len();
+        store.archive_segments(None, ready).expect("archived");
+        // An event of a segment that has just become full is read at once, whoever writes its index.
+        for back in 0..10 {
+            assert_eq!(store.event(seq - back).expect("read").as_ref().map(seq_of), Some(seq - back));
+        }
+    }
+    store.sync().expect("synced");
+    (store, made)
+}
+
+#[test]
+fn a_store_whose_slow_work_is_done_off_its_thread_holds_the_files_of_one_that_does_it_itself() {
+    let base = folder("off-thread");
+    let (waited, off) = (base.join("waited.sky.log"), base.join("off.sky.log"));
+    for (path, is_off) in [(&waited, false), (&off, true)] {
+        let (store, made) = served(path, is_off);
+        assert_eq!(made > 0, is_off, "segments made ready by another thread");
+        // What a caller's events are found by is there for each segment, archived or full, and for the last.
+        let found = store.found(&[find::caller(&Value::text("caller-3").key())], 200).expect("found");
+        let want: Vec<u64> = (1..=200).filter(|seq| seq % 7 == 3).collect();
+        assert_eq!(found.iter().map(seq_of).collect::<Vec<_>>(), want, "off its thread: {is_off}");
+        drop(store);
+    }
+    for dir in ["segments", "archive", "checkpoints"] {
+        let (one, other) = (held(&waited.join(dir)), held(&off.join(dir)));
+        assert!(!one.is_empty(), "{dir} holds nothing");
+        let names = |held: &[(String, Vec<u8>)]| held.iter().map(|(name, _)| name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(&one), names(&other), "the files of {dir}");
+        for ((name, bytes), (_, others)) in one.iter().zip(&other) {
+            assert!(bytes == others, "{dir}/{name} is not the same written off the thread");
+        }
+    }
+    let (store, opened) = Store::open(&off, Reading::FromCheckpoint).expect("it opens");
+    assert_eq!(opened.last_seq(), 200);
+    assert_eq!(store.events_until(200).expect("read").len(), 200);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A segment written again after it was made ready, as a forget writes one, is not the segment that was read: the
+// store makes it ready again, and its record in the chain is of the bytes it has.
+#[test]
+fn a_segment_written_again_after_it_was_made_ready_is_made_ready_again() {
+    let base = folder("ready-then-written-again");
+    let mut archives = Vec::new();
+    for given in [false, true] {
+        let path = base.join(if given { "given.sky.log" } else { "plain.sky.log" });
+        let mut store = Store::create(&path, &root()).expect("created").with_segment_bytes(300);
+        for seq in 1..=60 {
+            store.append(&[called(seq)]).expect("appended");
+        }
+        store.sync().expect("synced");
+        let checkpoint = |store: &mut Store| {
+            let n = store.next() - 1;
+            store.checkpoint(&Checkpoint { n, seq: 60, value: record(vec![("time", Value::Int(60_000))]) })
+        };
+        checkpoint(&mut store).expect("a checkpoint");
+        let ready = ready_segments(store.dir(), &store.full_segments(), None);
+        assert!(ready.len() > 2, "{} segments made ready", ready.len());
+        let cleared = |event: Value| record(vec![("seq", event.field("seq").cloned().expect("a seq"))]);
+        store.rewrite(&[2], &mut { cleared }).expect("written again");
+        checkpoint(&mut store).expect("a checkpoint");
+        assert!(store.archive_segments(None, if given { ready } else { Vec::new() }).expect("archived"));
+        drop(store);
+        assert!(Archive::read(&path).expect("the chain reads").is_some());
+        Store::open(&path, Reading::FromCheckpoint).expect("it opens");
+        archives.push(held(&path.join("archive")));
+    }
+    assert!(archives[0] == archives[1], "a record made of a segment before it was written again is in the chain");
     let _ = std::fs::remove_dir_all(&base);
 }

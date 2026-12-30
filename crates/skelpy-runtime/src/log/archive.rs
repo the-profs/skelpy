@@ -125,6 +125,33 @@ fn link_of(before: &[u8; 32], head: &[u8]) -> [u8; 32] {
     hash.finish()
 }
 
+/// The record of a segment as the archive takes it, from the bytes of its file: its frames, which are held to how
+/// many the store knows it holds, its events, and its hash. It reads nothing an archive holds, so it is made of a full
+/// segment before the archive takes it, on whatever thread.
+///
+/// # Errors
+/// When the bytes are not a segment's, or do not hold the frames said.
+pub fn record_of(first: u64, bytes: &[u8], frames: Option<u64>, salt: Option<&[u8]>) -> Result<Record, Trouble> {
+    let held = frames_of(bytes, first, salt)?;
+    if frames.is_some_and(|frames| frames != held.frames) {
+        return damage(format!("the segment at frame {first} does not hold the frames before the next"));
+    }
+    Ok(Record {
+        kind: 1,
+        first,
+        frames: held.frames,
+        first_seq: held.first.map_or(0, |(seq, _)| seq),
+        last_seq: held.last.map_or(0, |(seq, _)| seq),
+        first_time: held.first.map_or(0, |(_, time)| time),
+        last_time: held.last.map_or(0, |(_, time)| time),
+        events: held.events,
+        kept: held.events,
+        bytes: bytes.len() as u64,
+        hash: sha(bytes),
+        link: [0; 32],
+    })
+}
+
 /// The SHA-256 of some bytes.
 fn sha(bytes: &[u8]) -> [u8; 32] {
     let mut hash = Sha256::new();
@@ -1089,21 +1116,13 @@ impl Archive {
         }
     }
 
-    /// A segment moved into the archive: its file, its index, and its finder renamed into the folder, and its record
-    /// appended. How
-    /// many frames it holds, when the store knows, spares counting them.
+    /// A segment moved into the archive: its file, its index, and its finder renamed into the folder, and its record,
+    /// which was made from its bytes (`record_of`), appended.
     ///
     /// # Errors
-    /// When its file does not read, or the disk refuses.
-    pub fn take(
-        &mut self,
-        first: u64,
-        frames: Option<u64>,
-        path: &Path,
-        index: &Path,
-        salt: Option<&[u8]>,
-    ) -> Result<(), Trouble> {
-        let bytes = fs::read(path)?;
+    /// When the disk refuses.
+    pub fn take(&mut self, record: Record, path: &Path, index: &Path) -> Result<(), Trouble> {
+        let first = record.first;
         let to = self.dir.join(name(first, "seg"));
         if index.exists() {
             disk::rename(index, &self.dir.join(name(first, "idx")))?;
@@ -1118,29 +1137,12 @@ impl Archive {
         if let Some(from) = path.parent() {
             sync_dir(from)?;
         }
-        self.seal(first, &bytes, frames, salt)
+        self.append(record)
     }
 
-    // The record of a segment archived, from its bytes.
+    // The record of a segment archived, from its bytes, appended.
     fn seal(&mut self, first: u64, bytes: &[u8], frames: Option<u64>, salt: Option<&[u8]>) -> Result<(), Trouble> {
-        let held = frames_of(bytes, first, salt)?;
-        if frames.is_some_and(|frames| frames != held.frames) {
-            return damage(format!("the segment at frame {first} does not hold the frames before the next"));
-        }
-        let record = Record {
-            kind: 1,
-            first,
-            frames: held.frames,
-            first_seq: held.first.map_or(0, |(seq, _)| seq),
-            last_seq: held.last.map_or(0, |(seq, _)| seq),
-            first_time: held.first.map_or(0, |(_, time)| time),
-            last_time: held.last.map_or(0, |(_, time)| time),
-            events: held.events,
-            kept: held.events,
-            bytes: bytes.len() as u64,
-            hash: sha(bytes),
-            link: [0; 32],
-        };
+        let record = record_of(first, bytes, frames, salt)?;
         self.append(record)
     }
 

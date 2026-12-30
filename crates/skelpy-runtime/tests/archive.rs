@@ -7,6 +7,7 @@
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
 use skelpy_runtime::log::archive::{Archive, Record};
+use skelpy_runtime::log::store::{Reading, Store};
 use skelpy_runtime::world::{Ids, World};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -550,5 +551,209 @@ fn the_archive_keeps_a_checkpoint_a_day_at_most_named_by_its_time() {
         })
         .collect();
     assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= DAY), "{times:?}");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// --- The slow work of a server's log, off the world's thread (docs/design/disk.md) ---------------------------------
+
+// A world as a server holds it: the commits of a turn written together, and, when `off`, its checkpoints, the
+// segments made ready for the archive, and what is beside a full segment, each by another thread than the world's.
+fn served(prog: &Arc<Program>, path: &Path, off: bool) -> World {
+    let mut world = opened(prog, path);
+    world.hold_commits();
+    if off {
+        world.log_off_world();
+    }
+    world
+}
+
+// The end of a server's turn: what was committed in it is on disk.
+fn turn(world: &mut World) {
+    world.write_held().expect("the turn is written");
+    world.hold_commits();
+}
+
+// A day of a shop's counter: a note of each of thirty callers, and bumps between them, seven a turn.
+fn a_day(world: &mut World) {
+    for round in 0..30 {
+        let who = format!("caller-{round}");
+        assert!(world.call("keep", &who, vec![Value::text(format!("a note of {who}").as_str())], None).ok());
+        for at in 0..21 {
+            assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+            if at % 7 == 6 {
+                turn(world);
+            }
+        }
+    }
+    turn(world);
+}
+
+#[test]
+fn a_log_whose_slow_work_is_off_the_world_s_thread_is_the_log_of_a_world_that_waits_for_it() {
+    let base = folder("off-world");
+    let prog = compiled(PROGRAM);
+    let mut read = Vec::new();
+    for off in [false, true] {
+        let path = base.join(if off { "off.sky.log" } else { "waited.sky.log" });
+        let mut world = served(&prog, &path, off);
+        a_day(&mut world);
+        // What the world holds of the day while its threads may still write is what it holds once they are done.
+        let live = (count(&world), shown(&world, "notes"), seqs(&world));
+        drop(world);
+        let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
+        assert_eq!((count(&again), shown(&again, "notes"), seqs(&again)), live, "off the world's thread: {off}");
+        drop(again);
+        // The archive took the old segments, each with its index and its finder, and so has each full segment left.
+        assert!(!records(&path).is_empty(), "nothing was archived, off the world's thread: {off}");
+        for dir in ["archive", "segments"] {
+            let mut segments = files_in(&path.join(dir), "seg");
+            if dir == "segments" {
+                segments.pop();
+            }
+            for one in segments {
+                assert!(one.with_extension("idx").exists(), "no index beside {}", one.display());
+                assert!(one.with_extension("find").exists(), "no finder beside {}", one.display());
+            }
+        }
+        assert!(files_in(&path.join("checkpoints"), "ckp").len() <= 2);
+        read.push(live);
+    }
+    assert_eq!(read[0], read[1], "the day read from one log and from the other");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A state large enough for the thread that seals it and writes it to be at it still when the turn after begins: a
+// note of each of six hundred callers, the first twelve of whom are given.
+fn a_crowd(world: &mut World) -> Vec<Value> {
+    let mut sessions = Vec::new();
+    for round in 0..600 {
+        let who = format!("caller-{round}");
+        let session = world.session(&who, None);
+        if round < 12 {
+            sessions.push(session);
+        }
+        assert!(world.call("keep", &who, vec![Value::text(format!("a note of {who}").as_str())], None).ok());
+        if round % 50 == 49 {
+            turn(world);
+        }
+    }
+    sessions
+}
+
+// A turn of enough commits, and of a log grown by more than the state takes, for a checkpoint to be due at its end,
+// which starts the thread that writes it.
+fn a_long_turn(world: &mut World, round: usize) {
+    let long = "a long note, written again and again. ".repeat(640);
+    bump(world, 25);
+    for n in 0..8 {
+        let note = format!("{round}.{n}: {long}");
+        assert!(world.call("keep", "bruno", vec![Value::text(note.as_str())], None).ok());
+    }
+    turn(world);
+}
+
+// The frame the newest checkpoint of a log is of, and the last frame the log holds.
+fn newest_checkpoint(path: &Path) -> (Option<u64>, u64) {
+    let newest = files_in(&path.join("checkpoints"), "ckp").pop();
+    let of = newest.and_then(|file| file.file_stem()?.to_str()?.parse().ok());
+    let (store, _) = Store::open(path, Reading::Look).expect("the log reads");
+    (of, store.next() - 1)
+}
+
+// A checkpoint being written when a forget comes is of the state before it: the forget waits for it, so the one
+// checkpoint the forget leaves is its own, and none of before it comes after.
+#[test]
+fn a_forget_waits_for_the_checkpoint_a_thread_is_writing() {
+    let base = folder("off-world-forget");
+    let path = base.join("app.sky.log");
+    let prog = compiled(PROGRAM);
+    let mut world = served(&prog, &path, true);
+    let sessions = a_crowd(&mut world);
+    for (round, session) in sessions.into_iter().enumerate() {
+        // The forget comes at once after the turn that starts the thread.
+        a_long_turn(&mut world, round);
+        let who = format!("caller-{round}");
+        assert!(world.call("forget_me", &who, Vec::new(), Some(session)).ok(), "{who} is forgotten");
+        turn(&mut world);
+        let own = files_in(&path.join("checkpoints"), "ckp");
+        assert_eq!(own.len(), 1, "the checkpoint of the state after the forget of {who}, and no other");
+        bump(&mut world, 1);
+        turn(&mut world);
+        let held = files_in(&path.join("checkpoints"), "ckp");
+        assert!(held.iter().all(|one| *one >= own[0]), "a checkpoint of before the forget of {who} came after it");
+    }
+    let live = (count(&world), shown(&world, "notes"), seqs(&world));
+    drop(world);
+    assert_eq!(subjects(&path).len(), 600 - 12 + 1, "each person forgotten has no key");
+    let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
+    assert_eq!((count(&again), shown(&again, "notes"), seqs(&again)), live);
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The events a forget writes again are those the world holds when it comes. A checkpoint being written then is waited
+// for and not taken: the world would let go of the events it stands for, a note of the person among them, before
+// they are written again, and they would stay in the log as they were.
+#[test]
+fn a_forget_writes_again_the_events_a_checkpoint_being_written_stands_for() {
+    let base = folder("off-world-forget-events");
+    let path = base.join("app.sky.log");
+    let prog = compiled(PROGRAM);
+    let mut world = served(&prog, &path, true);
+    // One segment, so the archive, which a forget leaves as it is, takes none of them; and no event kept in memory
+    // past a checkpoint, so one that is taken lets go at once of the events it stands for.
+    world.segment_bytes(64 << 20);
+    world.keep_events(0);
+    a_crowd(&mut world);
+    for round in 0..8 {
+        let who = format!("late-{round}");
+        let session = world.session(&who, None);
+        assert!(world.call("keep", &who, vec![Value::text(format!("a note of {who}").as_str())], None).ok());
+        a_long_turn(&mut world, round);
+        assert!(world.call("forget_me", &who, Vec::new(), Some(session.clone())).ok(), "{who} is forgotten");
+        turn(&mut world);
+        let (_, read) = Store::open(&path, Reading::Look).expect("the log reads");
+        let sealed =
+            |frame: &Value| frame.any(&|item| matches!(item, Value::Locked(locked) if locked.subject == session));
+        assert!(!read.frames.iter().any(sealed), "an event holds a value sealed with the key of {who}");
+    }
+    let live = (count(&world), shown(&world, "notes"));
+    drop(world);
+    assert_eq!(subjects(&path).len(), 600 + 1, "each person forgotten has no key");
+    let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
+    assert_eq!((count(&again), shown(&again, "notes")), live);
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A world let go of while a thread writes its checkpoint waits for it, and so does one that closes its log for
+// another to open: the checkpoint of the last turn is there, whole, when the log is no longer the world's, and the
+// log opens with every commit of every turn.
+#[test]
+fn a_world_let_go_of_while_its_checkpoint_is_written_leaves_a_log_that_opens() {
+    let base = folder("off-world-let-go");
+    let path = base.join("app.sky.log");
+    let prog = compiled(PROGRAM);
+    let mut world = served(&prog, &path, true);
+    a_crowd(&mut world);
+    drop(world);
+    for round in 0..8 {
+        let mut world = served(&prog, &path, true);
+        assert_eq!(count(&world), Some(Value::Int(25 * i64::try_from(round).expect("a count"))), "round {round}");
+        a_long_turn(&mut world, round);
+        // One round the world is dropped, the other it closes its log and goes on without it.
+        let lock = if round % 2 == 0 { None } else { world.close_log() };
+        assert_eq!(lock.is_some(), round % 2 == 1);
+        if lock.is_none() {
+            drop(world);
+        }
+        let (of, last) = newest_checkpoint(&path);
+        assert_eq!(of, Some(last), "the checkpoint of the last turn of round {round}");
+        assert!(files_in(&path.join("checkpoints"), "tmp").is_empty(), "a checkpoint left half written");
+    }
+    let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
+    assert_eq!(count(&again), Some(Value::Int(8 * 25)));
+    assert_eq!(seqs(&again).len(), 600 + 8 * 33);
+    drop(again);
     let _ = std::fs::remove_dir_all(&base);
 }

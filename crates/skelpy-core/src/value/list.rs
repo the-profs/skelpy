@@ -238,6 +238,13 @@ struct Inner {
     orders: OnceLock<Mutex<Vec<OrderIndex>>>,
 }
 
+impl Inner {
+    // Whether no index was made of the list: of its keys, of a field, or of an order.
+    fn plain(&self) -> bool {
+        self.index.get().is_none() && self.fields.get().is_none() && self.orders.get().is_none()
+    }
+}
+
 // What a field of a row holds, as a key.
 fn field_key(row: &Value, field: &str) -> Option<RowKey> {
     match row {
@@ -787,14 +794,35 @@ impl List {
         self.with_row(slot.0, self.row(slot), None)
     }
 
+    /// This list with the rows at some places replaced, each in its slot; none when a place is not one of the list.
+    /// Where few rows change, or an index was made of the list, each does at the cost of its path, and the indexes are
+    /// carried to the one made: a list of the state is found in, and read in each order, as before. Where a good part
+    /// of the rows of a list no index was made of change, as when what a log holds of people is sealed or opened, a
+    /// node of the list is made again once however many of its rows change.
+    #[must_use]
+    pub fn with_rows(&self, changed: Vec<(usize, Value)>) -> Option<List> {
+        if !self.0.plain() || changed.len() * 4 < self.len() {
+            let mut next = self.clone();
+            for (at, value) in changed {
+                let slot = next.slot_at(at)?;
+                next = next.set(slot, value);
+            }
+            return Some(next);
+        }
+        let mut rows = self.0.rows.clone();
+        for (at, value) in changed {
+            let number = *rows.nth(at)?.0;
+            rows.put(number, value);
+        }
+        Some(List::with_indexes(rows, None, None, None))
+    }
+
     /// This list with the value at a place replaced, where it has one: one nothing else holds, and that no index was made
     /// of, is changed where it is, so a table worked out one value after another copies nothing.
     #[must_use]
     pub fn with(mut self, at: usize, value: Value) -> Option<List> {
         let slot = self.slot_at(at)?;
-        let plain = Arc::get_mut(&mut self.0).filter(|inner| {
-            inner.index.get().is_none() && inner.fields.get().is_none() && inner.orders.get().is_none()
-        });
+        let plain = Arc::get_mut(&mut self.0).filter(|inner| inner.plain());
         let Some(inner) = plain else { return Some(self.set(slot, value)) };
         inner.rows.put(slot.0, value);
         Some(self)
@@ -1145,6 +1173,74 @@ mod tests {
         move |below| {
             state = state.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
             (state >> 33) % below
+        }
+    }
+
+    // Rows replaced together are in their slots, found by their keys and by a field, and leave the list they were
+    // replaced in as it was, whether few of them change or most.
+    #[test]
+    fn rows_replaced_together_are_the_rows_replaced_one_by_one() {
+        // One no index was made of, as a list read from bytes is, and one asked for a row by its key, by a field, and
+        // in an order, which has an index of each.
+        let made = |indexed: bool| {
+            let list: List = (0..500).map(|n| row(n, n % 7)).collect();
+            if indexed {
+                assert!(list.find(&Value::Int(3)).is_some() && list.find(&Value::Int(4)).is_some());
+                assert_eq!(list.found("n", &Value::Int(3)).rows.len(), 71);
+                assert_eq!(list.in_order("n", &[], false, 0, 2).len(), 2);
+                assert!(list.0.index.get().is_some() && list.0.fields.get().is_some() && list.0.orders.get().is_some());
+            }
+            assert_eq!(list.0.plain(), !indexed);
+            list
+        };
+        for indexed in [false, true] {
+            let before = made(indexed).to_vec();
+            // Every row, one in three, exactly a quarter of them, which are many, one fewer, which are few, and five.
+            for places in [
+                (0..500).collect::<Vec<usize>>(),
+                (0..500).step_by(3).collect(),
+                (0..500).step_by(4).collect(),
+                (0..496).step_by(4).collect(),
+                (0..500).step_by(100).collect(),
+            ] {
+                let list = made(indexed);
+                let changed: Vec<(usize, Value)> =
+                    places.iter().map(|at| (*at, row(i64::try_from(*at).expect("a number"), 9))).collect();
+                let mut one_by_one = list.clone();
+                for (at, value) in &changed {
+                    one_by_one = one_by_one.set(one_by_one.slot_at(*at).expect("a slot"), value.clone());
+                }
+                let count = changed.len();
+                let together = list.with_rows(changed).expect("each place is one of the list");
+                assert_eq!(together, one_by_one);
+                // The list changed is the one it was, and the one made differs from it by the rows given alone.
+                assert_eq!(list.to_vec(), before);
+                assert_eq!(together.changes_from(&list, 500).map(|rows| rows.len()), Some(count));
+                // The indexes made of a list go on to the one made of it, however many of its rows change.
+                assert_eq!(together.0.index.get().is_some(), indexed);
+                assert_eq!(together.0.fields.get().is_some(), indexed);
+                assert_eq!(together.0.orders.get().is_some(), indexed);
+                assert_eq!(together.found("n", &Value::Int(9)).rows.len(), count);
+                assert_eq!(together.in_order("n", &[], true, 0, 500), one_by_one.in_order("n", &[], true, 0, 500));
+                for at in [0, 1, 250, 499] {
+                    assert_eq!(together.slot_at(at), list.slot_at(at));
+                    let key = Value::Int(i64::try_from(at).expect("a number"));
+                    assert_eq!(together.find(&key), list.find(&key));
+                }
+            }
+            let list = made(indexed);
+            // A place given twice holds the value given last, few or many the places.
+            for many in [2, 300] {
+                let twice: Vec<(usize, Value)> = (0..many).flat_map(|at| [(at, row(0, 1)), (at, row(0, 2))]).collect();
+                let together = list.with_rows(twice).expect("each place is one of the list");
+                assert!((0..many).all(|at| together.to_vec()[at] == row(0, 2)));
+                assert_eq!(together.to_vec()[many..], before[many..]);
+            }
+            // A place that is none of the list gives no list, few or many the places, and leaves the list as it was.
+            assert!(list.with_rows(vec![(500, row(500, 0))]).is_none());
+            let past: Vec<(usize, Value)> = (300..501).map(|at| (at, row(0, 0))).collect();
+            assert!(list.with_rows(past).is_none());
+            assert_eq!(list.to_vec(), before);
         }
     }
 
