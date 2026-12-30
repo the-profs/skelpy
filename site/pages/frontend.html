@@ -1,37 +1,88 @@
 <!--{"path":"frontend/","crumb":"Front end","title":"Skelpy front end: live UI in HTML and CSS, with no API calls","description":"Build reactive, real-time user interfaces in plain HTML and CSS. Skelpy screens need no fetch, no client cache and no state manager: the compiler sends what changed."}-->
-<section class="hero small flip">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Skelpy for the front end</span>A front end with <span class="grad">nothing to fetch.</span></h1>
-  <p class="lead reveal" style="--i:1">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <b>The data is simply there, and it is always the latest.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md#views">Views in the reference</a></div>
+<!-- The idea of this page: the line strikes out the plumbing a live screen usually takes, and one line of template is left. -->
+<section class="hero hero--page">
+  <div class="wrap">
+    <div class="in hero__grid">
+      <div class="hero__say">
+        <h1 class="rise is-in"><span class="rise__l">A front end with</span> <span class="rise__l">nothing to fetch.</span></h1>
+        <p class="lead rise__b">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <strong>The data is simply there, and it is always the latest.</strong></p>
+        <div class="acts rise__b">
+          <a class="btn" href="{{base}}install/">Install Skelpy</a>
+          <a class="btn btn--ghost" href="{{docs}}/reference.md#views">Views in the reference</a>
+        </div>
+      </div>
+      <div class="fig board" role="group" aria-label="A list of tonight's tables, live in a window. One row changes at a time, and only that row is sent.">
+        <p class="fig__cap">tonight, live in every window</p>
+        <div class="board__win">
+          <p class="dev__bar"><i></i><i></i><i></i><span>bistro.example</span></p>
+          <ol class="board__rows">
+            <li style="--i:0"><span>table 4</span><b><i>2</i><i>3</i> seats</b></li>
+            <li style="--i:2"><span>table 7</span><b><i>5</i><i>4</i> seats</b></li>
+            <li style="--i:1"><span>table 9</span><b><i>3</i><i>6</i> seats</b></li>
+            <li style="--i:3"><span>table 12</span><b><i>4</i><i>2</i> seats</b></li>
+          </ol>
+          <i class="wa" data-wire="main" data-m="k" style="left:50%;top:100%"></i>
+        </div>
+        <p class="board__sent"><i class="wa" data-wire="main" data-m="k" style="left:50%;top:0"></i>only the row that changed is sent<i class="wa" data-wire="main" data-m="k" style="left:50%;top:100%"></i></p>
+        <p class="fine">A drawing of a live list, running in your browser.</p>
+      </div>
+    </div>
   </div>
-  <div class="fig live" aria-hidden="true"><p>// tonight, live in every window</p><ol><li style="--i:0"><span>table 4</span><b>2 seats</b></li><li style="--i:2"><span>table 7</span><b>5 seats</b></li><li style="--i:1"><span>table 9</span><b>3 seats</b></li><li style="--i:3"><span>table 12</span><b>4 seats</b></li></ol><p>only the row that changed is sent</p></div>
 </section>
 
-<section class="scene twice"><div class="set"><span class="eyebrow">Before the first pixel</span>
-<h2><span class="a">A live list, the usual way.</span><span class="b">The same list, here.</span></h2>
-<p class="tally"><b data-tally="16,0,.06,.78">16</b> lines of plumbing</p>
-<ol class="plumb" aria-label="What a live list usually takes"><li style="--t:0.060">const [seats, setSeats] = useState([])</li><li style="--t:0.103">const [loading, setLoading] = useState(true)</li><li style="--t:0.146">const [error, setError] = useState(null)</li><li style="--t:0.189">useEffect(() => {</li><li style="--t:0.232">  fetch('/api/tonight')</li><li style="--t:0.275">    .then((r) => r.json())</li><li style="--t:0.318">    .then(setSeats)</li><li style="--t:0.361">    .catch(setError)</li><li style="--t:0.404">    .finally(() => setLoading(false))</li><li style="--t:0.447">  const ws = new WebSocket(LIVE_URL)</li><li style="--t:0.490">  ws.onmessage = (m) => setSeats(patch(m.data))</li><li style="--t:0.533">  ws.onclose = () => retry()</li><li style="--t:0.576">  return () => ws.close()</li><li style="--t:0.619">}, [])</li><li style="--t:0.662">if (loading) return &lt;Spinner /></li><li style="--t:0.705">if (error) return &lt;Retry /></li></ol>
-<p class="one"><code>&lt;li s-for="b in tonight key b.id"&gt;{b.seats} seats&lt;/li&gt;</code></p>
-<p class="hint">keep scrolling, and watch it go</p></div></section>
-
-<section class="prose">
-  <div class="two topped">
-    <div class="stack reveal">
-      <h2>If you know HTML, you know it already.</h2>
-      <p>A <code>.skyview</code> file is a template with holes and a handful of attributes. Components work as in Vue, with typed props and slots. Skelpy passes values and states, never a look: the design is entirely yours.</p>
-      <ul class="ticks">
-        <li><b><code>{seats}</code></b> shows a value, and stays right when it changes.</li>
-        <li><b><code>@click</code>, <code>s-if</code>, <code>s-for</code>, <code>s-model</code></b> are the whole vocabulary.</li>
-        <li><b>Any CSS.</b> Plain files, Tailwind, your design system.</li>
-        <li><b><code>pending</code> and <code>refusal</code></b> tell each button what became of its own call. No hand-made loading state, ever again.</li>
-        <li><b>A URL for each screen.</b> Back and reload just work.</li>
-        <li><b>Typed to the server.</b> Rename a field and every screen that reads it is checked before anything runs.</li>
-      </ul>
+<section class="knot knot--strike" id="plumb" aria-labelledby="plumb-h">
+  <i class="wa knot__x" data-wire="main" data-m="k" data-run-end style="top:0"></i>
+  <div class="knot__stage">
+    <div class="knot__say">
+      <h2 id="plumb-h"><span class="knot__a">A live list, the usual way.</span> <span class="knot__b">The same list, here.</span></h2>
+      <p class="knot__count"><b>16</b> <span>lines of plumbing</span></p>
+      <p class="knot__sub"><span class="knot__a">State, a loading flag, an error, a fetch, a socket, a retry, a clean-up. Before the first pixel.</span> <span class="knot__b">One line of template. The list is there, and it stays right.</span></p>
     </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="skyview" title="Home.skyview">
+    <div class="knot__field">
+      <svg class="knot__svg" aria-hidden="true"><path class="knot__pale" d=""/><path class="knot__bright" d=""/></svg>
+      <ol class="plumb" aria-label="What a live list usually takes">
+        <li>const [seats, setSeats] = useState([])</li>
+        <li>const [loading, setLoading] = useState(true)</li>
+        <li>const [error, setError] = useState(null)</li>
+        <li>useEffect(() =&gt; {</li>
+        <li>  fetch('/api/tonight')</li>
+        <li>    .then((r) =&gt; r.json())</li>
+        <li>    .then(setSeats)</li>
+        <li>    .catch(setError)</li>
+        <li>    .finally(() =&gt; setLoading(false))</li>
+        <li>  const ws = new WebSocket(LIVE_URL)</li>
+        <li>  ws.onmessage = (m) =&gt; setSeats(patch(m.data))</li>
+        <li>  ws.onclose = () =&gt; retry()</li>
+        <li>  return () =&gt; ws.close()</li>
+        <li>}, [])</li>
+        <li>if (loading) return &lt;Spinner /&gt;</li>
+        <li>if (error) return &lt;Retry /&gt;</li>
+      </ol>
+      <p class="plumb__one"><code>&lt;li s-for="b in tonight key b.id"&gt;{b.seats} seats&lt;/li&gt;</code></p>
+    </div>
+  </div>
+  <i class="wa knot__x" data-wire="main" data-m="k" data-run-start style="top:100%"></i>
+</section>
+
+<section class="sec" id="template">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two two--top ind">
+        <div class="say rise">
+          <h2 class="rise__l">If you know HTML, you know it already.</h2>
+          <p class="lead rise__b">A <code>.skyview</code> file is a template with holes and a handful of attributes. Components work as in Vue, with typed props and slots. Skelpy passes values and states, never a look: the design is entirely yours.</p>
+          <ul class="ticks rise__b">
+            <li><strong><code>{seats}</code></strong> shows a value, and stays right when it changes.</li>
+            <li><strong><code>@click</code>, <code>s-if</code>, <code>s-for</code>, <code>s-model</code></strong> are the whole vocabulary.</li>
+            <li><strong>Any CSS.</strong> Plain files, Tailwind, your design system.</li>
+            <li><strong><code>pending</code> and <code>refusal</code></strong> tell each button what became of its own call. No hand-made loading state, ever again.</li>
+            <li><strong>A URL for each screen.</strong> Back and reload just work.</li>
+            <li><strong>Typed to the server.</strong> Rename a field and every screen that reads it is checked before anything runs.</li>
+          </ul>
+        </div>
+        <div class="stack">
+          <code-block lang="skyview" title="Home.skyview" note="the whole screen">
 <skelpy setup screen>
   import bistro { book, tonight }
   local name = ""
@@ -53,46 +104,90 @@
     </ul>
   </main>
 </template>
-      </code-block>
+          </code-block>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">Live by default</span><h2>Real time is not a feature. It is the floor.</h2><p class="lead">Every window sees a change as soon as it commits. You do nothing to get it, and you cannot forget to add it.</p></div>
-  <div class="cards strip">
-    <div class="card reveal"><span class="ico">Δ</span><h3>Only what changed</h3><p>A list reaches a phone as a window of rows, and only the rows that changed are sent again. Totals are worked out on the server, and only the numbers travel.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">⚡</span><h3>Previews on the device</h3><p>A window says what a call would do before anyone makes it, <code>{preview after_buy()}</code>, worked out on the device by the code the server runs, compiled to WebAssembly.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">🛈</span><h3>Why it changed</h3><p>In development each patch says its cause in the console: <code>buy, called by another person: stock 6 -> 5</code>.</p></div>
-    <div class="card reveal"><span class="ico">◔</span><h3>Slow networks, seen</h3><p><code>skelpy dev --slow</code> shows what a phone on a weak connection waits for, and the size of every patch.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">▦</span><h3>Your widgets</h3><p>A chart, a map, an editor: import the JavaScript you already trust as a typed widget, with its props and its events.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">⛨</span><h3>Safe templates</h3><p>A screen receives only the fields its view lists. What a person must not see never reaches their browser, so no bug in the page can show it.</p></div>
+<section class="sec" id="live">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--c" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--mid rise">
+        <h2 class="rise__l">Real time is not a feature. It is the floor.</h2>
+        <p class="lead rise__b">Every window sees a change as soon as it commits. You do nothing to get it, and you cannot forget to add it.</p>
+      </div>
+      <ol class="zig">
+        <li data-lit><i class="node"></i><i class="wa" data-wire="main"></i><h3>Only what changed</h3><p>A list reaches a phone as a window of rows, and only the rows that changed are sent again. Totals are worked out on the server, and only the numbers travel.</p></li>
+        <li data-lit><i class="node"></i><i class="wa" data-wire="main"></i><h3>Previews on the device</h3><p>A window says what a call would do before anyone makes it, <code>{preview after_buy()}</code>, worked out on the device by the code the server runs, compiled to WebAssembly.</p></li>
+        <li data-lit><i class="node"></i><i class="wa" data-wire="main"></i><h3>Why it changed</h3><p>In development each patch says its cause in the console: <code>buy, called by another person: stock 6 -> 5</code>.</p></li>
+        <li data-lit><i class="node"></i><i class="wa" data-wire="main"></i><h3>Slow networks, seen</h3><p><code>skelpy dev --slow</code> shows what a phone on a weak connection waits for, and the size of every patch.</p></li>
+        <li data-lit><i class="node"></i><i class="wa" data-wire="main"></i><h3>Your widgets</h3><p>A chart, a map, an editor: import the JavaScript you already trust as a typed widget, with its props and its events.</p></li>
+        <li data-lit><i class="node"></i><i class="wa" data-wire="main"></i><h3>Safe templates</h3><p>A screen receives only the fields its view lists. What a person must not see never reaches their browser, so no bug in the page can show it.</p></li>
+      </ol>
+      <i class="wa wa--c" data-wire="main" style="top:100%"></i>
+    </div>
   </div>
 </section>
 
-<section class="prose">
-  <div class="reveal"><span class="eyebrow">Compared</span><h2>A UI library draws the screen. Skelpy also fills it.</h2><p class="lead">Beside the three libraries most front ends are built on. They are superb at drawing. The data, the live updates, and the privacy are your job.</p></div>
-  {{compare:frontend}}
-  {{race:frontend}}
+<section class="sec" id="compared">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">A UI library draws the screen. Skelpy also fills it.</h2>
+        <p class="lead rise__b">Beside the three libraries most front ends are built on. They are superb at drawing. The data, the live updates, and the privacy are your job.</p>
+      </div>
+      <div class="ind">
+        {{compare:frontend}}
+        {{race:frontend}}
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
+  </div>
 </section>
 
-<section class="prose">
-  <div class="two">
-    <div class="stack reveal">
-      <span class="eyebrow">On its own</span>
-      <h2>Keep your back end. Take the screens.</h2>
-      <p class="plug" aria-hidden="true"><span>your back end</span><i></i><b>Skelpy screens</b></p>
-      <p>Skelpy screens speak one small, versioned protocol of data. Anything that speaks it can stand behind them: the Skelpy server, or the back end you already run, in the language it is already written in.</p>
-      <ul class="ticks">
-        <li><b>The protocol of data</b>, specified and versioned, for any server and any client. {{coming:protocol}}</li>
-        <li><b>The client library</b> in WebAssembly for the browser: the connection, the calls, and the previews, for the framework you already use. {{coming:clients}}</li>
-        <li><b>Your components stay.</b> Bring them in as widgets today, and move one screen at a time.</li>
-      </ul>
+<section class="sec" id="alone">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two ind">
+        <div class="say rise">
+          <h2 class="rise__l">Keep your back end. Take the screens.</h2>
+          <p class="lead rise__b">Skelpy screens speak one small, versioned protocol of data. Anything that speaks it can stand behind them: the Skelpy server, or the back end you already run, in the language it is already written in.</p>
+        </div>
+        <div class="stack">
+          <p class="joint" data-lit="20"><span class="chip">your back end</span><i class="lane-row__w"></i><span class="joint__by">the protocol of data</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy screens</span></p>
+          <ul class="ticks">
+            <li><strong>The protocol of data</strong>, specified and versioned, for any server and any client. {{coming:protocol}}</li>
+            <li><strong>The client library</strong> in WebAssembly for the browser: the connection, the calls, and the previews, for the framework you already use. {{coming:clients}}</li>
+            <li><strong>Your components stay.</strong> Bring them in as widgets today, and move one screen at a time.</li>
+          </ul>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
-    <div class="reveal" style="--i:1">
-      <div class="onward">
-        <a class="card" href="{{base}}backend/"><h3>Back end</h3><p>The server those screens talk to, when you want it.</p><span class="go">Skelpy for the back end →</span></a>
-        <a class="card" href="{{base}}adopt/"><h3>Piece by piece</h3><p>What plugs into what, in the stack you have.</p><span class="go">Adopt Skelpy →</span></a>
+  </div>
+</section>
+
+<section class="sec onward">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="next" data-lit="30">
+        <i class="wa wa--l" data-wire="main" style="top:var(--next-y)"></i>
+        <a class="next__card" href="{{base}}backend/">
+          <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
+          <b>Next: the server those screens talk to.</b>
+          <span>Skelpy for the back end →</span>
+        </a>
+      </div>
+      <div class="acts ind">
+        <a class="btn btn--ghost" href="{{base}}adopt/">Adopt piece by piece</a>
+        <a class="btn btn--ghost" href="{{docs}}/reference.md#views">Views in the reference</a>
       </div>
     </div>
   </div>
