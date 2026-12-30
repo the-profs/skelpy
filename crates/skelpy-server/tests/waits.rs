@@ -149,6 +149,66 @@ fn a_job_of_the_clock_that_waits_for_a_service_holds_no_call() {
     drop(server);
 }
 
+// A program whose effects ask the service for two paths, neither by what the other answers, and for each of six.
+fn several(address: &str) -> World {
+    let source = format!(
+        "secret svc = http(\"{address}\", env(\"PATH\")) keeps nothing\n\neffect pair(svc: secret) -> Text {{\n  allow anyone\n  let rain = svc.get(\"/rain\")\n  let soil = svc.get(\"/soil\")\n  \"{{rain}} {{soil}}\"\n}}\n\neffect row(svc: secret) -> Text {{\n  allow anyone\n  let read = [\"a\", \"b\", \"c\", \"d\", \"e\", \"f\"].map(|bed| svc.get(\"/{{bed}}\"))\n  read.join(\" \")\n}}\n"
+    );
+    let source = skelpy_core::syntax::lexer::read_source(&source);
+    let tree = skelpy_runtime::disk::DiskTree::new(std::env::temp_dir());
+    let prog = skelpy_core::package::read::resolve_program(&source, &tree, "app.sky", false).0.expect("it compiles");
+    let mut world = World::new(std::sync::Arc::new(prog), Ids::Seeded(1));
+    world.logs.echo = false;
+    world
+}
+
+// What a call asks that does not read each other's answers is asked at once (docs/foundation-roadmap.md, step E2): the
+// call waits as long as the slowest takes, and not the sum of them.
+#[test]
+fn a_call_waits_for_the_slowest_of_what_it_asks_together_and_not_for_their_sum() {
+    let (address, count) = slow_service();
+    let server = serve(
+        several(&address),
+        Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
+        None,
+    )
+    .expect("it listens");
+    let port = server.port;
+    let client = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    client.block_on(async move {
+        let mut request = format!("ws://127.0.0.1:{port}/live").into_client_request().expect("a request");
+        request.headers_mut().insert("origin", format!("http://127.0.0.1:{port}").parse().expect("an origin"));
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("it connects");
+        let (mut ws, _) = tokio_tungstenite::client_async(request, stream).await.expect("the socket opens");
+        ws.send(frame(vec![("k", Value::text("hello")), ("seq", Value::Int(0)), ("base", Value::Bool(false))]))
+            .await
+            .expect("sent");
+        for (name, asks, sum) in [("pair", 2, 2), ("row", 8, 6)] {
+            let started = Instant::now();
+            ws.send(frame(vec![
+                ("k", Value::text("call")),
+                ("name", Value::text(name)),
+                ("args", Value::List(Vec::new().into())),
+                ("id", Value::text(name)),
+            ]))
+            .await
+            .expect("sent");
+            let (answer, took) = loop {
+                let Some(Ok(Message::Binary(bytes))) = ws.next().await else { panic!("the socket closed") };
+                let value = codec::decode(&bytes).expect("a value");
+                if matches!(value.field("k"), Some(Value::Text(k)) if &**k == "ok" || &**k == "fail") {
+                    break (value, started.elapsed());
+                }
+            };
+            assert_eq!(answer.field("k"), Some(&Value::text("ok")), "{name}: {}", answer.show());
+            assert!(took >= SLOW, "{name} waits for the service: {took:?}");
+            assert!(took < SLOW * 2, "{name} waits once, where one after another takes {:?}: {took:?}", SLOW * sum);
+            assert_eq!(count.load(Ordering::SeqCst), asks, "each is asked once");
+        }
+    });
+    drop(server);
+}
+
 // A program whose effect asks the service at an address and then writes what it answered.
 fn asking(address: &str) -> std::sync::Arc<skelpy_core::check::program::Program> {
     let source = format!(

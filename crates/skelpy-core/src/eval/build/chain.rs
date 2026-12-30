@@ -8,7 +8,7 @@ use super::super::library::{Bin, Lib};
 use super::super::lists::Keyed;
 use super::super::texts::Matching;
 use super::super::{Site, Totalled};
-use super::{Builder, Held, Over, Rows, ends_early, name_of, places, row_field};
+use super::{Builder, Held, Over, Rows, asks, ends_early, name_of, places, row_field};
 use crate::check::each::{Asked, Each, asked, of_one, written};
 use crate::check::walk::{each_stmt, free_names};
 use crate::pattern::Pattern;
@@ -105,6 +105,30 @@ impl<'e> Chain<'e> {
         chain
     }
 
+    // Whether each value is asked of another system by itself: a function of the chain written there asks, and from the
+    // first that does a value goes its whole way whatever becomes of the others, since none is left out by its place,
+    // the chain ends at no value before its last, and nothing is carried from one to the next. What the values ask is
+    // then asked together (docs/design/outside.md, "Asks that go together").
+    fn asks_each(&self) -> bool {
+        let end = if let End::Asked(end) = self.end { Some(end) } else { None };
+        let asking = |stage: Asked| stage.by.and_then(written).is_some_and(|it| asks(&it.body));
+        let Some(first) = self.stages.iter().copied().chain(end).position(asking) else { return false };
+        let by_itself = self
+            .stages
+            .iter()
+            .skip(first)
+            .all(|stage| matches!(stage.what, Each::Filter | Each::Map | Each::FilterMap | Each::FlatMap));
+        let whole = match self.end {
+            End::List | End::Last | End::Length => true,
+            End::First => false,
+            End::Asked(end) => !matches!(
+                end.what,
+                Each::Find | Each::FindIndex | Each::Any | Each::All | Each::Fold | Each::TryMap | Each::MapValues
+            ),
+        };
+        by_itself && whole
+    }
+
     // The lists its `zip`s go over with its own.
     fn beside(&self) -> Vec<&'e Expr> {
         self.stages.iter().filter(|stage| stage.what == Each::Zip).filter_map(|stage| stage.given).collect()
@@ -138,11 +162,13 @@ struct Stage<'e> {
     kept: u16,
 }
 
-// A chain whose loop was begun: what it goes over, the row it is at, and its stages.
+// A chain whose loop was begun: what it goes over, the row it is at, its stages, and whether each value is asked of
+// another system by itself (`Chain::asks_each`).
 pub(super) struct Gone<'e> {
     over: Over,
     row: Src,
     stages: Vec<Stage<'e>>,
+    tried: bool,
 }
 
 // Where a loop is left for good before its end: how many walks are around it, and the operations that leave it.
@@ -171,13 +197,14 @@ impl<'c> Builder<'c> {
             self.map_values(chain.list, by, dst);
             return;
         }
-        let gone = if released {
+        let mut gone = if released {
             // The rows of a total that a `declassify` releases are kept, which those of a walk are.
             let over = self.walk(chain.list, word, &chain.beside());
             self.gone(over, chain)
         } else {
             self.goes_over(chain, word)
         };
+        gone.tried = chain.asks_each();
         match chain.end {
             End::List => self.listed(&gone, None, dst),
             End::First => self.until(&gone, Each::Find, None, dst),
@@ -255,7 +282,7 @@ impl<'c> Builder<'c> {
         let mut beside = self.loops;
         let stages =
             self.before_rows(over, |builder| stages.iter().map(|stage| builder.stage(stage, &mut beside)).collect());
-        Gone { over, row: self.row(over), stages }
+        Gone { over, row: self.row(over), stages, tried: false }
     }
 
     // What a stage keeps is worked out before the first row. The walks of the lists beside are in the order of the stages.
@@ -299,8 +326,16 @@ impl<'c> Builder<'c> {
     /// What is done for each row of a chain, with the value it comes to; of one that a stage leaves out, nothing.
     pub(super) fn turns(&mut self, gone: &Gone, body: Body<'_, 'c>) {
         let mut out = Out { walks: self.loops, from: Vec::new() };
+        // A value whose ask has no answer yet is left for the next, and the loop waits at its end.
+        let tried = gone.tried.then(|| self.op(Op::Tried { to: 0 }));
+        let around = std::mem::replace(&mut self.trying, gone.tried);
         self.each(gone.over, |builder| builder.on(&gone.stages, Held::At(gone.row), &mut out, body));
+        self.trying = around;
         self.patch_all(out.from);
+        if let Some(tried) = tried {
+            self.ops[tried] = Op::Tried { to: self.turned };
+            self.op(Op::TriedAll);
+        }
     }
 
     // The rest of the way of one value.
@@ -434,7 +469,8 @@ impl<'c> Builder<'c> {
             By::Here(it) if !ends_early(&it.body) => {
                 let names = self.scope.len();
                 self.scope.push((it.params.first().map_or(String::new(), |param| param.name.clone()), value));
-                let gone = self.goes_over(&Chain::over(&it.body, End::List), "flat_map");
+                let mut gone = self.goes_over(&Chain::over(&it.body, End::List), "flat_map");
+                gone.tried = self.trying;
                 self.turns(&gone, body);
                 self.scope.truncate(names);
             }
@@ -443,7 +479,8 @@ impl<'c> Builder<'c> {
                 let src = self.whole(made);
                 let text = self.code.str("flat_map expects a list");
                 self.op(Op::Walk { src, text });
-                let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new() };
+                let tried = self.trying;
+                let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new(), tried };
                 self.turns(&gone, body);
             }
         }
@@ -589,7 +626,7 @@ impl<'c> Builder<'c> {
     fn made_of_each(&mut self, values: u16, by: &Expr) {
         let text = self.code.str("this goes over a list");
         self.op(Op::Walk { src: Src::Slot(values), text });
-        let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new() };
+        let gone = Gone { over: Over::WALK, row: self.row(Over::WALK), stages: Vec::new(), tried: false };
         let by = self.before_rows(gone.over, |builder| builder.by(by));
         self.gathering(|builder| {
             builder.turns(&gone, &mut |builder, value| {

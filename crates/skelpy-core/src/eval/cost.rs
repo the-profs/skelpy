@@ -37,6 +37,8 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Return(_)
         | Op::Gave(_)
         | Op::Leave { .. }
+        | Op::Tried { .. }
+        | Op::TriedAll
         | Op::Fail(_)
         | Op::Next { .. }
         | Op::UpTo { .. }

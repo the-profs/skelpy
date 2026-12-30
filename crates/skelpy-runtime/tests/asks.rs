@@ -268,3 +268,445 @@ fn a_call_sent_again_with_its_id_while_it_waits_does_not_ask_a_second_time() {
     let asks = world.take_asks();
     assert_eq!(asks.len(), 1, "the same call, by its id, asked the service {} times", asks.len());
 }
+
+// A harbour that asks two services for the sea and the wind, a third for what it reads of the first, and posts a note.
+const HARBOUR: &str = r#"secret tide = http("http://127.0.0.1:9", env("PATH")) keeps nothing
+secret wind = http("http://127.0.0.1:9", env("PATH")) keeps nothing
+secret port = http("http://127.0.0.1:9", env("PATH")) keeps nothing
+shared report = ""
+shared notes = 0
+
+effect sail(tide: secret, wind: secret) {
+  allow anyone
+  let level = tide.get("/level")
+  let speed = wind.get("/speed")
+  report <- "{level} {speed}"
+}
+
+effect dock(tide: secret, wind: secret, port: secret) {
+  allow anyone
+  let level = tide.get("/level")
+  let speed = wind.get("/speed")
+  let berth = port.get("/berth/{level}")
+  report <- "{level} {speed} {berth}"
+}
+
+effect log(tide: secret, wind: secret, port: secret) {
+  allow anyone
+  let level = tide.get("/level")
+  let noted = port.post("/notes", 3)
+  let speed = wind.get("/speed")
+  report <- "{level} {noted} {speed}"
+  notes <- notes + 1
+}
+
+effect tack(tide: secret, wind: secret, port: secret) {
+  allow anyone
+  let level = tide.get("/level")
+  let deep = level.length() > 3
+  let speed = wind.get("/speed")
+  if deep {
+    let berth = port.get("/berth/deep")
+    report <- "{berth} {speed}"
+  } else {
+    report <- "shallow {speed}"
+  }
+}
+
+effect many(tide: secret, places: List[Text]) {
+  allow anyone
+  let levels = places.map(|place| tide.get("/level/{place}"))
+  report <- levels.join(" ")
+}
+
+effect high(tide: secret, places: List[Text]) {
+  allow anyone
+  let found = places.find(|place| tide.get("/level/{place}") == "high")
+  report <- found.default("none")
+}
+
+effect berths(tide: secret, port: secret, places: List[Text]) {
+  allow anyone
+  let found = places.filter(|place| tide.get("/level/{place}") == "high").map(|place| port.get("/berth/{place}"))
+  report <- found.join(" ")
+}
+
+record Level { spot: Text, level: Text }
+
+pure spots(place: Text) -> List[Text] { ["{place}/quay", "{place}/pier"] }
+
+effect quays(tide: secret, places: List[Text]) {
+  allow anyone
+  let levels = places.flat_map(|place| ["{place}/quay", "{place}/pier"]).map(|spot| tide.get("/level/{spot}"))
+  report <- levels.join(" ")
+}
+
+effect piers(tide: secret, places: List[Text]) {
+  allow anyone
+  let levels = places.flat_map(spots).map(|spot| Level { spot: spot, level: tide.get("/level/{spot}") })
+  report <- levels.map(|level| "{level.spot}={level.level}").join(" ")
+}
+"#;
+
+fn text(said: &str) -> Answer {
+    Answer::Text(said.into())
+}
+
+// What a call asks of two systems, neither reading what the other answers, goes to both at once, and the call is
+// run when both have answered, in whichever order they do.
+#[test]
+fn asks_that_do_not_read_each_other_go_together() {
+    for first in [0, 1] {
+        let mut world = World::new(compiled(HARBOUR), Ids::Seeded(1));
+        world.logs.echo = false;
+        world.session("anna", None);
+        let (began, _) = world.window_call("sail", "anna", Vec::new(), Some("c1"));
+        assert!(matches!(began, Outcome::Waiting), "{began:?}");
+        let asks = world.take_asks();
+        assert_eq!(asks.len(), 2, "the sea and the wind are asked together");
+        let said = ["calm", "north"];
+        world.answered(asks[first].0, Ok(text(said[first])));
+        assert!(world.take_asks().is_empty(), "nothing is asked twice");
+        assert_eq!(world.read("report"), Some(&Value::text("")), "it waits for the other answer");
+        world.answered(asks[1 - first].0, Ok(text(said[1 - first])));
+        assert_eq!(world.read("report"), Some(&Value::text("calm north")));
+        let woken = world.take_woken();
+        assert!(woken.iter().any(|w| w.id == "c1" && w.outcome.ok()), "{woken:?}");
+    }
+}
+
+fn harbour() -> World {
+    let mut world = World::new(compiled(HARBOUR), Ids::Seeded(1));
+    world.logs.echo = false;
+    world.session("anna", None);
+    world
+}
+
+// What a service is asked: how, and the path.
+fn asked(ask: &skelpy_runtime::outside::Ask) -> String {
+    match ask {
+        skelpy_runtime::outside::Ask::Answer { asked, .. } => asked.known_by(),
+        _ => "not an ask of a service".into(),
+    }
+}
+
+// An ask that reads what another answered waits for that answer, and goes with what was still to come.
+#[test]
+fn an_ask_that_reads_an_answer_waits_for_it() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("dock", "anna", Vec::new(), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(asks.len(), 2, "the berth is asked by the level, which is not known yet");
+    // The wind answers first: the berth still waits for the level.
+    world.answered(asks[1].0, Ok(text("north")));
+    assert!(world.take_asks().is_empty());
+    world.answered(asks[0].0, Ok(text("high")));
+    let then = world.take_asks();
+    assert_eq!(then.len(), 1);
+    assert!(asked(&then[0].1).contains("/berth/high"), "{}", asked(&then[0].1));
+    world.answered(then[0].0, Ok(text("seven")));
+    assert_eq!(world.read("report"), Some(&Value::text("high north seven")));
+}
+
+// The level answers first: the berth is asked at once, while the wind is still to answer.
+#[test]
+fn a_call_is_run_again_at_each_answer() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("dock", "anna", Vec::new(), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    world.answered(asks[0].0, Ok(text("high")));
+    let then = world.take_asks();
+    assert_eq!(then.len(), 1, "the berth goes as soon as the level is known");
+    assert!(asked(&then[0].1).contains("/berth/high"), "{}", asked(&then[0].1));
+    world.answered(then[0].0, Ok(text("seven")));
+    assert_eq!(world.read("report"), Some(&Value::text("")), "the wind has not answered");
+    world.answered(asks[1].0, Ok(text("north")));
+    assert_eq!(world.read("report"), Some(&Value::text("high north seven")));
+}
+
+// A post changes the system it goes to: it goes when every ask before it has answered, and nothing is asked after it
+// until it has.
+#[test]
+fn a_post_goes_alone() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("log", "anna", Vec::new(), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(asks.len(), 1, "only the level: the note waits for it, and the wind for the note");
+    assert!(asked(&asks[0].1).contains("/level"));
+    world.answered(asks[0].0, Ok(text("high")));
+    let note = world.take_asks();
+    assert_eq!(note.len(), 1, "the note goes alone");
+    assert!(asked(&note[0].1).contains("/notes"), "{}", asked(&note[0].1));
+    world.answered(note[0].0, Ok(text("kept")));
+    let wind = world.take_asks();
+    assert_eq!(wind.len(), 1);
+    assert!(asked(&wind[0].1).contains("/speed"));
+    world.answered(wind[0].0, Ok(text("north")));
+    assert_eq!(world.read("report"), Some(&Value::text("high kept north")));
+    assert_eq!(world.read("notes"), Some(&Value::Int(1)));
+}
+
+// A call fails as a run in the order of its lines would: by the first of its asks that fails, whichever answered
+// first. So when the first fails the call fails at once, and what the other answers after is nothing's; and when the
+// second fails, the call waits for the first, which may fail it another way.
+#[test]
+fn a_call_fails_by_the_first_ask_that_fails_in_the_order_of_its_lines() {
+    let away = || Err(skelpy_runtime::outside::Fault::for_good("away"));
+    let mut world = harbour();
+    let (began, _) = world.window_call("sail", "anna", Vec::new(), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    world.answered(asks[0].0, away());
+    let woken = world.take_woken();
+    assert!(woken.iter().any(|w| w.id == "c1" && !w.outcome.ok()), "it fails with the sea: {woken:?}");
+    world.answered(asks[1].0, Ok(text("north")));
+    assert!(world.take_woken().is_empty(), "an answer nothing waits for wakes nothing");
+    assert!(world.take_asks().is_empty());
+    assert_eq!(world.read("report"), Some(&Value::text("")));
+
+    let mut world = harbour();
+    let (began, _) = world.window_call("sail", "anna", Vec::new(), Some("c2"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    world.answered(asks[1].0, away());
+    assert!(world.take_woken().is_empty(), "the sea may still fail it first");
+    world.answered(asks[0].0, Ok(text("high")));
+    let woken = world.take_woken();
+    assert!(woken.iter().any(|w| w.id == "c2" && !w.outcome.ok()), "it fails with the wind: {woken:?}");
+    assert_eq!(world.read("report"), Some(&Value::text("")));
+}
+
+// A name made from an answer still to come does not hold what is asked after it, which reads neither; a line that
+// chooses by it does, with everything after it.
+#[test]
+fn a_name_made_from_an_answer_does_not_hold_the_asks_after_it() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("tack", "anna", Vec::new(), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    let paths: Vec<String> = asks.iter().map(|(_, ask)| asked(ask)).collect();
+    assert_eq!(paths, ["get /level", "get /speed"], "the berth waits for what the `if` chooses");
+    world.answered(asks[1].0, Ok(text("north")));
+    assert!(world.take_asks().is_empty());
+    world.answered(asks[0].0, Ok(text("high")));
+    let then = world.take_asks();
+    assert_eq!(then.iter().map(|(_, ask)| asked(ask)).collect::<Vec<_>>(), ["get /berth/deep"]);
+    world.answered(then[0].0, Ok(text("nine")));
+    assert_eq!(world.read("report"), Some(&Value::text("nine north")));
+}
+
+fn places(names: &[&str]) -> Vec<Value> {
+    vec![Value::List(names.iter().map(|name| Value::text(*name)).collect::<Vec<Value>>().into())]
+}
+
+fn paths(asks: &[(u64, skelpy_runtime::outside::Ask)]) -> Vec<String> {
+    asks.iter().map(|(_, ask)| asked(ask)).collect()
+}
+
+// What a `map` asks of each value goes together, and the call is run when each has its answer, in whichever order.
+#[test]
+fn the_asks_of_each_value_of_a_map_go_together() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("many", "anna", places(&["east", "west", "north"]), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["get /level/east", "get /level/west", "get /level/north"]);
+    world.answered(asks[2].0, Ok(text("low")));
+    world.answered(asks[0].0, Ok(text("high")));
+    assert!(world.take_asks().is_empty(), "nothing is asked twice");
+    assert_eq!(world.read("report"), Some(&Value::text("")));
+    world.answered(asks[1].0, Ok(text("slack")));
+    assert_eq!(world.read("report"), Some(&Value::text("high slack low")));
+}
+
+// As many asks of one call are on their way at once as may be, and the next goes as one of them is answered.
+#[test]
+fn a_call_has_so_many_asks_on_their_way_at_once() {
+    let names: Vec<String> = (0..11).map(|n| format!("p{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut world = harbour();
+    let (began, _) = world.window_call("many", "anna", places(&names), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(asks.len(), skelpy_core::bounds::ASKS_AT_ONCE);
+    world.answered(asks[3].0, Ok(text("a")));
+    let next = world.take_asks();
+    assert_eq!(paths(&next), ["get /level/p8"], "one more goes as one is answered");
+    let mut waiting: Vec<u64> = asks.iter().map(|(ticket, _)| *ticket).filter(|ticket| *ticket != asks[3].0).collect();
+    waiting.push(next[0].0);
+    let mut asked_in_all = asks.len() + 1;
+    while let Some(ticket) = waiting.pop() {
+        world.answered(ticket, Ok(text("a")));
+        let more = world.take_asks();
+        asked_in_all += more.len();
+        waiting.extend(more.iter().map(|(ticket, _)| *ticket));
+    }
+    assert_eq!(asked_in_all, 11, "each is asked once");
+    assert_eq!(world.read("report"), Some(&Value::text(["a"; 11].join(" ").as_str())));
+}
+
+// A chain that ends at the first value it finds asks one value at a time, as it asks none past that one.
+#[test]
+fn a_chain_that_ends_at_a_value_asks_one_at_a_time() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("high", "anna", places(&["east", "west", "north"]), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["get /level/east"]);
+    world.answered(asks[0].0, Ok(text("low")));
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["get /level/west"]);
+    world.answered(asks[0].0, Ok(text("high")));
+    assert!(world.take_asks().is_empty(), "the north is not asked");
+    assert_eq!(world.read("report"), Some(&Value::text("west")));
+}
+
+// What a later part of a chain asks of a value goes as soon as that value has what the part before asked.
+#[test]
+fn each_value_of_a_chain_goes_its_own_way() {
+    let mut world = harbour();
+    let (began, _) = world.window_call("berths", "anna", places(&["east", "west", "north"]), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["get /level/east", "get /level/west", "get /level/north"]);
+    world.answered(asks[1].0, Ok(text("high")));
+    let west = world.take_asks();
+    assert_eq!(paths(&west), ["get /berth/west"], "the west is asked its berth while the others wait");
+    world.answered(asks[0].0, Ok(text("low")));
+    assert!(world.take_asks().is_empty());
+    world.answered(asks[2].0, Ok(text("high")));
+    let north = world.take_asks();
+    assert_eq!(paths(&north), ["get /berth/north"]);
+    world.answered(north[0].0, Ok(text("nine")));
+    world.answered(west[0].0, Ok(text("four")));
+    assert_eq!(world.read("report"), Some(&Value::text("four nine")));
+}
+
+// Each value that a `flat_map` makes of a value asks by itself too, whether its function is written there or has a
+// name, and so does a value that a record is made of.
+#[test]
+fn the_values_a_flat_map_makes_of_each_value_ask_together() {
+    for (effect, shown) in [("quays", "a b c d"), ("piers", "east/quay=a east/pier=b west/quay=c west/pier=d")] {
+        let mut world = harbour();
+        let (began, _) = world.window_call(effect, "anna", places(&["east", "west"]), Some("c1"));
+        assert!(matches!(began, Outcome::Waiting), "{effect}: {began:?}");
+        let asks = world.take_asks();
+        let all = ["get /level/east/quay", "get /level/east/pier", "get /level/west/quay", "get /level/west/pier"];
+        assert_eq!(paths(&asks), all, "{effect}");
+        for (at, said) in [(3, "d"), (0, "a"), (2, "c"), (1, "b")] {
+            assert!(world.take_asks().is_empty(), "{effect}: nothing is asked twice");
+            world.answered(asks[at].0, Ok(text(said)));
+        }
+        assert_eq!(world.read("report"), Some(&Value::text(shown)), "{effect}");
+    }
+}
+
+// A call asks at most so many times in all: one that asks once more fails as busy, once what it asked before has
+// answered, as it does when it asks one after another.
+#[test]
+fn a_call_that_asks_more_than_it_may_fails_as_busy_after_the_others_answered() {
+    let most = skelpy_core::bounds::CALL_ASKS_MOST;
+    let names: Vec<String> = (0..=most).map(|n| format!("p{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut world = harbour();
+    let (began, _) = world.window_call("many", "anna", places(&names), Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let mut waiting: Vec<u64> = world.take_asks().iter().map(|(ticket, _)| *ticket).collect();
+    let mut asked_in_all = waiting.len();
+    while let Some(ticket) = waiting.pop() {
+        assert!(world.take_woken().is_empty(), "it does not end while it waits");
+        world.answered(ticket, Ok(text("a")));
+        let more = world.take_asks();
+        asked_in_all += more.len();
+        waiting.extend(more.iter().map(|(ticket, _)| *ticket));
+    }
+    assert_eq!(asked_in_all, most);
+    let woken = world.take_woken();
+    assert!(
+        woken.iter().any(|w| w.id == "c1" && matches!(&w.outcome, Outcome::Failed(why) if why == "busy")),
+        "{woken:?}"
+    );
+    assert_eq!(world.read("report"), Some(&Value::text("")));
+}
+
+// All the calls together have so many asks on their way while one of them may have more than one: past it each call
+// that begins to wait asks one at a time.
+#[test]
+fn past_as_many_asks_as_all_calls_have_at_once_a_call_asks_one_at_a_time() {
+    let (each, most) = (skelpy_core::bounds::ASKS_AT_ONCE, skelpy_core::bounds::ASKS_AT_ONCE_MOST);
+    let names: Vec<String> = (0..each + 2).map(|n| format!("p{n}")).collect();
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let mut world = harbour();
+    for caller in 0..most / each {
+        let window = format!("w{caller}");
+        world.session(&window, None);
+        let (began, _) = world.window_call("many", &window, places(&names), Some("c"));
+        assert!(matches!(began, Outcome::Waiting), "{began:?}");
+        assert_eq!(world.take_asks().len(), each);
+    }
+    world.session("late", None);
+    let (began, _) = world.window_call("many", "late", places(&names), Some("c"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["get /level/p0"]);
+    world.answered(asks[0].0, Ok(text("a")));
+    assert_eq!(paths(&world.take_asks()), ["get /level/p1"], "and the next as that one is answered");
+}
+
+// A program that sends a sailor's route to a model, after it read the sea of a service.
+const ROUTES: &str = r#"purpose routing "Telling a sailor the way of their route"
+secret tide = http("http://127.0.0.1:9", env("PATH")) keeps nothing
+secret guide = model("http://127.0.0.1:9/v1/messages", "guide-1", env("PATH")) keeps nothing
+shared advised = 0
+
+effect advise(tide: secret, guide: secret, personal route of caller: Text) for routing {
+  allow anyone
+  let level = tide.get("/level")
+  let said = guide.ask("The way of {route}") for routing
+  advised <- advised + 1
+}
+
+effect advise_each(guide: secret, personal routes of caller: List[Text]) for routing {
+  allow anyone
+  let said = routes.map(|route| guide.ask("The way of {route}") for routing)
+  advised <- advised + 3
+}
+"#;
+
+// What sends a person's data goes only once every line before it has its answers, so none leaves for a call that a
+// line before stops; what one line sends of each value of a list goes together.
+#[test]
+fn a_person_s_data_is_sent_once_the_lines_before_have_their_answers() {
+    let mut world = World::new(compiled(ROUTES), Ids::Seeded(1));
+    world.logs.echo = false;
+    world.session("anna", None);
+    let (began, _) = world.window_call("advise", "anna", vec![Value::text("north")], Some("c1"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["get /level"], "the route waits for the sea");
+    world.answered(asks[0].0, Err(skelpy_runtime::outside::Fault::for_good("away")));
+    assert!(world.take_asks().is_empty(), "and is not sent for a call the sea stopped");
+    assert!(world.take_woken().iter().any(|w| w.id == "c1" && !w.outcome.ok()));
+
+    let (began, _) = world.window_call("advise", "anna", vec![Value::text("north")], Some("c2"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    world.answered(asks[0].0, Ok(text("high")));
+    let asks = world.take_asks();
+    assert_eq!(paths(&asks), ["ask The way of north"]);
+    world.answered(asks[0].0, Ok(text("by the east")));
+    assert_eq!(world.read("advised"), Some(&Value::Int(1)));
+
+    let routes = places(&["north", "south", "west"]);
+    let (began, _) = world.window_call("advise_each", "anna", routes, Some("c3"));
+    assert!(matches!(began, Outcome::Waiting), "{began:?}");
+    let asks = world.take_asks();
+    assert_eq!(asks.len(), 3, "the routes of one line go together");
+    for (ticket, _) in &asks {
+        world.answered(*ticket, Ok(text("by the east")));
+    }
+    assert_eq!(world.read("advised"), Some(&Value::Int(4)));
+}

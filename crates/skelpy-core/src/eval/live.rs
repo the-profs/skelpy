@@ -132,7 +132,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         | Op::Keep(src)
         | Op::KeepValue(src) => Does::of([Some(src), None]),
         Op::KeepBy { key, value } => Does::of([Some(key), Some(value)]),
-        Op::Server(_) | Op::Leave { .. } | Op::Gather | Op::Totalled(_) => none(),
+        Op::Server(_) | Op::Leave { .. } | Op::Gather | Op::Totalled(_) | Op::TriedAll => none(),
         // What it keeps, and what that goes by.
         Op::Best { kept, value, key, .. } => Does::of([Some(value), Some(key)]).all(*kept, 2).writing(*kept, 2),
         Op::Kept { dst, kept } => none().all(*kept, 2).to(*dst),
@@ -152,7 +152,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::BindAt { dst, held, key, to } => Does::of([Some(held), Some(key)]).to(*dst).or(*to, On::Next),
         Op::FieldOr { dst, src, to, .. } => Does::of([Some(src), None]).to(*dst).or(*to, On::Jump),
         Op::IfMessage { other, .. } => none().or(*other, On::Both),
-        Op::Along { to, .. } => none().or(*to, On::Both),
+        Op::Along { to, .. } | Op::Tried { to } => none().or(*to, On::Both),
         Op::Next { top, .. } => none().or(*top, On::Both),
         Op::UpTo { item, to, top, .. } => Does { counts: Some(*item), ..Does::of([Some(to), None]) }.or(*top, On::Both),
         Op::Jump(to) | Op::Loop { top: to, .. } => none().or(*to, On::Both).ends(),

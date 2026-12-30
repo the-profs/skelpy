@@ -15,8 +15,9 @@ pub mod tls;
 pub mod wire;
 pub mod words;
 
+use skelpy_core::eval::Stop;
 use skelpy_core::value::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -540,13 +541,39 @@ impl Ask {
     }
 }
 
+/// What an ask sends the system it asks, which says when it may go (docs/design/outside.md, "Asks that go together").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sends {
+    /// Nothing the system keeps and nothing of a person's: a read, which goes as soon as the run meets it.
+    Nothing,
+    /// A person's data: it goes once every line before its own has its answers, so none leaves for a call that
+    /// stopped before.
+    Theirs,
+    /// What changes the system, a post: it goes once every ask before it is answered, and nothing is asked after it
+    /// until it is, since what follows may read what it did.
+    Post,
+}
+
 /// What the call now running, or the one that ran last, asks of other systems.
 #[derive(Default)]
 pub(crate) struct Asking {
     /// What makes the call, by which a service knows what it posts when it is run again; none for one that is not.
     pub(crate) run: Option<String>,
-    /// What it asked, by its key, which it waits for.
-    pub(crate) asked: Option<(String, Ask)>,
+    /// What this run asked, each by its key: the call waits for them with what was on its way.
+    pub(crate) asked: Vec<(String, Ask)>,
+    /// What the runs before asked that is not answered yet, by its key.
+    pub(crate) flying: HashSet<String>,
+    /// How many asks this run met that have no answer yet. While there is one the run goes on only to find what else
+    /// the call asks, and whatever it comes to is not what the call gives.
+    pub(crate) awaited: usize,
+    /// As many as there were when the line now running began.
+    pub(crate) before_line: usize,
+    /// Whether a post this run met is not answered: nothing more is asked until it is.
+    closed: bool,
+    /// How many asks of the call may be with other systems at once.
+    pub(crate) at_once: usize,
+    /// The names of the effect whose values are answers still to come, by their places in its frame.
+    pub(crate) names: Vec<u16>,
     /// Whether it posted something, or may have, that would be done twice were it run again from its start.
     pub(crate) posted: bool,
     /// Whether a system that did not answer it for now stopped it.
@@ -556,6 +583,39 @@ pub(crate) struct Asking {
 }
 
 impl Asking {
+    /// An ask the run met that has no answer: it is asked now when it may be, and the run goes on without what it
+    /// gives. `answered` is how many answers the call has. One more than a call may ask in all fails it, once every
+    /// answer before is there, as it does asked one after another.
+    pub(crate) fn meet(&mut self, key: String, sends: Sends, answered: usize, ask: Ask) -> Stop {
+        let (before, line) = (self.awaited, self.before_line);
+        let on_its_way = self.flying.contains(&key) || self.asked.iter().any(|(asked, _)| *asked == key);
+        let with = self.flying.len() + self.asked.len();
+        let full = answered + with >= skelpy_core::bounds::CALL_ASKS_MOST;
+        if !on_its_way && full && before == 0 && with == 0 {
+            return Stop::Halt { failure: "busy".into(), detail: None };
+        }
+        self.awaited += 1;
+        let closed = self.closed;
+        self.closed |= sends == Sends::Post;
+        if on_its_way || full {
+            return Stop::Wait;
+        }
+        let goes = match sends {
+            Sends::Nothing => true,
+            Sends::Theirs => line == 0,
+            Sends::Post => before == 0,
+        };
+        if goes && !closed && with < self.at_once.max(1) {
+            self.asked.push((key, ask));
+        }
+        Stop::Wait
+    }
+
+    /// Whether a name of the effect, by its place, is an answer still to come.
+    pub(crate) fn waits_for(&self, slot: u16) -> bool {
+        self.names.contains(&slot)
+    }
+
     /// Where a post to a path of a system is among those of the call: the first to that path, or a later one.
     pub(crate) fn place_of_post(&mut self, system: &str, path: &str) -> u32 {
         let place = self.posts.entry(format!("{system}\0{path}")).or_default();

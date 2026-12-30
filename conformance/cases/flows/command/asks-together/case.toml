@@ -1,0 +1,28 @@
+about = "what a call asks of systems that do not read each other's answers goes to them at once, and what it posts goes alone after them, which test --simulate answers in any order"
+
+[[step]]
+run = ["test", "."]
+stdout = "beds.sky: ok\nunkeyed.sky: ok\n6 tests in 2 programs\n"
+
+[[step]]
+run = ["test", "beds.sky", "--simulate", "--runs", "300"]
+timeout = 300
+stdout = "beds.sky: \"a dry bed under a clear sky is watered once\" holds in 300 runs\nbeds.sky: \"a bed is left alone when it rains\" holds in 300 runs\nbeds.sky: \"the beds are read in their order\" holds in 300 runs\n3 tests in 1 program\n"
+
+[[step]]
+run = ["test", "beds.sky", "--simulate", "--nodes", "3", "--runs", "100"]
+timeout = 300
+stdout = "beds.sky: \"a dry bed under a clear sky is watered once\" holds in 100 runs\nbeds.sky: \"a bed is left alone when it rains\" holds in 100 runs\nbeds.sky: \"the beds are read in their order\" holds in 100 runs\n3 tests in 1 program\n"
+
+[[step]]
+run = ["test", "unkeyed.sky", "--simulate", "--runs", "300"]
+timeout = 300
+exit = 1
+stdout = "unkeyed.sky: \"a bed is left alone when it rains\" holds in 300 runs\nunkeyed.sky: \"the beds are read in their order\" holds in 300 runs\n3 tests in 1 program, 1 failed\n"
+stderr = "error: \"a dry bed under a clear sky is watered once\", with seed 5: expected history.of(valve.post(\"/open\", _)) == 1\n  --> unkeyed.sky:34:3\n   |\n34 |   expect history.of(valve.post(\"/open\", _)) == 1\n   |   ^^^^^^\n   = history.of(valve.post(\"/open\", _)) is 2\n  the last steps:\n    the server stops and starts again from its log\n    valve did what tend as anna asked, and is not heard\n    tend as anna is called again\n    tend as anna asks station\n    tend as anna asks probe\n    probe answers tend as anna\n    station answers tend as anna\n    tend as anna asks valve\n    valve answers tend as anna\n    line 32\n    line 33\n    line 34\n  replay it: skelpy test unkeyed.sky --simulate --seed 5\n"
+
+[[step]]
+run = ["test", "unkeyed.sky", "--simulate", "--seed", "5"]
+exit = 1
+stdout = "unkeyed.sky: \"a bed is left alone when it rains\" holds with seed 5\nunkeyed.sky: \"the beds are read in their order\" holds with seed 5\n3 tests in 1 program, 1 failed\n"
+stderr = "error: \"a dry bed under a clear sky is watered once\", with seed 5: expected history.of(valve.post(\"/open\", _)) == 1\n  --> unkeyed.sky:34:3\n   |\n34 |   expect history.of(valve.post(\"/open\", _)) == 1\n   |   ^^^^^^\n   = history.of(valve.post(\"/open\", _)) is 2\n  the steps:\n    line 28\n    the server stops and starts again from its log\n    line 29\n    the clock moves on 180 ms\n    line 30\n    the server stops and starts again from its log\n    line 31: tend(\"north\") as anna\n    tend as anna asks station\n    tend as anna asks probe\n    probe answers tend as anna\n    station answers tend as anna\n    tend as anna asks valve\n    the server stops and starts again from its log\n    valve did what tend as anna asked, and is not heard\n    tend as anna is called again\n    tend as anna asks station\n    tend as anna asks probe\n    probe answers tend as anna\n    station answers tend as anna\n    tend as anna asks valve\n    valve answers tend as anna\n    line 32\n    line 33\n    line 34\n"

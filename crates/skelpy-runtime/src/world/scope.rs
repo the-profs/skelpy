@@ -17,7 +17,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::outside::rows::{Cell, Cells, row_value};
-use crate::outside::{Again, Asked, Fault};
+use crate::outside::{Again, Asked, Fault, Sends};
 use crate::signature::is_signed;
 use skelpy_core::bounds::{GIVEN_BYTES_MOST, QUERY_ROWS, READ_STEPS, written_count};
 use skelpy_core::hash::same;
@@ -458,8 +458,9 @@ impl Server<'_> {
                         sql: sql.to_string(),
                         params: params.to_vec(),
                     };
-                    self.outside.asking.asked = Some((key, ask));
-                    Err(Stop::Wait)
+                    let sends = if read.personal { Sends::Theirs } else { Sends::Nothing };
+                    let answered = self.outside.answers.len();
+                    Err(self.outside.asking.meet(key, sends, answered, ask))
                 }
             };
         }
@@ -645,8 +646,14 @@ impl Hooks for Server<'_> {
                         Ok(by) => by,
                         Err(fault) => return Err(self.unanswered(name, &fault)),
                     };
-                    self.outside.asking.asked = Some((asking, crate::outside::Ask::Answer { by, asked }));
-                    return Err(Stop::Wait);
+                    let sends = match &asked {
+                        Asked::Post(..) => Sends::Post,
+                        _ if personal => Sends::Theirs,
+                        _ => Sends::Nothing,
+                    };
+                    let answered = self.outside.answers.len();
+                    let ask = crate::outside::Ask::Answer { by, asked };
+                    return Err(self.outside.asking.meet(asking, sends, answered, ask));
                 }
             }
         } else {
@@ -915,17 +922,27 @@ impl World {
         }
     }
 
-    // A line of a test reads no name of a call that was not done.
-    fn may_read(ex: &Ex, frame: &[Value], mode: Mode) -> Result<(), Thrown> {
+    // A line of a test reads no name of a call that was not done; and a line of an effect none that is an answer
+    // still to come, where the run waits.
+    fn may_read(&self, ex: &Ex, frame: &[Value], mode: Mode) -> Result<(), Thrown> {
+        if self.reads_awaited(ex, mode) {
+            return Err(Thrown::Wait);
+        }
         if !matches!(mode, Mode::Test | Mode::Expect) {
             return Ok(());
         }
         ex.args.iter().try_for_each(|slot| was_done(&frame[usize::from(*slot)]))
     }
 
+    /// Whether an expression of an effect reads a name whose value is an answer still to come.
+    pub(crate) fn reads_awaited(&self, ex: &Ex, mode: Mode) -> bool {
+        let asking = &self.outside.asking;
+        mode == Mode::Effect && !asking.names.is_empty() && ex.args.iter().any(|slot| asking.waits_for(*slot))
+    }
+
     /// The value of an expression of the code, given the frame whose names it reads.
     pub(crate) fn eval(&mut self, ex: &Ex, frame: &[Value], mode: Mode, caller: &Value) -> Result<Value, Thrown> {
-        World::may_read(ex, frame, mode)?;
+        self.may_read(ex, frame, mode)?;
         let code = self.c.clone();
         let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());
@@ -942,7 +959,7 @@ impl World {
         caller: &Value,
         binds: &mut Vec<Value>,
     ) -> Result<Value, Thrown> {
-        World::may_read(ex, frame, mode)?;
+        self.may_read(ex, frame, mode)?;
         let code = self.c.clone();
         let (scope, mut server, machine) = self.evaluation(mode, caller);
         let args = ex.args.iter().map(|slot| frame[usize::from(*slot)].clone());

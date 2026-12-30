@@ -56,6 +56,11 @@ pub(super) struct Builder<'c> {
     slots: u16,
     // How many walks are around what is compiled.
     loops: u16,
+    // Where the loop compiled last goes on to its next row.
+    turned: u32,
+    // Whether what is compiled is a row of a chain each of whose values asks another system by itself
+    // (`Chain::asks_each`): the values a `flat_map` of it makes of one then ask by themselves too.
+    trying: bool,
     // The loops of lines around what is compiled, the innermost last.
     turns: Vec<Turn>,
     // The expressions a `declassify` releases, whose aggregates keep the rows they read.
@@ -74,6 +79,21 @@ pub(super) struct Builder<'c> {
     written_on: u32,
     within: u32,
     lines: Vec<Line>,
+}
+
+// The methods that ask another system, which the call waits for: those of a database, and those of a model or a
+// service. No other method has the name of one.
+const QUERIES: [&str; 2] = ["query", "one"];
+const CALLS: [&str; 3] = ["ask", "get", "post"];
+
+// Whether an expression asks another system.
+fn asks(e: &Expr) -> bool {
+    let mut any = false;
+    crate::check::walk::walk_expr(e, &mut |e| {
+        any |=
+            matches!(&e.kind, ExprKind::Method { name, .. } if QUERIES.contains(&&**name) || CALLS.contains(&&**name));
+    });
+    any
 }
 
 /// What an expression is compiled as.
@@ -274,6 +294,8 @@ impl Builder<'_> {
             next: 0,
             slots: 0,
             loops: 0,
+            turned: 0,
+            trying: false,
             turns: Vec::new(),
             released: HashSet::new(),
             gathers: 0,
@@ -1433,9 +1455,11 @@ impl Builder<'_> {
         match over.rows {
             Rows::Walk => {
                 self.patch(first);
+                self.turned = self.here();
                 self.op(Op::Next { top, steps: 0 });
             }
             Rows::Numbers { at, to } => {
+                self.turned = self.here();
                 self.op(Op::UpTo { item: at, to, top, steps: 0 });
                 self.patch(first);
             }
@@ -1558,7 +1582,7 @@ impl Builder<'_> {
             ExprKind::Name(n) => Some(n.as_str()),
             _ => None,
         };
-        if name == "query" || name == "one" {
+        if QUERIES.contains(&name) {
             let Some(Expr { kind: ExprKind::Text(sql), .. }) = args.first() else {
                 self.fail("a query is a literal and its parameters stay separate");
                 return;
@@ -1574,7 +1598,7 @@ impl Builder<'_> {
             self.op(Op::Query { dst, at: place(self.code.queries.len() - 1), first, n: n - 1 });
             return;
         }
-        if matches!(name, "ask" | "get" | "post") && recv_name.is_some() {
+        if CALLS.contains(&name) && recv_name.is_some() {
             let system = self.slot();
             self.into(recv, system);
             let text = self.code.str(unknown);

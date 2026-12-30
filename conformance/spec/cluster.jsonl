@@ -28,6 +28,42 @@
 {"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":1,"broken":null,"steps":14,"trace":"0dd1b751a792d90d09bbf413"}
 {"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":2,"broken":null,"steps":17,"trace":"5a47a170bb5dc862a5769f5b"}
 {"file":"flows/command/asked/app.sky","test":"what an effect gives is what the one it ends with gave","nodes":3,"seed":3,"broken":null,"steps":18,"trace":"fa3f4f2b9cab3d2c43c4caa0"}
+{"file":"flows/command/asks-together/beds.sky","test":"a dry bed under a clear sky is watered once","nodes":2,"seed":1,"broken":null,"steps":47,"trace":"6cc749c4a372d5fc4e2e597c"}
+{"file":"flows/command/asks-together/beds.sky","test":"a dry bed under a clear sky is watered once","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"35ad32d365b35f2468c64cc2"}
+{"file":"flows/command/asks-together/beds.sky","test":"a dry bed under a clear sky is watered once","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"7f7df2de34737ab88f59dee7"}
+{"file":"flows/command/asks-together/beds.sky","test":"a dry bed under a clear sky is watered once","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"be224872290136b0cb9d34f6"}
+{"file":"flows/command/asks-together/beds.sky","test":"a dry bed under a clear sky is watered once","nodes":3,"seed":2,"broken":null,"steps":45,"trace":"51d07037a0f193dac2ced1c7"}
+{"file":"flows/command/asks-together/beds.sky","test":"a dry bed under a clear sky is watered once","nodes":3,"seed":3,"broken":null,"steps":32,"trace":"9b410febb08667e61277f231"}
+{"file":"flows/command/asks-together/beds.sky","test":"a bed is left alone when it rains","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"dc5680b1ef394635fc56b2cc"}
+{"file":"flows/command/asks-together/beds.sky","test":"a bed is left alone when it rains","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"273d16bddfc6c13177c34274"}
+{"file":"flows/command/asks-together/beds.sky","test":"a bed is left alone when it rains","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"2f3b52ead993edd10fc84d7b"}
+{"file":"flows/command/asks-together/beds.sky","test":"a bed is left alone when it rains","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"db194def36075b15615567b3"}
+{"file":"flows/command/asks-together/beds.sky","test":"a bed is left alone when it rains","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"dc3dbebe7e1e7bbcbf379c51"}
+{"file":"flows/command/asks-together/beds.sky","test":"a bed is left alone when it rains","nodes":3,"seed":3,"broken":null,"steps":26,"trace":"728b87d52aa769acf6e55c04"}
+{"file":"flows/command/asks-together/beds.sky","test":"the beds are read in their order","nodes":2,"seed":1,"broken":null,"steps":29,"trace":"5de0b6c44032e5c018578e0b"}
+{"file":"flows/command/asks-together/beds.sky","test":"the beds are read in their order","nodes":2,"seed":2,"broken":null,"steps":34,"trace":"56956f86486aba49e9f52c9f"}
+{"file":"flows/command/asks-together/beds.sky","test":"the beds are read in their order","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"45b4156281d048e6b550c152"}
+{"file":"flows/command/asks-together/beds.sky","test":"the beds are read in their order","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"d9280d3d65188353b5e9366c"}
+{"file":"flows/command/asks-together/beds.sky","test":"the beds are read in their order","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"64e9bae33302541413942611"}
+{"file":"flows/command/asks-together/beds.sky","test":"the beds are read in their order","nodes":3,"seed":3,"broken":null,"steps":28,"trace":"9456e596cae7b15dad4b2c6f"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a dry bed under a clear sky is watered once","nodes":2,"seed":1,"broken":null,"steps":47,"trace":"15d1f573254b8ac91caddf8f"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a dry bed under a clear sky is watered once","nodes":2,"seed":2,"broken":null,"steps":24,"trace":"b5f08ac5641f6aaf497771a7"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a dry bed under a clear sky is watered once","nodes":2,"seed":3,"broken":null,"steps":30,"trace":"b83cada2a7ebf96097384fe2"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a dry bed under a clear sky is watered once","nodes":3,"seed":1,"broken":null,"steps":32,"trace":"267a5b440d2f970bf5624eb2"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a dry bed under a clear sky is watered once","nodes":3,"seed":2,"broken":null,"steps":45,"trace":"fadad8a4fbd2c02d7fd078e2"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a dry bed under a clear sky is watered once","nodes":3,"seed":3,"broken":null,"steps":32,"trace":"6a3e4dfc19c27e24e4c2e5de"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a bed is left alone when it rains","nodes":2,"seed":1,"broken":null,"steps":25,"trace":"359055b33861c9abe9883044"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a bed is left alone when it rains","nodes":2,"seed":2,"broken":null,"steps":25,"trace":"187f8d5f1a02cc0788cb8325"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a bed is left alone when it rains","nodes":2,"seed":3,"broken":null,"steps":14,"trace":"3292f3b75bab939d08dc2e52"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a bed is left alone when it rains","nodes":3,"seed":1,"broken":null,"steps":30,"trace":"38a6b3d10069b2eac9ef73e1"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a bed is left alone when it rains","nodes":3,"seed":2,"broken":null,"steps":33,"trace":"f8be6b9891c6ba5027abb434"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"a bed is left alone when it rains","nodes":3,"seed":3,"broken":null,"steps":26,"trace":"bb106753e97cb37066f218b4"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"the beds are read in their order","nodes":2,"seed":1,"broken":null,"steps":29,"trace":"a7d7dd36d50ece3bae5928f8"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"the beds are read in their order","nodes":2,"seed":2,"broken":null,"steps":34,"trace":"fa2ac7db669ff2edfd36b779"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"the beds are read in their order","nodes":2,"seed":3,"broken":null,"steps":19,"trace":"460a06e12884ce36ef2722e3"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"the beds are read in their order","nodes":3,"seed":1,"broken":null,"steps":33,"trace":"fb7fafbb28ba600b89866f3b"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"the beds are read in their order","nodes":3,"seed":2,"broken":null,"steps":31,"trace":"aabc859e24aa77dabf27b3d8"}
+{"file":"flows/command/asks-together/unkeyed.sky","test":"the beds are read in their order","nodes":3,"seed":3,"broken":null,"steps":28,"trace":"0dae16fced1887b55a1915de"}
 {"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":2,"seed":1,"broken":null,"steps":5,"trace":"ba8498ab21d79fc617d22625"}
 {"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":2,"seed":2,"broken":null,"steps":7,"trace":"c3231de6eccc0939b22b3a5b"}
 {"file":"flows/command/bench/heaps.sky","test":"stones are taken","nodes":2,"seed":3,"broken":null,"steps":10,"trace":"5a67bf7e6f6b7c76eb526f54"}

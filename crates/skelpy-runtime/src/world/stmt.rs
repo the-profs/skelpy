@@ -83,9 +83,17 @@ impl World {
         if mode == Mode::Test {
             self.may_run(stmt)?;
         }
+        if mode == Mode::Effect {
+            self.begins_line(stmt)?;
+        }
         self.do_stmt(stmt, frame, session, caller, mode).map_err(|thrown| {
             if mode == Mode::Test {
                 return self.stops_test(stmt, frame, caller, thrown);
+            }
+            // A run that passed over an ask with no answer yet gives nothing of its own: wherever it stops, the call
+            // is run again with the answers.
+            if mode == Mode::Effect && self.outside.asking.awaited > 0 {
+                return Thrown::Wait;
             }
             if matches!(thrown, Thrown::Halt { .. } | Thrown::Error(_)) {
                 // The place the server's log says is the innermost statement's, which ends first.
@@ -96,6 +104,19 @@ impl World {
             }
             thrown
         })
+    }
+
+    // A line of an effect begins. While an ask the run met has no answer, a line that names or chooses goes on, for
+    // what else the call asks; one that writes, sends, calls, or tells its window waits for the answers.
+    fn begins_line(&mut self, stmt: &St) -> Result<(), Thrown> {
+        let asking = &mut self.outside.asking;
+        asking.before_line = asking.awaited;
+        let goes_on =
+            matches!(stmt.kind, Sk::Let { .. } | Sk::If { .. } | Sk::For { .. } | Sk::Result(_) | Sk::Return(_));
+        if asking.awaited > 0 && !goes_on {
+            return Err(Thrown::Wait);
+        }
+        Ok(())
     }
 
     // What stops a line of a test, with where.
@@ -165,8 +186,24 @@ impl World {
             }
             Sk::Close(name) => self.close(name),
             Sk::Let { slot, value } => {
-                let value = self.eval(value, frame, mode, caller)?;
-                frame[usize::from(*slot)] = value;
+                // What is made from an answer still to come is still to come itself, and is not worked out; but a `?`
+                // of it may end the effect there, so what comes after waits.
+                let held = if self.reads_awaited(value, mode) {
+                    if self.c.code.ends_early(value.func) {
+                        return Err(Thrown::Wait);
+                    }
+                    Err(Thrown::Wait)
+                } else {
+                    self.eval(value, frame, mode, caller)
+                };
+                let asking = &mut self.outside.asking;
+                asking.names.retain(|name| name != slot);
+                match held {
+                    // What it asks is on its way: the lines after it that do not read it run, for what else they ask
+                    // (docs/design/outside.md, "Asks that go together").
+                    Err(Thrown::Wait) if mode == Mode::Effect => asking.names.push(*slot),
+                    held => frame[usize::from(*slot)] = held?,
+                }
             }
             Sk::LetCall { .. } | Sk::Call(_) => {
                 let call = self.given_call(stmt, frame, session, caller, mode)?;

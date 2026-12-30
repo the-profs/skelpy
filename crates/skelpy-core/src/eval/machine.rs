@@ -24,6 +24,8 @@ pub struct Machine {
     pub(super) walks: Vec<Cursor<u64, Value>>,
     // Where each pure being run goes back to.
     calls: Vec<Back>,
+    // The loops being run each of whose rows asks another system by itself, the innermost last.
+    tries: Vec<Tried>,
     // Where a run that stopped was: the operation it was at, by its function, and that of each call it was run by, the
     // innermost first (`stopped`); and whether lines a frame ran apart stopped, which say where for the frame.
     stops: Vec<(usize, usize)>,
@@ -68,6 +70,18 @@ struct Back {
     dst: u16,
 }
 
+// A loop each of whose rows asks another system by itself (`Op::Tried`): the function it is in, how many pures, walks,
+// and maps were being run and gathered when it began, where it goes on to its next row, and whether a row was left.
+#[derive(Clone, Copy)]
+struct Tried {
+    at: At,
+    calls: usize,
+    walks: usize,
+    gathers: usize,
+    to: usize,
+    left: bool,
+}
+
 // What a run reads: the code, the hooks, and the names.
 pub(super) struct Run<'r> {
     pub(super) code: &'r Code,
@@ -109,6 +123,7 @@ impl Machine {
         self.gathered.clear();
         self.walks.clear();
         self.calls.clear();
+        self.tries.clear();
         self.stops.clear();
         self.joined = false;
         self.frames.shrink_to(KEPT);
@@ -167,10 +182,46 @@ impl Machine {
         stop
     }
 
+    // A loop begins each of whose rows asks another system by itself, in the function being run.
+    pub(super) fn tries_rows(&mut self, at: At, to: usize) {
+        let (calls, walks, gathers) = (self.calls.len(), self.walks.len(), self.gathered.len());
+        self.tries.push(Tried { at, calls, walks, gathers, to, left: false });
+    }
+
+    // That loop ended: a run that left a row of it waits for what the rows asked.
+    pub(super) fn tried_all(&mut self) -> Result<(), Stop> {
+        match self.tries.pop() {
+            Some(Tried { left: true, .. }) => Err(Stop::Wait),
+            _ => Ok(()),
+        }
+    }
+
+    // An ask has no answer yet, in a row of a loop begun since `outer` whose rows each ask by themselves: the row is
+    // left, with what was being run and gathered for it, and the run goes on with the next, at the place given. What
+    // the rows after it ask is then asked with what this one did, and the loop waits at its end.
+    #[cold]
+    #[inline(never)]
+    fn row_left(&mut self, stop: &Stop, outer: usize) -> Option<(At, usize)> {
+        if !matches!(stop, Stop::Wait) || self.tries.len() <= outer {
+            return None;
+        }
+        let tried = self.tries.last_mut()?;
+        tried.left = true;
+        let Tried { at, calls, walks, gathers, to, .. } = *tried;
+        self.calls.truncate(calls);
+        self.walks.truncate(walks);
+        self.gathered.truncate(gathers);
+        self.joined = false;
+        Some((at, to))
+    }
+
     // The lines of the function being run from one of its operations to their end, run apart for an operation that
     // asks for them: where they stop is where the function does.
     pub(super) fn run_from(&mut self, run: &mut Run, at: At, start: usize) -> Result<(), Stop> {
+        let tries = self.tries.len();
         let ran = self.exec(run, at, start);
+        // A loop whose rows ask that those lines began and left before its end is not gone on with after them.
+        self.tries.truncate(tries);
         self.joined = ran.is_err();
         ran.map(drop)
     }
@@ -224,8 +275,10 @@ impl Machine {
     pub(super) fn exec(&mut self, run: &mut Run, mut at: At, mut pc: usize) -> Result<Value, Stop> {
         let code = run.code;
         let mut f: &Func = &code.funcs[at.func];
-        // How many pures were being run when this began, which are not this one's to go back to.
+        // How many pures were being run when this began, which are not this one's to go back to; and how many loops
+        // whose rows ask, which are not this one's to go on with.
         let outer = self.calls.len();
+        let tried = self.tries.len();
         let mut frame = &mut self.frames[at.base..at.base + f.slots];
         // What an operation gives, or the end of the run, which keeps where it stopped.
         macro_rules! tri {
@@ -568,7 +621,20 @@ impl Machine {
                 Op::Record { dst, at: record, first } => apart!(self.record(run, at, dst, record, first)),
                 Op::Copy { dst, of, at: copy, first } => apart!(self.copy(run, at, dst, of, copy, first)),
                 Op::Interp { dst, onto, at: text } => apart!(self.interp(code, at, dst, onto, text)),
-                _ => pc = apart!(self.rest(run, at, op, pc)),
+                _ => match self.rest(run, at, op, pc) {
+                    Ok(next) => {
+                        pc = next;
+                        frame = &mut self.frames[at.base..at.base + f.slots];
+                    }
+                    Err(stop) => {
+                        let Some(next) = self.row_left(&stop, tried) else {
+                            return Err(self.stopped(*stop, at, pc, outer));
+                        };
+                        (at, pc) = next;
+                        f = &code.funcs[at.func];
+                        frame = &mut self.frames[at.base..at.base + f.slots];
+                    }
+                },
             }
         }
     }

@@ -447,6 +447,43 @@ fn a_message_whose_effect_asks_waits_for_the_answer_and_is_taken_once() {
     assert_eq!(done(&world), ["p1"]);
 }
 
+const PAIRS: &str = r#"effect pair(id: Text) {
+  allow anyone
+  after 0.ms weigh(id) key id else unweighed(id)
+}
+effect weigh(plain: secret, keyed: secret, id: Text) locks done {
+  allow caller == clock
+  let weight = plain.get("/weight/{id}")
+  let price = keyed.get("/price/{id}")
+  done <- done + ["{weight} {price}"]
+}
+effect unweighed(id: Text) locks done {
+  allow caller == clock
+  done <- done + ["not " + id]
+}
+"#;
+
+// What a message's effect asks of two systems goes to both at once, and the message is taken again when both have
+// answered, with what they did.
+#[test]
+fn a_message_whose_effect_asks_two_systems_is_taken_again_once_both_answered() {
+    let folder = Folder::new("pair");
+    let mut world = served(PAIRS, &folder.log());
+    call(&mut world, "pair", vec![Value::text("a")]);
+    let asks = world.take_asks();
+    assert_eq!(asks.len(), 2, "both are asked at once");
+    world.answered(asks[1].0, Ok(text("9")));
+    assert!(pass(&mut world, 1000).is_empty(), "nothing is asked again");
+    assert!(done(&world).is_empty(), "it waits for the other");
+    world.answered(asks[0].0, Ok(text("40")));
+    assert_eq!(done(&world), ["40 9"]);
+    assert!(pass(&mut world, 3_600_000).is_empty());
+    drop(world);
+    let mut world = served(PAIRS, &folder.log());
+    assert!(pass(&mut world, 1).is_empty());
+    assert_eq!(done(&world), ["40 9"]);
+}
+
 #[test]
 fn a_message_that_was_not_answered_runs_again_later_and_one_that_may_have_posted_goes_to_its_else() {
     let folder = Folder::new("else");

@@ -60,6 +60,11 @@ pub const WAIT_MS_MOST: i64 = 10_000;
 
 /// The most answers of other systems one call is run again with: a call that asks for one more fails `busy`.
 pub const CALL_ASKS_MOST: usize = 32;
+/// The most asks of one call that are with other systems at once: what it asks beside them goes as each is answered.
+pub const ASKS_AT_ONCE: usize = 8;
+/// As many asks of all the calls together as are with other systems at once while a call may still have more than one
+/// there: past it each call that waits has one, so with as many calls as may wait every ask has a thread of its own.
+pub const ASKS_AT_ONCE_MOST: usize = 128;
 /// The most calls of one caller that wait for other systems at once: one more fails `busy`, so a caller's slow calls
 /// do not hold the threads that ask for every other caller.
 pub const WAITING_CALLS_PER_CALLER: usize = 8;

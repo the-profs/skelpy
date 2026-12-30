@@ -204,10 +204,11 @@ pub(crate) struct Resumed {
     gate_key: String,
 }
 
-/// A call that waits off the world for what it asked of another system: the call, as it is run again, what it waits
+/// A call that waits off the world for what it asked of other systems: the call, as it is run again, what it waits
 /// for, and what the systems answered it so far.
 pub(crate) struct Suspended {
-    key: String,
+    // What it asked that is not answered yet: the key of each ask, by its ticket.
+    flying: Flying,
     // The key the call's answer is kept by, when its window gave it an id, and who made it.
     memo: Option<String>,
     by: Value,
@@ -268,6 +269,25 @@ pub(crate) enum Heard {
 
 /// What other systems answered a call, by what it asked.
 pub(crate) type Answered = std::collections::HashMap<String, Result<crate::outside::Answer, Fault>>;
+
+/// What a call asked that is not answered yet: the key of each ask, by its ticket, in the order they were asked.
+pub(crate) type Flying = std::collections::BTreeMap<u64, String>;
+
+/// What a call is run again with: what other systems answered it so far, what it asked that is still on its way, and
+/// the number it waits under while anything is.
+#[derive(Default)]
+pub(crate) struct Rerun {
+    pub(crate) answers: Answered,
+    flying: Flying,
+    under: Option<u64>,
+}
+
+impl Rerun {
+    /// A call run again with every answer it waited for.
+    pub(crate) fn with(answers: Answered) -> Rerun {
+        Rerun { answers, ..Rerun::default() }
+    }
+}
 
 /// A call that waited behind another, or for another system, and has run since: the window that made it, the id it gave
 /// the call, the others who wait for it, and how it ended, which they are told then.
@@ -389,9 +409,8 @@ impl World {
         if !self.outside.leaving {
             return asks;
         }
-        let (go, stay) = asks
-            .into_iter()
-            .partition(|(ticket, _)| self.suspended.get(ticket).is_none_or(|call| !call.answers.is_empty()));
+        let (go, stay) =
+            asks.into_iter().partition(|(ticket, _)| self.asker(*ticket).is_none_or(|call| !call.answers.is_empty()));
         self.asks = stay;
         go
     }
@@ -441,17 +460,21 @@ impl World {
             .map(|(ticket, _)| *ticket)
             .chain(before.after_writes.drain(..).map(|read| read.ticket))
             .collect();
-        self.asks.extend(before.asks.drain(..).filter(|(ticket, _)| !before.suspended.contains_key(ticket)));
+        self.asks.extend(before.asks.drain(..).filter(|(ticket, _)| !before.asked_by.contains_key(ticket)));
+        before.asked_by.clear();
         let mut waiting: Vec<(u64, Suspended)> = std::mem::take(&mut before.suspended).into_iter().collect();
-        waiting.sort_unstable_by_key(|(ticket, _)| *ticket);
-        for (ticket, mut held) in waiting {
+        waiting.sort_unstable_by_key(|(under, _)| *under);
+        for (under, mut held) in waiting {
             let Some(origin) = self.carried_origin(before, held.origin, &effect) else { continue };
             held.origin = origin;
             held.call.effect = effect(held.call.effect);
             held.answers.retain(|key, _| same(key));
             held.answers.values_mut().for_each(as_it_came);
-            if same(&held.key) && !unsent.contains(&ticket) {
-                self.suspended.insert(ticket, held);
+            // What is on its way to a system the program still names is waited for; the rest it asks again.
+            held.flying.retain(|ticket, key| same(key) && !unsent.contains(ticket));
+            if !held.flying.is_empty() {
+                self.asked_by.extend(held.flying.keys().map(|ticket| (*ticket, under)));
+                self.suspended.insert(under, held);
                 continue;
             }
             let Suspended { call, answers, origin, gate_key, .. } = held;
@@ -540,25 +563,31 @@ impl World {
             }
             return;
         }
-        let Some(Suspended { key, call, mut answers, origin, gate_key, .. }) = self.suspended.remove(&ticket) else {
+        let Some(under) = self.asked_by.remove(&ticket) else { return };
+        let Some(held) = self.suspended.get_mut(&under) else { return };
+        let Some(key) = held.flying.remove(&ticket) else { return };
+        held.answers.insert(key, answer);
+        // A message is taken again once everything its call asked is answered, and keeps its answers here until then.
+        if !held.flying.is_empty() && matches!(held.origin, Origin::Message(_)) {
+            return;
+        }
+        let Some(Suspended { flying, call, answers, origin, gate_key, .. }) = self.suspended.remove(&under) else {
             return;
         };
-        answers.insert(key, answer);
-        self.resume_call(call, answers, origin, gate_key);
+        self.resume_call(call, Rerun { answers, flying, under: Some(under) }, origin, gate_key);
     }
 
-    // A call run again with what other systems answered it: it asks again, waits behind another with its answers, or
-    // ends as what made it says.
-    fn resume_call(
-        &mut self,
-        call: Waiter,
-        answers: std::collections::HashMap<String, Result<crate::outside::Answer, Fault>>,
-        origin: Origin,
-        gate_key: String,
-    ) {
+    // The call that waits for what a ticket asked.
+    fn asker(&self, ticket: u64) -> Option<&Suspended> {
+        self.suspended.get(self.asked_by.get(&ticket)?)
+    }
+
+    // A call run again with what other systems answered it so far, as each answer comes: it asks what else it reads,
+    // waits for what is still on its way, waits behind another with its answers, or ends as what made it says.
+    fn resume_call(&mut self, call: Waiter, rerun: Rerun, origin: Origin, gate_key: String) {
         // A message is taken again as it was the first time, and its call is run with its answers then.
         if let Origin::Message(message) = origin {
-            self.hear(&message.0, message.1.as_deref(), Heard::Answers(answers));
+            self.hear(&message.0, message.1.as_deref(), Heard::Answers(rerun.answers));
             return;
         }
         let reply = call.asked.awaited().then(|| (call.as_.clone(), call.asked.clone()));
@@ -576,7 +605,7 @@ impl World {
         };
         let outer_running = std::mem::replace(&mut self.running, super::clock::Running { every, job });
         self.made_by = origin.clone();
-        self.rerun = Some(answers);
+        self.rerun = Some(rerun);
         self.parked = None;
         let (outcome, kept) =
             self.call_asked(&call.effect, &call.as_, call.args, call.caller, Asked { keep: false, ..call.asked });
@@ -732,9 +761,9 @@ impl World {
         if let Some((db, key)) = self.outside.writing.of(ticket) {
             return Some((db.to_string(), format!("the write {key}")));
         }
-        let held = self.suspended.get(&ticket)?;
+        let held = self.asker(ticket)?;
         // What a call asked is known by the system first.
-        let system = held.key.split('\0').next().unwrap_or_default();
+        let system = held.flying.get(&ticket)?.split('\0').next().unwrap_or_default();
         Some((system.to_string(), held.call.said()))
     }
 
@@ -915,9 +944,14 @@ impl World {
         // A call run again with an answer was charged when it was first run.
         let again_run = self.rerun.is_some();
         let again = std::mem::replace(&mut self.again, again_run);
-        let answered = std::mem::replace(&mut self.outside.answers, self.rerun.take().unwrap_or_default());
+        let Rerun { answers, flying, under } = self.rerun.take().unwrap_or_default();
+        let answered = std::mem::replace(&mut self.outside.answers, answers);
         if self.c.effects[at].asks.is_some() {
             self.outside.asking.run = self.run_name(self.answers.key.as_deref());
+            self.outside.asking.flying = flying.values().cloned().collect();
+            // As many as there is room for among those of all the calls, and one when there is none.
+            let room = skelpy_core::bounds::ASKS_AT_ONCE_MOST.saturating_sub(self.asked_by.len());
+            self.outside.asking.at_once = skelpy_core::bounds::ASKS_AT_ONCE.min(room).max(1);
         }
         let waits = std::mem::replace(&mut self.outside.waits, asked.waits);
         let answer = self.run_body(at, as_, &args, &caller, &asked);
@@ -931,19 +965,30 @@ impl World {
             self.st.turn_time = None;
         }
         let answer = answer?;
-        if let Some((key, ask)) = self.outside.asking.asked.take().filter(|_| matches!(answer.0, Outcome::Waiting)) {
-            // A call that asked as often as it may, and asks again, is refused as busy; and so is one that would wait
-            // beside as many of its caller's, or of all callers, as may wait at once.
-            // The clock begins no more of its own than there is room for.
+        let asks = std::mem::take(&mut self.outside.asking.asked);
+        let waiting = matches!(answer.0, Outcome::Waiting);
+        if waiting && self.outside.asking.awaited > 0 && asks.is_empty() && flying.is_empty() {
+            // The first ask without an answer is always sent, so this is a mistake of the runtime: it ends the call
+            // and says so, where it would wait for good.
+            self.server_log(format!("{effect} waits for an answer that nothing asked for"));
+            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
+        }
+        // It waits off the world for what it asked now, and for what it asked before that is still on its way: also
+        // when it was run again and waits behind another call, which it does once its answers are all there.
+        if waiting && !(asks.is_empty() && flying.is_empty()) {
+            // A call that would wait beside as many of its caller's, or of all callers, as may wait at once is refused
+            // as busy. The clock begins no more of its own than there is room for.
             let mine = self.suspended.values().filter(|held| held.by == caller).count();
-            if answers.len() >= skelpy_core::bounds::CALL_ASKS_MOST
-                || !self.made_by.of_clock() && mine >= skelpy_core::bounds::WAITING_CALLS_PER_CALLER
+            if !self.made_by.of_clock() && mine >= skelpy_core::bounds::WAITING_CALLS_PER_CALLER
                 || self.suspended.len() >= skelpy_core::bounds::WAITING_CALLS_MOST
             {
                 return Ok((Outcome::Failed("busy".into()), Kept::default()));
             }
-            self.tickets += 1;
-            self.parked = Some(Parked::Asked(self.tickets));
+            let under = under.unwrap_or_else(|| {
+                self.tickets += 1;
+                self.tickets
+            });
+            self.parked = Some(Parked::Asked(under));
             let origin = std::mem::take(&mut self.made_by);
             let gate_key = self.turn.gate_key.clone();
             // A call that waits behind another once it has its answer begins to wait then.
@@ -959,22 +1004,29 @@ impl World {
                 resumed: None,
             };
             let on = self.c.effects[at].asks.clone();
-            let held = Suspended { key, memo: kept_by, by: caller, on, call, answers, origin, gate_key };
-            self.suspended.insert(self.tickets, held);
-            // A read of a file of SQLite made while a write of it is off the world reads what the calls answered before
-            // it wrote, as it does when each is done at once.
-            match &ask {
-                crate::outside::Ask::Read { secret, .. }
-                    if secret.source == Source::Sqlite && self.outside.writing.to(&secret.name) > 0 =>
-                {
-                    let (ticket, db, seq) = (self.tickets, secret.name.clone(), self.st.seq);
-                    self.after_writes.push(AfterWrites { ticket, db, seq, ask });
+            let mut flying = flying;
+            for (key, ask) in asks {
+                self.tickets += 1;
+                let ticket = self.tickets;
+                flying.insert(ticket, key);
+                self.asked_by.insert(ticket, under);
+                // A read of a file of SQLite made while a write of it is off the world reads what the calls answered
+                // before it wrote, as it does when each is done at once.
+                match &ask {
+                    crate::outside::Ask::Read { secret, .. }
+                        if secret.source == Source::Sqlite && self.outside.writing.to(&secret.name) > 0 =>
+                    {
+                        let (db, seq) = (secret.name.clone(), self.st.seq);
+                        self.after_writes.push(AfterWrites { ticket, db, seq, ask });
+                    }
+                    _ => self.asks.push((ticket, ask)),
                 }
-                _ => self.asks.push((self.tickets, ask)),
             }
+            let held = Suspended { flying, memo: kept_by, by: caller, on, call, answers, origin, gate_key };
+            self.suspended.insert(under, held);
             return Ok(answer);
         }
-        if matches!(answer.0, Outcome::Waiting) {
+        if waiting {
             // A call run again with answers keeps them while it waits, with what made it; and so does one of the clock,
             // which waits as long as what it waits for takes.
             let lasts = self.made_by.of_clock();
@@ -1201,7 +1253,7 @@ impl World {
                     self.expire_waits();
                 } else {
                     let Resumed { answers, origin, gate_key } = *resumed;
-                    self.resume_call(job, answers, origin, gate_key);
+                    self.resume_call(job, Rerun::with(answers), origin, gate_key);
                 }
                 continue;
             }
@@ -1418,7 +1470,13 @@ impl World {
         self.file_params(at, args, caller);
         self.writes = Some(Vec::new());
         self.st.draft = Some(vec![None; c.shared.len()]);
-        match self.run_effect(&code.body, frame, as_, caller).and_then(|()| self.put_back()) {
+        let ran = self.run_effect(&code.body, frame, as_, caller);
+        // A run that passed over an ask with no answer yet went on only to find what else the call asks: it wrote
+        // nothing, and whatever it came to, the call is run again with the answers.
+        if self.outside.asking.awaited > 0 {
+            return Ok(Outcome::Waiting);
+        }
+        match ran.and_then(|()| self.put_back()) {
             Ok(()) => {}
             Err(Thrown::Reject(text)) => return Ok(self.remember(Outcome::Rejected(text))),
             Err(Thrown::Halt { failure, detail }) => {
@@ -1822,6 +1880,7 @@ impl World {
             !stopped
         };
         self.suspended.retain(|_, held| goes_on(&held.origin));
+        self.asked_by.retain(|_, under| self.suspended.contains_key(under));
         self.waiters.retain(|held| held.resumed.as_ref().is_none_or(|resumed| goes_on(&resumed.origin)));
         for key in gone {
             self.calling.remove(&key);
@@ -1848,18 +1907,21 @@ impl World {
             .map(|(ticket, _)| *ticket)
             .chain(self.after_writes.iter().map(|read| read.ticket))
             .collect();
-        self.ended.trailing.extend(self.suspended.keys().filter(|ticket| !unsent.contains(*ticket)));
+        self.ended.trailing.extend(self.asked_by.keys().filter(|ticket| !unsent.contains(*ticket)));
         let mut ended: Vec<(u64, Waiter, Origin)> = Vec::new();
-        let tickets: Vec<u64> =
+        let waits: Vec<u64> =
             self.suspended.iter().filter(|(_, held)| theirs(&held.call, Some(&held.by))).map(|(at, _)| *at).collect();
-        for ticket in tickets {
-            if let Some(held) = self.suspended.remove(&ticket) {
-                ended.push((ticket, held.call, held.origin));
+        let mut gone: std::collections::HashSet<u64> = std::collections::HashSet::new();
+        for under in waits {
+            if let Some(held) = self.suspended.remove(&under) {
+                gone.extend(held.flying.keys());
+                ended.push((under, held.call, held.origin));
             }
         }
-        self.asks.retain(|(ticket, _)| ended.iter().all(|(gone, _, _)| gone != ticket));
-        self.after_writes.retain(|read| ended.iter().all(|(gone, _, _)| *gone != read.ticket));
-        ended.sort_unstable_by_key(|(ticket, _, _)| *ticket);
+        self.asked_by.retain(|ticket, _| !gone.contains(ticket));
+        self.asks.retain(|(ticket, _)| !gone.contains(ticket));
+        self.after_writes.retain(|read| !gone.contains(&read.ticket));
+        ended.sort_unstable_by_key(|(under, _, _)| *under);
         let (mut waiting, mut behind) = (Vec::new(), Vec::new());
         for call in std::mem::take(&mut self.waiters) {
             if theirs(&call, self.st.sessions.get(&call.as_).map(|window| &window.id)) {

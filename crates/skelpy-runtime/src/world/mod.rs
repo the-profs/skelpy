@@ -500,6 +500,7 @@ pub struct World {
     // The calls that wait off the world for what they asked of another system, by their tickets; what they asked, for
     // the server to do; the last ticket; and the answers a call is run again with.
     suspended: HashMap<u64, call::Suspended>,
+    asked_by: HashMap<u64, u64>,
     asks: Vec<(u64, crate::outside::Ask)>,
     tickets: u64,
     // The calls a forget ended while they waited, and what was on its way to other systems when it did.
@@ -508,7 +509,7 @@ pub struct World {
     // once answered.
     after_writes: Vec<call::AfterWrites>,
     written: HashMap<String, Result<crate::outside::Written, Fault>>,
-    rerun: Option<HashMap<String, Result<crate::outside::Answer, Fault>>>,
+    rerun: Option<call::Rerun>,
     // While the log is let go of for a new version, what other systems answered meanwhile, given to the world once it
     // takes the log back: a call that committed then would be answered and never be on the disk.
     answered_meanwhile: Option<Vec<(u64, Result<crate::outside::Answer, Fault>)>>,
@@ -709,6 +710,7 @@ impl World {
             waiters: Vec::new(),
             woken: Vec::new(),
             suspended: HashMap::new(),
+            asked_by: HashMap::new(),
             asks: Vec::new(),
             tickets: 0,
             ended: call::Ended::default(),

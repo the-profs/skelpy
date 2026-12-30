@@ -174,6 +174,11 @@ pub(crate) enum Op {
     Gave(Src),
     /// So many of the innermost walks, and of the maps being gathered, left before their end.
     Leave { walks: u16, gathers: u16 },
+    /// Before a loop each of whose rows asks another system by itself: a row whose ask has no answer yet is left
+    /// where it asks, and the loop goes on at `to` with the row after it, so what the rows ask goes together.
+    Tried { to: u32 },
+    /// After that loop: when a row was left, the run waits here for the answers.
+    TriedAll,
     /// Stops with the text.
     Fail(u32),
     /// A query of a database, of the database and the parameters in places one after another.
@@ -559,6 +564,13 @@ impl Code {
     #[must_use]
     pub fn binds(&self, func: usize) -> Vec<&str> {
         self.funcs[func].binds.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// Whether an expression of an effect may end the effect before its value is worked out, by a `?` or a `return`
+    /// of its own.
+    #[must_use]
+    pub fn ends_early(&self, func: usize) -> bool {
+        self.funcs[func].ops.iter().any(|op| matches!(op, Op::Gave(_)))
     }
 
     /// An expression as a function of the names given, in their order: its value.

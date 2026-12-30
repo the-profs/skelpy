@@ -694,6 +694,8 @@ impl Machine {
                 put!(self, at, dst, Value::Int(i64::try_from(times).unwrap_or(i64::MAX)));
             }
             Op::Gather => self.gathered.push((Vec::new(), Vec::new())),
+            Op::Tried { to } => self.tries_rows(at, to as usize),
+            Op::TriedAll => self.tried_all()?,
             Op::Gathered { dst } => {
                 let (_, each) = self.gathered.pop().expect("a map gathers");
                 put!(self, at, dst, Value::List(each.into()));

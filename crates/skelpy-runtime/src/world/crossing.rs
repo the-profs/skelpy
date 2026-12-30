@@ -533,7 +533,7 @@ impl World {
                 return world.call_in(&job.name, "clock", job.args.clone(), Some(clock)).map(Some);
             }
             world.rerun = heard.and_then(|heard| match heard {
-                Heard::Answers(answers) => Some(answers),
+                Heard::Answers(answers) => Some(super::call::Rerun::with(answers)),
                 Heard::Nothing | Heard::Ended => None,
             });
             let origin = Origin::Message(Box::new((job.clone(), group.map(str::to_string))));

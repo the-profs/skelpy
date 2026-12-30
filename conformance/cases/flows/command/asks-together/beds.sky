@@ -1,0 +1,52 @@
+// A greenhouse waters a bed when the sky gives no rain and its soil is dry. The weather station and the probe in the
+// soil are asked at once, since neither is asked by what the other answers; the valve is asked after both, and alone.
+secret station = http("https://weather.example.com", env("STATION_KEY")) keeps nothing
+secret probe = http("https://probe.example.com", env("PROBE_KEY")) keeps nothing
+secret valve = http("https://valve.example.com", env("VALVE_KEY")) keeps nothing once by "Idempotency-Key"
+
+shared watered = 0
+shared state = ""
+
+effect tend(station: secret, probe: secret, valve: secret, bed: Text) locks watered {
+  allow anyone
+  let rain = station.get("/rain")
+  let soil = probe.get("/soil/{bed}")
+  if rain == "none" and soil == "dry" {
+    let said = valve.post("/open", bed)
+    watered <- watered + 1
+    state <- said
+  }
+}
+
+// Every bed is asked of the probe at once, eight at a time.
+effect survey(probe: secret, beds: List[Text]) locks state {
+  allow anyone
+  let soils = beds.map(|bed| probe.get("/soil/{bed}"))
+  state <- soils.join(" ")
+}
+
+test "a dry bed under a clear sky is watered once" {
+  station.get("/rain") -> "none"
+  probe.get("/soil/north") -> "dry"
+  valve.post("/open", "north") -> "open"
+  tend("north") as anna
+  expect watered == 1
+  expect state == "open"
+  expect history.of(valve.post("/open", _)) == 1
+}
+
+test "a bed is left alone when it rains" {
+  station.get("/rain") -> "heavy"
+  probe.get("/soil/north") -> "dry"
+  tend("north") as anna
+  expect watered == 0
+  expect history.of(valve.post("/open", _)) == 0
+}
+
+test "the beds are read in their order" {
+  probe.get("/soil/north") -> "dry"
+  probe.get("/soil/south") -> "wet"
+  probe.get("/soil/east") -> "damp"
+  survey(["north", "south", "east"]) as anna
+  expect state == "dry wet damp"
+}

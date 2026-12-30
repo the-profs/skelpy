@@ -1,6 +1,6 @@
 # Design: models and services a program sends to
 
-Status: built, released in 0.4.0, as [roadmap](../roadmap.md) 4.5 says. The reference is in [Models and services](../reference.md#models-and-services).
+Status: built, released in 0.4.0, as [roadmap](../roadmap.md) 4.5 says; [asks that go together](#asks-that-go-together) are on main and not released yet, step E2 of the [foundation roadmap](../foundation-roadmap.md). The reference is in [Models and services](../reference.md#models-and-services).
 
 ## The problem
 
@@ -28,8 +28,28 @@ Skelpy already knows whose each value is (`personal`), what each field is kept f
 
 **Who receives it is in the tools.** `skelpy map` lists for each effect what it sends to which system and what for, and its guarantees name the system among those a field reaches. `skelpy processing` lists, under each purpose, each system it sends to and by which effect.
 
+## Asks that go together
+
+A call that read the rain of a weather station and the soil of a probe waited for one and then for the other, the sum of the two. Neither is asked by what the other answers, so both are asked at once, and the call waits as long as the slower takes. Nothing is written in the program to say so: which ask reads which answer is already in its names.
+
+**A run goes on past an ask.** What a call asks is met in the order of its lines. An ask whose answer is not there goes then, and the run goes on for what else the call asks: a `let` that reads no answer still to come is worked out, and one made from such an answer is still to come itself. The run stops at the first line that chooses by one, an `if`, a `for`, a `?`, a `return`, and at the first that writes, sends, calls, tells the window, or ends the effect. Whatever a run comes to while an ask it met has no answer is not what the call gives: it wrote nothing, and the call waits.
+
+**Each value of a list by itself.** `beds.map(|bed| probe.get("/soil/{bed}"))` asks for every bed at once: a value whose ask has no answer is left where it asks, the loop goes on with the next, and waits at its end. So do `filter`, `filter_map`, and `flat_map`, with the values it makes of each one, and what counts, totals, sorts, or groups what they give, when the function that asks is written there. A chain that may end before its last value, `find`, `any`, `all`, `first`, `fold`, `try_map`, and a `take`, `take_while`, `skip`, `enumerate`, or `zip` after the ask, asks one value at a time, since it asks nothing of the values past the one it ends at.
+
+**The call is run again as each answer comes,** so what reads an answer is asked as soon as that one is there, and the call waits the longest way through what it asks, not the slowest of each round. It ends as a run that asked one after another ends: by the first line that fails, rejects, or gives, whichever system answered first. A call that fails so lets go of what is still on its way, and an answer that comes for it then is dropped. A message is taken again once everything its call asked has answered, since taking it again is the whole message's to do.
+
+**What holds an ask back.** A post changes the system it goes to. It goes once every ask before it has its answer, so a call that a line before it would stop posts nothing; and nothing after it is asked until it has its own, since what follows may read what it did. An ask that sends a person's data, the one that says `for` a purpose, goes once every line before its own has its answers, so none leaves for a call that a line before stops; the values of one line, as those of a `map`, go together. An ask that only reads, and sends nothing of a person's, goes as it is met, also past an ask that may still fail the call: a read asked for nothing is the price of the time saved, and a model's price when the read is a model's.
+
+**The bounds.** A call has at most 8 asks on their way, and the next goes as one is answered; it is run again with at most 32 answers, as before. All the calls together have 128 on their way while one of them may have more than one: past that, a call that begins to wait asks one at a time, so with as many calls as may wait every ask still has a thread of its own.
+
+What it costs a call that asks nothing, or one thing: nothing. The machine goes on past a value of a list only in a loop the compiler marked, by two operations around the loop, and a run is taken again only by a call that waits.
+
 ## What was weighed
 
+- *Asks said together, in a block as `at once` is for the calls of a test.* The block would say what the names already do, and a program written before it would wait as long as before. A line that must not be asked early is one that reads what it waits for, or a post, or a person's data, and each is held back by what it is.
+- *A value that stands for an answer still to come,* carried through the machine as any value is. One line that chose by it would ask a system by the wrong branch, and send it what the right one never would. So the machine never holds one: a line that reads an answer still to come is not run.
+- *The answers of a round waited for together, and then the next round.* A call would wait for the slowest answer of a round before it asked what reads only the fastest.
+- *A post or a person's data asked with the rest.* A call that an earlier answer stops would have paid, or sent a person's data, for nothing: a read asked for nothing changes no system and tells none anything of a person.
 - *A statement, `send note to helper for support`*, as the roadmap first wrote it. A call that gives an answer is an expression, and its purpose belongs on it; a statement would need a second form for the answer.
 - *A purpose taken from the effect alone.* An effect `for support, billing` would then send a field kept for billing to a model for support. The purpose of the call is checked against each field the value came from.
 - *`keeps nothing` alone.* It left a service that stores, as a CRM does, with nothing of a person's, which is most of what a program sends one. A delete on request, confirmed before the person is forgotten, keeps rule 14 for it as for another log.
