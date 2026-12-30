@@ -1,34 +1,69 @@
 <!--{"path":"backend/","crumb":"Back end","title":"Skelpy back end: a real-time transactional server you never write","description":"Effects are transactions, permissions are checked by the compiler, and live updates are built in. Ship the back end as one standalone binary for Linux, macOS and Windows."}-->
-<section class="hero small wide">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Skelpy for the back end</span>The server <span class="grad">writes itself.</span></h1>
-  <p class="lead reveal" style="--i:1">Say what may change, and who may change it. Skelpy makes the rest: the transactions, the permissions, the live updates to every client, the retries, the log. <b>One command turns it into one file you can ship anywhere.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/reference.md">The reference</a></div>
-  </div>
-  <div class="fig flow" aria-hidden="true"><div class="in"><span class="chip">web</span><span class="chip">phone</span><span class="chip">another system</span></div><div class="core"><b>effect book()</b><ol><li class="step" style="--i:1">allow</li><li class="step" style="--i:2">one transaction</li><li class="step" style="--i:3">one event in the log</li></ol></div><div class="out"><span class="chip">every window, live</span><span class="chip">the outbox, once</span><span class="chip">the log, replayable</span></div></div>
-</section>
-
-<section class="prose" id="journey">
-  <div class="center reveal"><span class="eyebrow">Follow one click</span><h2>Six things happen. You wrote one of them.</h2><p class="lead">Somebody presses Book. Scroll, and travel with the call.</p></div>
-  <ol class="journey" data-track><li style="--t:0.030"><b>01</b><div><h3>The call arrives</h3><p>From a browser, a phone, a terminal, or another system. One door, and the same rules for all of them.</p></div><span>any client</span></li><li style="--t:0.195"><b>02</b><div><h3><code>allow</code> is asked first</h3><p>Who is calling, and may they? Answered before a single line runs. There is no middleware to forget.</p></div><span>checked by the compiler</span></li><li class="mine" style="--t:0.360"><b>03</b><div><h3>Your six lines run</h3><p>As one transaction. Everything the effect writes, or nothing: a crash in the middle leaves no table half booked.</p></div><span>you wrote this</span></li><li style="--t:0.525"><b>04</b><div><h3>One event goes in the log</h3><p>That is the write. What the program holds is what the log adds up to, so every change can be replayed and explained.</p></div><span>kept, in order</span></li><li style="--t:0.690"><b>05</b><div><h3>Every window that shows it changes</h3><p>Only the screens that show that row, and only the part of it that changed. Nobody polls. Nobody refreshes.</p></div><span>pushed, not fetched</span></li><li style="--t:0.855"><b>06</b><div><h3>What must leave, leaves once</h3><p>A message to another effect or another system runs once, by its key, and is still there after a restart.</p></div><span>no double sends</span></li></ol>
-</section>
-
-<section class="prose">
-  <div class="two topped">
-    <div class="stack reveal">
-      <h2>An effect is an endpoint, a transaction, and a permission. In six lines.</h2>
-      <ul class="ticks">
-        <li><b>All or nothing.</b> An effect writes everything it writes, as one event of the log, or nothing at all.</li>
-        <li><b><code>allow</code></b> says who may call it, in the effect itself, where a reviewer reads it and the compiler checks it.</li>
-        <li><b><code>reject</code></b> is an answer the caller sees, and nothing is written. Validation is not a second system.</li>
-        <li><b>Permissions as relationships.</b> <code>allow caller in project.members as Owner</code>: who may do what is a row of data, not a tangle of middleware.</li>
-        <li><b>Organisations kept apart.</b> <code>tenant Company members Member</code>, and what would cross from one company to another does not compile.</li>
-        <li><b>Work that survives a restart.</b> A message between effects runs once, by its key, and says what follows if it fails.</li>
-      </ul>
+<!-- The idea of this page: the line is one call, followed from the click to the file you ship. -->
+<section class="hero hero--page">
+  <div class="wrap">
+    <div class="in hero__grid">
+      <div class="hero__say">
+        <h1 class="rise is-in"><span class="rise__l">The server</span> <span class="rise__l">writes itself.</span></h1>
+        <p class="lead rise__b">Say what may change, and who may change it. Skelpy makes the rest: the transactions, the permissions, the live updates to every client, the retries, the log. <strong>One command turns it into one file you can ship anywhere.</strong></p>
+        <div class="acts rise__b">
+          <a class="btn" href="{{base}}install/">Install Skelpy</a>
+          <a class="btn btn--ghost" href="{{docs}}/reference.md">The reference</a>
+        </div>
+      </div>
+      <div class="fig flow" role="group" aria-label="Three clients call one effect. It answers every window, the outbox, and the log.">
+        <p class="flow__row">
+          <span class="chip">a phone<i class="wa" data-branch="in1" style="left:50%;top:100%"></i></span>
+          <span class="chip">a browser<i class="wa" data-wire="main" data-m="k" style="left:50%;top:100%"></i></span>
+          <span class="chip">another system<i class="wa" data-branch="in2" style="left:50%;top:100%"></i></span>
+        </p>
+        <div class="flow__core">
+          <i class="wa" data-branch="in1" style="left:50%;top:-30px"></i>
+          <i class="wa" data-branch="in2" style="left:50%;top:-30px"></i>
+          <i class="wa" data-wire="main" data-m="k" style="left:50%;top:0"></i>
+          <p class="flow__name">export effect buy()</p>
+          <ol>
+            <li><code>allow anyone</code><span>who may call</span></li>
+            <li><code>stock &lt;- stock - 1</code><span>one transaction</span></li>
+            <li><code>stock = <b class="num" data-stock>5</b></code><span>one event in the log</span></li>
+          </ol>
+          <button class="btn btn--s" type="button" data-buy="this page">buy</button>
+          <i class="wa" data-wire="main" data-m="k" style="left:50%;top:100%"></i>
+          <i class="wa" data-branch="out1" style="left:50%;top:calc(100% + 30px)"></i>
+          <i class="wa" data-branch="out2" style="left:50%;top:calc(100% + 30px)"></i>
+        </div>
+        <p class="flow__row flow__row--out">
+          <span class="chip chip--to">the outbox<i class="wa" data-branch="out1" style="left:50%;top:0"></i></span>
+          <span class="chip chip--to">every window<i class="wa" data-wire="main" data-m="k" style="left:50%;top:0"></i><i class="wa" data-wire="main" data-m="k" style="left:50%;top:100%"></i></span>
+          <span class="chip chip--to">the log<i class="wa" data-branch="out2" style="left:50%;top:0"></i></span>
+        </p>
+      </div>
     </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="sky" title="bistro.sky">
+  </div>
+</section>
+
+<section class="sec back" id="journey">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">Six things happen. You wrote one of them.</h2>
+        <p class="lead rise__b">Somebody presses buy. Scroll, and travel with the call. Press <strong>buy</strong> anywhere on this page, and the trace beside you runs it again.</p>
+      </div>
+      <div class="back__grid">
+        <ol class="steps steps--long" id="steps">
+          <li data-lit data-step="0"><i class="node"></i><i class="wa wa--l" data-wire="main"></i>
+            <div><h3>The call arrives</h3><p>From a browser, a phone, a terminal, or another system. One door, and the same rules for all of them.</p></div><span class="tag">any client</span></li>
+          <li data-lit data-step="1"><i class="node"></i><i class="wa wa--l" data-wire="main"></i>
+            <div><h3><code>allow</code> is asked first</h3><p>Who is calling, and may they? Answered before a single line runs. There is no middleware to forget. Who may do what is a row of data, and an organisation cannot reach into another: that program does not compile.</p>
+              <code-block lang="sky">
+allow caller in project.members as Owner
+tenant Company members Member
+              </code-block>
+            </div><span class="tag">checked by the compiler</span></li>
+          <li data-lit data-step="2" class="mine"><i class="node"></i><i class="wa wa--l" data-wire="main"></i>
+            <div><h3>Your lines run</h3><p>As one transaction. Everything the effect writes, or nothing: a crash in the middle leaves no table half booked. <code>reject</code> is an answer the caller sees, and nothing is written. Validation is not a second system.</p>
+              <code-block lang="sky" title="bistro.sky" note="an endpoint, a transaction, a permission">
 export effect book(personal name of caller: Text, seats: Int, note: Text) {
   allow anyone
   if seats < 1 or seats > tables {
@@ -36,60 +71,130 @@ export effect book(personal name of caller: Text, seats: Int, note: Text) {
   }
   bookings[caller] <- Booking { id: caller, name: name, seats: seats, note: note }
 }
-      </code-block>
-      <code-block lang="sky" title="a step that runs once, and survives a restart">
+              </code-block>
+            </div><span class="tag">you wrote this</span></li>
+          <li data-lit data-step="3"><i class="node"></i><i class="wa wa--l" data-wire="main"></i>
+            <div><h3>One event goes in the log</h3><p>That is the write. What the program holds is what the log adds up to, so every change can be replayed and explained. The commit is durable before the answer is sent.</p></div><span class="tag">kept, in order</span></li>
+          <li data-lit data-step="4"><i class="node"></i><i class="wa wa--l" data-wire="main"></i>
+            <div><h3>Every window that shows it changes</h3><p>Only the screens that show that value, and only the part of it that changed. Nobody polls. Nobody refreshes.</p></div><span class="tag">pushed, not fetched</span></li>
+          <li data-lit data-step="5"><i class="node"></i><i class="wa wa--l" data-wire="main"></i>
+            <div><h3>What must leave, leaves once</h3><p>A message to another effect or another system runs once, by its key, says what follows if it fails, and is still there after a restart.</p>
+              <code-block lang="sky" title="a step that runs once, and survives a restart">
 after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)
-      </code-block>
+              </code-block>
+            </div><span class="tag">no double sends</span></li>
+        </ol>
+        <aside class="trace" aria-label="One call, traced">
+          <p class="trace__cap">one call, traced</p>
+          <ol class="trace__rows" id="trace" aria-live="polite">
+            <li data-t="0"><b>call</b><span data-tr="call">buy() from a window</span></li>
+            <li data-t="1"><b>allow</b><span>anyone: yes</span></li>
+            <li data-t="2"><b>commit</b><span data-tr="commit">stock 5 to 4</span></li>
+            <li data-t="3"><b>event</b><span data-tr="event">number 2, durable before the answer</span></li>
+            <li data-t="4"><b>push</b><span>every window, one value</span></li>
+            <li data-t="5"><b>outbox</b><span>nothing to send</span></li>
+          </ol>
+          <div class="trace__act">
+            <button class="btn btn--s" type="button" data-buy="the trace">buy</button>
+            <p>Press it, and watch one call go through. <b class="num" data-stock>5</b> left.</p>
+          </div>
+          <p class="trace__fine">A drawing of this call, running in your browser.</p>
+        </aside>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">Operations</span><h2>Production is a file.</h2></div>
-  <div class="cards rows">
-    <div class="card reveal"><span class="ico">▶</span><h3>One file to ship</h3><p><code>skelpy build</code> writes a standalone server for Windows, Linux, and macOS. No runtime to install, no container to assemble.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">∞</span><h3>A log you can replay</h3><p>Every commit is made durable before the answer is sent. See the state at any instant, copy the log, restore it.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">⌘</span><h3>Many nodes</h3><p><code>skelpy place</code> prints where each domain of the program runs on many nodes, and why.</p></div>
-    <div class="card reveal"><span class="ico">♥</span><h3>It tells you how it is</h3><p><code>skelpy status</code> says how the running server goes, what waits, and why.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">⇵</span><h3>Exactly once, outwards</h3><p>A write to another system goes through an outbox and is delivered once by its key, even if the server stops in between.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">≈</span><h3>Tested against chaos</h3><p><code>skelpy test --simulate</code> finds the payment made twice by a server that stopped between the payment and the commit.</p></div>
-  </div>
-</section>
-
-<section class="prose">
-  <div class="two">
-    <div class="stack reveal">
-      <span class="eyebrow">On its own</span>
-      <h2>Keep your front end. Take the server.</h2>
-      <p class="plug" aria-hidden="true"><span>your front end</span><i></i><b>Skelpy server</b></p>
-      <p>A Skelpy back end does not ask what draws the screen. It sits beside the services you run, speaks to the database you have, and serves any client that asks.</p>
-      <ul class="ticks">
-        <li><b>Gates.</b> Another system calls an effect with a signed request, once per key: your payments, your webhooks, your old back end.</li>
-        <li><b>Your databases and services.</b> PostgreSQL, MySQL, SQLite, and any service over HTTP, asked from an effect.</li>
-        <li><b>Any client.</b> A screen with no template: a React, Vue, or Svelte app, or a native one, reads the same live data through the protocol. {{coming:protocol}}</li>
-        <li><b>Typed clients, made for you.</b> <code>skelpy client &lt;language&gt;</code> writes the client from the program. {{coming:clients}}</li>
+<section class="sec" id="ship">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">Production is a file.</h2>
+        <p class="lead rise__b"><code>skelpy build</code> writes a standalone server for Windows, Linux, and macOS. No runtime to install, no container to assemble.</p>
+      </div>
+      <div class="ship ind" data-lit="20">
+        <p class="joint"><span class="chip">shop.sky</span><i class="lane-row__w"></i><span class="joint__by">skelpy build</span><i class="lane-row__w"></i><span class="chip chip--to">one file, the whole server</span></p>
+        <ul class="ship__on" aria-label="Where it runs"><li>Linux</li><li>macOS</li><li>Windows</li></ul>
+      </div>
+      <ul class="cmds cmds--two ind">
+        <li><code>skelpy build</code><span>One file to ship: a standalone server for each system, with nothing beside it but its log.</span></li>
+        <li><code>skelpy dev --at &lt;instant&gt;</code><span>A log you can replay. See the state at any instant, copy the log, restore it.</span></li>
+        <li><code>skelpy place</code><span>Prints where each domain of the program runs on many nodes, and why.</span></li>
+        <li><code>skelpy status</code><span>Says how the running server goes, what waits, and why.</span></li>
+        <li><code>key line.id</code><span>A write to another system is delivered once by its key, even if the server stops in between.</span></li>
+        <li><code>skelpy test --simulate</code><span>Finds the payment made twice by a server that stopped between the payment and the commit.</span></li>
       </ul>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="sky" title="a door for another system">
+  </div>
+</section>
+
+<section class="sec" id="alone">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two two--top ind">
+        <div class="say rise">
+          <h2 class="rise__l">Keep your front end. Take the server.</h2>
+          <p class="lead rise__b">A Skelpy back end does not ask what draws the screen. It sits beside the services you run, speaks to the database you have, and serves any client that asks.</p>
+          <ul class="ticks rise__b">
+            <li><strong>Gates.</strong> Another system calls an effect with a signed request, once per key: your payments, your webhooks, your old back end.</li>
+            <li><strong>Your databases and services.</strong> PostgreSQL, MySQL, SQLite, and any service over HTTP, asked from an effect.</li>
+            <li><strong>Any client.</strong> A screen with no template: a React, Vue, or Svelte app, or a native one, reads the same live data through the protocol. {{coming:protocol}}</li>
+            <li><strong>Typed clients, made for you.</strong> <code>skelpy client &lt;language&gt;</code> writes the client from the program. {{coming:clients}}</li>
+          </ul>
+        </div>
+        <div class="stack" data-lit="40">
+          <p class="joint"><span class="chip">your front end</span><i class="lane-row__w"></i><span class="joint__by">any client</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy server</span></p>
+          <code-block lang="sky" title="a door for another system">
 gate stripe secret stripe_key key event: Text { paid(id: Id) }
-      </code-block>
-      <code-block lang="sh" title="what the other system sends">
+          </code-block>
+          <code-block lang="sh" title="what the other system sends">
 # POST /gates/stripe, signed with the secret
 { "key": "evt_1", "call": "paid", "args": ["..."] }
-      </code-block>
+          </code-block>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="prose">
-  <div class="reveal"><span class="eyebrow">Compared</span><h2>The back end, with the missing half already inside.</h2><p class="lead">Beside the three stacks Skelpy will race in the open. Each is excellent. Each leaves the hard parts to you.</p></div>
-  {{compare:backend}}
-  {{race:backend}}
+<section class="sec" id="compared">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">The back end, with the missing half already inside.</h2>
+        <p class="lead rise__b">Beside the three stacks Skelpy will race in the open. Each is excellent. Each leaves the hard parts to you.</p>
+      </div>
+      <div class="ind">
+        {{compare:backend}}
+        {{race:backend}}
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
+  </div>
 </section>
 
-<section class="cta">
-  <div class="glow" aria-hidden="true"></div>
-  <h2 class="reveal">Next: <span class="grad">where the data lives.</span></h2>
-  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}database/">Skelpy for data →</a><a class="btn ghost" href="{{base}}adopt/">Adopt piece by piece</a></div>
+<section class="sec onward">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="next" data-lit="30">
+        <i class="wa wa--l" data-wire="main" style="top:var(--next-y)"></i>
+        <a class="next__card" href="{{base}}database/">
+          <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
+          <b>Next: where the data lives.</b>
+          <span>Skelpy for data →</span>
+        </a>
+      </div>
+      <div class="acts ind">
+        <a class="btn btn--ghost" href="{{base}}adopt/">Adopt piece by piece</a>
+        <a class="btn btn--ghost" href="{{docs}}/reference.md">The reference</a>
+      </div>
+    </div>
+  </div>
 </section>

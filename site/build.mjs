@@ -143,10 +143,10 @@ function races() {
 const time = (micros) => (micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
 
 // What Skelpy measured of itself, before a change and after it, as the changelog says it. Each pair is drawn to its
-// own scale: the long bar is the time before.
-function measured(most) {
+// own scale: the long bar is the time before. A page asks for all of them, the first few, or some from one to another.
+function measured(from, to) {
   return `<ol class="bars" aria-label="Skelpy measured against itself, before and after a change">${compare.measured
-    .slice(0, most)
+    .slice(from, to)
     .map(({ what, before, now, under }) => {
       const times = Math.round(before / now)
       return `<li data-lit style="--to:${+((now / before) * 100).toPrecision(2)}%"><i class="node"></i><p class="bars__what">${escape(what)}</p><div class="bars__was"><i></i><span>${time(before)} before</span></div><div class="bars__now"><i></i><span>${under ? 'under ' : ''}${time(now)} now</span></div><p class="bars__x">${under ? 'over ' : ''}<b data-count="${times}">${times.toLocaleString('en')}</b>× faster</p></li>`
@@ -159,7 +159,7 @@ function fill(html) {
     .replace(/\{\{compare:(\w+)\}\}/g, (_, piece) => matrix(piece))
     .replace(/\{\{race:(\w+)\}\}/g, (_, piece) => race(piece))
     .replace(/\{\{races\}\}/g, races)
-    .replace(/\{\{measured(?::(\d+))?\}\}/g, (_, most) => measured(most ? Number(most) : undefined))
+    .replace(/\{\{measured(?::(\d+)(?:-(\d+))?)?\}\}/g, (_, a, b) => (b ? measured(Number(a) - 1, Number(b)) : measured(0, a ? Number(a) : undefined)))
     .replace(/\{\{coming:(\w+)\}\}/g, (_, piece) => {
       if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
       return pieces[piece].every((id) => steps.get(id).done) ? '' : '<span class="coming">Coming</span>'

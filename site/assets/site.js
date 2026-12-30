@@ -35,13 +35,14 @@
   /* ---------- 1. The shared value ---------- */
 
   var START = 5, SAVE = 'skelpy-value';
-  var state = { stock: START, events: 1 };
+  var state = { stock: START, events: 1, log: [START] };   // log: the value after each event this tab has seen
   function keep() { try { w.sessionStorage.setItem(SAVE, JSON.stringify(state)); } catch (e) {} }
   function recall() {
     try {
       var v = JSON.parse(w.sessionStorage.getItem(SAVE));
       if (!v || typeof v.stock !== 'number') return;
       state.stock = clamp(Math.round(v.stock), 0, START); state.events = Math.max(1, v.events | 0); state.told = v.told | 0;
+      if (Array.isArray(v.log) && v.log.length) state.log = v.log.slice(-48).map(Number);
     } catch (e) {}
   }
   var heroLog = $('#hero-log'), toastEl = $('#toast'), toastT = 0;
@@ -74,7 +75,27 @@
     $$('[data-reset]').forEach(function (b) { if (!b.classList.contains('again--always')) b.hidden = !out; });
     $$('[data-events]').forEach(function (n) { n.textContent = state.events; });
     $$('[data-events-word]').forEach(function (n) { n.textContent = state.events === 1 ? 'event' : 'events'; });
+    // the log of this visit, a bead for each event
+    $$('[data-beads]').forEach(function (box) {
+      box.textContent = '';
+      state.log.forEach(function (v, i) {
+        var b = el('button', 'ownbead', v); b.type = 'button';
+        b.setAttribute('data-own', i); b.setAttribute('aria-label', 'Event ' + (i + 1) + ': stock was ' + v);
+        if (i === state.log.length - 1) b.setAttribute('aria-pressed', 'true');
+        box.appendChild(b);
+      });
+    });
+    $$('[data-own-out]').forEach(function (n) { n.textContent = 'Now, after ' + state.log.length + (state.log.length === 1 ? ' event' : ' events') + ': stock = ' + state.stock + '.'; });
   }
+  function ownAt(b) {
+    var i = Number(b.dataset.own), v = state.log[i], last = i === state.log.length - 1;
+    $$('.ownbead').forEach(function (o) { o.setAttribute('aria-pressed', o === b ? 'true' : 'false'); });
+    $$('[data-own-out]').forEach(function (n) {
+      n.textContent = last ? 'Now, after ' + state.log.length + (state.log.length === 1 ? ' event' : ' events') + ': stock = ' + v + '.'
+        : 'Read up to event ' + (i + 1) + ' of ' + state.log.length + ': stock was ' + v + '.';
+    });
+  }
+  function note() { state.log.push(state.stock); if (state.log.length > 48) state.log.shift(); }
 
   function say(html) { if (heroLog) heroLog.innerHTML = html; }
   function toast(text) {
@@ -97,7 +118,7 @@
 
   function buy(from, btn) {
     if (state.stock <= 0) return;
-    state.stock -= 1; state.events += 1;
+    state.stock -= 1; state.events += 1; note();
     var stage = $('.hero__stage'); if (stage) stage.classList.add('is-bought');
     say(state.stock > 0
       ? '<b>buy()</b> from ' + from + '. Every window shows <b>' + state.stock + '</b>, and nobody refreshed.'
@@ -105,7 +126,7 @@
     paint(); trace(from); pulse(); blink(); send('state');
   }
   function reset() {
-    state.stock = START; state.events += 1;
+    state.stock = START; state.events += 1; note();
     say('Back to <b>' + START + '</b>. That was one event too.');
     paint(); pulse(); send('state');
   }
@@ -127,6 +148,7 @@
     var was = state.stock;
     state.stock = clamp(Math.round(msg.stock), 0, START);
     state.events = Math.max(state.events, msg.events | 0, 1);
+    if (state.stock !== was) note();
     keep();
     paint();
     if (loud && state.stock !== was) {
@@ -807,6 +829,52 @@
     });
   }
 
+  /* A client that goes offline. It keeps the last value it saw, queues its calls, and shows what each would do. Back
+     online the calls run in order against the real value, and the ones that can no longer run come back refused. */
+  function offline() {
+    var sw = $('#off-switch'); if (!sw) return;
+    var li = sw.closest('li'), n = $('#off-n'), call = $('#off-buy'), q = $('#off-q'), st = $('#off-state'), log = $('#off-log');
+    var off = false, queue = 0, seen = 0;
+    function calls(k) { return k + (k === 1 ? ' call' : ' calls'); }
+    function show() {
+      li.classList.toggle('is-off', off);
+      sw.setAttribute('aria-pressed', off ? 'true' : 'false');
+      sw.textContent = off ? sw.dataset.on : sw.dataset.off;
+      st.textContent = off ? 'offline' : 'online';
+      q.textContent = calls(queue) + ' waiting';
+      if (!off) return;
+      call.textContent = seen > 0 ? 'Buy' : 'sold out';
+      call.setAttribute('aria-disabled', seen > 0 ? 'false' : 'true');
+    }
+    sw.addEventListener('click', function () {
+      off = !off;
+      if (off) {
+        // the page stops writing to this phone: it holds what its view last gave it
+        seen = state.stock; queue = 0;
+        n.removeAttribute('data-stock'); call.removeAttribute('data-buy');
+        log.textContent = 'Offline. The phone keeps the last value it saw, ' + seen + '. Buy here, or on another device.';
+      } else {
+        var ran = Math.min(queue, state.stock), no = queue - ran;
+        for (var i = 0; i < ran; i++) { state.stock -= 1; state.events += 1; note(); }
+        n.setAttribute('data-stock', ''); call.setAttribute('data-buy', 'the phone, back online');
+        log.textContent = !queue ? 'Back online. Nothing was waiting, and the phone shows what every window shows.'
+          : !no ? 'Back online. The server ran ' + calls(ran) + ', each behind the same allow. Every window shows ' + state.stock + '.'
+          : 'Back online. The server ran ' + ran + ' and refused ' + no + ': sold out while the phone was away. A refusal comes back as a refusal.';
+        queue = 0;
+        paint();
+        if (ran) { pulse(); blink(); send('state'); }
+      }
+      show();
+    });
+    // online, the page runs the call like any other; offline it waits here
+    call.addEventListener('click', function () {
+      if (!off || seen <= 0) return;
+      seen -= 1; queue += 1; flip(n, seen);
+      log.textContent = calls(queue) + (queue === 1 ? ' waits' : ' wait') + '. The phone shows ' + seen + ': a preview, worked out on the device.';
+      show();
+    });
+  }
+
   /* A log read by scrolling: the events the line has passed make the state beside them. */
   function replayScroll() {
     var box = $('[data-scroll-log]'); if (!box) return;
@@ -916,12 +984,14 @@
       if (b.hasAttribute('data-buy')) buy(b.dataset.buy, b);
       else if (b.hasAttribute('data-reset')) reset();
       else if (b.hasAttribute('data-copy')) copyText(b);
+      else if (b.hasAttribute('data-own')) ownAt(b);
     });
     recall();
     if ($('[data-gate="stop"]')) root.classList.add('is-stopped');
     paint();
     demos();
     picks();
+    offline();
     menu();
     rebuild(true);
     paint();
