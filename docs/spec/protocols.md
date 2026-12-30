@@ -281,10 +281,10 @@ JSON:
 | Value | What | Answer |
 | --- | --- | --- |
 | `{effect, args, in, stamp}` | A call of an effect as the operator, in an organisation when `in` says one | `{ok, failure, reject, result, held, erasing}`: `result` as text; after a `forget`, `held`, whether this log held anything personal of the person or a key of theirs, and `erasing`, the services, and the nodes of a cluster, `node b`, that did not say within five seconds that they deleted the person |
-| `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `status`, or `why`, with texts for its arguments | `{ok, value}` |
+| `{read, args, stamp}` | A read of an agent: `state`, `events`, `logs`, `status`, or `why`, with texts for its arguments | `{ok, value}`; of a server that hosts several nodes, each event of `events` says its `node`, a line of `why` says an event by its node and its number there, `core-2 #12`, the events after a number are asked of one node, named third in `args`, and `status` says the events of each under `nodes` and, of what waits, the node it waits `on` |
 | `{op: "operator-link"}` | A code that makes a window the operator, from this machine only | `{ok, code, minutes}` |
 | `{op: "operator-unlink"}` | Every window that is the operator made a stranger, from this machine only | `{ok, gone}`, and `waiting` as above |
-| `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}`, and, when the copy that was there holds what this one does not, `kept`, where it is now, and `kept_to`, its last event |
+| `{op: "copy", dest}` | The log copied to `dest`, from this machine only | `{ok, bytes, path}`, and, when the copy that was there holds what this one does not, `kept`, where it is now, and `kept_to`, its last event; of a server that hosts several nodes, `dest` is a folder with the copy of each log under its node's name, `bytes` those of them all, and `nodes` says of each `{node, path}`, with its `kept` and `kept_to` |
 
 A stamp is `{key, nonce, time, signature}`: the id of an active key of `sky.operator.json`; a word used once; the time
 in milliseconds since 1970, within five minutes of the server's clock and not before it started; and the HMAC-SHA-256,
@@ -332,17 +332,19 @@ On a node of a cluster, a message whose effect's domain another node holds is se
 ## A cluster
 
 The nodes of a cluster are listed in `SKELPY_NODES`, `a=https://one.example:8080,b=https://two.example:8080`, each a
-name and an address, and each node is told its name in `SKELPY_NODE` and the cluster's key, at least 32 characters, in
-`SKELPY_CLUSTER_KEY`. A request of one node to another is a `POST` whose body
-is one value, at most 256 MiB, with:
+name and an address, and each server is told the node it is in `SKELPY_NODE`, or the nodes it hosts, with a comma
+between them and one address in the list, and the cluster's key, at least 32 characters, in `SKELPY_CLUSTER_KEY`. What
+two nodes of one server say to each other is not sent. A request of a node to one of another server is a `POST` whose
+body is one value, at most 256 MiB, with:
 
 | Header | What |
 | --- | --- |
-| `x-skelpy-node` | The node that sends it, which is in the list and is not the one it is sent to |
+| `x-skelpy-node` | The node that sends it, which is in the list and is not one the server it is sent to hosts |
+| `x-skelpy-to` | The node it is for, which that server hosts |
 | `x-skelpy-time` | Its time, in milliseconds since 1970, within five minutes of the other's |
 | `x-skelpy-word` | 32 small hex digits used once |
 | `x-skelpy-body` | The SHA-256 of the body, as hex |
-| `x-skelpy-signature` | The HMAC-SHA-256, as hex, keyed with the cluster's key, of the node's name, a byte 0, the path, a byte 0, the time, a byte 0, the word, a byte 0, and `x-skelpy-body` as it is written |
+| `x-skelpy-signature` | The HMAC-SHA-256, as hex, keyed with the cluster's key, of the name of the node that sends it, a byte 0, the name of the node it is for, a byte 0, the path, a byte 0, the time, a byte 0, the word, a byte 0, and `x-skelpy-body` as it is written |
 
 Anything else is answered 403, with nothing said of why, before any of the body is read; and so is a body that is not
 of the hash that was signed.
@@ -366,6 +368,27 @@ number of one opening says nothing of another, and a copy of another opening is 
 `told`, of a call that was done, is what it tells the window that made it, in order, each `{op, arg, args, tenant}`: a gesture, `go` and
 `back` among them, or `set`, a value the window keeps, named by `arg`, with its value in `args`. The node of that window does
 them there.
+
+### Where a domain is
+
+Every node places a domain alike, from the names of the nodes and from nothing else. A domain is a number of 64 bits:
+
+| Domain | Its number |
+| --- | --- |
+| A row, a domain of several rows by its root, an organisation, or what a call does as its caller, by an `Id` | The first eight bytes of the `Id` and its last eight, each a number with its first byte the highest, one XOR the other |
+| A group of names kept together | The number of the text `group:` and the group's name |
+| A job of `every` that touches no domain | The number of the text `group:every:` and the job's key |
+| A device's account, and a code of `/account` | The number of the text `account:` and what the log keeps of the token or of the code, its hash as hex |
+| What is counted of an address | The number of the text `address:` and the address |
+
+The number of a text is FNV-1a of 64 bits over its bytes in UTF-8: from `0xCBF29CE484222325`, for each byte, XOR the
+byte, then times `0x100000001B3`, the 64 low bits kept. A number is stirred by the last step of SplitMix64, each product
+kept to 64 bits: `x = (x XOR (x >> 30)) * 0xBF58476D1CE4E5B9`, `x = (x XOR (x >> 27)) * 0x94D049BB133111EB`, and
+`x XOR (x >> 31)`. A node's own number is that of its name, stirred, and its score with a domain is its number XOR the
+domain's, stirred. The node that scores highest holds the domain, and of two that score the same, the one whose name
+is first. The nodes of a server alone on `SKELPY_CORES` cores are named `core-1`, `core-2`, and so on, and their logs
+are in folders of those names in the server's, beside a file `cores` that holds the count as digits
+([the logs of several nodes](log.md#the-logs-of-several-nodes)).
 
 ## MCP
 

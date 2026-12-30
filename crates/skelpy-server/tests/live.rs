@@ -34,7 +34,7 @@ fn only_the_last_call_typed_runs_and_the_earlier_are_answered_at_once() {
     let mut world = World::new(std::sync::Arc::new(prog), Ids::Seeded(1));
     world.logs.echo = false;
     let server = serve(
-        world,
+        vec![world],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )

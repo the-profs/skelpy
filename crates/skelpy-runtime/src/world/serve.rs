@@ -141,6 +141,16 @@ pub struct GateAway {
     pub key: String,
 }
 
+/// What a server counts at its door of who comes in: the sockets each address and each person holds open, and the people
+/// new to it that each address brought in the hour. The nodes a server hosts, as the cores of one, count them together
+/// (`World::at_door`), so a share is of the server and not of each node: it is the one thing they hold in common, taken
+/// as a window opens and as it closes, and by no call.
+#[derive(Default)]
+pub struct Door {
+    sockets: std::collections::HashMap<String, usize>,
+    addresses: queue::Buckets,
+}
+
 /// What the server keeps of devices and sockets, not in the log but the people: the wall clock, codes, the sockets open,
 /// and when each device was last seen.
 #[derive(Default)]
@@ -151,8 +161,7 @@ pub(crate) struct Devices {
     pub(crate) unsaved: Vec<Value>,
     links: std::collections::HashMap<String, (Value, i64)>,
     failures: std::collections::HashMap<String, (u32, i64)>,
-    sockets: std::collections::HashMap<String, usize>,
-    addresses: queue::Buckets,
+    door: Arc<std::sync::Mutex<Door>>,
     seen: std::collections::HashMap<String, i64>,
     /// On a node of a cluster, the people of devices whose accounts are on other nodes, as those nodes said when the
     /// windows came; and when each other node last said its windows.
@@ -285,17 +294,17 @@ impl World {
     /// and on a server alone.
     #[must_use]
     pub fn account_home(&self, key: &str) -> Option<String> {
-        self.home_of(&format!("account:{key}"))
+        self.home_of(crate::cluster::account_domain(key))
     }
 
     /// The node that counts the codes of `/account` an address gives, wherever it gives them and wherever they are:
     /// none for this one, and on a server alone.
     #[must_use]
     pub fn address_home(&self, address: &str) -> Option<String> {
-        self.home_of(&format!("address:{address}"))
+        self.home_of(crate::cluster::address_domain(address))
     }
 
-    fn home_of(&self, domain: &str) -> Option<String> {
+    fn home_of(&self, domain: crate::cluster::Domain) -> Option<String> {
         let placed = &self.node.as_ref()?.placed;
         let node = placed.node_of(domain);
         (node != placed.own).then(|| node.to_string())
@@ -372,37 +381,58 @@ impl World {
         }
     }
 
+    /// The door of the server this world is of, to be the door of the worlds hosted with it.
+    #[must_use]
+    pub fn door(&self) -> Arc<std::sync::Mutex<Door>> {
+        self.devices.door.clone()
+    }
+
+    /// This world at the door of a server that hosts it with others: what it counts of an address and of a person is
+    /// counted with what they do.
+    pub fn at_door(&mut self, door: Arc<std::sync::Mutex<Door>>) {
+        self.devices.door = door;
+    }
+
     /// A socket let in, while its address and its person hold fewer than their share open, and a person new to this
     /// server is one of the new people its address may bring in this hour.
     pub fn admit(&mut self, address: &str, token: &str) -> bool {
         let (from, person) = (format!("a:{address}"), format!("t:{}", token_key(token)));
-        for (held, most, whose) in [(&from, SOCKETS_PER_ADDRESS, "address"), (&person, SOCKETS_PER_PERSON, "person")] {
-            if self.devices.sockets.get(held).copied().unwrap_or(0) >= most {
-                self.server_log(format!("refused a window: its {whose} holds {most} open"));
-                return false;
-            }
-        }
         let now = self.wall().unwrap_or(self.st.time);
-        if self.person_of(token).is_none()
-            && !queue::take(&mut self.devices.addresses, &Quota::address(address), 1.0, ADDRESS_QUOTA, now)
-        {
-            self.server_log("refused a window: its address brought in as many new people as it may in an hour");
-            return false;
+        let new = self.person_of(token).is_none();
+        let refused = {
+            let mut door = self.devices.door.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let held = |door: &Door, key: &String| door.sockets.get(key).copied().unwrap_or(0);
+            if held(&door, &from) >= SOCKETS_PER_ADDRESS {
+                Some(format!("refused a window: its address holds {SOCKETS_PER_ADDRESS} open"))
+            } else if held(&door, &person) >= SOCKETS_PER_PERSON {
+                Some(format!("refused a window: its person holds {SOCKETS_PER_PERSON} open"))
+            } else if new && !queue::take(&mut door.addresses, &Quota::address(address), 1.0, ADDRESS_QUOTA, now) {
+                Some("refused a window: its address brought in as many new people as it may in an hour".to_string())
+            } else {
+                *door.sockets.entry(from).or_default() += 1;
+                *door.sockets.entry(person).or_default() += 1;
+                None
+            }
+        };
+        match refused {
+            Some(why) => {
+                self.server_log(why);
+                false
+            }
+            None => true,
         }
-        *self.devices.sockets.entry(from).or_default() += 1;
-        *self.devices.sockets.entry(person).or_default() += 1;
-        true
     }
 
     /// A socket that closed.
     pub fn leave(&mut self, address: &str, token: &str) {
+        let mut door = self.devices.door.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
         for key in [format!("a:{address}"), format!("t:{}", token_key(token))] {
-            match self.devices.sockets.get(&key).copied().unwrap_or(1) {
+            match door.sockets.get(&key).copied().unwrap_or(1) {
                 0 | 1 => {
-                    self.devices.sockets.remove(&key);
+                    door.sockets.remove(&key);
                 }
                 left => {
-                    self.devices.sockets.insert(key, left - 1);
+                    door.sockets.insert(key, left - 1);
                 }
             }
         }

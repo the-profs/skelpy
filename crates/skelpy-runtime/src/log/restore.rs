@@ -163,9 +163,33 @@ pub struct Replaced {
     pub last: Option<i64>,
 }
 
+/// Whether the log a copy takes the place of is kept.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Keep {
+    /// When the copy does not hold every event of it, or it does not read: a copy that lacks nothing of it takes its
+    /// place, and nothing is kept.
+    Lacked,
+    /// Whatever the copy holds: the log of a node of a server that hosts several, whose logs are kept together when
+    /// the copy of any lacks an event, so that what is kept is the server as it was.
+    Always,
+}
+
+/// Where what is at a path is kept beside it when something takes its place: under its name with `.replaced`, or
+/// `.replaced-2` and on when that is there.
+#[must_use]
+pub fn kept_beside(path: &Path) -> PathBuf {
+    let (mut kept, mut n) = (with_suffix(path, ".replaced"), 1);
+    while kept.exists() {
+        n += 1;
+        kept = with_suffix(path, &format!(".replaced-{n}"));
+    }
+    kept
+}
+
 /// Where the log at a path is kept when the copy that is to take its place does not hold every event of it, or it does
-/// not read: a copy that lacks nothing of it takes its place, and nothing is kept.
-pub(crate) fn replaced(log: &Path, made: &Path) -> Option<Replaced> {
+/// not read, or it is kept whatever the copy holds: none for a log that is not there, and for one with no event, but
+/// one kept whatever the copy holds, which is kept with the logs beside it so that none of them is missing there.
+pub(crate) fn replaced(log: &Path, made: &Path, keep: Keep) -> Option<Replaced> {
     let own = read_root(log);
     if own.is_none() && !log.join("segments").exists() {
         return None;
@@ -183,26 +207,69 @@ pub(crate) fn replaced(log: &Path, made: &Path) -> Option<Replaced> {
                     && event(&copied) == event(store),
             )
         };
-        if *last == 0 || whole() == Some(true) {
+        if keep == Keep::Lacked && (*last == 0 || whole() == Some(true)) {
             return None;
         }
     }
-    let (mut path, mut n) = (with_suffix(log, ".replaced"), 1);
-    while path.exists() {
-        n += 1;
-        path = with_suffix(log, &format!(".replaced-{n}"));
-    }
-    Some(Replaced { path, last: held.map(|(_, last)| last) })
+    Some(Replaced { path: kept_beside(log), last: held.map(|(_, last)| last) })
 }
 
 /// A copy put back in place of the log at a path. A log the first build wrote is taken over first, so its people's
 /// keys are in the store; a copy in the first build's form is taken over beside it. The log it takes the place of is
-/// kept beside it, unless the copy holds every event of it.
+/// kept beside it as `keep` says: unless the copy holds every event of it, or whatever it holds.
 ///
 /// # Errors
 /// When a process holds the log, the copy is not there, or the disk refuses: the log is then as it was, or, once the
 /// copy is whole in its folder, the copy's, which the next that writes to it finishes.
-pub fn restore(log: &Path, copy: &Path) -> Result<Option<Replaced>, String> {
+pub fn restore(log: &Path, copy: &Path, keep: Keep) -> Result<Option<Replaced>, String> {
+    ready(log, copy)?.take(keep)
+}
+
+/// A copy made whole beside the log it is to take the place of, by one that holds the log meanwhile: nothing of the
+/// log has changed, and the copy takes its place at one step (`take`), or is taken away when it is let go of. The
+/// copies of the logs of several nodes are each made so before any takes its place, since making one may fail, as on
+/// a full disk, and the logs of a server are put back all or none.
+pub struct Ready {
+    log: PathBuf,
+    made: PathBuf,
+    _lock: Lock,
+}
+
+impl Ready {
+    /// Whether the copy lacks an event of the log, or the log does not read: so that the log is kept when the copy
+    /// takes its place.
+    #[must_use]
+    pub fn lacks(&self) -> bool {
+        replaced(&self.log, &self.made, Keep::Lacked).is_some()
+    }
+
+    /// The copy in the place of the log, which is kept beside it as `keep` says.
+    ///
+    /// # Errors
+    /// When the disk refuses: the log is then as it was, or the copy's, which the next that writes to it finishes.
+    pub fn take(self, keep: Keep) -> Result<Option<Replaced>, String> {
+        let replaced = replaced(&self.log, &self.made, keep);
+        if let Some(name) = replaced.as_ref().and_then(|replaced| replaced.path.file_name()) {
+            disk::write_file(&self.made.join(ASIDE), name.to_string_lossy().as_bytes())
+                .map_err(|err| format!("{}: {err}", self.made.display()))?;
+        }
+        take_place(&self.log, &self.made).map_err(|err| format!("{}: {err}", self.log.display()))?;
+        Ok(replaced)
+    }
+}
+
+impl Drop for Ready {
+    // A copy that did not take the place of its log is not left beside it.
+    fn drop(&mut self) {
+        let _ = disk::remove_all(&self.made);
+    }
+}
+
+/// The copy of a log made ready to take its place, as `restore` does first.
+///
+/// # Errors
+/// When a process holds the log, the copy is not there, or the disk refuses: the log is as it was.
+pub fn ready(log: &Path, copy: &Path) -> Result<Ready, String> {
     let shown = log.display();
     if let Some(held) = holder(log) {
         return Err(format!("{shown} is open in process {}; stop it first", held.pid));
@@ -213,17 +280,18 @@ pub fn restore(log: &Path, copy: &Path) -> Result<Option<Replaced>, String> {
     take_over(log)?;
     let own = |err: io::Error| format!("{shown}: {err}");
     disk::make_dir(log).map_err(own)?;
-    let _lock = Lock::take(log, std::time::Duration::ZERO).map_err(|held| match held {
+    let lock = Lock::take(log, std::time::Duration::ZERO).map_err(|held| match held {
         Held::By(_) => format!("{shown} is open in another process; stop it first"),
         Held::Io(err) => own(err),
     })?;
     finish(log).map_err(own)?;
     let mut own_keys = KeyFile::open(&log.join("keys")).map_err(own)?;
     let mut forgotten = forgotten_of(log, &mut own_keys).map_err(own)?;
-    // The copy, as a store, beside the log.
+    // The copy, as a store, beside the log: taken away again unless it takes the log's place.
     let made = beside(log);
     let trouble = |err: io::Error| format!("{}: {err}", made.display());
     disk::remove_all(&made).map_err(trouble)?;
+    let ready = Ready { log: log.to_path_buf(), made: made.clone(), _lock: lock };
     if copy.is_dir() {
         copy_dir(copy, &made).map_err(|err| format!("{}: {err}", made.display()))?;
     } else {
@@ -247,12 +315,7 @@ pub fn restore(log: &Path, copy: &Path) -> Result<Option<Replaced>, String> {
         write_root(&made, &set_field(&root, "forgotten", Value::List(people))).map_err(trouble)?;
     }
     drop(own_keys);
-    let replaced = replaced(log, &made);
-    if let Some(name) = replaced.as_ref().and_then(|replaced| replaced.path.file_name()) {
-        disk::write_file(&made.join(ASIDE), name.to_string_lossy().as_bytes()).map_err(trouble)?;
-    }
-    take_place(log, &made).map_err(own)?;
-    Ok(replaced)
+    Ok(ready)
 }
 
 /// Where a store that is to take the place of a log's is made, beside it.

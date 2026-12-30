@@ -2,126 +2,22 @@
 //! cluster with a message between them, one server stopped and started again, and one that gives its log to a new
 //! version, alone and as a node.
 
+mod common;
 #[path = "../../../conformance/runner/src/port.rs"]
 mod port;
 #[allow(dead_code, reason = "each test uses a part of it")]
 #[path = "../../../conformance/runner/src/service.rs"]
 mod service;
 
+use common::{KEY, Program, asked, asked_read, until_says};
 use port::free_port;
 use service::{Answer, service};
+use skelpy_core::value::Value;
+use skelpy_runtime::cluster::{node_of, row_domain};
 use skelpy_runtime::log::lock::{Lock, holder};
 use skelpy_server::hand::OldServer;
-use std::io::{Read as _, Write as _};
-use std::path::PathBuf;
-use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
-
-// A program in a folder of its own, removed with it.
-struct Program(PathBuf);
-
-impl Program {
-    fn new(source: &str) -> Program {
-        static MADE: AtomicUsize = AtomicUsize::new(0);
-        let n = MADE.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("skelpy-nodes-{}-{n}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).expect("a folder");
-        std::fs::write(dir.join("app.sky"), source).expect("written");
-        Program(dir)
-    }
-
-    // What a command says of it, and whether it did it.
-    fn run(&self, args: &[&str]) -> (bool, String) {
-        self.run_as(args, &[])
-    }
-
-    // The same, as one node of a cluster runs it.
-    fn run_as(&self, args: &[&str], env: &[(&str, &str)]) -> (bool, String) {
-        let mut command = Command::new(env!("CARGO_BIN_EXE_skelpy"));
-        let out = command.args(args).envs(env.iter().copied()).current_dir(&self.0).output().expect("it runs");
-        (
-            out.status.success(),
-            format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr)),
-        )
-    }
-
-    // A call of the operator that is done: what it gives back.
-    fn call(&self, effect: &str, args: &[&str]) -> String {
-        let words: Vec<&str> = ["call", "app.sky", effect].into_iter().chain(args.iter().copied()).collect();
-        let (ok, said) = self.run(&words);
-        assert!(ok, "{effect} {args:?}: {said}");
-        said.lines().nth(1).unwrap_or("").to_string()
-    }
-
-    // A server of it, once it answers.
-    fn serve(&self, port: u16, env: &[(&str, &str)]) -> Server {
-        let server = self.start(port, env, &[]);
-        let until = Instant::now() + Duration::from_secs(20);
-        while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-            assert!(Instant::now() < until, "the server does not listen");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        server
-    }
-}
-
-impl Program {
-    // A server of it started, with what else it is told.
-    fn start(&self, port: u16, env: &[(&str, &str)], flags: &[&str]) -> Server {
-        let child = Command::new(env!("CARGO_BIN_EXE_skelpy"))
-            .args(["dev", "app.sky", "--port", &port.to_string()])
-            .args(flags)
-            .envs(env.iter().copied())
-            .current_dir(&self.0)
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("it starts");
-        Server(child)
-    }
-
-    // A new version that takes the place of a server, once that one has ended.
-    fn take_over(&self, port: u16, env: &[(&str, &str)], mut old: Server) -> Server {
-        let new = self.start(port, env, &["--take-over"]);
-        let until = Instant::now() + Duration::from_secs(30);
-        while old.0.try_wait().expect("its end").is_none() {
-            assert!(Instant::now() < until, "the old server goes on");
-            std::thread::sleep(Duration::from_millis(20));
-        }
-        new
-    }
-}
-
-impl Drop for Program {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
-// A server that runs, stopped when the test is done with it.
-struct Server(Child);
-
-impl Drop for Server {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
-}
-
-// Waits until what a node says of a value is what it should be, a moment after a message crosses.
-fn until_says(node: &Program, effect: &str, arg: &str, want: &str) {
-    let until = Instant::now() + Duration::from_secs(20);
-    loop {
-        let said = node.call(effect, &[arg]);
-        if said == want {
-            return;
-        }
-        assert!(Instant::now() < until, "{effect} {arg} says {said}, not {want}");
-        std::thread::sleep(Duration::from_millis(50));
-    }
-}
 
 const STOCK: &str = "shared stock = 0\n\neffect set_stock(to: Int) -> Int {\n  allow anyone\n  stock <- to\n  to\n}\n";
 
@@ -176,8 +72,6 @@ effect refund(from: Id, amount: Int) {
   }
 }
 ";
-
-const KEY: &str = "a key of the cluster, at least 32 characters";
 
 #[test]
 fn a_message_between_two_processes_runs_on_the_node_of_its_effect_and_not_its_else() {
@@ -455,26 +349,6 @@ fn a_node_of_a_cluster_gives_its_log_to_a_new_version() {
     });
 }
 
-// A post, or what else, to a server: its status, the cookie it sets, and its body.
-fn asked(port: u16, method: &str, path: &str, headers: &[(&str, &str)], body: &[u8]) -> (u16, Option<String>, String) {
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("it connects");
-    stream.set_read_timeout(Some(Duration::from_secs(20))).expect("a timeout");
-    let mut head = format!("{method} {path} HTTP/1.1\r\nhost: localhost:{port}\r\nconnection: close\r\n");
-    for (name, value) in headers {
-        for part in [name, ": ", value, "\r\n"] {
-            head.push_str(part);
-        }
-    }
-    let length = body.len();
-    write!(stream, "{head}content-length: {length}\r\n\r\n").expect("sent");
-    stream.write_all(body).expect("sent");
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).expect("an answer");
-    let (head, body) = answer.split_once("\r\n\r\n").expect("a head");
-    let cookie = head.split("skelpy=").nth(1).and_then(|rest| rest.split(';').next()).map(str::to_string);
-    (head.split(' ').nth(1).expect("a status").parse().expect("a number"), cookie, body.to_string())
-}
-
 // A post of `/account`, as the device of a token.
 fn account(port: u16, step: &str, token: &str, body: &str) -> (u16, Option<String>, String) {
     let (origin, cookie) = (format!("http://localhost:{port}"), format!("skelpy={token}"));
@@ -531,26 +405,30 @@ effect enter(personal name of caller: Text) {
   people[caller] <- Person { id: caller, name: name }
 }
 ";
-    let (a, b) = (Program::new(source), Program::new(source));
-    let (at_a, at_b) = (free_port(), free_port());
-    let nodes = format!("a=http://127.0.0.1:{at_a},b=http://127.0.0.1:{at_b}");
-    let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
-    let _a = a.serve(at_a, &env("a"));
-    let first_b = b.serve(at_b, &env("b"));
-    a.call("enter", &["Anna"]);
+    // The operator's row is on the node its `Id` falls on: the forget is asked there, and the other node is the one
+    // that is down.
     let operator = "01000000000000000000000000000000";
-    let forget = || a.run(&["forget", "app.sky", operator]);
+    let row = row_domain(&Value::id_of_hex(operator).expect("an id"));
+    let (here, there) = if node_of(&["a".to_string(), "b".to_string()], row) == "a" { ("a", "b") } else { ("b", "a") };
+    let (holder, other) = (Program::new(source), Program::new(source));
+    let (at_holder, at_other) = (free_port(), free_port());
+    let nodes = format!("{here}=http://127.0.0.1:{at_holder},{there}=http://127.0.0.1:{at_other}");
+    let env = |own| [("SKELPY_NODES", nodes.as_str()), ("SKELPY_NODE", own), ("SKELPY_CLUSTER_KEY", KEY)];
+    let _holder = holder.serve(at_holder, &env(here));
+    let first = other.serve(at_other, &env(there));
+    holder.call("enter", &["Anna"]);
+    let forget = || holder.run(&["forget", "app.sky", operator]);
     assert_eq!(forget(), (true, "forgotten\n".into()));
     // Who comes back is someone to forget again.
-    a.call("enter", &["Anna"]);
-    drop(first_b);
+    holder.call("enter", &["Anna"]);
+    drop(first);
     let (ok, said) = forget();
-    assert!(ok && said.contains("node b has not yet said it deleted the person"), "{said}");
-    let _b = b.serve(at_b, &env("b"));
+    assert!(ok && said.contains(&format!("node {there} has not yet said it deleted the person")), "{said}");
+    let _other = other.serve(at_other, &env(there));
     let until = Instant::now() + Duration::from_secs(20);
-    // Nothing of the person is on a since the forget before.
+    // Nothing of the person is on the node since the forget before.
     while forget().1 != "nothing personal of theirs was here\n" {
-        assert!(Instant::now() < until, "b forgets once it is back");
+        assert!(Instant::now() < until, "the other node forgets once it is back");
     }
 }
 
@@ -641,13 +519,13 @@ fn a_node_whose_log_was_put_back_from_a_copy_gives_the_others_what_it_holds() {
     let _a = a.serve(at_a, &env("a"));
     let first = b.serve(at_b, &env("b"));
     let rows_at_a = |want: &str| {
-        let holder = asked_state(at_a, &a, "accounts");
+        let holder = asked_read(at_a, &a, "state", &["accounts"]);
         holder.matches("\"balance\"").count().to_string() == want
     };
     let until = |want: &str| {
         let until = Instant::now() + Duration::from_secs(20);
         while !rows_at_a(want) {
-            assert!(Instant::now() < until, "a does not see {want}: {}", asked_state(at_a, &a, "accounts"));
+            assert!(Instant::now() < until, "a does not see {want}: {}", asked_read(at_a, &a, "state", &["accounts"]));
             std::thread::sleep(Duration::from_millis(50));
         }
     };
@@ -669,14 +547,4 @@ fn a_node_whose_log_was_put_back_from_a_copy_gives_the_others_what_it_holds() {
     until("3");
     b.call("open_account", &[]);
     until("4");
-}
-
-// A shared value as a window of a node reads it, asked by the operator's route.
-fn asked_state(port: u16, program: &Program, path: &str) -> String {
-    use skelpy_core::log::event::record;
-    use skelpy_core::value::{Value, codec};
-    let held = holder(&program.0.join("app.sky.log")).expect("it is held");
-    let read = record(vec![("read", Value::text("state")), ("args", Value::List(vec![Value::text(path)].into()))]);
-    let body = codec::encode(&read).expect("a read");
-    asked(port, "POST", "/operator", &[("x-skelpy-operator", &held.token.expect("a token"))], &body).2
 }

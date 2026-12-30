@@ -103,6 +103,34 @@ pub fn call_key(caller: &Value, call: &str) -> String {
     format!("{}\0{call}", caller.key())
 }
 
+/// The log a server reads events of, each a slice in its order: by the name of its node where the server holds the logs
+/// of several, as one on several cores does, and by none where it holds one.
+pub type Logged<'a> = (Option<&'a str>, &'a [Event]);
+
+/// The events of the logs a server holds in the order of their times, each with the node whose log it is of. Those of
+/// one log stay in its order, and of those of one moment the first is of the log named first.
+#[must_use]
+pub fn in_time<'a>(logs: &[Logged<'a>]) -> Vec<(Option<&'a str>, &'a Event)> {
+    let mut next = vec![0usize; logs.len()];
+    let mut out = Vec::with_capacity(logs.iter().map(|(_, events)| events.len()).sum());
+    loop {
+        let waits = (0..logs.len()).filter(|at| next[*at] < logs[*at].1.len());
+        let Some(at) = waits.min_by_key(|at| logs[*at].1[next[*at]].time) else { return out };
+        out.push((logs[at].0, &logs[at].1[next[at]]));
+        next[at] += 1;
+    }
+}
+
+/// An event as it is said: `#12` by its number, and `core-2 #12` where its server holds the logs of several nodes, each
+/// with numbers of its own.
+#[must_use]
+pub fn event_said(node: Option<&str>, seq: i64) -> String {
+    match node {
+        Some(node) => format!("{node} #{seq}"),
+        None => format!("#{seq}"),
+    }
+}
+
 /// An event.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Event {
@@ -558,5 +586,30 @@ pub fn crossing_text(value: &Value) -> Option<String> {
         Value::Int(n) => Some(format!("i:{n}")),
         Value::Id(_) => Some(format!("d:{}", value.key())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn at(seq: i64, time: i64) -> Event {
+        event_from(&record(vec![("seq", Value::Int(seq)), ("time", Value::Int(time))]))
+    }
+
+    #[test]
+    fn the_events_of_several_logs_are_in_the_order_of_their_times_each_said_by_its_node() {
+        let (first, second) = (vec![at(1, 10), at(2, 30), at(3, 30)], vec![at(1, 20), at(2, 30)]);
+        let all = in_time(&[(Some("core-1"), &first), (Some("core-2"), &second)]);
+        let said: Vec<String> = all.iter().map(|(node, event)| event_said(*node, event.seq)).collect();
+        // Of those of one moment the log named first is first, and each log stays in its order.
+        assert_eq!(said, ["core-1 #1", "core-2 #1", "core-1 #2", "core-1 #3", "core-2 #2"]);
+        // The events of one log are said by their numbers alone.
+        let alone = in_time(&[(None, &first)]);
+        assert_eq!(
+            alone.iter().map(|(node, event)| event_said(*node, event.seq)).collect::<Vec<_>>(),
+            ["#1", "#2", "#3"]
+        );
+        assert!(in_time(&[]).is_empty());
     }
 }

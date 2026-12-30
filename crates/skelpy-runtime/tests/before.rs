@@ -5,7 +5,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::package::read::resolve_program;
 use skelpy_core::value::Value;
 use skelpy_runtime::log::before::before_of;
-use skelpy_runtime::log::restore::restore;
+use skelpy_runtime::log::restore::{Keep, restore};
 use skelpy_runtime::world::{Ids, World};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -94,7 +94,9 @@ fn the_log_a_changed_program_writes_in_is_kept_as_it_was_and_goes_back_to_the_ve
     drop(world);
     let why = opened(FIRST, &path).err().expect("the version before does not read what the next one wrote").join("\n");
     assert!(why.contains("Order"), "{why}");
-    let replaced = restore(&path, &before_of(&path)).expect("put back").expect("what the next one wrote is kept too");
+    let replaced = restore(&path, &before_of(&path), Keep::Lacked)
+        .expect("put back")
+        .expect("what the next one wrote is kept too");
     let world = opened(FIRST, &path).expect("the version before goes on");
     assert_eq!(world.read("orders").expect("orders").items().len(), 3);
     drop(world);

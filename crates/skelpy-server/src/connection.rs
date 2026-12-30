@@ -106,7 +106,7 @@ pub(crate) async fn accept(
             Err(why) => {
                 // Said once until a connection is taken again, and tried again after a moment and not at once.
                 if !std::mem::replace(&mut said, true) {
-                    shared.handle.tell(move |host| {
+                    shared.first().handle.tell(move |host| {
                         host.world.server_log(format!("a connection could not be taken: {why}; it is tried again"));
                     });
                 }
@@ -137,7 +137,7 @@ async fn serve(shared: Arc<Shared>, stream: Paced, peer: SocketAddr) {
         Some(tls) => {
             let accepted = tokio::time::timeout(tls::HANDSHAKE, tls.acceptor.accept(stream)).await;
             if let Some(mistake) = tls.mistake() {
-                shared.handle.tell(move |host| host.world.server_log(mistake));
+                shared.first().handle.tell(move |host| host.world.server_log(mistake));
             }
             let Ok(Ok(stream)) = accepted else { return };
             answer_on(shared, stream, peer).await;

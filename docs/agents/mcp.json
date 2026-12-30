@@ -689,7 +689,7 @@
     {
       "name": "server_events",
       "title": "The last events of the running server",
-      "description": "The last events the running server committed, or those after a number: each its number, its time, the effect, who called it (the clock, the operator, a gate, or the short form of a person's Id), and the stored names it changed. No value is given: why says how one changed.",
+      "description": "The last events the running server committed, or those after a number: each its number, its time, the effect, who called it (the clock, the operator, a gate, or the short form of a person's Id), and the stored names it changed. No value is given: why says how one changed. A server on several cores, or that hosts several nodes of a cluster, keeps a log for each, which numbers its own events: each event then says its node, `core-2 #12`, the last are those of them all in the order of their times, and the events after a number are asked of one node.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -701,6 +701,10 @@
             "type": "integer",
             "minimum": 0,
             "description": "Only the events after this number."
+          },
+          "node": {
+            "type": "string",
+            "description": "The node whose events these are, as `core-2`, on a server that hosts several: needed with `after`, since each node numbers its own."
           },
           "limit": {
             "type": "integer",
@@ -752,7 +756,7 @@
     {
       "name": "server_status",
       "title": "How the running server goes",
-      "description": "Since when the server runs, the last event, the windows open on each screen, here and on the other nodes of its cluster, the calls that ask another system now, the jobs and messages that wait to run, each with when it is due, how many times it did not run, and why, the jobs of every, and the variables of the environment that are not set.",
+      "description": "Since when the server runs, the last event, the windows open on each screen, here and on the other nodes of its cluster, the calls that ask another system now, the jobs and messages that wait to run, each with when it is due, how many times it did not run, and why, the jobs of every, and the variables of the environment that are not set. Of a server on several cores, or that hosts several nodes of a cluster, the events are those of them all, with those of each node under `nodes`, and what waits says the node it waits `on`.",
       "inputSchema": {
         "type": "object",
         "properties": {

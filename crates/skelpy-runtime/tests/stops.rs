@@ -7,7 +7,7 @@ use skelpy_core::value::Value;
 use skelpy_runtime::disk::{Refusal, refuse, steps};
 use skelpy_runtime::log::before::before_of;
 use skelpy_runtime::log::keyfile::KeyFile;
-use skelpy_runtime::log::restore::restore;
+use skelpy_runtime::log::restore::{Keep, restore};
 use skelpy_runtime::log::store::{Reading, Store, Trouble};
 use skelpy_runtime::world::{Ids, World};
 use std::fs;
@@ -299,7 +299,7 @@ fn a_restore_leaves_the_log_or_the_copy_whatever_step_a_stop_cut() {
     drop(world);
     at_each_step(
         &base,
-        |at| restore(&at.join("app.log"), &at.join("copy.log")).is_ok(),
+        |at| restore(&at.join("app.log"), &at.join("copy.log"), Keep::Lacked).is_ok(),
         |at, answered, what| {
             let log = at.join("app.log");
             let mut world = opened(&prog, &log).unwrap_or_else(|why| panic!("{what}: it does not open: {why:?}"));

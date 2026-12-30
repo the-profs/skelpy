@@ -55,7 +55,7 @@ fn frame(fields: Vec<(&str, Value)>) -> Message {
 #[test]
 fn a_call_that_waits_for_a_service_holds_no_other() {
     let server = serve(
-        world(&slow_service().0),
+        vec![world(&slow_service().0)],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )
@@ -104,7 +104,7 @@ fn a_job_of_the_clock_that_waits_for_a_service_holds_no_call() {
     let mut world = world(&slow_service().0);
     world.start_clock(skelpy_runtime::world::serve::wall_clock);
     let server = serve(
-        world,
+        vec![world],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )
@@ -168,7 +168,7 @@ fn several(address: &str) -> World {
 fn a_call_waits_for_the_slowest_of_what_it_asks_together_and_not_for_their_sum() {
     let (address, count) = slow_service();
     let server = serve(
-        several(&address),
+        vec![several(&address)],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )
@@ -230,7 +230,7 @@ fn a_call_that_asks_a_service_and_then_writes_waits_off_the_world_and_commits_on
     let mut world = World::open(&prog, &path, Ids::Seeded(1)).expect("made");
     world.logs.echo = false;
     let server = serve(
-        world,
+        vec![world],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )
@@ -343,7 +343,7 @@ fn a_program_is_swapped_under_the_lock_of_its_log_and_the_calls_that_wait_go_on_
         log: Some(path.clone()),
         ..Options::default()
     };
-    let server = serve(world, opts, None).expect("it listens");
+    let server = serve(vec![world], opts, None).expect("it listens");
     let (port, running) = (server.port, server.running());
     let call = |effect: &'static str| {
         let asked = record(vec![("effect", Value::text(effect)), ("args", Value::List(Vec::new().into()))]);

@@ -2,19 +2,21 @@
 //! calls, its routes, the operator, the gates, and the hand-over of `--take-over`.
 //!
 //! One thread holds the world and runs what each request and each window asks of it, one after another
-//! (`host`); the network is served by tasks of their own, which read, write, and wait without holding it.
+//! (`host`); the network is served by tasks of their own, which read, write, and wait without holding it. A server
+//! that hosts several nodes of its program has a world and a thread for each (`cluster`).
 
 mod cluster;
 mod connection;
 pub mod hand;
 mod host;
 mod live;
+mod nodes;
 pub mod page;
 mod routes;
 mod tls;
 
-pub use cluster::Cluster;
 use hand::OldServer;
+pub use nodes::{Cluster, Kept, Logs, asked_at, copies_in, logs_in, put_back};
 use skelpy_core::check::program::Program;
 use skelpy_core::package::{MapTree, Tree};
 use skelpy_runtime::log::lock::Lock;
@@ -33,9 +35,10 @@ pub struct Options {
     /// What the server reads beside the program: its `app.css`, and the files its views import, from its folder, or
     /// from what a built server carries.
     pub files: Files,
-    /// The log, when the world keeps one: a server with none has no operator's route from this machine.
+    /// The log, when the world keeps one: a server with none has no operator's route from this machine. A server that
+    /// hosts several nodes keeps the log of each in a folder of its name inside it (`Cluster::log_of`).
     pub log: Option<PathBuf>,
-    /// How the log is opened with a program: again with the one that runs, after a write the disk refused.
+    /// How the log of a node is opened with a program: again with the one that runs, after a write the disk refused.
     pub open: Option<Open>,
     /// Whether the windows are sent frames as a slow network would, `--slow`.
     pub slow: bool,
@@ -52,18 +55,40 @@ pub struct Options {
     pub trust_proxy: bool,
     /// The token the operator's route takes from this machine, written in the log's lock, which only its user reads.
     pub operator_token: String,
-    /// The cluster this server is a node of, when it is one.
+    /// The cluster this server hosts nodes of, when its program runs on many.
     pub cluster: Option<Cluster>,
     /// The certificate TLS is served with, when the deployment gives one.
     pub tls: Option<TlsFiles>,
 }
 
-/// How a program is opened on its log, given the log's lock when this process holds it.
+/// How a program is opened on the log of a node the server hosts, by which of them it is, given the log's lock when
+/// this process holds it.
 #[derive(Clone)]
 pub struct Open(pub Arc<Opening>);
 
 /// What `Open` holds.
-pub type Opening = dyn Fn(&Arc<Program>, Option<Arc<Lock>>) -> Result<World, String> + Send + Sync;
+pub type Opening = dyn Fn(&Arc<Program>, Option<Arc<Lock>>, usize) -> Result<World, String> + Send + Sync;
+
+impl Options {
+    /// The nodes this server hosts, each by its name when the program runs on many: one with none, on a server alone.
+    #[must_use]
+    pub fn hosted(&self) -> Vec<Option<&str>> {
+        match &self.cluster {
+            Some(cluster) => cluster.hosted().iter().map(|name| Some(name.as_str())).collect(),
+            None => vec![None],
+        }
+    }
+
+    /// Where one of the nodes this server hosts keeps its log, when the server keeps one.
+    #[must_use]
+    pub fn log_of(&self, at: usize) -> Option<PathBuf> {
+        let log = self.log.as_ref()?;
+        Some(match &self.cluster {
+            Some(cluster) => cluster.log_of(log, cluster.hosted().get(at)?),
+            None => log.clone(),
+        })
+    }
+}
 
 impl std::fmt::Debug for Open {
     fn fmt(&self, out: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -95,7 +120,7 @@ pub struct Server {
     running: Running,
 }
 
-/// The program a server runs, for `skelpy dev`, which swaps it as it is written.
+/// The program a server runs, for `skelpy dev`, which swaps it as it is written: a server of one node.
 #[derive(Clone)]
 pub struct Running {
     handle: host::Handle,
@@ -148,13 +173,56 @@ impl Server {
     }
 }
 
-/// A world served: its thread started, and the server listening, which says where on its first line; in place of the
-/// server that gave its log to this one, `old`, when there is one, which is told so once nothing but its port is left
-/// to have.
+// The way of each node a server hosts to the others: on their threads to those hosted here.
+fn ways(
+    opts: &Options,
+    names: &[Option<String>],
+    here: &Arc<cluster::Here>,
+) -> Result<Vec<Option<Arc<cluster::Link>>>, String> {
+    let mut links = Vec::new();
+    for name in names {
+        links.push(match (&opts.cluster, name) {
+            (Some(cluster), Some(name)) => Some(Arc::new(cluster::Link::new(cluster.clone(), name, here.clone())?)),
+            _ => None,
+        });
+    }
+    Ok(links)
+}
+
+// The nodes a server hosts begin, once each has its way to the others: each gives the others what it holds, as it does
+// after each turn that commits, and hands its messages to the nodes of their effects' domains, unless it is a world
+// shown at an instant, which runs nothing.
+fn begin(cores: &[routes::Core], runs: bool, runtime: &tokio::runtime::Runtime) {
+    for core in cores {
+        core.handle.tell_always(host::Host::meet);
+    }
+    for core in cores {
+        if let Some(link) = &core.link
+            && runs
+        {
+            let _entered = runtime.enter();
+            cluster::start_sender(link.clone(), core.handle.clone());
+        }
+    }
+}
+
+/// The worlds of the nodes a server hosts served, one unless its options say several, in their order: the thread of
+/// each started, and the server listening, which says where on its first line; in place of the server that gave its
+/// logs to this one, `old`, when there is one, which is told so once nothing but its port is left to have.
 ///
 /// # Errors
 /// When the address cannot be listened on, or what the server is started with does not hold.
-pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Server, String> {
+pub fn serve(mut worlds: Vec<World>, opts: Options, old: Option<OldServer>) -> Result<Server, String> {
+    let names: Vec<Option<String>> = opts.hosted().into_iter().map(|name| name.map(str::to_string)).collect();
+    if worlds.len() != names.len() {
+        return Err(format!("the server hosts {} nodes, and was given {} worlds", names.len(), worlds.len()));
+    }
+    // The nodes hosted count at one door the sockets of an address and of a person, and the people an address brings.
+    if let Some((first, others)) = worlds.split_first_mut() {
+        for world in others {
+            world.at_door(first.door());
+        }
+    }
     let host = opts.hostname.clone();
     let bind = match host.as_deref() {
         None => "0.0.0.0".to_string(),
@@ -181,10 +249,8 @@ pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Serv
         .thread_stack_size(skelpy_runtime::THREAD_STACK)
         .build()
         .map_err(|why| why.to_string())?;
-    let link = match opts.cluster.clone() {
-        Some(cluster) => Some(Arc::new(cluster::Link::new(cluster)?)),
-        None => None,
-    };
+    let here = Arc::new(cluster::Here::new(opts.cluster.as_ref()));
+    let links = ways(&opts, &names, &here)?;
     if let Some(mut old) = old {
         old.done()?;
     }
@@ -199,7 +265,9 @@ pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Serv
         opts.operator_token,
         control_port.map(|control| format!(",\"control\":{control}")).unwrap_or_default()
     );
-    world.announce(&holder)?;
+    for world in &worlds {
+        world.announce(&holder)?;
+    }
     skelpy_runtime::said::out(format_args!(
         "{}{}{} on {where_}\n",
         opts.named,
@@ -207,25 +275,25 @@ pub fn serve(world: World, opts: Options, old: Option<OldServer>) -> Result<Serv
         if opts.at.is_some() { " --at" } else { "" },
     ));
     let opts = Arc::new(opts);
-    let handle = host::start(world, opts.clone(), holder, runtime.handle().clone(), link.clone());
-    // A node hands its messages to the nodes of their effects' domains; a world shown at an instant runs nothing.
-    if let Some(link) = &link
-        && opts.at.is_none()
-    {
-        let _entered = runtime.enter();
-        cluster::start_sender(link.clone(), handle.clone());
+    let mut cores = Vec::new();
+    for (at, (world, link)) in worlds.into_iter().zip(links).enumerate() {
+        let handle = host::start(world, opts.clone(), holder.clone(), runtime.handle().clone(), link.clone(), at);
+        cores.push(routes::Core { handle, link });
     }
-    let running = Running { handle: handle.clone() };
+    here.host(names.iter().flatten().cloned().zip(cores.iter().cloned()).collect());
+    begin(&cores, opts.at.is_none(), &runtime);
+    let running = Running { handle: cores[0].handle.clone() };
     let shared = Arc::new(routes::Shared {
-        handle,
+        cores,
+        next: AtomicUsize::new(0),
+        log: opts.log_of(0),
         opts,
         warned_plain: AtomicBool::new(false),
         hand: tokio::sync::watch::Sender::new(hand::Hand::Serving),
         stop: std::sync::Mutex::new(None),
         answering: AtomicUsize::new(0),
         reach,
-        given: std::sync::Mutex::new(None),
-        cluster: link,
+        given: std::sync::Mutex::default(),
         tls,
     });
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();

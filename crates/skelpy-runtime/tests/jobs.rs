@@ -327,7 +327,7 @@ every 1.day at "09:00" in "Europe/Rome" { read() }
     let (ticket, _) = one(pass(&mut world, due - wall()));
     world.answered(ticket, Err(Fault::for_now("the service answered 503")));
     assert_eq!(refusals(&world), Vec::<String>::new());
-    let status = world.read_status().line();
+    let status = world.operator_read("status", &[]).expect("a status").line();
     let said = r#""tries":1,"why":"plain: the service answered 503 (line 11)"}]"#;
     assert!(
         status.contains(r#""every":[{"job":"read at 09:00 in Europe/Rome","next":"#) && status.contains(said),

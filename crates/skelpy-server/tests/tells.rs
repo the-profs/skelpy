@@ -15,7 +15,7 @@ use port::free_port;
 use service::{Answer, service};
 use skelpy_core::log::event::record;
 use skelpy_core::value::Value;
-use skelpy_runtime::cluster::node_of;
+use skelpy_runtime::cluster::{group_domain, node_of};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::{Options, serve};
 use std::time::Duration;
@@ -178,7 +178,7 @@ fn a_window_is_told_what_its_call_says_once_it_commits() {
 #[test]
 fn a_window_is_told_what_its_call_says_on_the_node_of_its_domain() {
     let source = source();
-    let holder = node_of(&["a".to_string(), "b".to_string()], "group:opened").to_string();
+    let holder = node_of(&["a".to_string(), "b".to_string()], group_domain("opened")).to_string();
     let (a, b) = (free_port(), free_port());
     let node = |own: &str| started(viewed(&folder("tells"), &source, &VIEWS), own, (a, b), &Over::Clear, false);
     let ports = [node("a"), node("b")];
@@ -192,6 +192,6 @@ fn a_window_under_dev_goes_to_a_screen_once() {
     world.logs.echo = false;
     world.dev = Dev { causes: true, ..Dev::default() };
     let opts = Options { hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() };
-    let server = serve(world, opts, None).expect("it listens");
+    let server = serve(vec![world], opts, None).expect("it listens");
     tells(server.port, None);
 }

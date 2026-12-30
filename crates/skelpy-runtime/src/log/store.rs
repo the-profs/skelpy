@@ -17,6 +17,30 @@ use std::fs::{self, File, OpenOptions};
 use std::io;
 use std::path::{Path, PathBuf};
 
+/// What a store keeps in its folder under a name a node may have, of letters, digits, and `-`
+/// ([the store](../../../../docs/spec/log.md#the-store)). The log of a node that a server keeps in a folder of the
+/// node's name, beside those of the other nodes it hosts, is named as none of them, so a folder of logs is told from
+/// a log, and what a log keeps of itself in its folder, as `before`, from the log of a node.
+pub const NAMES: [&str; 11] = [
+    "root",
+    "segments",
+    "checkpoints",
+    "archive",
+    "lock",
+    "holder",
+    "handing",
+    "forgets",
+    "keys",
+    "before",
+    "restored",
+];
+
+/// Whether a folder holds a store: its root, or its segments when a stop left it without one.
+#[must_use]
+pub fn holds(dir: &Path) -> bool {
+    dir.join("root").exists() || dir.join("segments").is_dir()
+}
+
 /// The first bytes of the root's file.
 pub const ROOT: [u8; 4] = *b"SKR1";
 /// The first bytes of a segment.

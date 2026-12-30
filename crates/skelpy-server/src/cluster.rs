@@ -1,13 +1,16 @@
-//! A server that is one node of a cluster (docs/design/domains.md): the list of nodes from the operator, the routes
-//! where it takes what another node sends, the loop that hands its own messages to the nodes of their effects' domains
-//! with its copy and its windows, and the accounts of devices, each on the node its token's hash falls on. Every request
-//! between nodes is signed with the key of the cluster, its head alone, which holds the hash of its body, so nothing of
-//! the body of a request no node sent is read.
+//! A server that hosts nodes of a cluster (docs/design/domains.md): the list of nodes from the operator, the routes
+//! where it takes what another node sends, the loop that hands a node's own messages to the nodes of their effects'
+//! domains with its copy and its windows, and the accounts of devices, each on the node its token's hash falls on. Every
+//! request between two servers is signed with the key of the cluster, its head alone, which holds the hash of its body,
+//! so nothing of the body of a request no node sent is read. A server hosts one node, or several, each on a thread of
+//! its own, as a server alone given `SKELPY_CORES` hosts them all: what one of its nodes asks of another is asked on
+//! that one's thread, with no request and nothing to sign.
 
 use crate::connection::{HEAD_WAIT, read_within};
 use crate::host::{Ended, Handle, Host};
+use crate::nodes::Cluster;
 use crate::page::CLUSTER_BYTES;
-use crate::routes::{Answer, Shared, json, stopped, text, unread};
+use crate::routes::{Answer, Core, Shared, json, stopped, text, unread};
 use http_body_util::{BodyExt, Full};
 use hyper::body::{Bytes, Incoming};
 use hyper::{Method, Request, StatusCode};
@@ -19,10 +22,11 @@ use skelpy_core::hash::{Hash, same, sha256_hex};
 use skelpy_core::log::event::{Crossing, crossing_of, crossing_value, record};
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Value, codec};
-use skelpy_runtime::cluster::{Node, Placed, parse_nodes};
+use skelpy_runtime::cluster::{Node, account_domain, node_of};
 use skelpy_runtime::world::serve::{GateAway, Joined, code_key, is_token, new_token, token_key, wall_clock};
-use skelpy_runtime::world::{Elsewhere, Outcome, Tell, UpTo};
+use skelpy_runtime::world::{Elsewhere, Outcome, Shown, Tell, Together, UpTo, Whole};
 use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -91,94 +95,51 @@ fn call_wait(prog: &skelpy_core::check::program::Program, effect: &str) -> Durat
     Duration::from_millis(ms).saturating_add(ANSWER_WAIT)
 }
 
-/// The cluster a server is a node of: its own name, the list of nodes, and the key their requests are signed with.
-#[derive(Clone)]
-pub struct Cluster {
-    own: String,
-    nodes: Vec<Node>,
-    key: String,
-    /// The authorities the nodes' certificates are held to beside the system's, `SKELPY_CLUSTER_CA`.
-    authorities: Vec<rustls::pki_types::CertificateDer<'static>>,
+/// The nodes a server hosts: all of what each holds as it last gave it, and, said once, when they have all started,
+/// their threads. A server serves until its process ends, and so do they.
+pub(crate) struct Here {
+    together: Together,
+    cores: std::sync::OnceLock<Vec<Beside>>,
 }
 
-impl std::fmt::Debug for Cluster {
-    // The key is not said.
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Cluster").field("own", &self.own).field("nodes", &self.nodes).finish_non_exhaustive()
+// A node hosted: its name, the thread of its world and its way to the others, and whether it was told that another
+// gave something it has not taken yet.
+struct Beside {
+    name: String,
+    core: Core,
+    told: AtomicBool,
+}
+
+impl Here {
+    /// The nodes a server of a cluster hosts, none started yet; of a server alone, none.
+    pub(crate) fn new(cluster: Option<&Cluster>) -> Here {
+        let hosted = cluster.map_or(&[][..], |cluster| &cluster.hosted[..]);
+        let whole = cluster.is_some_and(|cluster| cluster.hosted.len() == cluster.nodes.len());
+        Here { together: Together::new(hosted, whole), cores: std::sync::OnceLock::new() }
+    }
+
+    /// The nodes hosted, said once.
+    pub(crate) fn host(&self, cores: Vec<(String, Core)>) {
+        let beside = |(name, core)| Beside { name, core, told: AtomicBool::new(false) };
+        let _ = self.cores.set(cores.into_iter().map(beside).collect());
+    }
+
+    fn all(&self) -> &[Beside] {
+        self.cores.get().map_or(&[], Vec::as_slice)
+    }
+
+    fn core(&self, node: &str) -> Option<&Core> {
+        self.all().iter().find(|beside| beside.name == node).map(|beside| &beside.core)
     }
 }
 
-impl Cluster {
-    /// The cluster a server is a node of, from `SKELPY_NODES`, `SKELPY_NODE`, and `SKELPY_CLUSTER_KEY`, as `var` reads
-    /// them: none when no list is given. A node's address is https, but on this machine; the key is long enough not to
-    /// be guessed. The nodes' certificates are held to the authorities the system trusts, and to those in the file
-    /// `SKELPY_CLUSTER_CA` names, for a cluster with an authority of its own.
-    ///
-    /// # Errors
-    /// A list that is not one, a node this server is not, a key too short, an address in clear to another machine, or
-    /// authorities that cannot be read.
-    pub fn of_env(var: impl Fn(&str) -> Option<String>) -> Result<Option<Cluster>, String> {
-        let Some(list) = var("SKELPY_NODES").map(|list| list.trim().to_string()).filter(|list| !list.is_empty()) else {
-            return Ok(None);
-        };
-        let nodes = parse_nodes(&list)?;
-        let own = var("SKELPY_NODE").map(|own| own.trim().to_string()).unwrap_or_default();
-        if !nodes.iter().any(|node| node.name == own) {
-            let names: Vec<&str> = nodes.iter().map(|node| node.name.as_str()).collect();
-            return Err(format!("SKELPY_NODE names the node this server is, one of {}", names.join(", ")));
-        }
-        let key = var("SKELPY_CLUSTER_KEY").unwrap_or_default();
-        if key.chars().count() < 32 {
-            return Err(
-                "SKELPY_CLUSTER_KEY is the key the nodes sign their messages with, at least 32 characters".into()
-            );
-        }
-        for node in &nodes {
-            let Some((scheme, host)) = address_of(&node.url) else {
-                return Err(format!("node {} has no address: {}=https://host:port", node.name, node.name));
-            };
-            let local = matches!(host.as_str(), "localhost" | "127.0.0.1" | "[::1]");
-            if scheme != "https" && !local {
-                return Err(format!(
-                    "node {} is reached over {scheme}:, and a message between nodes carries people's values: https only, but on this machine",
-                    node.name
-                ));
-            }
-        }
-        let authorities =
-            match var("SKELPY_CLUSTER_CA").map(|path| path.trim().to_string()).filter(|path| !path.is_empty()) {
-                Some(path) => crate::tls::authorities(&path)?,
-                None => Vec::new(),
-            };
-        Ok(Some(Cluster { own, nodes, key, authorities }))
-    }
-
-    /// Where the program's domains are, from this node.
-    ///
-    /// # Errors
-    /// A program that cannot be placed on many nodes, with why.
-    pub fn placed(&self, prog: &skelpy_core::check::program::Program) -> Result<Placed, String> {
-        let names: Vec<String> = self.nodes.iter().map(|node| node.name.clone()).collect();
-        Placed::new(prog, &self.own, &names)
-    }
-
-    fn others(&self) -> impl Iterator<Item = &Node> {
-        self.nodes.iter().filter(|node| node.name != self.own)
-    }
-}
-
-// The scheme and the host of an address, `http://127.0.0.1:4173`.
-fn address_of(url: &str) -> Option<(String, String)> {
-    let uri: hyper::Uri = url.parse().ok()?;
-    let scheme = uri.scheme_str()?.to_ascii_lowercase();
-    let host = uri.host()?.to_ascii_lowercase();
-    (scheme == "http" || scheme == "https").then_some((scheme, host))
-}
-
-/// A server's way to the other nodes: the cluster, one pool of connections kept open to them all, the words of the
-/// requests it took, and what wakes those who wait for a copy or for something to send.
+/// A node's way to the other nodes: the cluster, its own name, the nodes its server hosts beside it, one pool of
+/// connections kept open to the others, the words of the requests it took, and what wakes those who wait for a copy or
+/// for something to send.
 pub(crate) struct Link {
     cluster: Cluster,
+    pub(crate) own: String,
+    here: Arc<Here>,
     client: Client<HttpsConnector<HttpConnector>, Full<Bytes>>,
     used: Mutex<Words>,
     /// Bumped each time a copy of another node is taken in, for a call that waits for one.
@@ -191,6 +152,9 @@ pub(crate) struct Link {
     // What the sender holds between its passes.
     sending: Mutex<Sending>,
 }
+
+// The answer of a node that is asked, when it comes.
+type Asked<'a> = std::pin::Pin<Box<dyn Future<Output = Result<Bytes, Silent>> + Send + 'a>>;
 
 // Where the nodes that signed a person's devices out are told, each with how many it did.
 type Counts = tokio::sync::mpsc::UnboundedSender<(String, usize)>;
@@ -210,11 +174,12 @@ struct Words {
 }
 
 impl Link {
-    /// The way to the other nodes, over TLS to those whose address says https.
+    /// The way of a node this server hosts to the other nodes, over TLS to those whose address says https, and on
+    /// their threads to those hosted `here`.
     ///
     /// # Errors
     /// When the authorities the system trusts cannot be read.
-    pub(crate) fn new(cluster: Cluster) -> Result<Link, String> {
+    pub(crate) fn new(cluster: Cluster, own: &str, here: Arc<Here>) -> Result<Link, String> {
         let mut connector = HttpConnector::new();
         connector.set_nodelay(true);
         connector.enforce_http(false);
@@ -228,6 +193,8 @@ impl Link {
         let client = Client::builder(TokioExecutor::new()).pool_idle_timeout(HEAD_WAIT / 2).build(connector);
         Ok(Link {
             cluster,
+            own: own.to_string(),
+            here,
             client,
             used: Mutex::new(Words::default()),
             copied: tokio::sync::watch::Sender::new(0),
@@ -253,10 +220,60 @@ impl Link {
         true
     }
 
-    // The signature of a request: an HMAC-SHA256 with the key, of the sending node's name, the route, its time, its
-    // word, and the hash of its body, a zero between each two.
-    fn sign(&self, from: &str, path: &str, time: &str, word: &str, body: &str) -> String {
-        let signed = [from, path, time, word, body].join("\0");
+    // The other nodes of the cluster, on this server and on others.
+    fn others(&self) -> impl Iterator<Item = &Node> {
+        self.cluster.nodes.iter().filter(|node| node.name != self.own)
+    }
+
+    /// All of what this node holds given to the nodes hosted beside it, as it is: each is told, once until it takes
+    /// what the others gave, so a node that commits many times while another is busy tells it once.
+    pub(crate) fn give(&self, whole: Whole) {
+        self.here.together.give(&self.own, whole);
+        for beside in self.here.all() {
+            if beside.name != self.own && !beside.told.swap(true, Ordering::AcqRel) {
+                beside.core.handle.tell(Host::take_beside);
+            }
+        }
+    }
+
+    /// What the nodes this server hosts hold, each as it last gave it, for this node to take, once each gave: it is
+    /// told again of what is given from now on.
+    pub(crate) fn shown(&self) -> Option<Arc<Shown>> {
+        if let Some(own) = self.here.all().iter().find(|beside| beside.name == self.own) {
+            own.told.store(false, Ordering::Release);
+        }
+        self.here.together.shown()
+    }
+
+    /// The thread of the world of a node hosted beside this one.
+    pub(crate) fn beside(&self, node: &str) -> Option<&Handle> {
+        self.here.core(node).map(|core| &core.handle)
+    }
+
+    /// Those waiting for a copy of another node are woken: one was taken in.
+    pub(crate) fn copied(&self) {
+        self.copied.send_modify(|bumped| *bumped += 1);
+    }
+
+    /// Whether this node's server hosts a node.
+    pub(crate) fn hosts(&self, node: &str) -> bool {
+        self.cluster.hosted.iter().any(|hosted| hosted == node)
+    }
+
+    /// Whether another server sends this one what its nodes say.
+    pub(crate) fn networked(&self) -> bool {
+        self.cluster.networked()
+    }
+
+    /// The node a device's account is on, by the hash of its token.
+    pub(crate) fn account_node(&self, key: &str) -> String {
+        node_of(&self.cluster.names(), account_domain(key)).to_string()
+    }
+
+    // The signature of a request: an HMAC-SHA256 with the key, of the sending node's name, the node it is for, the
+    // route, its time, its word, and the hash of its body, a zero between each two.
+    fn sign(&self, (from, to): (&str, &str), path: &str, time: &str, word: &str, body: &str) -> String {
+        let signed = [from, to, path, time, word, body].join("\0");
         skelpy_core::value::hex(&Hash::Sha256.keyed(self.cluster.key.as_bytes(), signed.as_bytes()))
     }
 
@@ -265,9 +282,37 @@ impl Link {
         self.to_node_within(node, path, body.into(), ANSWER_WAIT).await
     }
 
-    /// A request to another node, signed, whose answer is waited for as long as `wait`.
-    async fn to_node_within(&self, node: &str, path: &str, body: Bytes, wait: Duration) -> Result<Bytes, Silent> {
+    /// A request to another node, whose answer is waited for as long as `wait`: asked on its thread when this server
+    /// hosts it, and else sent to its server, signed. What a node is asked may ask another in turn, so the answer is
+    /// one of a kind that is said here, and does not follow from what is asked.
+    fn to_node_within<'a>(&'a self, node: &'a str, path: &'a str, body: Bytes, wait: Duration) -> Asked<'a> {
+        match self.here.core(node) {
+            Some(core) => Box::pin(self.to_core(core, node, path, body, wait)),
+            None => Box::pin(self.to_server(node, path, body, wait)),
+        }
+    }
+
+    // A request to a node this server hosts, taken on its thread as one another server sends is.
+    async fn to_core(&self, core: &Core, node: &str, path: &str, body: Bytes, wait: Duration) -> Result<Bytes, Silent> {
         let unsent = |why: String| Silent { why, maybe_done: false };
+        let (Some(link), Ok(value)) = (&core.link, codec::decode(&body)) else {
+            return Err(unsent(format!("node {node} takes nothing of the others")));
+        };
+        let asked = taken(link, &core.handle, &self.own, path, value);
+        let late = || Silent { why: format!("node {node} did not answer"), maybe_done: true };
+        let answer = tokio::time::timeout(wait, asked).await.map_err(|_| late())?;
+        let status = answer.status();
+        if !status.is_success() {
+            return Err(unsent(format!("node {node} answered {}", status.as_u16())));
+        }
+        let Ok(body) = answer.into_body().collect().await;
+        Ok(body.to_bytes())
+    }
+
+    // A request to a node of another server, signed.
+    async fn to_server(&self, node: &str, path: &str, body: Bytes, wait: Duration) -> Result<Bytes, Silent> {
+        let unsent = |why: String| Silent { why, maybe_done: false };
+        let late = || Silent { why: format!("node {node} did not answer"), maybe_done: true };
         let url = self
             .cluster
             .nodes
@@ -278,11 +323,12 @@ impl Link {
         let time = wall_clock().to_string();
         let word = new_token();
         let hash = sha256_hex(&body);
-        let signature = self.sign(&self.cluster.own, path, &time, &word, &hash);
+        let signature = self.sign((&self.own, node), path, &time, &word, &hash);
         let req = Request::builder()
             .method(Method::POST)
             .uri(format!("{url}{path}"))
-            .header("x-skelpy-node", &self.cluster.own)
+            .header("x-skelpy-node", &self.own)
+            .header("x-skelpy-to", node)
             .header("x-skelpy-time", time)
             .header("x-skelpy-word", word)
             .header("x-skelpy-body", hash)
@@ -305,7 +351,6 @@ impl Link {
             // A node that refuses a request, or stops as it gives its log to a new version, did not do what it asks.
             Err(unsent(format!("node {node} answered {}", status.as_u16())))
         };
-        let late = || Silent { why: format!("node {node} did not answer"), maybe_done: true };
         tokio::time::timeout(wait, asked).await.unwrap_or_else(|_| Err(late()))
     }
 
@@ -332,9 +377,10 @@ impl Link {
         }
     }
 
-    // A request of another node: signed with the key by the node it names, which is in the list and not this one, within
-    // the time two clocks may differ, with a word not used before; or refused, with nothing said of why, before any of
-    // its body is read. The body is the value it carries, and has the hash that was signed.
+    // A request of a node of another server, for this node: signed with the key by the node it names, which is in the
+    // list and not hosted here, within the time two clocks may differ, with a word not used before; or refused, with
+    // nothing said of why, before any of its body is read. The body is the value it carries, and has the hash that was
+    // signed.
     async fn read_signed(&self, req: Request<Incoming>) -> Result<(String, Value), Answer> {
         if req.method() != Method::POST {
             return Err(text(StatusCode::METHOD_NOT_ALLOWED, ""));
@@ -344,8 +390,10 @@ impl Link {
         let (from, signature, time, word) =
             (header("x-skelpy-node"), header("x-skelpy-signature"), header("x-skelpy-time"), header("x-skelpy-word"));
         let hash = header("x-skelpy-body");
-        let known = self.cluster.others().any(|node| node.name == from);
-        let want = self.sign(&from, req.uri().path(), &time, &word, &hash);
+        let known = self.cluster.networked()
+            && self.cluster.nodes.iter().any(|node| node.name == from)
+            && !self.cluster.hosted.contains(&from);
+        let want = self.sign((&from, &self.own), req.uri().path(), &time, &word, &hash);
         let signed = same(want.as_bytes(), signature.as_bytes());
         if !known || !signed {
             return Err(text(StatusCode::FORBIDDEN, ""));
@@ -381,12 +429,19 @@ impl Link {
     /// The answers heard of calls this node sent to others, each its node, who made it, and its id: each node is told of
     /// its own, and lets go of their ids. A node that is not reached keeps them their thirty days.
     pub(crate) fn say_heard(self: &Arc<Self>, net: &tokio::runtime::Handle, heard: Vec<(String, Value, String)>) {
-        let mut of_node: BTreeMap<String, Vec<Value>> = BTreeMap::new();
+        let mut of_node: BTreeMap<String, Vec<(Value, String)>> = BTreeMap::new();
         for (node, caller, id) in heard {
-            let call = record(vec![("caller", caller), ("id", Value::text(id.as_str()))]);
-            of_node.entry(node).or_default().push(call);
+            of_node.entry(node).or_default().push((caller, id));
         }
         for (node, calls) in of_node {
+            // A node hosted beside this one is told on its thread.
+            if let Some(beside) = self.beside(&node) {
+                beside.tell(move |host| heard_here(host, &calls));
+                continue;
+            }
+            let said =
+                |(caller, id): (Value, String)| record(vec![("caller", caller), ("id", Value::text(id.as_str()))]);
+            let calls: Vec<Value> = calls.into_iter().map(said).collect();
             let Ok(body) = codec::encode(&record(vec![("calls", Value::List(calls.into()))])) else { continue };
             let link = self.clone();
             net.spawn(async move {
@@ -580,7 +635,7 @@ impl Link {
     /// What every other node says of a person's devices; a node that does not answer says nothing.
     pub(crate) async fn devices_elsewhere(&self, id: &Value) -> Vec<(String, Option<i64>)> {
         let Ok(asked) = codec::encode(&record(vec![("id", id.clone())])) else { return Vec::new() };
-        let asking = self.cluster.others().map(|node| self.to_node(&node.name, DEVICES, asked.clone()));
+        let asking = self.others().map(|node| self.to_node(&node.name, DEVICES, asked.clone()));
         let mut out = Vec::new();
         for answer in futures_util::future::join_all(asking).await.into_iter().flatten() {
             let Some(Json::List(devices)) = std::str::from_utf8(&answer).ok().and_then(|text| parse_json(text).ok())
@@ -689,18 +744,20 @@ impl Taken {
     }
 }
 
-/// What another node sends: a message it hands this one, answered with what this node did with it, done, duplicate,
-/// held, or retry; a copy of its state, answered with the number of its commit this node's copy holds; its windows; a
-/// call of a domain this node holds, run as the person who made it and answered with its outcome and the number of the
-/// commit it made; the calls it sent here whose answers were heard, whose ids are let go of; and what the accounts of
-/// devices on this node are asked.
-pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<Incoming>) -> Answer {
+/// What a node of another server sends one this server hosts, which the request names: read once it is found signed,
+/// and taken as what a node hosted here sends is.
+pub(crate) async fn route(shared: &Arc<Shared>, req: Request<Incoming>) -> Answer {
     let path = req.uri().path().to_string();
+    let to = req.headers().get("x-skelpy-to").and_then(|value| value.to_str().ok()).unwrap_or("");
+    let core = shared.cores.iter().find(|core| core.link.as_ref().is_some_and(|link| link.own == to));
+    let Some((core, link)) = core.and_then(|core| Some((core, core.link.as_ref()?))) else {
+        return text(StatusCode::FORBIDDEN, "");
+    };
     let (from, value) = match link.read_signed(req).await {
         Ok(got) => got,
         Err(refused) => {
             if refused.status() == StatusCode::FORBIDDEN {
-                shared.handle.tell(|host| {
+                core.handle.tell(|host| {
                     host.world.server_log(
                         "refused a request as of a node: the key of the cluster does not sign it, or its clock is far from this one's, or it was sent before",
                     );
@@ -709,15 +766,24 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             return refused;
         }
     };
-    link.heard(&from);
-    let handle = &shared.handle;
+    taken(link, &core.handle, &from, &path, value).await
+}
+
+/// What another node sends: a message it hands this one, answered with what this node did with it, done, duplicate,
+/// held, or retry; a copy of its state, answered with the number of its commit this node's copy holds; its windows; a
+/// call of a domain this node holds, run as the person who made it and answered with its outcome and the number of the
+/// commit it made; the calls it sent here whose answers were heard, whose ids are let go of; and what the accounts of
+/// devices on this node are asked.
+async fn taken(link: &Arc<Link>, handle: &Handle, from: &str, path: &str, value: Value) -> Answer {
+    link.heard(from);
+    let from = from.to_string();
     let bad = || text(StatusCode::BAD_REQUEST, "");
     let given = |name: &str| match value.field(name) {
         Some(Value::Text(said)) => Some(said.to_string()),
         _ => None,
     };
-    match path.as_str() {
-        ACCOUNT | JOIN | DEVICES => accounts(link, handle, &path, &value).await,
+    match path {
+        ACCOUNT | JOIN | DEVICES => accounts(link, handle, path, &value).await,
         ACCEPT => {
             let (Some(group), Some(job)) = (given("group").filter(|group| !group.is_empty()), value.field("job"))
             else {
@@ -735,7 +801,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
                     up_to
                 })
                 .await;
-            link.copied.send_modify(|bumped| *bumped += 1);
+            link.copied();
             up_to.map_or_else(stopped, |up_to| plain(up_to.to_string()))
         }
         PRESENCE => {
@@ -748,7 +814,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             else {
                 return bad();
             };
-            let node = link.cluster.own.clone();
+            let node = link.own.clone();
             let away = GateAway { node, gate, effect, args: args.iter().cloned().collect(), key };
             let Some(answered) = handle.ask(move |host| host.gate_from(away)).await else { return stopped() };
             let Ok((Ended { outcome, .. }, duplicate, _)) = answered.await else { return stopped() };
@@ -765,11 +831,7 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
                     calls.items().iter().filter_map(call).collect()
                 })
                 .unwrap_or_default();
-            handle.tell(move |host| {
-                for (caller, id) in &calls {
-                    host.world.heard_by(caller, [id.as_str()]);
-                }
-            });
+            handle.tell(move |host| heard_here(host, &calls));
             plain(String::new())
         }
         CALL => {
@@ -781,17 +843,25 @@ pub(crate) async fn route(shared: &Arc<Shared>, link: &Arc<Link>, req: Request<I
             let args: Vec<Value> = args.iter().cloned().collect();
             let id = given("callId").filter(|id| !id.is_empty());
             let tenant = value.field("tenant").filter(|tenant| !matches!(tenant, Value::None)).cloned();
-            let Some(answered) =
-                handle.ask(move |host| host.node_call(&effect, caller, args, id.as_deref(), tenant.as_ref())).await
-            else {
+            let (answer, answered) = crate::host::answering();
+            let asked = handle.ask(move |host| {
+                host.node_call(&effect, caller, args, id.as_deref(), tenant.as_ref(), answer);
+            });
+            let (Some(()), Ok(Ended { outcome, up_to, told })) = (asked.await, answered.await) else {
                 return stopped();
             };
-            let Ok(Ended { outcome, up_to, told }) = answered.await else { return stopped() };
             let also =
                 vec![("opened", Value::Int(up_to.opened)), ("seq", Value::Int(up_to.seq)), ("told", told_value(told))];
             ended(&outcome, also)
         }
         _ => text(StatusCode::NOT_FOUND, ""),
+    }
+}
+
+// The answers of calls another node sent here were heard by who made them: their ids are let go of.
+fn heard_here(host: &mut Host, calls: &[(Value, String)]) {
+    for (caller, id) in calls {
+        host.world.heard_by(caller, [id.as_str()]);
     }
 }
 
@@ -1018,14 +1088,15 @@ async fn pass(link: &Arc<Link>, handle: &Handle) -> bool {
     // of those not on their way.
     let (theirs, mut room, flying) = {
         let Ok(mut state) = link.sending.lock() else { return false };
+        // A node hosted beside this one takes what this one holds as it is, and is sent no copy.
         let theirs: Vec<(String, UpTo)> = link
-            .cluster
             .others()
+            .filter(|node| !link.hosts(&node.name))
             .filter(|node| state.may_send(&format!("copy:{}", node.name), &node.name))
             .map(|node| (node.name.clone(), state.theirs.get(&node.name).copied().unwrap_or_default()))
             .collect();
         let room: HashMap<String, usize> =
-            link.cluster.others().map(|node| (node.name.clone(), state.room(&node.name))).collect();
+            link.others().map(|node| (node.name.clone(), state.room(&node.name))).collect();
         let now = Instant::now();
         // One no longer held, which was not asked again for as long, is gone from the outbox.
         state.held.retain(|_, (until, _)| *until + Duration::from_millis(2 * HELD_MS_MOST) > now);
@@ -1077,7 +1148,7 @@ async fn pass(link: &Arc<Link>, handle: &Handle) -> bool {
         });
     }
     let Ok(windows) = codec::encode(&summary) else { return true };
-    for node in link.cluster.others() {
+    for node in link.others() {
         let id = format!("presence:{}", node.name);
         {
             let Ok(state) = link.sending.lock() else { return false };
@@ -1192,7 +1263,8 @@ mod tests {
                 _ => return None,
             })
         };
-        let link = Link::new(Cluster::of_env(given).expect("it reads").expect("a cluster")).expect("a link");
+        let cluster = Cluster::of_env(given).expect("it reads").expect("a cluster");
+        let link = Link::new(cluster, "a", Arc::new(Here::new(None))).expect("a link");
         let answers = || link.sending.lock().expect("the sender's").answers("b");
         {
             let mut state = link.sending.lock().expect("the sender's");

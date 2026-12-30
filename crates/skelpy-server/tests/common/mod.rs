@@ -6,6 +6,8 @@
 use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Value, codec};
+use skelpy_runtime::cluster::{account_domain, node_of, row_domain};
+use skelpy_runtime::world::serve::{new_token, token_key};
 use skelpy_runtime::world::{Ids, World};
 use skelpy_server::{Cluster, Options, TlsFiles, serve};
 use std::io::{Read as _, Write as _};
@@ -105,7 +107,7 @@ pub fn served(source: &str, views: &[(&str, &str)], opts: Options) -> (u16, Path
     world.logs.echo = false;
     world.start_clock(skelpy_runtime::world::serve::wall_clock);
     let opts = Options { hostname: Some("127.0.0.1".into()), operator_token: "t".into(), log: Some(log), ..opts };
-    let server = serve(world, opts, None).expect("it listens");
+    let server = serve(vec![world], opts, None).expect("it listens");
     let port = server.port;
     std::thread::spawn(move || server.wait());
     (port, dir)
@@ -141,7 +143,7 @@ pub fn started(
         _ => None,
     };
     let cluster = Cluster::of_env(var).expect("a cluster").expect("one is given");
-    let placed = Arc::new(cluster.placed(&prog).expect("it can be placed"));
+    let placed = Arc::new(cluster.placed(&prog, own).expect("it can be placed"));
     let mut world = World::on_node(prog, Ids::Random, placed, None, None);
     world.logs.echo = false;
     let tls = match over {
@@ -157,10 +159,75 @@ pub fn started(
         log: operated.then(|| folder("operated").join("app.sky.log")),
         ..Options::default()
     };
-    let server = serve(world, opts, None).expect("it listens");
+    let server = serve(vec![world], opts, None).expect("it listens");
     let port = server.port;
     std::thread::spawn(move || server.wait());
     port
+}
+
+/// A server alone on so many cores, in this process, which keeps no log: its port.
+pub fn on_cores(prog: &Arc<skelpy_core::check::program::Program>, cores: usize) -> u16 {
+    let cluster = Cluster::of_cores(cores);
+    let worlds = cluster.hosted().iter().map(|own| {
+        let placed = Arc::new(cluster.placed(prog, own).expect("it can be placed"));
+        let mut world = World::on_node(prog.clone(), Ids::Random, placed, None, None);
+        world.logs.echo = false;
+        world
+    });
+    let opts = Options {
+        hostname: Some("127.0.0.1".into()),
+        operator_token: "t".into(),
+        cluster: Some(cluster.clone()),
+        ..Options::default()
+    };
+    let server = serve(worlds.collect(), opts, None).expect("it listens");
+    let port = server.port;
+    std::thread::spawn(move || server.wait());
+    port
+}
+
+/// A token whose account is on one of the nodes of a cluster.
+pub fn token_on(nodes: &[&str], node: &str) -> String {
+    let names: Vec<String> = nodes.iter().map(|name| (*name).to_string()).collect();
+    loop {
+        let token = new_token();
+        if node_of(&names, account_domain(&token_key(&token))) == node {
+            return token;
+        }
+    }
+}
+
+/// The ids of rows on one of the nodes of a cluster, as many as asked: a row is on the node its id falls on.
+pub fn rows_on(nodes: &[&str], node: &str, count: usize) -> Vec<Value> {
+    let names: Vec<String> = nodes.iter().map(|name| (*name).to_string()).collect();
+    let ids = (1..u32::MAX).filter_map(|n| Value::id_of_hex(&format!("{n:032x}")));
+    ids.filter(|id| node_of(&names, row_domain(id)) == node).take(count).collect()
+}
+
+/// The id of a row on one of the nodes of a cluster.
+pub fn row_on(nodes: &[&str], node: &str) -> Value {
+    rows_on(nodes, node, 1).pop().expect("an id on the node")
+}
+
+/// Whether a window's socket opens at a server for a device: the status it is refused with when it does not.
+pub fn socket_opens(port: u16, token: &str) -> Result<(), u16> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut request = format!("ws://127.0.0.1:{port}/live").into_client_request().expect("a request");
+        let headers = request.headers_mut();
+        headers.insert("origin", format!("http://127.0.0.1:{port}").parse().expect("an origin"));
+        headers.insert("cookie", format!("skelpy={token}").parse().expect("a cookie"));
+        let stream = tokio::net::TcpStream::connect(("127.0.0.1", port)).await.expect("it connects");
+        match tokio_tungstenite::client_async(request, stream).await {
+            Ok((mut ws, _)) => {
+                let _ = ws.close(None).await;
+                let _ = tokio::time::timeout(Duration::from_millis(100), ws.next()).await;
+                Ok(())
+            }
+            Err(tokio_tungstenite::tungstenite::Error::Http(answer)) => Err(answer.status().as_u16()),
+            Err(why) => panic!("the socket failed: {why}"),
+        }
+    })
 }
 
 /// A request and its answer: its status, its head, and its body.

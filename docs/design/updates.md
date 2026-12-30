@@ -40,6 +40,8 @@ A window says, when it connects, which version of the program and of the page it
 
 A cluster is updated node by node, each node taken over by its new version as a server alone is: the other nodes keep what they send it, and send it again, and what it sent them is known by its key or its id. Two versions of a program then run side by side for a while, and what one sends the other must mean the same to both: nothing checks that yet, but that a message waits at the sender while the node it goes to has no effect of its name. A version that adds an effect, a field with a `migrate`, or a screen is safe; one that changes what an effect takes is run on every node before its windows are.
 
+The nodes one server hosts, as the cores of a server alone ([the cores of a server](domains.md#the-cores-of-a-server)), are one process, and are taken over together: the old version lets go of the log of each, the new one opens them all, and only then is the old one done, so no two versions of the program run side by side in one server. When the new one cannot open one of them, the old one takes them all back.
+
 ## What is built, in order
 
 1. The check: `skelpy check --log`, the rules above, `retired`, and the same check when a server opens its log. Built.

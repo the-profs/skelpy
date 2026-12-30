@@ -5,7 +5,7 @@
 use crate::check::given::Said;
 use crate::check::program::Program;
 use crate::log::entries::{entries, is_entry_patch};
-use crate::log::event::Event;
+use crate::log::event::{Logged, event_said, in_time};
 use crate::log::items::{is_item_patch, parts};
 use crate::syntax::ast::{Field, SType};
 use crate::value::Value;
@@ -149,13 +149,14 @@ pub fn fields_at(value: &Value, fields: &[String]) -> Value {
 }
 
 /// Each event of the log that changed the value a path names: when, by what effect, who called it, and from what to
-/// what; the callers the program names, the clock, the operator, or a gate, by their names.
+/// what; the callers the program names, the clock, the operator, or a gate, by their names. Of the logs of several
+/// nodes, the events of them all in the order of their times, each with its node.
 ///
 /// # Errors
 /// A path that is not a value of the program.
 pub fn why_history(
     prog: &Program,
-    events: &[Event],
+    logs: &[Logged<'_>],
     path: &str,
     named: &[(String, Value)],
 ) -> Result<Vec<String>, String> {
@@ -164,7 +165,7 @@ pub fn why_history(
     let mut old: Vec<&str> = vec![name.as_str()];
     old.extend(prog.renames.before(&name));
     let mut out = Vec::new();
-    for event in events {
+    for (node, event) in in_time(logs) {
         let Value::Rec(writes) = &event.writes else { continue };
         for (key, written) in writes.iter() {
             if !old.contains(&&**key) {
@@ -193,8 +194,8 @@ pub fn why_history(
                     .map_or_else(|| event.caller.key(), |(name, _)| format!("the {name}"));
                 let at = if row.is_empty() { String::new() } else { format!("{name}[{row}] ") };
                 out.push(format!(
-                    "#{} {} {}, called by {by}: {at}{values}",
-                    event.seq,
+                    "{} {} {}, called by {by}: {at}{values}",
+                    event_said(node, event.seq),
                     iso_instant(event.time),
                     event.name
                 ));

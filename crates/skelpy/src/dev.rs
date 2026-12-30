@@ -3,7 +3,7 @@
 use crate::End;
 use crate::args::{Kind, Parsed, Usage, flag_value};
 use crate::check::{Wrong, as_written, entry_given, folder_of};
-use crate::operate::OPENS;
+use crate::operate::{OPENS, logs_of};
 use crate::site::refused;
 use crate::watch::{Seen, Watched};
 use skelpy_core::check::program::Program;
@@ -12,12 +12,11 @@ use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::zones::{Zone, read_instant};
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::log::lock::{Lock, serving};
-use skelpy_runtime::log::restore::restore;
 use skelpy_runtime::world::operator::OperatorKey;
 use skelpy_runtime::world::serve::{new_token, wall_clock};
 use skelpy_runtime::world::{Dev, Ids, World};
 use skelpy_server::hand::OldServer;
-use skelpy_server::{Cluster, Files, Open, Options, Running, TlsFiles, serve};
+use skelpy_server::{Cluster, Files, Kept, Open, Options, Running, TlsFiles, put_back, serve};
 use std::path::Path;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
@@ -50,7 +49,7 @@ pub fn run(args: &Parsed) -> End {
                 "--fresh starts with an empty log, and {other} with the one that is there"
             )));
         }
-        if let Err(why) = emptied(&prog, &log) {
+        if let Err(why) = emptied(&prog, Path::new(&log)) {
             return End::Failed(why);
         }
     }
@@ -61,11 +60,23 @@ pub fn run(args: &Parsed) -> End {
                 "--at takes an instant such as 2026-12-05T10:00:00Z, and {text} is not one"
             )));
         };
+        // The state at an instant is folded from one log, and a server that hosts several nodes keeps one for each.
+        match logs_of(Path::new(&log)) {
+            Ok((_, logs)) if logs.len() > 1 => {
+                let nodes: Vec<String> = logs.into_iter().filter_map(|(node, _)| node).collect();
+                return End::Failed(format!(
+                    "{log} holds the logs of the nodes {}, and --at shows the log of one: skelpy why says what changed a value in them all, and when",
+                    nodes.join(", ")
+                ));
+            }
+            Ok(_) => {}
+            Err(why) => return End::Failed(why),
+        }
         let open = Open(Arc::new({
             let (log, slow) = (log.clone(), args.has("--slow"));
-            move |prog, _| world_at(prog, &log, at, slow)
+            move |prog, _, _| world_at(prog, &log, at, slow)
         }));
-        let world = match (open.0)(&prog, None) {
+        let world = match (open.0)(&prog, None, 0) {
             Ok(world) => world,
             Err(why) => return End::Failed(why),
         };
@@ -80,7 +91,7 @@ pub fn run(args: &Parsed) -> End {
             operator_token,
             ..Options::default()
         };
-        return served(world, opts, None, Some(Watch { file, seen: tree.seen(), check: None, open }));
+        return served(vec![world], opts, None, Some(Watch { file, seen: tree.seen(), check: None, open }));
     }
     let dir = folder_of(&file);
     let opts = Options {
@@ -106,22 +117,35 @@ pub fn run(args: &Parsed) -> End {
 }
 
 // An empty log in the place of the one that is there, which is kept beside it, as a restore keeps the log it takes the
-// place of: its people's keys stay the log's.
-fn emptied(prog: &Arc<Program>, log: &str) -> Result<(), String> {
-    if !Path::new(log).exists() {
+// place of: its people's keys stay the log's. A folder that holds the logs of several nodes, as a server on several
+// cores keeps them, has each emptied, and they are kept together, as a restore keeps them.
+fn emptied(prog: &Arc<Program>, log: &Path) -> Result<(), String> {
+    if !log.exists() {
         return Ok(());
     }
-    let empty = format!("{log}.empty");
-    let away = || match std::fs::remove_dir_all(&empty) {
-        Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(format!("{empty}: {why}")),
-        _ => Ok(()),
+    let (cluster, logs) = logs_of(log)?;
+    let empties: Vec<std::path::PathBuf> =
+        logs.iter().map(|(_, log)| Path::new(&format!("{}.empty", log.display())).to_path_buf()).collect();
+    let away = || {
+        empties.iter().try_for_each(|empty| match std::fs::remove_dir_all(empty) {
+            Err(why) if why.kind() != std::io::ErrorKind::NotFound => Err(format!("{}: {why}", empty.display())),
+            _ => Ok(()),
+        })
     };
     away()?;
-    drop(opened(prog, &empty, None, Taking::Free, None)?);
-    let replaced = restore(Path::new(log), Path::new(&empty));
+    for empty in &empties {
+        drop(opened(prog, &empty.to_string_lossy(), None, Taking::Free, None)?);
+    }
+    let kept = put_back(cluster.as_ref(), log, &logs, &empties);
     away()?;
-    if let Some(replaced) = replaced? {
-        eprintln!("skelpy dev: the log is empty; the one that was there is kept in {}", replaced.path.display());
+    match kept? {
+        Kept::Nothing => {}
+        Kept::Log(kept) => {
+            eprintln!("skelpy dev: the log is empty; the one that was there is kept in {}", kept.path.display());
+        }
+        Kept::Logs(kept) => {
+            eprintln!("skelpy dev: the logs are empty; those that were there are kept in {}", kept.display());
+        }
     }
     Ok(())
 }
@@ -196,7 +220,7 @@ impl Watch {
                     check(&prog)?;
                 }
                 let open = self.open.clone();
-                running.swap(move |lock| (open.0)(&prog, lock))?;
+                running.swap(move |lock| (open.0)(&prog, lock, 0))?;
                 Ok(Some(()))
             });
             match done {
@@ -236,16 +260,23 @@ pub struct Started {
     pub watched: Option<(String, Seen)>,
 }
 
-/// A program served on its log, as `skelpy dev` and a built server start one: a node of the cluster the environment
-/// names, or the server that takes over the log, or the one that opens it; with its clock started, until the process
-/// ends.
+/// A program served on its log, as `skelpy dev` and a built server start one: the nodes of the cluster the environment
+/// names that this server hosts, each on its log, or the server that takes over the log, or the one that opens it; with
+/// its clock started, until the process ends.
 pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
-    let log = opts.log.clone().map(|log| log.to_string_lossy().into_owned()).unwrap_or_default();
-    // The cluster this server is a node of, from the environment the operator gives it.
-    let cluster = match Cluster::of_env(|name| std::env::var(name).ok()) {
+    let log = opts.log.clone().unwrap_or_default();
+    // The cluster this server hosts nodes of, from the environment the operator gives it and the folder of its log.
+    let cluster = Cluster::of_log(|name| std::env::var(name).ok(), &log);
+    // A server alone on several cores says so in the folder, before it writes the first of its logs there.
+    let kept = cluster.and_then(|cluster| match &cluster {
+        Some(held) => held.begin(prog, &log).map(|()| cluster),
+        None => Ok(cluster),
+    });
+    opts.cluster = match kept {
         Ok(cluster) => cluster,
         Err(why) => return End::Failed(why),
     };
+    let nodes = opts.hosted().len();
     // What the server is started with is read before a server that runs is asked for the log, so a mistake of it leaves
     // that one running.
     let keys = match operator_keys(&started.keys) {
@@ -253,15 +284,17 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
         Err(why) => return End::Failed(why),
     };
     let begun = if started.take_over {
-        take_over(prog, &log, &mut opts, cluster.as_ref())
+        take_over(prog, &mut opts)
     } else {
-        opened(prog, &log, cluster.as_ref(), Taking::Free, Some(wall_clock)).map(|world| (world, None))
+        let free = (0..nodes).map(|at| node_opened(prog, &log, opts.cluster.as_ref(), at, Taking::Free));
+        free.collect::<Result<Vec<World>, String>>().map(|worlds| (worlds, None))
     };
-    let (world, old) = match begun {
+    let (worlds, old) = match begun {
         Ok(begun) => begun,
         Err(why) => {
             // The program does not read the log, which one that is still being written may do without.
-            let unread = started.watched.is_some() && World::reading(prog, Path::new(&log)).is_err();
+            let unread = started.watched.is_some()
+                && (0..nodes).filter_map(|at| opts.log_of(at)).any(|log| World::reading(prog, &log).is_err());
             let other = "\nskelpy dev --fresh starts with an empty log, and keeps this one beside it";
             return End::Failed(why + if unread { other } else { "" });
         }
@@ -278,45 +311,48 @@ pub fn launch(prog: &Arc<Program>, mut opts: Options, started: Started) -> End {
             world
         }
     };
-    let mut world = ready(world, keys);
-    world.say_unset();
+    let mut worlds: Vec<World> = worlds.into_iter().map(|world| ready(world, keys.clone())).collect();
+    // What the program needs of its environment and is not given is the same for each of its nodes, and said once.
+    if let Some(world) = worlds.first_mut() {
+        world.say_unset();
+    }
     // Opened again with the program as it changes, and with the one that runs once the disk refused a write.
     let open = Open(Arc::new({
-        let (log, cluster) = (log.clone(), cluster.clone());
-        move |prog, lock| {
+        let (log, cluster) = (log.clone(), opts.cluster.clone());
+        move |prog, lock, at| {
             let keys = operator_keys(&started.keys)?;
             let taking = lock.map_or(Taking::Free, Taking::Held);
-            Ok(ready(opened(prog, &log, cluster.as_ref(), taking, Some(wall_clock))?, keys))
+            Ok(ready(node_opened(prog, &log, cluster.as_ref(), at, taking)?, keys))
         }
     }));
     opts.open = Some(open.clone());
-    if cluster.is_some() && started.watched.is_some() {
+    if opts.cluster.is_some() && started.watched.is_some() {
         eprintln!(
-            "skelpy dev: a node of a cluster runs the program it was started with: stop it and start it to run another"
+            "skelpy dev: the nodes of a cluster, as the cores of a server, run the program they were started with: stop it and start it to run another"
         );
     }
-    let watch = started.watched.filter(|_| cluster.is_none()).map(|(file, seen)| Watch {
+    let watch = started.watched.filter(|_| opts.cluster.is_none()).map(|(file, seen)| Watch {
         file,
         seen,
         // What the log holds that the program would lose is said before the one that runs closes the log.
         check: Some(Box::new(move |prog| {
-            World::reading(prog, Path::new(&log)).map(|_| ()).map_err(|why| refused(prog, &log, why).join("\n"))
+            let shown = log.to_string_lossy();
+            World::reading(prog, &log).map(|_| ()).map_err(|why| refused(prog, &shown, why).join("\n"))
         })),
         open,
     });
-    opts.cluster = cluster;
-    served(world, opts, old, watch)
+    served(worlds, opts, old, watch)
 }
 
-// The world served, with TLS when the deployment gives a certificate, until the process ends, in place of the server
-// that gave it its log, its program watched when it is written meanwhile.
-fn served(world: World, mut opts: Options, old: Option<OldServer>, watch: Option<Watch>) -> End {
+// The worlds of the nodes a server hosts served, with TLS when the deployment gives a certificate, until the process
+// ends, in place of the server that gave it its logs, its program watched when it is written meanwhile.
+fn served(worlds: Vec<World>, mut opts: Options, old: Option<OldServer>, watch: Option<Watch>) -> End {
     opts.tls = match TlsFiles::of_env(|name| std::env::var(name).ok()) {
         Ok(tls) => tls,
         Err(why) => return End::Failed(why),
     };
     opts.trust_proxy = std::env::var("SKELPY_TRUST_PROXY").is_ok_and(|said| said == "1");
-    let server = match serve(world, opts, old) {
+    let server = match serve(worlds, opts, old) {
         Ok(server) => server,
         Err(why) => return End::Failed(why),
     };
@@ -373,12 +409,14 @@ pub(crate) enum Taking {
 pub(crate) fn opened(
     prog: &Arc<Program>,
     log: &str,
-    cluster: Option<&Cluster>,
+    node: Option<(&Cluster, &str)>,
     taking: Taking,
     clock: Option<fn() -> i64>,
 ) -> Result<World, String> {
-    let mut made = match cluster {
-        Some(cluster) => World::on_node(prog.clone(), Ids::Random, Arc::new(cluster.placed(prog)?), None, None),
+    let mut made = match node {
+        Some((cluster, own)) => {
+            World::on_node(prog.clone(), Ids::Random, Arc::new(cluster.placed(prog, own)?), None, None)
+        }
         None => World::new(prog.clone(), Ids::Random),
     };
     // What a server says of its log as it opens it has its time.
@@ -398,40 +436,68 @@ pub(crate) fn opened(
     }
 }
 
+// The world of one of the nodes a server hosts, by which of them it is, opened on its log in the folder of the
+// server's; of the server itself, when it is no node of a cluster.
+fn node_opened(
+    prog: &Arc<Program>,
+    log: &Path,
+    cluster: Option<&Cluster>,
+    at: usize,
+    taking: Taking,
+) -> Result<World, String> {
+    let node = match cluster {
+        Some(cluster) => {
+            let own = cluster.hosted().get(at).ok_or_else(|| format!("the server hosts no node {at}"))?;
+            Some((cluster, own.as_str()))
+        }
+        None => None,
+    };
+    let log = node.map_or_else(|| log.to_path_buf(), |(cluster, own)| cluster.log_of(log, own));
+    opened(prog, &log.to_string_lossy(), node, taking, Some(wall_clock))
+}
+
 // A new version that takes the place of the server that holds the log (docs/design/updates.md): checked against the
 // log as it is, given the log by the old one once that one has answered what it was asked, and on the same port. A
 // version that would lose something of the log stops before the old one knows of it, and one that cannot open the log
 // gives it back, so the old one goes on, as it does when this process ends before the old one is told, by `serve`, that
 // it is done. It keeps the token of the old one, so a request of this machine's operator the old one sends on to it is
-// taken. With no server holding the log, it starts as any server does.
-fn take_over(
-    prog: &Arc<Program>,
-    log: &str,
-    opts: &mut Options,
-    cluster: Option<&Cluster>,
-) -> Result<(World, Option<OldServer>), String> {
-    let Some(held) = serving(Path::new(log), OPENS) else {
-        return opened(prog, log, cluster, Taking::Free, Some(wall_clock)).map(|world| (world, None));
+// taken. With no server holding the log, it starts as any server does. A server that hosts several nodes is given the
+// log of each, by the server that hosts them, which says of itself in the lock of each.
+fn take_over(prog: &Arc<Program>, opts: &mut Options) -> Result<(Vec<World>, Option<OldServer>), String> {
+    let folder = opts.log.clone().unwrap_or_default();
+    let logs: Vec<std::path::PathBuf> = (0..opts.hosted().len()).filter_map(|at| opts.log_of(at)).collect();
+    let all = |taking: fn() -> Taking| {
+        let worlds = (0..logs.len()).map(|at| node_opened(prog, &folder, opts.cluster.as_ref(), at, taking()));
+        worlds.collect::<Result<Vec<World>, String>>()
     };
+    let Some((first, held)) = logs.first().and_then(|log| Some((log, serving(log, OPENS)?))) else {
+        return all(|| Taking::Free).map(|worlds| (worlds, None));
+    };
+    let shown = first.display();
     let Some(port) = held.port else {
-        return Err(format!("{log} is open in process {}; try again when it is done", held.pid));
+        return Err(format!("{shown} is open in process {}; try again when it is done", held.pid));
     };
     if port != opts.port {
-        return Err(format!("the server that holds {log} listens on port {port}: take over on that port"));
+        return Err(format!("the server that holds {shown} listens on port {port}: take over on that port"));
     }
-    // What the log holds that this version would lose, said before anything is asked of the old one.
-    World::reading(prog, Path::new(log)).map_err(|why| refused(prog, log, why).join("\n"))?;
-    let mut old = OldServer::reach(&held, log)?;
+    // What a log holds that this version would lose, said before anything is asked of the old one.
+    for log in &logs {
+        World::reading(prog, log).map_err(|why| refused(prog, &log.to_string_lossy(), why).join("\n"))?;
+    }
+    let mut old = OldServer::reach(&held, &first.to_string_lossy())?;
     old.let_go()?;
-    match opened(prog, log, cluster, Taking::Given, Some(wall_clock)) {
-        Ok(mut world) => {
-            world.server_log(format!(
-                "this server took the log over from process {}, at event {}",
-                held.pid,
-                world.seq()
-            ));
+    // A log that does not open leaves this process with none of them, before the old one is told to take them back.
+    match all(|| Taking::Given) {
+        Ok(mut worlds) => {
+            for world in &mut worlds {
+                world.server_log(format!(
+                    "this server took the log over from process {}, at event {}",
+                    held.pid,
+                    world.seq()
+                ));
+            }
             opts.operator_token = held.token.unwrap_or_default();
-            Ok((world, Some(old)))
+            Ok((worlds, Some(old)))
         }
         Err(why) => {
             old.resume()?;

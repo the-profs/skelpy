@@ -3,6 +3,7 @@
 use crate::End;
 use crate::args::{Parsed, Usage};
 use crate::fix::fix_program;
+use crate::operate::logs_of;
 use crate::reader::Reader;
 use crate::site::{Site, refused};
 use skelpy_core::check::program::Program;
@@ -452,10 +453,32 @@ pub fn check(asked: &Asked<'_>, report: &mut Report) -> Result<(), String> {
 }
 
 // `--log`: the log read as a server opens it, without its lock and without running what waits in it: what it refuses,
-// this says.
+// this says. In a folder that holds the logs of several nodes, as that of a server on several cores does, each is read,
+// and the events are those of them all.
 fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
+    let file = report.reader.name(log);
+    let logs = match logs_of(Path::new(log)) {
+        Ok((_, logs)) => logs,
+        Err(why) => {
+            report.reader.warn(&format!("{file}: {why}"));
+            report.log = Some(LogRead { file, read: Err(vec![why]) });
+            return;
+        }
+    };
+    let (mut events, mut problems) = (0, Vec::new());
+    for (_, log) in logs {
+        match log_read(prog, &log.to_string_lossy(), report) {
+            Ok(held) => events += held,
+            Err(lines) => problems.extend(lines),
+        }
+    }
+    report.log = Some(LogRead { file, read: if problems.is_empty() { Ok(events) } else { Err(problems) } });
+}
+
+// One log read whole: how many events it holds, or what the program refuses of it.
+fn log_read(prog: &Arc<Program>, log: &str, report: &mut Report) -> Result<usize, Vec<String>> {
     let named = report.reader.name(log);
-    let read = match World::reading(prog, Path::new(log)) {
+    match World::reading(prog, Path::new(log)) {
         Ok(world) => {
             let events = world.log().len();
             report.reader.say(&format!("{named}: the program reads it whole ({})", counted(events, "event")));
@@ -484,8 +507,7 @@ fn check_log(prog: &Arc<Program>, log: &str, report: &mut Report) {
             }
             Err(lines)
         }
-    };
-    report.log = Some(LogRead { file: named, read });
+    }
 }
 
 // The files of code beside a program that are no part of it, of a folder that is one program's: a module that no file

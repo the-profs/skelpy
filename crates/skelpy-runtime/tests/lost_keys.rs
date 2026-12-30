@@ -6,7 +6,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::value::{Rec, Value};
 use skelpy_runtime::log::keyfile::Held;
 use skelpy_runtime::log::lost::{GivenUp, give_up};
-use skelpy_runtime::log::restore::restore;
+use skelpy_runtime::log::restore::{Keep, restore};
 use skelpy_runtime::log::store::{Reading, Store, read_root};
 use skelpy_runtime::world::{Ids, SealedAway, World};
 use std::path::{Path, PathBuf};
@@ -188,7 +188,7 @@ fn a_file_of_keys_kept_from_before_gives_back_nobody_forgotten_since() {
     assert_eq!((has("anna"), has("bruno")), (false, true));
     // Nor does a copy made before her forget.
     std::fs::copy(&before, log.join("keys")).expect("the file kept is put back");
-    restore(&log, &copy).expect("the copy is put back");
+    restore(&log, &copy, Keep::Lacked).expect("the copy is put back");
     assert_eq!(notes(&opened(&prog, &log).expect("it opens")), [None, Some("a card".to_string())]);
     let _ = std::fs::remove_dir_all(base);
 }

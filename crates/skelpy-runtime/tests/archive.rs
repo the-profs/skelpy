@@ -388,7 +388,7 @@ fn a_copy_holds_the_archive_and_a_restore_puts_it_back() {
     // The log loses its archive, and the copy puts it back.
     std::fs::remove_dir_all(path.join("archive")).expect("removed");
     assert!(World::open(&prog, &path, Ids::Seeded(5)).is_err(), "a root that seals an archive that is not there");
-    skelpy_runtime::log::restore::restore(&path, &copy).expect("restored");
+    skelpy_runtime::log::restore::restore(&path, &copy, skelpy_runtime::log::restore::Keep::Lacked).expect("restored");
     assert!(path.join("archive").join("chain").is_file());
     let looked = World::reading(&prog, &path).expect("it reads");
     assert_eq!(seqs(&looked), (1..=200).collect::<Vec<_>>());

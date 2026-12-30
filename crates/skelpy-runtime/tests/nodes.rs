@@ -360,15 +360,18 @@ fn a_window_enters_an_organisation_whose_rows_another_node_holds() {
 fn a_screen_whose_allow_reads_a_relation_opens_at_a_node_that_does_not_hold_the_rows() {
     let one = "<skelpy setup screen>\n  params(id: Id)\n  allow caller in id.members\n</skelpy>\n<template>\n  <main><h1>One</h1></main>\n</template>\n";
     let home = HOME.replace(" OUTSIDE", "");
-    let (mut a, mut b) = two_nodes("node-ties", TIES, &[("Home.skyview", &home), ("One.skyview", one)]);
-    // What `make` writes in one transaction is one group, which falls on b.
-    b.session("anna", None);
-    let (bruno, _) = (a.session("bruno", None), a.session("carla", None));
-    let made = b.call("make", "anna", vec![bruno], None);
+    let (mut a, b) = two_nodes("node-ties", TIES, &[("Home.skyview", &home), ("One.skyview", one)]);
+    // What `make` writes in one transaction is one group, which one of the two nodes holds.
+    a.session("dora", None);
+    let away = a.route_of("make", "dora", &[Value::None], None).is_some();
+    let (mut holder, name, mut other) = if away { (b, "b", a) } else { (a, "a", b) };
+    holder.session("anna", None);
+    let (bruno, _) = (other.session("bruno", None), other.session("carla", None));
+    let made = holder.call("make", "anna", vec![bruno], None);
     let skelpy_runtime::world::Outcome::Done(project) = made else { panic!("{made:?}") };
-    copied(&b, "b", &mut a);
-    assert!(a.go("bruno", "One", vec![project.clone()], true, None).expect("asked"), "one it ties goes in");
-    assert!(!a.go("carla", "One", vec![project], true, None).expect("asked"), "and no one else");
+    copied(&holder, name, &mut other);
+    assert!(other.go("bruno", "One", vec![project.clone()], true, None).expect("asked"), "one it ties goes in");
+    assert!(!other.go("carla", "One", vec![project], true, None).expect("asked"), "and no one else");
 }
 
 const PARCELS: &str = "secret post = http(\"http://127.0.0.1:9\", env(\"PATH\")) keeps nothing

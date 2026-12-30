@@ -26,7 +26,7 @@ use skelpy_core::log::event::{Event, LOG_FORMAT, event_from, event_value, int_of
 use skelpy_core::log::frame::frame_kind;
 use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::rename::rename_event;
-use skelpy_core::log::why::{value_path, why_history};
+use skelpy_core::log::why::value_path;
 use skelpy_core::text::counted;
 use skelpy_core::value::codec;
 use skelpy_core::value::personal::{redact, subjects};
@@ -542,7 +542,7 @@ impl World {
         own.store.copy_to(&made).map_err(trouble(&made))?;
         let mut replaced = None;
         if to.exists() {
-            replaced = restore::replaced(&to, &made);
+            replaced = restore::replaced(&to, &made, restore::Keep::Lacked);
             disk::remove_all(&old).map_err(io_trouble(&old))?;
             let aside = replaced.as_ref().map_or(&old, |replaced| &replaced.path);
             disk::rename(&to, aside).map_err(io_trouble(&to))?;
@@ -1029,12 +1029,13 @@ impl World {
         Ok(events)
     }
 
-    /// Each event of the log that changed the value a path names, as `why_history` says it: read of the events before
-    /// the world's checkpoint are only those that wrote the name, or the row, under any name it had.
+    /// The events of the log that may have changed the value a path names, which `why_history` says the changes of:
+    /// read of the events before the world's checkpoint are only those that wrote the name, or the row, under any name
+    /// it had.
     ///
     /// # Errors
     /// A path that is not a value of the program, or a store that does not read.
-    pub fn why(&self, path: &str) -> Result<Vec<String>, String> {
+    pub fn wrote(&self, path: &str) -> Result<Vec<Event>, String> {
         let found = value_path(&self.prog, path)?;
         let mut names = vec![found.name.as_str()];
         names.extend(self.prog.renames.before(&found.name));
@@ -1042,8 +1043,7 @@ impl World {
             Some(id) => names.iter().flat_map(|name| [find::row(name, id), find::whole(name)]).collect(),
             None => names.iter().map(|name| find::wrote(name)).collect(),
         };
-        let events = self.events_found(&hashes)?;
-        why_history(&self.prog, &events, path, &self.named())
+        self.events_found(&hashes)
     }
 
     /// The events of the calls a person made, in order: read of the events before the world's checkpoint are only

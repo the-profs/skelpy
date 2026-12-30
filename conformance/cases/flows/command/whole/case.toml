@@ -10,4 +10,4 @@ stdout = "app.sky: \"an amount leaves one account and is in the other\" holds wi
 
 [[step]]
 run = ["place","app.sky","--nodes","a,b,c"]
-stdout = "accounts: group accounts, on c; effect move locks it\nmoves: group accounts, on c; effect move keeps it with accounts\n"
+stdout = "accounts: group accounts, on a; effect move locks it\nmoves: group accounts, on a; effect move keeps it with accounts\n"

@@ -6,11 +6,11 @@ stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed
 
 [[step]]
 run = ["place","app.sky","--nodes","a,b,c"]
-stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened, on b; a value of the whole program, one domain\nrooms: group opened, on b; effect open_room keeps it with opened\nvisits: group visits, on c; a value of the whole program, one domain\n"
+stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened, on a; a value of the whole program, one domain\nrooms: group opened, on a; effect open_room keeps it with opened\nvisits: group visits, on c; a value of the whole program, one domain\n"
 
 [[step]]
 run = ["place","app.sky","--nodes","north=http://north:4173, south"]
-stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened, on south; a value of the whole program, one domain\nrooms: group opened, on south; effect open_room keeps it with opened\nvisits: group visits, on north; a value of the whole program, one domain\n"
+stdout = "bookings: spread by row; nothing keeps it whole, so each row is placed by its Id\nopened: group opened, on north; a value of the whole program, one domain\nrooms: group opened, on north; effect open_room keeps it with opened\nvisits: group visits, on south; a value of the whole program, one domain\n"
 
 [[step]]
 run = ["place","app.sky","--nodes","a,a"]

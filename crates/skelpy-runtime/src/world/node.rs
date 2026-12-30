@@ -86,6 +86,8 @@ impl Node {
             here: shared.iter().map(|name| self.placed.holds_name(name)).collect(),
             held: BTreeMap::new(),
             joined: RefCell::default(),
+            shown: None,
+            read: RefCell::new(vec![None; shared.len()]),
         }
     }
 }
@@ -98,8 +100,13 @@ pub(crate) struct Copies {
     // Whether this node holds each name: of one another node holds, what is here is what the program starts from.
     here: Vec<bool>,
     held: BTreeMap<String, Held>,
-    // Each collection as a window reads it, the rows of every node, kept so the next reading costs what changed since.
+    // Each collection as a window reads it, the rows of every node, kept so the next reading costs what changed since:
+    // of a node hosted with every other, from what was joined for them all, with what this node wrote since it gave.
     joined: RefCell<HashMap<usize, Joined>>,
+    shown: Option<Arc<Shown>>,
+    // Each name as it was last read, and what the node held of it then: a window reads every name each time it is told
+    // anything, and a name nothing changed since reads as it did.
+    read: RefCell<Vec<Option<(Value, Value)>>>,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -142,22 +149,133 @@ impl std::str::FromStr for UpTo {
     }
 }
 
+/// All of what a node holds, as it is, for the nodes its server hosts beside it: how far it is, and each value it holds,
+/// by its place among the shared names. A value shares what it does not differ in with the one given before, so giving
+/// it costs the names and not the rows, and nothing of it is written or read as bytes.
+#[derive(Clone, Debug, Default)]
+pub struct Whole {
+    /// How far the node is.
+    pub up_to: UpTo,
+    values: Vec<(usize, Value)>,
+}
+
+/// What the nodes one server hosts hold, each as it last gave it, for the others to take as it is; and, when the
+/// server hosts every node of the cluster, each collection spread over them as a window of any of them reads it, the
+/// rows of every node, joined once for them all. The node that asks first after one gave brings the collections up to
+/// date, by the rows that changed, and the others take them as they are: a row written costs one joining, and not one
+/// on each node, and the nodes hold one list of the rows of all, and not one each.
+#[derive(Debug)]
+pub struct Together {
+    // The nodes, in the order of their names, as a window lists their rows.
+    nodes: Arc<[String]>,
+    given: Vec<Mutex<Option<Arc<Whole>>>>,
+    joins: bool,
+    shown: Mutex<Option<Arc<Shown>>>,
+}
+
+/// What every node a server hosts held at a moment, as each gave it, with the collections joined.
+#[derive(Debug)]
+pub struct Shown {
+    nodes: Arc<[String]>,
+    wholes: Vec<Arc<Whole>>,
+    joined: HashMap<usize, Joined>,
+}
+
+impl Together {
+    /// The nodes a server hosts, none of which gave anything yet: `joins` when they are every node of the cluster.
+    #[must_use]
+    pub fn new(nodes: &[String], joins: bool) -> Together {
+        let mut nodes = nodes.to_vec();
+        nodes.sort_unstable();
+        Together {
+            given: nodes.iter().map(|_| Mutex::new(None)).collect(),
+            nodes: nodes.into(),
+            joins,
+            shown: Mutex::new(None),
+        }
+    }
+
+    /// All of what a node holds, as it is now.
+    pub fn give(&self, node: &str, whole: Whole) {
+        if let Ok(at) = self.nodes.binary_search_by(|held| held.as_str().cmp(node)) {
+            *lock(&self.given[at]) = Some(Arc::new(whole));
+        }
+    }
+
+    /// What every node gave last; none until each gave once.
+    #[must_use]
+    pub fn shown(&self) -> Option<Arc<Shown>> {
+        // One node at a time: the others wait for what it joins, which they would each join themselves.
+        let mut shown = lock(&self.shown);
+        let wholes: Vec<Arc<Whole>> = self.given.iter().map(|given| lock(given).clone()).collect::<Option<_>>()?;
+        if let Some(last) = &*shown
+            && last.wholes.iter().zip(&wholes).all(|(last, now)| Arc::ptr_eq(last, now))
+        {
+            return Some(last.clone());
+        }
+        let mut before = shown.as_ref().map(|last| last.joined.clone()).unwrap_or_default();
+        let mut joined = HashMap::new();
+        // A node gives the names it holds, in their order among the shared names: every node gives a collection
+        // the program spreads over them, and one node what a group keeps whole, so a name is found by its place among
+        // the shared names, and not by where it is among what a node gives.
+        for (at, _) in wholes.first().map_or(&[][..], |whole| &whole.values[..]) {
+            let rows = |whole: &'_ Arc<Whole>| {
+                let held = whole.values.binary_search_by_key(at, |(held, _)| *held).ok()?;
+                match &whole.values[held].1 {
+                    Value::List(rows) => Some(rows.clone()),
+                    _ => None,
+                }
+            };
+            if let Some(parts) = wholes.iter().map(rows).collect::<Option<Vec<List>>>().filter(|_| self.joins) {
+                let mut one = before.remove(at).unwrap_or_default();
+                one.of(&parts.iter().collect::<Vec<&List>>());
+                joined.insert(*at, one);
+            }
+        }
+        let now = Arc::new(Shown { nodes: self.nodes.clone(), wholes, joined });
+        *shown = Some(now.clone());
+        Some(now)
+    }
+}
+
+fn lock<T>(held: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    held.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 impl Copies {
     /// A name as a window reads it on a node: a collection is the rows of every node, this node's and the others'
     /// copies, node by node in the order of their names, so a window at any node lists them in the same order; a value
     /// another node holds is its copy.
     pub(crate) fn merged(&self, at: usize, own: &Value) -> Value {
+        if let Some((of, read)) = &self.read.borrow()[at]
+            && of.same(own)
+        {
+            return read.clone();
+        }
+        let read = self.joined_with(at, own);
+        self.read.borrow_mut()[at] = Some((own.clone(), read.clone()));
+        read
+    }
+
+    fn joined_with(&self, at: usize, own: &Value) -> Value {
         if let Value::List(rows) = own
             && self.here[at]
         {
-            let copies = self.held.iter().filter_map(|(node, held)| match held.values.get(&at) {
-                Some(Value::List(rows)) => Some((node.as_str(), rows)),
-                _ => None,
-            });
-            let mut parts: Vec<(&str, &List)> = copies.chain([(self.own.as_str(), rows)]).collect();
-            parts.sort_unstable_by_key(|(node, _)| *node);
-            let parts: Vec<&List> = parts.into_iter().map(|(_, rows)| rows).collect();
-            return Value::List(self.joined.borrow_mut().entry(at).or_default().of(&parts));
+            // The copies are in the order of the nodes' names, and this node's rows go where its name falls.
+            let mut parts: Vec<&List> = Vec::with_capacity(self.held.len() + 1);
+            let mut own = Some(rows);
+            for (node, held) in &self.held {
+                if *node > self.own {
+                    parts.extend(own.take());
+                }
+                if let Some(Value::List(rows)) = held.values.get(&at) {
+                    parts.push(rows);
+                }
+            }
+            parts.extend(own);
+            let mut joined = self.joined.borrow_mut();
+            let shown = || self.shown.as_ref().and_then(|shown| shown.joined.get(&at)).cloned().unwrap_or_default();
+            return Value::List(joined.entry(at).or_insert_with(shown).of(&parts));
         }
         let mut value = own;
         for held in self.held.values() {
@@ -166,6 +284,11 @@ impl Copies {
             }
         }
         value.clone()
+    }
+
+    // What was read of the names is read again: a copy changed.
+    fn copied(&mut self) {
+        self.read.get_mut().fill(None);
     }
 }
 
@@ -368,7 +491,7 @@ impl World {
         let xs: Vec<Value> = rows
             .iter()
             .filter(|row| match row.field(field) {
-                Some(id) => placed.node_of(&row_domain(id)) == node,
+                Some(id) => placed.node_of(row_domain(id)) == node,
                 None => placed.names.first().is_some_and(|first| first == node),
             })
             .cloned()
@@ -661,6 +784,7 @@ impl World {
                 held_in.push(self.c.shared[*at].clone());
             }
         }
+        copies.copied();
         self.copied(held_in.into_iter());
         self.st.unsee();
     }
@@ -700,7 +824,7 @@ impl World {
             .placed
             .domain_of(name, args, &self.st.clock_id, None)
             .unwrap_or_else(|| crate::cluster::group_domain(&format!("every:{key}")));
-        node.placed.node_of(&domain) == node.placed.own
+        node.placed.node_of(domain) == node.placed.own
     }
 
     /// A job of `after` without a key, due here, whose domain is another node's: this node stops it, and no other job of
@@ -923,8 +1047,76 @@ impl World {
         held.up_to = up_to;
         if let Some(copies) = self.st.copies.as_mut() {
             copies.held.insert(node.to_string(), held);
+            copies.copied();
         }
         self.st.unsee();
+        self.copy_changed(changed);
+        up_to
+    }
+
+    /// All of what this node holds, as it is now, for the nodes hosted beside it; none of a world that is no node.
+    #[must_use]
+    pub fn whole(&self) -> Option<Whole> {
+        let copies = self.st.copies.as_ref()?;
+        let held = copies.here.iter().enumerate().filter(|(_, here)| **here);
+        Some(Whole { up_to: self.up_to(), values: held.map(|(at, _)| (at, self.st.shared[at].clone())).collect() })
+    }
+
+    /// All of what a node hosted beside this one holds, taken as this node's copy of it: each value that is not the one
+    /// the copy holds takes its place, and the windows are told what changed, as a copy sent tells them. Whether
+    /// anything did.
+    pub fn take_whole(&mut self, node: &str, shown: &Whole) -> bool {
+        let Some(copies) = self.st.copies.as_mut() else { return false };
+        if node == copies.own {
+            return false;
+        }
+        let held = copies.held.entry(node.to_string()).or_default();
+        if held.up_to == shown.up_to {
+            return false;
+        }
+        held.up_to = shown.up_to;
+        let mut changed: Vec<(Arc<str>, Value)> = Vec::new();
+        for (at, value) in &shown.values {
+            if held.values.get(at).is_some_and(|had| had.same(value)) {
+                continue;
+            }
+            held.values.insert(*at, value.clone());
+            changed.push((self.c.shared[*at].clone(), value.clone()));
+        }
+        if changed.is_empty() {
+            return false;
+        }
+        copies.copied();
+        for (name, _) in &changed {
+            if let Some(&at) = self.c.shared_at.get(&**name) {
+                self.st.unsee_at(at);
+            }
+        }
+        self.copy_changed(changed);
+        true
+    }
+
+    /// What every node hosted with this one held at a moment, taken: of each other node, as this node's copy of it, and
+    /// the collections joined for them all, as this node's windows read them from now. Whether anything of another
+    /// node changed.
+    pub fn take_shown(&mut self, shown: &Arc<Shown>) -> bool {
+        let Some(copies) = self.st.copies.as_mut() else { return false };
+        if copies.shown.as_ref().is_some_and(|held| Arc::ptr_eq(held, shown)) {
+            return false;
+        }
+        copies.shown = Some(shown.clone());
+        copies.joined.get_mut().clear();
+        copies.copied();
+        let mut took = false;
+        for (node, whole) in shown.nodes.iter().zip(&shown.wholes) {
+            took |= self.take_whole(node, whole);
+        }
+        took
+    }
+
+    // What a copy of another node changed, by name: the windows are told, and one in an organisation that node took
+    // away goes home.
+    fn copy_changed(&mut self, changed: Vec<(Arc<str>, Value)>) {
         self.copied(changed.iter().map(|(name, _)| name.clone()));
         if self.carrying {
             for (name, value) in changed {
@@ -934,7 +1126,6 @@ impl World {
             self.surf.last_changed = changed;
         }
         self.leave_organisations_taken();
-        up_to
     }
 
     // A window here in an organisation the other node took away goes home, as one on that node does.
@@ -1135,12 +1326,64 @@ impl World {
                 return Some(format!("the log holds a row of {name} that the list of nodes places on another node"));
             }
             if let skelpy_core::check::place::Placement::Group(group) = placement {
-                let here = crate::cluster::node_of(&placed.names, &crate::cluster::group_domain(group)) == placed.own;
+                let here = placed.node_of(crate::cluster::group_domain(group)) == placed.own;
                 if !here && *value != fresh.st.shared[at] {
                     return Some(format!("the log holds {name}, which the list of nodes places on another node"));
                 }
             }
         }
         None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // The rows a node holds of a collection.
+    fn rows(of: &[&str]) -> List {
+        of.iter().map(|text| Value::text(*text)).collect::<Vec<Value>>().into()
+    }
+
+    fn whole(values: Vec<(usize, Value)>) -> Whole {
+        Whole { up_to: UpTo::default(), values }
+    }
+
+    #[test]
+    fn a_collection_spread_over_the_nodes_is_joined_once_though_a_node_holds_other_names_too() {
+        // Of the shared names, the first is a value one node holds, as a group keeps it, and the second a collection
+        // each node holds its rows of: whichever node holds the value, the collection is joined for them all.
+        let (trees, more) = (rows(&["ash", "birch"]), rows(&["cedar"]));
+        for holder in ["a", "b"] {
+            let together = Together::new(&["b".to_string(), "a".to_string()], true);
+            assert!(together.shown().is_none(), "nothing is shown until each node gave");
+            for (node, part) in [("a", &trees), ("b", &more)] {
+                let mut values = vec![(1, Value::List(part.clone()))];
+                if node == holder {
+                    values.insert(0, (0, Value::Int(3)));
+                }
+                together.give(node, whole(values));
+            }
+            let shown = together.shown().expect("each node gave");
+            assert!(!shown.joined.contains_key(&0), "a value one node holds is not joined");
+            let mut joined = shown.joined.get(&1).cloned().expect("the collection is joined");
+            // The rows of the nodes in the order of their names, and no reading of them again to say so.
+            let all = joined.of(&[&trees, &more]);
+            let said: Vec<String> = all.iter().map(Value::show).collect();
+            assert_eq!(said, ["ash", "birch", "cedar"], "with the value held by {holder}");
+            // What was shown is shown again as it is, until a node gives.
+            assert!(Arc::ptr_eq(&shown, &together.shown().expect("shown")));
+            together.give("b", whole(vec![(1, Value::List(rows(&["cedar", "dogwood"])))]));
+            let after = together.shown().expect("shown");
+            assert!(!Arc::ptr_eq(&shown, &after) && after.joined.contains_key(&1));
+        }
+    }
+
+    #[test]
+    fn nodes_that_are_not_every_node_of_their_cluster_join_nothing() {
+        let together = Together::new(&["a".to_string(), "b".to_string()], false);
+        together.give("a", whole(vec![(0, Value::List(rows(&["ash"])))]));
+        together.give("b", whole(vec![(0, Value::List(rows(&["birch"])))]));
+        assert!(together.shown().expect("each node gave").joined.is_empty());
     }
 }

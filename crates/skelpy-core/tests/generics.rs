@@ -322,7 +322,8 @@ shared last: Page[Person] = Page { size: 0, best: none }",
         ("caller", Value::Id([2; 16])),
         ("writes", record(vec![("last", change)])),
     ]));
-    let why = |path: &str| why_history(&prog, std::slice::from_ref(&event), path, &[]).expect("a path").join("\n");
+    let events = std::slice::from_ref(&event);
+    let why = |path: &str| why_history(&prog, &[(None, events)], path, &[]).expect("a path").join("\n");
     assert!(why("last.size").ends_with(": 0 -> 1"), "{}", why("last.size"));
     assert!(why("last.best.name").ends_with("a person's value, which is not printed"), "{}", why("last.best.name"));
 }

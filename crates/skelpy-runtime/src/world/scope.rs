@@ -4,7 +4,7 @@
 
 use super::compile::{Compiled, Ex};
 use super::test::was_done;
-use super::{State, Thrown, Turn, World, hash_args, make_id};
+use super::{State, Thrown, Turn, World, drawn_id, hash_args};
 use crate::log::keys::Keys;
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::machine::Machine;
@@ -693,15 +693,7 @@ impl Hooks for Server<'_> {
         if !self.inside {
             return Err(Stop::said("Id.new is only available inside an effect"));
         }
-        // On a node of a cluster, an Id is drawn until it falls on the node, so a row made with it stays there.
-        loop {
-            let n = *self.next_id;
-            *self.next_id += 1;
-            let id = make_id(self.ids, n);
-            if self.placed.is_none_or(|placed| placed.holds(&id)) {
-                return Ok(id);
-            }
-        }
+        Ok(drawn_id(self.ids, self.next_id, self.placed))
     }
 
     fn on_aggregate(&mut self, total: &Totalled, rows: &[Value], each: &[Value]) {

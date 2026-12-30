@@ -31,7 +31,7 @@ stderr = "error: \"the last number is the one that was said last\", with seed 3:
 run = ["test","late.sky","--simulate","--nodes","2","--runs","20"]
 exit = 1
 stdout = "1 test in 1 program, 1 failed\n"
-stderr = "error: \"the last number is the one that was said last\", with seed 5: expected last == then\n  --> late.sky:19:3\n   |\n19 |   expect last == then\n   |   ^^^^^^\n   = with first = 1\n   = with then = 0\n   = last is 1\n  the last steps:\n    lose the copy of b to a\n    copy b to a: 0\n    line 17 at node a: say(1)\n    lose write (write|d:d63914306352a38fd3485bdede4d0f27) from a to b\n    line 18 at node a: say(0)\n    copy a to b: 2\n    deliver write (write|d:8ae57be396b82ccff7112ebf8a125c5c) from a to b: done\n    copy a to b: 3\n    deliver write (write|d:d63914306352a38fd3485bdede4d0f27) from a to b: done\n    copy a to b: 4\n    copy b to a: 2\n    line 19 at node a\n  replay it: skelpy test late.sky --simulate --nodes 2 --seed 5\n"
+stderr = "error: \"the last number is the one that was said last\", with seed 5: expected last == then\n  --> late.sky:19:3\n   |\n19 |   expect last == then\n   |   ^^^^^^\n   = with first = 1\n   = with then = 0\n   = last is 1\n  the last steps:\n    lose the copy of b to a\n    copy b to a: 0\n    line 17 at node a: say(1)\n    lose write (write|d:097fc978fa469b500cbd7706e9e12328) from a to b\n    line 18 at node a: say(0)\n    copy a to b: 2\n    deliver write (write|d:827c176b12bf9343fa27e628dabe4e79) from a to b: done\n    copy a to b: 3\n    deliver write (write|d:097fc978fa469b500cbd7706e9e12328) from a to b: done\n    copy a to b: 4\n    copy b to a: 2\n    line 19 at node a\n  replay it: skelpy test late.sky --simulate --nodes 2 --seed 5\n"
 
 [[step]]
 run = ["check","wrong.sky"]

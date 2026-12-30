@@ -230,11 +230,16 @@ fn looked_up_as_read_whole(prog: &Arc<Program>, path: &Path, people: &[Value]) {
         paths.push(format!("notes[{}].body", who.key()));
     }
     paths.push(format!("notes[{}]", "0".repeat(32)));
+    // The events that may have changed a value, found by the finders of the segments, say what every event says.
+    let why = |world: &World, path: &str| {
+        let wrote = world.wrote(path)?;
+        why_history(prog, &[(None, &wrote)], path, &world.named())
+    };
     for path in &paths {
-        let want = why_history(prog, &history, path, &whole.named()).expect("why");
-        assert_eq!(looked.why(path).expect("why, looked up"), want, "why {path}");
+        let want = why_history(prog, &[(None, &history)], path, &whole.named()).expect("why");
+        assert_eq!(why(&looked, path).expect("why, looked up"), want, "why {path}");
     }
-    assert_eq!(looked.why("nothing").err(), why_history(prog, &history, "nothing", &whole.named()).err());
+    assert_eq!(why(&looked, "nothing").err(), why_history(prog, &[(None, &history)], "nothing", &whole.named()).err());
     for who in people.iter().chain([&Value::Id([7; 16])]) {
         let want: Vec<i64> = history.iter().filter(|event| event.caller == *who).map(|event| event.seq).collect();
         let found: Vec<i64> = looked.calls_of(who).expect("the calls").iter().map(|event| event.seq).collect();
@@ -268,8 +273,8 @@ fn why_and_person_look_up_the_events_of_the_archive_and_say_what_the_whole_log_s
     people.extend([anna.clone(), bruno.clone()]);
     // The server's own world, which holds the events since its checkpoint, says what the log says.
     assert_eq!(
-        world.why("count").expect("why"),
-        why_history(&prog, &world.history().expect("all"), "count", &world.named()).expect("why")
+        why_history(&prog, &[(None, &world.wrote("count").expect("found"))], "count", &world.named()).expect("why"),
+        why_history(&prog, &[(None, &world.history().expect("all"))], "count", &world.named()).expect("why")
     );
     drop(world);
     let finders = files_in(&path.join("archive"), "find");

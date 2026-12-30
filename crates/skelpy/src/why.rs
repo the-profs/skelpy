@@ -5,6 +5,7 @@
 use crate::End;
 use crate::args::Parsed;
 use crate::map::program_map;
+use crate::operate::read_logs;
 use crate::reaches::{field_owner, tied_readers};
 use crate::site::Site;
 use crate::surface::{open_to, screen_surface};
@@ -16,7 +17,7 @@ use skelpy_core::ordered::Ordered;
 use skelpy_core::syntax::ast::{Expr, ExprKind, ForHead, PartName, SType, Screen, StmtKind, UiKind, is_named};
 use skelpy_core::syntax::show::{is_held, show_names, show_written, written_name};
 use skelpy_core::text::own_name;
-use skelpy_runtime::world::World;
+use skelpy_core::value::json::Json;
 use std::iter;
 
 /// Through what a name a screen reads reaches its window: each step one line. A name is what it is in the screen's file:
@@ -347,8 +348,13 @@ pub fn run(site: &Site, args: &Parsed) -> Result<End, End> {
     site.has_log()?;
     // Read as a server opens it, from its last checkpoint, without its lock, also while a server holds it: of the events
     // before, only those that wrote the value are read.
-    let world =
-        World::looking_up(&site.prog, std::path::Path::new(&site.log)).map_err(|why| End::Failed(why.join("\n")))?;
-    println!("{}", world.why(&args.pos[0]).map_err(End::Failed)?.join("\n"));
+    let log = std::path::Path::new(&site.log);
+    if let Json::List(lines) = read_logs(&site.prog, log, "why", &args.pos[..1]).map_err(End::Failed)? {
+        for line in lines {
+            if let Json::Text(line) = line {
+                println!("{line}");
+            }
+        }
+    }
     Ok(End::Code(0))
 }

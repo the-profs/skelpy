@@ -5,9 +5,11 @@
 //! connect to it, and ends. The new version asks it all on one connection, which its end closes: when it closes before
 //! the new version is done, this server takes the log back. Between the two, no other process takes the log. The
 //! operator's route is answered on this port too, so a command of this machine reaches the server whichever address it
-//! listens on, and whether or not it serves TLS.
+//! listens on, and whether or not it serves TLS. A server that hosts several nodes hands the log of each, and has let
+//! go once it let go of them all.
 
 use crate::connection::{HEAD_WAIT, read_within};
+use crate::host::Host;
 use crate::page::{CLUSTER_BYTES, OPERATOR};
 use crate::routes::{Answer, Shared, text};
 use http_body_util::{BodyExt, Full};
@@ -90,7 +92,7 @@ pub(crate) async fn control(shared: Arc<Shared>, listener: tokio::net::TcpListen
             let _ = http1::Builder::new().serve_connection(TokioIo::new(stream), service).await;
             // The one that asked for the log is gone: this server goes on when it had not said it is done. What it asked
             // last has run once this has.
-            let _ = shared.handle.ask_always(|_| ()).await;
+            ran(&shared).await;
             match did.load(Ordering::SeqCst) {
                 LET_GO_OF => take_back(&shared).await,
                 LET_GO_ALONE => {
@@ -103,35 +105,50 @@ pub(crate) async fn control(shared: Arc<Shared>, listener: tokio::net::TcpListen
     }
 }
 
-// The log given to a new version, until that one is done or this server takes it back.
-fn given(shared: &Shared) -> MutexGuard<'_, Option<Handing>> {
+// The logs given to a new version, each with which of the nodes hosted it is of, until that one is done or this server
+// takes them back.
+fn given(shared: &Shared) -> MutexGuard<'_, Vec<(usize, Handing)>> {
     shared.given.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-// The log taken back from a new version that gave it back, or ended before it said it was done, once no process holds
-// it. A log that was written meanwhile, or does not open, leaves this server with none, and it ends, to be started
-// again on it.
+// Once every node hosted has run what it was told so far.
+async fn ran(shared: &Shared) {
+    for core in &shared.cores {
+        let _ = core.handle.ask_always(|_| ()).await;
+    }
+}
+
+// The logs taken back from a new version that gave them back, or ended before it said it was done, each once no process
+// holds it. A log that was written meanwhile, or does not open, leaves this server without it, and it ends, to be
+// started again on it.
 async fn take_back(shared: &Arc<Shared>) {
     loop {
-        let handing = given(shared).take();
-        // Another step takes it back already.
-        let Some(handing) = handing else { break };
+        let handing = given(shared).pop();
+        // Another step takes them back already.
+        let Some((at, handing)) = handing else { break };
         match handing.take_back() {
             Ok(Ok(lock)) => {
-                let resumed = shared.clone();
-                shared.handle.tell_always(move |host| match host.resume(lock) {
-                    Ok(()) => {
-                        resumed.hand.send_replace(Hand::Serving);
+                shared.cores[at].handle.tell_always(move |host| {
+                    if let Err(why) = host.resume(lock) {
+                        stop(&why);
                     }
-                    Err(why) => stop(&why),
                 });
-                break;
+                continue;
             }
-            Ok(Err(handing)) => *given(shared) = Some(handing),
+            Ok(Err(handing)) => given(shared).push((at, handing)),
             Err(why) => stop(&why.to_string()),
         }
         tokio::time::sleep(LOOK).await;
     }
+    // Each node has its log again once it ran what it was told, and the server serves.
+    ran(shared).await;
+    shared.hand.send_if_modified(|hand| {
+        let handing = *hand == Hand::Handing;
+        if handing {
+            *hand = Hand::Serving;
+        }
+        handing
+    });
     settled(&shared.hand).await;
 }
 
@@ -150,7 +167,9 @@ struct Asked<'s> {
 impl Drop for Asked<'_> {
     fn drop(&mut self) {
         if !self.refused {
-            self.shared.handle.tell_always(super::host::Host::stay);
+            for core in &self.shared.cores {
+                core.handle.tell_always(Host::stay);
+            }
         }
     }
 }
@@ -165,39 +184,62 @@ async fn step(shared: &Arc<Shared>, did: &Arc<AtomicU8>, req: &Request<Incoming>
     match req.uri().path() {
         "/let-go" => {
             let alone = header("connection").is_some_and(|word| word.eq_ignore_ascii_case("close"));
-            let (went, gone) = tokio::sync::oneshot::channel();
-            let (hand, did) = (shared.clone(), did.clone());
-            let let_go = Box::new(move |handing: Result<Handing, String>| {
-                let let_go = handing.map(|handing| {
-                    *given(&hand) = Some(handing);
-                    hand.hand.send_replace(Hand::Handing);
-                    did.store(if alone { LET_GO_ALONE } else { LET_GO_OF }, Ordering::SeqCst);
-                });
-                let _ = went.send(let_go);
-            });
+            let stops = || text(StatusCode::SERVICE_UNAVAILABLE, "the server stops");
+            let (ready, mut readied) = tokio::sync::mpsc::unbounded_channel::<()>();
             // What the log is let go of for is no more once this is dropped: with the connection, or when it is late.
             let mut asked = Asked { shared, refused: false };
-            match shared.handle.ask_always(move |host| host.prepare_to_leave(let_go)).await {
-                Some(true) => {}
-                Some(false) => {
-                    asked.refused = true;
-                    return text(StatusCode::CONFLICT, "already handing over");
+            for (at, core) in shared.cores.iter().enumerate() {
+                let ready = ready.clone();
+                let told = Box::new(move || {
+                    let _ = ready.send(());
+                });
+                match core.handle.ask_always(move |host| host.prepare_to_leave(told)).await {
+                    Some(true) => {}
+                    Some(false) => {
+                        // Another asked for it before, and is not kept from having it.
+                        asked.refused = at == 0;
+                        return text(StatusCode::CONFLICT, "already handing over");
+                    }
+                    None => return stops(),
                 }
-                None => return text(StatusCode::SERVICE_UNAVAILABLE, "the server stops"),
             }
-            match tokio::time::timeout(LET_GO, gone).await {
-                Ok(Ok(Ok(()))) => text(StatusCode::OK, "ok"),
-                Ok(Ok(Err(why))) => {
-                    let line = format!("the log could not be let go of: {why}");
-                    shared.handle.tell_always(move |host| host.world.server_log(line));
-                    text(StatusCode::INTERNAL_SERVER_ERROR, "its disk refused; it goes on")
+            drop(ready);
+            // Each node serves until none waits for another system, so they let go of their logs together, and what one
+            // asks of another is answered until then.
+            let until = tokio::time::Instant::now() + LET_GO;
+            for _ in &shared.cores {
+                match tokio::time::timeout_at(until, readied.recv()).await {
+                    Ok(Some(())) => {}
+                    Ok(None) => return stops(),
+                    Err(_) => {
+                        return text(
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            "the calls that wait for other systems did not end in 5 minutes; it goes on, try again",
+                        );
+                    }
                 }
-                Ok(Err(_)) => text(StatusCode::SERVICE_UNAVAILABLE, "the server stops"),
-                Err(_) => text(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "the calls that wait for other systems did not end in 5 minutes; it goes on, try again",
-                ),
             }
+            // What comes from now on is held, until the new version says whether it took the logs; and the logs given
+            // are taken back when the one that asked goes away before it says so.
+            shared.hand.send_replace(Hand::Handing);
+            did.store(if alone { LET_GO_ALONE } else { LET_GO_OF }, Ordering::SeqCst);
+            for (at, core) in shared.cores.iter().enumerate() {
+                let hand = shared.clone();
+                // Said by the node itself, so a log it gave is known though no one waits for it any more.
+                let let_go = move |host: &mut Host| host.let_go().map(|handing| given(&hand).push((at, handing)));
+                match core.handle.ask_always(let_go).await {
+                    Some(Ok(())) => {}
+                    Some(Err(why)) => {
+                        let line = format!("the log could not be let go of: {why}");
+                        core.handle.tell_always(move |host| host.world.server_log(line));
+                        // A node that let go of its log before this one could not takes it back.
+                        take_back(shared).await;
+                        return text(StatusCode::INTERNAL_SERVER_ERROR, "its disk refused; it goes on");
+                    }
+                    None => return stops(),
+                }
+            }
+            text(StatusCode::OK, "ok")
         }
         "/resume" if now == Hand::Handing => {
             take_back(shared).await;
@@ -212,10 +254,12 @@ async fn step(shared: &Arc<Shared>, did: &Arc<AtomicU8>, req: &Request<Incoming>
             }
             shared.hand.send_replace(Hand::Done);
             // The new one holds the log, and any command may ask it from now on.
-            drop(given(shared).take());
+            given(shared).clear();
             // Each window connects again, to the new version, and sends again what it had not been answered; and what was
             // held is let go of, each request then sent on.
-            shared.handle.tell_always(super::host::Host::done);
+            for core in &shared.cores {
+                core.handle.tell_always(Host::done);
+            }
             tokio::spawn(end(shared.clone()));
             text(StatusCode::OK, "ok")
         }
@@ -271,7 +315,7 @@ pub(crate) async fn send_on(shared: &Shared, req: Request<Bytes>) -> Answer {
     let operator = req.uri().path() == OPERATOR;
     let sent = async {
         let reach = if operator {
-            let log = shared.opts.log.clone()?;
+            let log = shared.log.clone()?;
             let held = tokio::task::spawn_blocking(move || serving(&log, HAND_OVER)).await.ok()??;
             format!("127.0.0.1:{}", held.control?)
         } else {

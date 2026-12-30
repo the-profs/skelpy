@@ -172,6 +172,8 @@ pub const HEARD_AT_ONCE: usize = 64;
 /// How many calls a server sent to other nodes it remembers for one window until the window says it heard their answers,
 /// to tell those nodes: the id of one more is kept there its thirty days.
 pub const HEARD_AWAY_MOST: usize = 1024;
+/// The most cores a server alone runs its domains on, `SKELPY_CORES`.
+pub const CORES_MOST: usize = 64;
 
 /// How long a gate keeps the keys of the messages it took, when it says no `keep`: as long as the ids of calls.
 pub const GATE_KEEP_MS: i64 = CALL_IDS_KEPT_MS;

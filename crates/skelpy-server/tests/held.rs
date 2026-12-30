@@ -97,7 +97,7 @@ fn served() -> (Server, PathBuf) {
         log: Some(dir.join("app.sky.log")),
         ..Options::default()
     };
-    (serve(opened(&dir, SHOP, None), opts, None).expect("it listens"), dir)
+    (serve(vec![opened(&dir, SHOP, None)], opts, None).expect("it listens"), dir)
 }
 
 // A row and an entry of another person's.

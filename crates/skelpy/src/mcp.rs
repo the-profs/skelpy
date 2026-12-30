@@ -17,6 +17,7 @@ use crate::map::{between, diff_text, effect_text, field_line, map_text, program_
 use crate::moving::{MoveError, move_in};
 use crate::operate::{
     Answered, Running, Signed, Unasked, ask_operator, ask_running, forgotten_text, id_from_hex, operator_call_of,
+    read_logs,
 };
 use crate::paths::{leaves, relative, resolve, written_with_slashes};
 use crate::processing::{processing_of, processing_text};
@@ -29,7 +30,7 @@ use crate::test::{How, test};
 use crate::why::why_reaches;
 use skelpy_core::check::program::Program;
 use skelpy_core::errors::render::{AGENT, render_errors};
-use skelpy_core::log::event::record;
+use skelpy_core::log::event::{event_said, record};
 use skelpy_core::log::why::why_history;
 use skelpy_core::package::read::Reading;
 use skelpy_core::package::{Failure, Overlay};
@@ -39,9 +40,9 @@ use skelpy_core::value::Value;
 use skelpy_core::value::json::{Json, js_number, parse_json};
 use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::log::lock::holder;
-use skelpy_runtime::world::World;
 use skelpy_runtime::world::forget::erasing_services;
 use skelpy_runtime::world::serve::wall_clock;
+use skelpy_server::asked_at;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::Duration;
@@ -467,7 +468,7 @@ impl McpServer {
         let change = McpServer::change_of(name, args, &prog, &place, &server)?;
         // No server, no question: the person is not asked about a call that cannot run.
         if let Running::Log(log) = &running
-            && holder(Path::new(log)).is_none()
+            && holder(&asked_at(Path::new(log))).is_none()
         {
             return tool(format!("no server holds {place}.log on this machine: start it, or give skelpy mcp --remote"));
         }
@@ -692,26 +693,26 @@ impl McpServer {
         let file = self.inside(get(args, "path"))?;
         let prog = self.compiled(&file, false)?;
         let wanted = word(get(args, "name"));
-        let lines = match str_of(args, "screen") {
-            Some(screen) => why_reaches(&prog, &file, screen, &wanted).map_err(Fault::Tool)?,
+        let lines = if let Some(screen) = str_of(args, "screen") {
+            why_reaches(&prog, &file, screen, &wanted).map_err(Fault::Tool)?
+        } else {
             // A value of a running server is told from its history as it is now.
-            None => {
-                match ask_running(&self.running(&file), "why", std::slice::from_ref(&wanted)).map_err(Fault::Tool)? {
-                    Some(Json::List(items)) => items.iter().map(|item| word(Some(item))).collect(),
-                    Some(_) => Vec::new(),
-                    None => {
-                        // Read as `skelpy why` reads it, from the last checkpoint: of the events before, only
-                        // those that wrote the value.
-                        let log = format!("{file}.log");
-                        if Path::new(&log).exists() {
-                            let world =
-                                World::looking_up(&prog, Path::new(&log)).map_err(|why| Fault::Tool(why.join("\n")))?;
-                            world.why(&wanted).map_err(Fault::Tool)?
-                        } else {
-                            why_history(&prog, &[], &wanted, &[]).map_err(Fault::Tool)?
-                        }
-                    }
+            let (log, asked) = (format!("{file}.log"), std::slice::from_ref(&wanted));
+            let told = match ask_running(&self.running(&file), "why", asked).map_err(Fault::Tool)? {
+                Some(told) => told,
+                // Read as `skelpy why` reads it, from the last checkpoint: of the events before, only those that
+                // wrote the value.
+                None if Path::new(&log).exists() => {
+                    read_logs(&prog, Path::new(&log), "why", asked).map_err(Fault::Tool)?
                 }
+                None => {
+                    let lines = why_history(&prog, &[], &wanted, &[]).map_err(Fault::Tool)?;
+                    Json::List(lines.into_iter().map(Json::Text).collect())
+                }
+            };
+            match told {
+                Json::List(items) => items.iter().map(|item| word(Some(item))).collect(),
+                _ => Vec::new(),
             }
         };
         Ok((lines.join("\n"), Some(obj(vec![("lines", texts(&lines))]))))
@@ -734,7 +735,8 @@ impl McpServer {
             "server_events" => {
                 let after = number(get(args, "after")).unwrap_or_default();
                 let limit = number(get(args, "limit")).unwrap_or_else(|| "20".into());
-                let events = self.read_server(&file, "events", &[after, limit])?;
+                let node = str_of(args, "node").unwrap_or_default().to_string();
+                let events = self.read_server(&file, "events", &[after, limit, node])?;
                 let lines: Vec<String> = match &events {
                     Json::List(items) => items.iter().map(event_line).collect(),
                     _ => Vec::new(),
@@ -906,7 +908,9 @@ fn event_line(event: &Json) -> String {
         _ => Vec::new(),
     };
     let names = if changed.is_empty() { String::new() } else { format!(": {}", changed.join(", ")) };
-    format!("#{} {} {}, called by {}{names}", field("seq"), field("time"), field("effect"), field("by"))
+    let seq = if let Some(Json::Int(seq)) = get(fields, "seq") { *seq } else { 0 };
+    let said = event_said(str_of(fields, "node"), seq);
+    format!("{said} {} {}, called by {}{names}", field("time"), field("effect"), field("by"))
 }
 
 fn failed(id: &Json, code: i64, message: &str, data: Option<Json>) -> Json {

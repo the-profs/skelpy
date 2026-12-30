@@ -21,7 +21,7 @@ pub fn run(args: &Parsed) -> End {
         Ok(nodes) => nodes.map(|nodes| nodes.into_iter().map(|node| node.name).collect::<Vec<_>>()),
         Err(why) => return End::Failed(why),
     };
-    let node_of_group = nodes.map(|nodes| move |group: &str| node_of(&nodes, &group_domain(group)).to_string());
+    let node_of_group = nodes.map(|nodes| move |group: &str| node_of(&nodes, group_domain(group)).to_string());
     let text = match &node_of_group {
         Some(node) => place_text(&prog, &plan(&prog), Some(node)),
         None => place_text(&prog, &plan(&prog), None),

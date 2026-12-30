@@ -355,6 +355,25 @@ was being put back, and reads nothing. The build of 0.6.0 moved the log's own pa
 `.old`: a log it left without its root or its segments is finished from the copy beside it, or, when that is gone, given
 its own parts back.
 
+### The logs of several nodes
+
+A server that hosts several nodes, as one alone on several cores does
+([where a domain is](protocols.md#where-a-domain-is)), keeps a store for each in a folder of the node's name inside its
+own, `app.sky.log/core-1`, and is not a store itself: it has no `root` and no `segments`. A server alone on several
+cores writes the file `cores` beside them, the count as digits and a new line, once its program is known to be placed on
+many nodes and before the first store is made; one of a cluster of many that hosts several of its nodes writes no such
+file. A folder inside is the log of a node when it holds a `root` or `segments` and its name is a
+node's, letters, digits, and `-`, and not that of a file of a store, as `before` and `restored` are, which are in the
+log of a server of one node too. So a node is not hosted with others under such a name, nor as `cores`, and what is
+kept beside the log of a node, `core-1.restoring` and `core-1.replaced`, is the log of none.
+
+A copy of them is a folder that holds a copy of each under its node's name, and `cores` as theirs says it. Copies put
+back are each made whole beside its log, `app.sky.log/core-1.restoring`, before any takes its place as
+[a copy put back](#a-copy-put-back) does, so what stops the making of one leaves every log as it was. When the copy of
+any lacks an event of its log, is of another log, or the log does not read, every log that is there is kept, one with no
+event too, and they are moved together to `app.sky.log.replaced` beside the server's folder, or `.replaced-2` and so on,
+each under its node's name, with `cores` when theirs has one: a copy of the server as it was.
+
 ### A finder
 
 What finds the events of a full segment without reading them, so `why` and `person` read of a long log only the events

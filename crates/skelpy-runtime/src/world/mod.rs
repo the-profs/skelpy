@@ -42,7 +42,7 @@ pub use bench::{Cost, Measured};
 pub use call::{Kept, Outcome, Woken};
 pub use disk::Copied;
 pub use journal::{Root, SealedAway};
-pub use node::{Elsewhere, UpTo};
+pub use node::{Elsewhere, Shown, Together, UpTo, Whole};
 pub use said::ServerLog;
 pub use simulate::{Broken, ClusterRun, Random, Simulated};
 pub use test::{Failed, Ran, Stopped, Tests};
@@ -342,6 +342,13 @@ impl State {
         self.views.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
         self.in_domain.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
         self.seen.iter_mut().for_each(|seen| *seen = std::cell::OnceCell::new());
+    }
+
+    /// What was found of one name when first read is found again.
+    pub(crate) fn unsee_at(&mut self, at: usize) {
+        self.views[at] = std::cell::OnceCell::new();
+        self.in_domain[at] = std::cell::OnceCell::new();
+        self.seen[at] = std::cell::OnceCell::new();
     }
 
     /// A shared value as a window reads it: on a node of a cluster, with the copy of the other nodes.
@@ -815,16 +822,7 @@ impl World {
 
     /// A new identity: the next of the seed, or a random one.
     pub fn new_id(&mut self) -> Value {
-        // On a node of a cluster, a new Id is drawn until it falls on this node, so a row made with it is made where it
-        // stays; about as many draws as there are nodes.
-        loop {
-            let n = self.next_id;
-            self.next_id += 1;
-            let id = make_id(self.ids, n);
-            if self.node.as_ref().is_none_or(|node| node.placed.holds(&id)) {
-                return id;
-            }
-        }
+        drawn_id(self.ids, &mut self.next_id, self.node.as_ref().map(|node| &*node.placed))
     }
 
     // The time the next event gets: the time the clock's pass is at, when it runs a job, and a second after the last
@@ -893,16 +891,57 @@ fn collect_subjects(values: &[Value], visit: &mut impl FnMut(String)) {
     }
 }
 
+/// A new identity of a world, the next it hands out: on a node of a cluster, drawn until it falls on the node, so a
+/// row made with it is made where it stays; about as many draws as there are nodes.
+pub(crate) fn drawn_id(ids: Ids, next: &mut u32, placed: Option<&crate::cluster::Placed>) -> Value {
+    loop {
+        let n = *next;
+        *next += 1;
+        let id = make_id(ids, n);
+        if placed.is_none_or(|placed| placed.holds(&id)) {
+            return id;
+        }
+    }
+}
+
 /// The `n`th identity a world hands out.
 fn make_id(ids: Ids, n: u32) -> Value {
     match ids {
         Ids::Seeded(seed) => Value::seeded_id(seed, n),
-        Ids::Random => {
-            let mut bytes = [0u8; 16];
-            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes)
+        Ids::Random => Value::Id(TAKEN.with_borrow_mut(Taken::id)),
+    }
+}
+
+// How many identities' worth of the system's randomness a thread takes at once.
+const IDS_AT_ONCE: usize = 64;
+
+// The system's randomness, taken for many identities at once and handed out sixteen bytes at a time: a node of a
+// cluster draws about as many identities as there are nodes for each one it keeps, and asking the system for each one
+// costs more than all the rest of making it.
+struct Taken {
+    bytes: [u8; 16 * IDS_AT_ONCE],
+    left: usize,
+}
+
+thread_local! {
+    static TAKEN: std::cell::RefCell<Taken> =
+        const { std::cell::RefCell::new(Taken { bytes: [0; 16 * IDS_AT_ONCE], left: 0 }) };
+}
+
+impl Taken {
+    fn id(&mut self) -> [u8; 16] {
+        if self.left == 0 {
+            ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut self.bytes)
                 .expect("the system's randomness");
-            Value::Id(bytes)
+            self.left = IDS_AT_ONCE;
         }
+        self.left -= 1;
+        let held = &mut self.bytes[16 * self.left..16 * (self.left + 1)];
+        let mut id = [0u8; 16];
+        id.copy_from_slice(held);
+        // What was handed out is held here no longer.
+        held.fill(0);
+        id
     }
 }
 

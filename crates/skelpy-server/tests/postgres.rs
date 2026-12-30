@@ -52,7 +52,7 @@ fn a_write_through_the_outbox_is_sent_off_the_world_and_its_then_runs() {
     world.logs.echo = false;
     world.start_clock(skelpy_runtime::world::serve::wall_clock);
     let server = serve(
-        world,
+        vec![world],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )

@@ -147,7 +147,7 @@ fn a_server_goes_on_whatever_its_sockets_send() {
     let mut world = World::new(Arc::new(prog), Ids::Seeded(1));
     world.logs.echo = false;
     let server = serve(
-        world,
+        vec![world],
         Options { port: 0, hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() },
         None,
     )

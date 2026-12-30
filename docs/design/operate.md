@@ -13,10 +13,10 @@ The agent names a program, as for the other tools. When a server holds that prog
 ## What an agent reads
 
 - `server_state`: a stored value, `stock`, or a row, `orders[<id>]`, as it is now.
-- `server_events`: the last events, or those after a number: each its number, its time, the effect, who called it by the short form of their `Id`, and the names it changed.
+- `server_events`: the last events, or those after a number: each its number, its time, the effect, who called it by the short form of their `Id`, and the names it changed. A server that hosts several nodes, as one on several cores does, keeps a log for each, which numbers its own events: an event then says its node, the last events are those of them all in the order of their times, and the events after a number are asked of one node ([the cores of a server](domains.md#the-cores-of-a-server)).
 - `why`, which answers from the running server when there is one, and else from the log on disk, as today.
 - `server_log`: the last lines of the server's log, as a refused call or a system that does not answer.
-- `server_status`: how the server goes, as `skelpy status` says it: since when it runs, how many windows are open on each screen, and how many on another node, what waits to run and why it did not, and what is not set.
+- `server_status`: how the server goes, as `skelpy status` says it: since when it runs, how many windows are open on each screen, and how many on another node, what waits to run and why it did not, and what is not set. Of a server that hosts several nodes it is one answer: the events of them all and of each, and what waits with the node it waits on.
 
 A person's value is never sent to the agent in clear: in a value, a row, or an event it is said as `a person's value`, as `skelpy why` says it, and a value the program declassifies is shown as it is published. `skelpy person` stays a command the operator runs.
 

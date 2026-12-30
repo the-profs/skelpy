@@ -2,14 +2,16 @@
 //! (GDPR articles 15 and 20). Their own values, in the state, in the messages that wait to be delivered, and in the log,
 //! where what they were before is kept until a forget; each row that names them, with what of it is not a person's; and
 //! each call they made, with what it was given. Another person's value in any of these is said to be there, and not what
-//! it is. Read from the log and its keys, so it is what the server would hold after a restart.
+//! it is. Read from the log and its keys, so it is what the server would hold after a restart; and from the log of each
+//! node, in a folder that holds those of several, as that of a server on several cores does: an event is then said with
+//! its node, which numbers its own.
 
 use crate::End;
 use crate::args::Parsed;
-use crate::operate::id_from_hex;
+use crate::operate::{id_from_hex, logs_of};
 use crate::site::Site;
 use skelpy_core::check::program::Program;
-use skelpy_core::log::event::Event;
+use skelpy_core::log::event::{Event, Logged, in_time};
 use skelpy_core::log::items::{is_item_patch, parts};
 use skelpy_core::syntax::show::written_name;
 use skelpy_core::value::Value;
@@ -19,37 +21,47 @@ use skelpy_core::zones::iso_instant;
 use skelpy_runtime::world::World;
 use std::path::Path;
 
-/// Everything a program holds about one person, as JSON: `events` are the calls they made, and `held` the events that hold
-/// a value of theirs.
-#[must_use]
-pub fn export_person(prog: &Program, world: &World, events: &[Event], held_in: &[Event], id: &Value) -> Json {
+// What one log gives of a person: its world, as read from it, the calls they made in it, and its events that hold a value
+// of theirs; by the name of its node, where the folder holds the logs of several.
+struct Of {
+    node: Option<String>,
+    world: World,
+    calls: Vec<Event>,
+    held: Vec<Event>,
+}
+
+// Everything a program holds about one person, as JSON, in the logs of its server, each of which holds the rows of its
+// node.
+fn export_person(prog: &Program, logs: &[Of], id: &Value) -> Json {
     let held = |where_: String, value: &Value| {
         Json::Object(vec![("where".into(), Json::Text(where_)), ("value".into(), json(value, id))])
     };
-    let (mut values, mut rows) = (Vec::new(), Vec::new());
-    for name in prog.shared.keys() {
-        let Some(value) = world.read(name) else { continue };
-        if let Value::List(items) = value
-            && items.iter().all(|row| matches!(row, Value::Rec(_)))
-        {
-            for row in items.iter() {
-                let where_ = match row.field("id") {
-                    Some(key) => format!("{name}[{}]", key.key()),
-                    None => name.to_string(),
-                };
-                if holds(row, id) {
-                    values.push(held(where_, row));
-                } else if names(row, id) {
-                    rows.push(held(where_, row));
+    let (mut values, mut rows, mut waits) = (Vec::new(), Vec::new(), Vec::new());
+    for Of { world, .. } in logs {
+        for name in prog.shared.keys() {
+            let Some(value) = world.read(name) else { continue };
+            if let Value::List(items) = value
+                && items.iter().all(|row| matches!(row, Value::Rec(_)))
+            {
+                for row in items.iter() {
+                    let where_ = match row.field("id") {
+                        Some(key) => format!("{name}[{}]", key.key()),
+                        None => name.to_string(),
+                    };
+                    if holds(row, id) {
+                        values.push(held(where_, row));
+                    } else if names(row, id) {
+                        rows.push(held(where_, row));
+                    }
                 }
+                continue;
             }
-            continue;
+            if holds(value, id) {
+                values.push(held(name.to_string(), value));
+            }
         }
-        if holds(value, id) {
-            values.push(held(name.to_string(), value));
-        }
+        waits.extend(world.waiting().iter().filter(|job| holds(job, id)).map(|job| waiting(job, id)));
     }
-    let waiting = world.waiting().iter().filter(|job| holds(job, id)).map(|job| waiting(job, id)).collect();
     let now: Vec<(String, Json)> = values
         .iter()
         .filter_map(|one| match one {
@@ -60,14 +72,25 @@ pub fn export_person(prog: &Program, world: &World, events: &[Event], held_in: &
             _ => None,
         })
         .collect();
-    let history = held_in.iter().flat_map(|event| earlier(event, id, &now)).collect();
-    let calls = events.iter().filter(|event| event.caller == *id).map(|event| call(prog, event, id)).collect();
+    let held_in: Vec<Logged<'_>> = logs.iter().map(|of| (of.node.as_deref(), of.held.as_slice())).collect();
+    let called: Vec<Logged<'_>> = logs.iter().map(|of| (of.node.as_deref(), of.calls.as_slice())).collect();
+    let history = in_time(&held_in).into_iter().flat_map(|(node, event)| earlier(node, event, id, &now)).collect();
+    let theirs = in_time(&called).into_iter().filter(|(_, event)| event.caller == *id);
+    let calls = theirs.map(|(node, event)| call(prog, node, event, id)).collect();
+    // A person is forgotten once a log says so, and each that has not is said among who has not deleted them yet.
+    let forgot = |node: &str| logs.iter().any(|of| of.node.as_deref() == Some(node) && of.world.forgotten(id));
+    let mut erasing: Vec<String> = Vec::new();
+    for other in logs.iter().flat_map(|of| of.world.erasing(id)) {
+        if !erasing.contains(&other) && !other.strip_prefix("node ").is_some_and(forgot) {
+            erasing.push(other);
+        }
+    }
     Json::Object(vec![
         ("person".into(), Json::Text(id.key())),
-        ("forgotten".into(), Json::Bool(world.forgotten(id))),
-        ("erasing".into(), Json::List(world.erasing(id).into_iter().map(Json::Text).collect())),
+        ("forgotten".into(), Json::Bool(logs.iter().any(|of| of.world.forgotten(id)))),
+        ("erasing".into(), Json::List(erasing.into_iter().map(Json::Text).collect())),
         ("values".into(), Json::List(values)),
-        ("waiting".into(), Json::List(waiting)),
+        ("waiting".into(), Json::List(waits)),
         ("history".into(), Json::List(history)),
         ("rows".into(), Json::List(rows)),
         ("calls".into(), Json::List(calls)),
@@ -92,9 +115,16 @@ fn waiting(job: &Value, id: &Value) -> Json {
     ])
 }
 
+// An event as an export says it: its number, as a text, and its node's name where the logs are of several.
+fn said(node: Option<&str>, event: &Event) -> Vec<(String, Json)> {
+    let seq = ("seq".to_string(), Json::Text(event.seq.to_string()));
+    let node = node.map(|node| ("node".to_string(), Json::Text(node.to_string())));
+    [seq].into_iter().chain(node).chain([("time".to_string(), Json::Text(iso_instant(event.time)))]).collect()
+}
+
 // What an event of the log holds of the person's: each value it wrote that is not what the state holds now, and, of a
 // call someone else made, what it was given, gave back, was answered, and sent.
-fn earlier(event: &Event, id: &Value, now: &[(String, Json)]) -> Vec<Json> {
+fn earlier(node: Option<&str>, event: &Event, id: &Value, now: &[(String, Json)]) -> Vec<Json> {
     let mut out: Vec<(String, Json)> = Vec::new();
     if let Value::Rec(writes) = &event.writes {
         for (name, written) in writes.iter() {
@@ -128,18 +158,14 @@ fn earlier(event: &Event, id: &Value, now: &[(String, Json)]) -> Vec<Json> {
     );
     out.into_iter()
         .map(|(where_, value)| {
-            Json::Object(vec![
-                ("seq".into(), Json::Text(event.seq.to_string())),
-                ("time".into(), Json::Text(iso_instant(event.time))),
-                ("where".into(), Json::Text(where_)),
-                ("value".into(), value),
-            ])
+            let held = [("where".to_string(), Json::Text(where_)), ("value".to_string(), value)];
+            Json::Object(said(node, event).into_iter().chain(held).collect())
         })
         .collect()
 }
 
 // A call a person made, with what it was given by the names of its parameters: a secret is not given by the caller.
-fn call(prog: &Program, event: &Event, id: &Value) -> Json {
+fn call(prog: &Program, node: Option<&str>, event: &Event, id: &Value) -> Json {
     let named = prog.renames.name(&event.name);
     let params: Vec<&str> = prog
         .effect(named)
@@ -151,12 +177,9 @@ fn call(prog: &Program, event: &Event, id: &Value) -> Json {
         event.args.items().iter().enumerate().map(|(at, arg)| {
             (params.get(at).map_or_else(|| at.to_string(), |name| (*name).to_string()), json(arg, id))
         });
-    Json::Object(vec![
-        ("seq".into(), Json::Text(event.seq.to_string())),
-        ("time".into(), Json::Text(iso_instant(event.time))),
-        ("effect".into(), Json::Text(event.name.clone())),
-        ("args".into(), Json::Object(given.collect())),
-    ])
+    let called =
+        [("effect".to_string(), Json::Text(event.name.clone())), ("args".to_string(), Json::Object(given.collect()))];
+    Json::Object(said(node, event).into_iter().chain(called).collect())
 }
 
 // Whether a value holds a value of this person's.
@@ -191,9 +214,14 @@ pub fn run(site: &Site, args: &Parsed) -> Result<End, End> {
     site.has_log()?;
     // Read as the server would read it after a restart, with the keys that open the person's values: of the events
     // before its last checkpoint, only those the person called are read.
-    let world = World::looking_up(&site.prog, Path::new(&site.log)).map_err(|why| End::Failed(why.join("\n")))?;
-    let events = world.calls_of(&id).map_err(End::Failed)?;
-    let held = world.events_with(&id).map_err(End::Failed)?;
-    println!("{}", export_person(&site.prog, &world, &events, &held, &id).pretty());
+    let (_, found) = logs_of(Path::new(&site.log)).map_err(End::Failed)?;
+    let mut logs = Vec::new();
+    for (node, log) in found {
+        let world = World::looking_up(&site.prog, &log).map_err(|why| End::Failed(why.join("\n")))?;
+        let calls = world.calls_of(&id).map_err(End::Failed)?;
+        let held = world.events_with(&id).map_err(End::Failed)?;
+        logs.push(Of { node, world, calls, held });
+    }
+    println!("{}", export_person(&site.prog, &logs, &id).pretty());
     Ok(End::Code(0))
 }

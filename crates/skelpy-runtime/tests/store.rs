@@ -548,14 +548,14 @@ fn values_of(log: &Path) -> Vec<Value> {
 
 #[test]
 fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten() {
-    use skelpy_runtime::log::restore::restore;
+    use skelpy_runtime::log::restore::{Keep, restore};
     let (anna, bruno) = ([1u8; 16], [2u8; 16]);
     // Into a log that has none: each person's value comes back, sealed with a key the log keeps.
     let base = scratch("restore-new");
     let copy = base.join("copy.log");
     copy_of_format_3(&copy, &[anna, bruno]);
     let log = base.join("app.sky.log");
-    restore(&log, &copy).expect("it is put back");
+    restore(&log, &copy, Keep::Lacked).expect("it is put back");
     assert_eq!(values_of(&log), vec![personal(anna, "note 1"), personal(bruno, "note 2")]);
     // Into a log that has forgotten anna since: her value stays forgotten, and she has no key; bruno's opens with his.
     let base = scratch("restore-forgotten");
@@ -574,7 +574,7 @@ fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten(
     drop(keys);
     let copy = base.join("copy.log");
     copy_of_format_3(&copy, &[anna, bruno]);
-    restore(&log, &copy).expect("it is put back");
+    restore(&log, &copy, Keep::Lacked).expect("it is put back");
     assert_eq!(values_of(&log), vec![Value::Forgotten, personal(bruno, "note 2")]);
     let keys = KeyFile::open(&log.join("keys")).expect("the keys");
     assert_eq!(keys.keys().subjects(), vec![skelpy_core::value::hex(&bruno).as_str()]);
@@ -583,7 +583,7 @@ fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten(
 
 #[test]
 fn a_copy_is_put_back_over_what_a_restore_that_stopped_left_aside() {
-    use skelpy_runtime::log::restore::restore;
+    use skelpy_runtime::log::restore::{Keep, restore};
     let base = scratch("restore-again");
     let log = base.join("app.sky.log");
     let mut store = Store::create(&log, &root()).expect("a store");
@@ -598,7 +598,7 @@ fn a_copy_is_put_back_over_what_a_restore_that_stopped_left_aside() {
     fs::create_dir_all(log.join("segments.old")).expect("a folder");
     fs::write(log.join("segments.old").join("x.seg"), b"old").expect("a file");
     fs::write(log.join("root.old"), b"old").expect("a file");
-    restore(&log, &copy).expect("it is put back");
+    restore(&log, &copy, Keep::Lacked).expect("it is put back");
     let (_, opened) = Store::open(&log, Reading::Whole).expect("it opens");
     assert_eq!(opened.frames, events(1, 3));
     assert!(!log.join("segments.old").exists() && !log.join("root.old").exists());

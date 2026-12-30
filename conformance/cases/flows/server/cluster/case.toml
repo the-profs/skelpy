@@ -15,7 +15,7 @@ env = { SKELPY_NODES = "a=http://127.0.0.1:{{free:a}},b=http://127.0.0.1:{{free:
 stdout = "skelpy dev app.sky on http://localhost:{{port}} for this machine only\n"
 
 [[step]]
-server = "a"
+server = "b"
 window = "anna"
 
 [[step]]
@@ -23,7 +23,7 @@ send = { window = "anna", frame = "{k: \"hello\", seq: 0, base: false}" }
 drain = true
 
 [[step]]
-server = "b"
+server = "a"
 window = "bruno"
 
 [[step]]

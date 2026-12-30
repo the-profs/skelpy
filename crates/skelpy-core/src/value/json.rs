@@ -53,6 +53,13 @@ pub enum Json {
 const SAFE: i64 = (1 << 53) - 1;
 
 impl Json {
+    /// What an object holds under a name: none in what is no object, or has no such field.
+    #[must_use]
+    pub fn get(&self, name: &str) -> Option<&Json> {
+        let Json::Object(fields) = self else { return None };
+        fields.iter().find(|(held, _)| held == name).map(|(_, value)| value)
+    }
+
     /// The JSON on one line, `{"a":1}`.
     #[must_use]
     pub fn line(&self) -> String {
