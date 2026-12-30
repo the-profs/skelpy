@@ -871,6 +871,55 @@ html.is-forgotten .wbead--tag b { background: var(--ink); border-color: var(--in
 .forget__count b { font: 700 1.0625rem/1 var(--mono); color: var(--ink); }
 .coda { margin-top: clamp(64px, 10vh, 112px); font: 800 clamp(1.9rem, 3.6vw, 3.3rem)/1.06 var(--display); letter-spacing: -.03em; max-width: 17em; text-wrap: balance; }
 
+/* ---------- AI: the line is a loop, and the compiler is the gate at the bottom of it ---------- */
+.seams { display: grid; gap: 14px; }
+.seams .fig__cap { margin-bottom: 4px; }
+.seam { position: relative; z-index: 2; display: flex; align-items: center; }
+.seam .chip { min-width: 9.2em; text-align: center; }
+.seam .chip:last-child { color: var(--ink-2); }
+html.wired .seams:not(.is-on) .lane-row__w { transform: scaleX(0); }
+html.wired .seams:not(.is-on) .cut { transform: scale(.3); opacity: 0; }
+.seam:nth-of-type(3) .lane-row__w, .seam:nth-of-type(3) .cut { transition-delay: .18s; }
+.seam:nth-of-type(4) .lane-row__w, .seam:nth-of-type(4) .cut { transition-delay: .36s; }
+.seams__one { position: relative; z-index: 2; display: flex; align-items: center; gap: 18px; margin-top: 26px; }
+.seams__one .chip { font-size: 1.0625rem; padding: 16px 22px; background: var(--blue); border-color: var(--blue); }
+.seams__one .fine { max-width: 19em; }
+.knot--loop .knot__stage { grid-template-columns: minmax(0, 1fr) minmax(0, 1.08fr); grid-template-rows: auto minmax(0, 1fr); grid-template-areas: "field say" "field term"; align-items: stretch; column-gap: clamp(32px, 5vw, 72px); row-gap: 20px; }
+html.wired .knot--loop .knot__stage { padding-bottom: 28px; }
+.knot--loop .knot__say { grid-area: say; gap: 12px; padding-top: clamp(16px, 4vh, 44px); }
+.knot--loop .knot__say h2 { text-wrap: balance; white-space: normal; }
+.knot--loop .knot__count { align-items: center; font-size: 1rem; font-weight: 400; line-height: 1.4; max-width: 34em; }
+.knot--loop .knot__count b { flex: none; font-size: clamp(2.6rem, 4.4vw, 4rem); min-width: 0; }
+.knot--loop .knot__field { grid-area: field; }
+html.js .knot--loop .knot__field { height: auto; min-height: 380px; }
+html:not(.js) .knot--loop .knot__field { display: none; }
+.loop__now { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font: 800 clamp(1.9rem, 3.2vw, 3rem)/1 var(--display); letter-spacing: -.03em; color: var(--blue); }
+.loop__l { position: absolute; font: 400 .8125rem/1.2 var(--mono); color: var(--ink-2); white-space: nowrap; transition: color .3s; }
+.loop__l--agent { left: calc(50% + var(--r) + 22px); top: 50%; transform: translateY(-50%); }
+.loop__l--fix { right: calc(50% + var(--r) + 22px); top: 50%; transform: translateY(-50%); }
+.loop__l--compiler { left: calc(50% + 26px); top: calc(50% + var(--r) + 20px); }
+.knot--loop[data-step="1"] .loop__l--agent, .knot--loop[data-step="4"] .loop__l--agent, .knot--loop[data-step="2"] .loop__l--compiler, .knot--loop[data-step="5"] .loop__l--compiler, .knot--loop[data-step="3"] .loop__l--fix { color: var(--ink); font-weight: 600; }
+.loop__gate { position: absolute; left: 50%; top: calc(50% + var(--r)); width: 22px; height: 22px; margin: -11px 0 0 -11px; border-radius: 50%; background: var(--paper); border: 3px solid var(--blue); transition: border-color .3s, background-color .3s; }
+.knot--loop[data-step="2"] .loop__gate, .knot--loop[data-step="3"] .loop__gate, .knot--loop[data-step="4"] .loop__gate { border-color: var(--red); }
+.knot--loop[data-step="2"] .loop__now { color: var(--red); }
+.knot--loop[data-step="5"] .loop__gate { background: var(--blue); }
+.term--loop { grid-area: term; min-height: 0; grid-template-rows: auto minmax(0, 1fr); }
+html.wired .term--loop { max-height: 100%; }
+.term--loop .chat { display: flex; flex-direction: column; min-height: 0; overflow: hidden; scroll-behavior: smooth; }
+.term--loop .chat > * { flex: none; }
+.term--loop .chat__a { align-self: flex-end; }
+.term--loop .chat__c { align-self: flex-start; }
+html.wired .chat--steps > :not(.is-shown) { opacity: 0; transform: translateY(10px); }
+.pairs { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: clamp(32px, 5vw, 72px); padding-left: var(--indent); }
+.pairs li { position: relative; padding: 22px 0 24px; border-top: 1px solid var(--line); }
+.pairs li:nth-last-child(-n+2) { border-bottom: 1px solid var(--line); }
+.pairs .node { left: calc(var(--lane) - var(--indent)); top: 34px; }
+.pairs h3 { font: 700 1.25rem/1.25 var(--display); margin-bottom: 6px; transition: color .35s; }
+.pairs p { color: var(--ink-2); font-size: 1.0625rem; max-width: 30em; }
+.pairs code { color: var(--ink); font-weight: 500; }
+html.wired .pairs li:not(.is-on) h3 { color: var(--ink-2); }
+html.wired .pairs li:not(.is-on) .node { background: var(--paper); }
+
 /* The line ends in the page that comes next */
 .onward { padding-bottom: clamp(72px, 10vh, 120px); }
 .next { position: relative; --next-y: 70px; padding-left: var(--indent); }
@@ -1077,6 +1126,30 @@ html.is-forgotten .wbead--tag b { background: var(--ink); border-color: var(--in
   .born { --bx: 28px; --kx: 28px; gap: 44px; justify-items: start; }
   .born__fine { margin-top: 0; padding-left: 52px; }
   .words h3 { font-size: 1.25rem; }
+  /* AI */
+  .seam .chip { min-width: 0; flex: 1 1 0; font-size: .78rem; padding: 11px 6px; }
+  .seam .lane-row__w { min-width: 10px; flex: .5; }
+  .seam .lane-row__w--dead { flex: .3; }
+  .seams__one { flex-wrap: wrap; gap: 12px; margin-top: 18px; }
+  .knot--loop .knot__stage { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); grid-template-areas: "say" "field" "term"; row-gap: 6px; }
+  html.wired .knot--loop .knot__stage { padding-bottom: 76px; }
+  .knot--loop .knot__say { padding-top: 0; gap: 2px; }
+  .knot--loop .knot__say h2 { font-size: clamp(1.35rem, 5.8vw, 1.9rem); }
+  .knot--loop .knot__count { font-size: .8125rem; line-height: 1.3; gap: 10px; }
+  .knot--loop .knot__count b { font-size: 2.1rem; }
+  html.js .knot--loop .knot__field, html.wired .knot--loop .knot__field { height: 208px; min-height: 0; }
+  .loop__now { font-size: 1.5rem; }
+  .loop__l { font-size: .72rem; }
+  .loop__l--agent { left: calc(50% + var(--r) + 20px); }
+  .loop__l--fix { right: calc(50% + var(--r) + 20px); }
+  .loop__l--compiler { left: calc(50% + 22px); top: calc(50% + var(--r) + 28px); }
+  .term--loop { padding: 12px 14px 14px; gap: 10px; }
+  .term--loop .term__fine { display: none; }
+  .term--loop .chat__c { font-size: .72rem; padding: 10px 12px; }
+  html.wired .chat--steps > :not(.is-now) { display: none; }
+  .pairs { grid-template-columns: minmax(0, 1fr); }
+  .pairs li:nth-last-child(2) { border-bottom: 0; }
+  .pairs .node { left: -24px; top: 32px; }
   /* shared by the pages of the pieces */
   .hero--page { min-height: 0; }
   .hero--page .hero__grid { grid-template-columns: minmax(0, 1fr); }

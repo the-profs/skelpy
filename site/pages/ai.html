@@ -1,49 +1,90 @@
 <!--{"path":"ai/","crumb":"AI","title":"A programming language built for AI agents and MCP | Skelpy","description":"Skelpy serves its documentation, compiler and tests to AI coding agents over MCP, publishes its grammar for constrained decoding, and explains every mistake with the fix."}-->
-<section class="hero small split">
-  <div class="sky" aria-hidden="true"></div>
-  <div class="say">
-  <h1 class="reveal"><span class="eyebrow">Skelpy for AI agents</span>The language your agent <span class="grad">gets right.</span></h1>
-  <p class="lead reveal" style="--i:1">An AI model writes a full-stack feature across six files in four dialects, and something between them is always slightly wrong. Skelpy gives it one program, one checker, and one answer for every mistake. <b>Less to write. Nothing to wire. A compiler that says exactly what to fix.</b></p>
-  <div class="acts reveal" style="--i:2"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{docs}}/measure.md">The measure</a></div>
+<!-- The idea of this page: the line becomes a loop. An agent writes, the compiler stops it, the fix takes it round
+     again, and the second time the compiler lets it out. -->
+<section class="hero hero--page">
+  <div class="wrap">
+    <div class="in hero__grid">
+      <div class="hero__say">
+        <h1 class="rise is-in"><span class="rise__l">The language your</span> <span class="rise__l">agent gets right.</span></h1>
+        <p class="lead rise__b">An AI model writes a full-stack feature across six files in four dialects, and something between them is always slightly wrong. Skelpy gives it one program, one checker, and one answer for every mistake. <strong>Less to write. Nothing to wire. A compiler that says exactly what to fix.</strong></p>
+        <div class="acts rise__b">
+          <a class="btn" href="{{base}}install/">Install Skelpy</a>
+          <a class="btn btn--ghost" href="{{docs}}/measure.md">The measure</a>
+        </div>
+      </div>
+      <div class="fig seams" role="group" aria-label="Three places where a stack comes apart in the hands of an agent, and one program that has none of them." data-lit="10">
+        <p class="fig__cap">where an agent gets a stack wrong</p>
+        <p class="seam"><span class="chip">the type</span><i class="lane-row__w"></i><svg class="cut" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><i class="lane-row__w lane-row__w--dead"></i><span class="chip">the endpoint</span></p>
+        <p class="seam"><span class="chip">the endpoint</span><i class="lane-row__w"></i><svg class="cut" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><i class="lane-row__w lane-row__w--dead"></i><span class="chip">the screen</span></p>
+        <p class="seam"><span class="chip">the rule</span><i class="lane-row__w"></i><svg class="cut" viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg><i class="lane-row__w lane-row__w--dead"></i><span class="chip">the query</span></p>
+        <p class="seams__one">
+          <span class="chip chip--to">shop.sky<i class="wa" data-wire="main" data-m="k" style="left:50%;top:100%"></i></span>
+          <span class="fine">One program. Nothing to keep in step, so nothing to get out of step.</span>
+        </p>
+      </div>
+    </div>
   </div>
-  <div class="fig loop" aria-hidden="true"><ol><li class="step" style="--i:0">write</li><li class="step" style="--i:1">check</li><li class="step" style="--i:2">fix</li><li class="step" style="--i:3">pass</li></ol><p class="mid"><b>agent</b><br>and compiler</p></div>
 </section>
 
-<section class="prose" id="loop">
-  <div class="center reveal"><span class="eyebrow">Watch the loop close</span><h2>A typo. Caught, explained, mended. Nobody called a human.</h2><p class="lead">The compiler's lines below are its own words. An agent does not have to guess what went wrong: the answer names the line, the cause, and the command that mends it.</p></div>
-  <div class="talk reveal">
-    <p class="who agent" style="--i:0"><b>agent</b>writes <code>buy()</code> in <code>shop.sky</code></p>
-    <pre class="who check" style="--i:1"><b>$ skelpy check</b>error: unknown name stok
+<section class="knot knot--loop" id="loop" aria-labelledby="loop-h">
+  <i class="wa knot__x" data-wire="main" data-m="k" data-run-end style="top:0"></i>
+  <div class="knot__stage">
+    <div class="knot__say">
+      <h2 id="loop-h">A typo. Caught, explained, mended.</h2>
+      <p class="knot__count"><b>0</b> <span>humans called. The compiler's lines are its own words: each names the line, the cause, and the command that mends it.</span></p>
+    </div>
+    <div class="knot__field" data-words="write check fix test pass">
+      <svg class="knot__svg" aria-hidden="true"><path class="knot__pale" d=""/><path class="knot__bright" d=""/></svg>
+      <p class="loop__now" aria-hidden="true"></p>
+      <p class="loop__l loop__l--agent">the agent</p>
+      <p class="loop__l loop__l--compiler">the compiler</p>
+      <p class="loop__l loop__l--fix">the fix</p>
+      <i class="loop__gate" aria-hidden="true"></i>
+    </div>
+    <div class="term term--loop is-on">
+      <p class="term__cap"><span>an agent and the compiler</span></p>
+      <div class="chat chat--steps">
+        <p class="chat__a" data-at="1" data-g="1"><b>agent</b> writes <code>buy()</code> in <code>shop.sky</code></p>
+<pre class="chat__c" data-at="2" data-g="1"><b>$ skelpy check</b>
+<span class="e">error: unknown name stok</span>
  --&gt; shop.sky:5:3
   |
 5 |   stok &lt;- stock - 1
-  |   ^^^^
+  |   <span class="e">^^^^</span>
   = help: did you mean `stock`?
   = fix: `stok` to `stock`; skelpy check --fix makes it
   = see: skelpy explain unknown-name</pre>
-    <p class="who agent" style="--i:2"><b>agent</b>runs the fix it was handed</p>
-    <pre class="who check ok" style="--i:3"><b>$ skelpy check --fix</b>shop.sky:5:3: `stok` to `stock`
+        <p class="chat__a" data-at="3" data-g="2"><b>agent</b> runs the fix it was handed</p>
+<pre class="chat__c chat__c--ok" data-at="3" data-g="2"><b>$ skelpy check --fix</b>
+shop.sky:5:3: `stok` to `stock`
 shop.sky: ok (0 screens, 1 effect)</pre>
-    <p class="who agent" style="--i:4"><b>agent</b>runs the tests</p>
-    <pre class="who check ok" style="--i:5"><b>$ skelpy test</b>shop.sky: ok
+        <p class="chat__a" data-at="4" data-g="3"><b>agent</b> runs the tests</p>
+<pre class="chat__c chat__c--ok" data-at="5" data-g="3"><b>$ skelpy test</b>
+shop.sky: ok
 2 tests in 1 program</pre>
+      </div>
+    </div>
   </div>
+  <i class="wa knot__x" data-wire="main" data-m="k" data-run-start style="top:100%"></i>
 </section>
 
-<section class="prose">
-  <div class="two topped">
-    <div class="stack reveal">
-      <h2>One command, and your agent speaks Skelpy.</h2>
-      <ul class="ticks">
-        <li><b><code>skelpy mcp</code></b> serves the language over the Model Context Protocol: the documentation, and <code>check</code>, <code>test</code>, and <code>map</code> as tools.</li>
-        <li><b>It reads a running server,</b> and changes it only once a person says yes.</li>
-        <li><b><code>skelpy agents</code></b> writes <code>.mcp.json</code>, a section of <code>AGENTS.md</code>, and an Agent Skill into your project.</li>
-        <li><b>A grammar to decode by.</b> The grammar is written once and published as GBNF and Lark, so a model can be held to programs that parse.</li>
-        <li><b>Mistakes as JSON,</b> each with its edits, and each kind with a page that shows the program fixed.</li>
-      </ul>
-    </div>
-    <div class="reveal" style="--i:1">
-      <code-block lang="sh" title="terminal">
+<section class="sec" id="mcp">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="two ind">
+        <div class="say rise">
+          <h2 class="rise__l">One command, and your agent speaks Skelpy.</h2>
+          <ul class="ticks rise__b">
+            <li><strong><code>skelpy mcp</code></strong> serves the language over the Model Context Protocol: the documentation, and <code>check</code>, <code>test</code>, and <code>map</code> as tools.</li>
+            <li><strong>It reads a running server,</strong> and changes it only once a person says yes.</li>
+            <li><strong><code>skelpy agents</code></strong> writes <code>.mcp.json</code>, a section of <code>AGENTS.md</code>, and an Agent Skill into your project.</li>
+            <li><strong>A grammar to decode by.</strong> The grammar is written once and published as GBNF and Lark, so a model can be held to programs that parse.</li>
+            <li><strong>Mistakes as JSON,</strong> each with its edits, and each kind with a page that shows the program fixed.</li>
+          </ul>
+        </div>
+        <div class="stack" data-lit="80">
+          <code-block lang="sh" title="terminal">
 # Set a project up for agents
 skelpy agents
 
@@ -52,25 +93,52 @@ skelpy mcp
 
 # The page of a kind of mistake, with the fix
 skelpy explain personal-leak
-      </code-block>
+          </code-block>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
 
-<section class="blue prose">
-  <div class="center reveal"><span class="eyebrow">Why it works</span><h2>Agents fail at the seams. Skelpy has none.</h2></div>
-  <div class="cards count">
-    <div class="card reveal"><span class="ico">1</span><h3>One program</h3><p>No endpoint to keep in step with its caller, no type written twice, no cache to remember. What does not exist cannot be got wrong.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">✓</span><h3>A checker that closes the loop</h3><p>Every rule is checked before the program runs, and every mistake names its fix. An agent corrects itself in one turn, not ten.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">≈</span><h3>Tests that find what it missed</h3><p><code>skelpy test --simulate</code> runs what the agent wrote against delays, duplicates, and restarts.</p></div>
-    <div class="card reveal"><span class="ico">⛨</span><h3>Guardrails in the type system</h3><p>An agent cannot leak personal data or widen a permission by accident: the program does not compile.</p></div>
-    <div class="card reveal" style="--i:1"><span class="ico">Δ</span><h3>Review in plain words</h3><p><code>skelpy map --diff</code> prints what a change did to who may do and see what. You review the rules, not the diff.</p></div>
-    <div class="card reveal" style="--i:2"><span class="ico">∑</span><h3>Measured, in the open</h3><p>The repository holds a measure of how well a model writes Skelpy compared with TypeScript, with hidden checks that are the same for both.</p></div>
+<section class="sec" id="why">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">Agents fail at the seams. Skelpy has none.</h2>
+        <p class="lead rise__b">Six reasons an agent that writes Skelpy hands you something that runs.</p>
+      </div>
+      <ol class="pairs">
+        <li data-lit><i class="node"></i><h3>One program</h3><p>No endpoint to keep in step with its caller, no type written twice, no cache to remember. What does not exist cannot be got wrong.</p></li>
+        <li data-lit><h3>A checker that closes the loop</h3><p>Every rule is checked before the program runs, and every mistake names its fix. An agent corrects itself in one turn, not ten.</p></li>
+        <li data-lit><i class="node"></i><h3>Tests that find what it missed</h3><p><code>skelpy test --simulate</code> runs what the agent wrote against delays, duplicates, and restarts.</p></li>
+        <li data-lit><h3>Guardrails in the type system</h3><p>An agent cannot leak personal data or widen a permission by accident: the program does not compile.</p></li>
+        <li data-lit><i class="node"></i><h3>Review in plain words</h3><p><code>skelpy map --diff</code> prints what a change did to who may do and see what. You review the rules, not the diff.</p></li>
+        <li data-lit><h3>Measured, in the open</h3><p>The repository holds a measure of how well a model writes Skelpy compared with TypeScript, with hidden checks that are the same for both.</p></li>
+      </ol>
+      <p class="coda ind rise"><span class="rise__l">Give your agent a language it cannot break.</span></p>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
   </div>
 </section>
 
-<section class="cta">
-  <div class="glow" aria-hidden="true"></div>
-  <h2 class="reveal">Give your agent <span class="grad">a language it cannot break.</span></h2>
-  <div class="acts reveal" style="--i:1"><a class="btn" href="{{base}}install/">Install Skelpy →</a><a class="btn ghost" href="{{base}}language/">The language</a></div>
+<section class="sec onward">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="next" data-lit="30">
+        <i class="wa wa--l" data-wire="main" style="top:var(--next-y)"></i>
+        <a class="next__card" href="{{base}}performance/">
+          <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
+          <b>Next: fast is not a claim. It is a number.</b>
+          <span>Skelpy, measured →</span>
+        </a>
+      </div>
+      <div class="acts ind">
+        <a class="btn btn--ghost" href="{{base}}language/">The language</a>
+        <a class="btn btn--ghost" href="{{docs}}/measure.md">The measure</a>
+      </div>
+    </div>
+  </div>
 </section>

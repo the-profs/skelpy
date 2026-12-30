@@ -411,8 +411,8 @@
   }
 
   /* ---------- 3. The scenes the page holds still ----------
-     A page may hold one scene while the reader scrolls through it: the knot that is pulled straight, or the lines of
-     plumbing that are struck out. The line of the page stops at its top and starts again at its bottom, and in
+     A page may hold one scene while the reader scrolls through it: the knot that is pulled straight, the lines of
+     plumbing that are struck out, or the loop an agent and the compiler go round. The line of the page stops at its top and starts again at its bottom, and in
      between the scene draws a stretch of its own, K.len long, with the bead t along it. */
 
   var K = { on: false, len: 0, tA: 0, tB: 0, t: -1, bead: null, set: null };
@@ -584,6 +584,86 @@
     K.bead.style.transform = 'translate(' + r1(K.x) + 'px,' + r1(y) + 'px)';
   }
 
+  /* A loop the bead goes round one and a half times. An agent writes, the compiler stops it at the bottom, the fix
+     takes it round again, and the second time the compiler lets it out. The exchange beside it is shown message by
+     message, each at the step that names it (data-at). */
+  function buildLoop() {
+    var sec = $('#loop'); if (!sec) return;
+    var stage = $('.knot__stage', sec), field = $('.knot__field', sec), nar = narrow();
+    var fw = field.offsetWidth, fh = field.offsetHeight;
+    var fLeft = field.offsetLeft + stage.offsetLeft;
+    var fTop = motion ? field.offsetTop : field.offsetTop + stage.offsetTop;
+    var yTop = -fTop, yBot = (motion ? stage.offsetHeight : sec.offsetHeight) - fTop;
+    var cx = Math.round(fw / 2), cy = Math.round(fh / 2), gx = GUTTER - fLeft;
+    var R = Math.round(clamp(Math.min(fw / 2 - (nar ? 88 : 124), fh / 2 - (nar ? 34 : 70)), 40, 168));
+    var top = cy - R, bot = cy + R, turn = 2 * Math.PI * R;
+    $$('.knot__x', sec).forEach(function (a) { a.style.left = (nar ? GUTTER : fLeft + cx) + 'px'; });
+    field.style.setProperty('--r', R + 'px');
+
+    var xs = [], ys = [], ls = [], L = 0;
+    function push(x, y) { var n = xs.length; if (n) L += Math.hypot(x - xs[n - 1], y - ys[n - 1]); xs.push(x); ys.push(y); ls.push(L); }
+    function run(cs) { var S = sample(cs, 2.5, 14); for (var i = 0; i < S.xs.length; i++) push(S.xs[i], S.ys[i]); }
+    // in from the top (on a narrow screen, from the gutter), round one and a half times, out at the bottom
+    run(nar ? [{ x: gx, y: yTop }, { x: gx, y: top - 24 }, { x: cx, y: top - 24 }, { x: cx, y: top }] : [{ x: cx, y: yTop }, { x: cx, y: top }]);
+    var c0 = L, n = Math.ceil(1.5 * turn / 2.5);
+    for (var i = 1; i <= n; i++) { var a = (i / n) * 3 * Math.PI - Math.PI / 2; push(cx + R * Math.cos(a), cy + R * Math.sin(a)); }
+    var c1 = L;
+    run(nar ? [{ x: cx, y: bot }, { x: cx, y: bot + 24 }, { x: gx, y: bot + 24 }, { x: gx, y: yBot }] : [{ x: cx, y: bot }, { x: cx, y: yBot }]);
+
+    if (!K.bead) {
+      K.bead = el('span', 'wbead'); K.bead.setAttribute('aria-hidden', 'true');
+      K.bead.innerHTML = '<b><span class="num" data-stock></span></b>';
+      K.bead.hidden = true; field.appendChild(K.bead);
+      paint();
+    }
+    K.sec = sec; K.stage = stage; K.field = field; K.set = setLoop;
+    K.xs = xs; K.ys = ys; K.ls = ls; K.len = L;
+    // the steps: the agent at three o'clock, the compiler at six, the fix at nine, then the agent and the compiler again
+    K.marks = [0.25, 0.5, 0.75, 1.25, 1.5].map(function (u) { return c0 + u * turn - 8; });
+    K.tA = Math.max(0, c0 - 30); K.tB = Math.min(L, c1 + 40);
+    K.pale = $('.knot__pale', field); K.bright = $('.knot__bright', field); K.count = $('.knot__count b', sec);
+    K.word = $('.loop__now', field); K.words = (field.dataset.words || '').split(' ');
+    K.msgs = $$('.chat--steps > *', sec); K.chat = $('.chat--steps', sec);
+    K.turnAt = Number(sec.dataset.turnAt) || 0;
+    K.on = motion; K.t = -1; K.shown = -1;
+    setLoop(motion ? 0 : K.len);
+  }
+  function setLoop(t) {
+    if (Math.abs(t - K.t) < 0.05) return;
+    K.t = t;
+    var xs = K.xs, ys = K.ys, ls = K.ls, N = xs.length, a = 'M', b = '', bx = xs[0], by = ys[0], at = -1, started = false, i;
+    for (i = 0; i < N; i++) {
+      var pt = r1(xs[i]) + ' ' + r1(ys[i]);
+      if (ls[i] <= t) { a += (i ? 'L' : '') + pt; bx = xs[i]; by = ys[i]; at = i; }
+      else { b += (started ? 'L' : 'M' + r1(bx) + ' ' + r1(by) + 'L') + pt; started = true; }
+    }
+    if (at >= 0 && at < N - 1 && ls[at + 1] > ls[at]) {   // the bead between two points of the line
+      var f = (t - ls[at]) / (ls[at + 1] - ls[at]);
+      bx += (xs[at + 1] - bx) * f; by += (ys[at + 1] - by) * f;
+      a += 'L' + r1(bx) + ' ' + r1(by);
+    }
+    K.bright.setAttribute('d', at > 0 ? a : '');
+    K.pale.setAttribute('d', b);
+    K.bead.style.transform = 'translate(' + r1(bx) + 'px,' + r1(by) + 'px)';
+
+    var k = 0; while (k < K.marks.length && t >= K.marks[k]) k++;
+    if (k === K.shown) return;
+    K.shown = k;
+    K.sec.setAttribute('data-step', k);
+    K.sec.classList.toggle('is-done', k === K.marks.length);
+    K.word.textContent = k ? K.words[k - 1] || '' : '';
+    K.count.textContent = K.turnAt && k >= K.turnAt ? 1 : 0;
+    var last = null, g = '';
+    K.msgs.forEach(function (m) { if (Number(m.dataset.at) <= k) { last = m; g = m.dataset.g; } });
+    K.msgs.forEach(function (m) {
+      var shown = Number(m.dataset.at) <= k;
+      m.classList.toggle('is-shown', shown);
+      m.classList.toggle('is-now', shown && m.dataset.g === g);
+    });
+    // a short window keeps the newest message in sight, like a terminal
+    K.chat.scrollTop = last ? Math.max(0, last.offsetTop + last.offsetHeight - K.chat.clientHeight) : 0;
+  }
+
   /* ---------- 4. The scroll loop ---------- */
 
   var G = { V: w.innerHeight, docH: 0, knotTop: 0, knotBottom: 0, pinLen: 0, lits: [], width: w.innerWidth };
@@ -671,6 +751,7 @@
   function rebuild(first) {
     buildKnot();
     buildStrike();
+    buildLoop();
     buildWire();
     measure();
     if (motion) {
