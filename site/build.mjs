@@ -27,6 +27,7 @@ for (const [, id, name, status] of foundation.matchAll(/^\| ([A-J]\d+) \| ([^|]+
 
 // The pieces of Skelpy that a page may name before they are built, by the steps that make them. A page writes
 // `{{coming:piece}}` beside one, which is a small tag until each of its steps is done in the roadmap, and nothing after.
+// `{{state:piece}}` is the same tag where a page lists what is planned, and says Built once the piece is.
 const pieces = {
   protocol: ['G1'], // the protocol of data
   clients: ['G2', 'G3'], // the client library, and the clients made from a program
@@ -135,6 +136,17 @@ function race(piece) {
   const { with: others, race: measures } = compare.pieces[piece]
   return `<div class="soon"><p class="soon__state">Not measured yet</p><div><h3>Speed against ${escape(list(others))}</h3><p>The table above is about what comes in the box. How fast it runs beside the others is a race nobody has run, so there is no number to show you here, and we will not draw one we did not measure. When it is run, on one machine and under one load, this is what gets measured. Every number is published, the ones we lose too.</p><ul class="ticks">${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><p><a href="${BASE}performance/">What is measured today →</a></p></div></div>`
 }
+// The widest gap among them, in parts a page lays out as it likes: how many times faster, what was measured, the time
+// before and the time now.
+function record(part) {
+  const { what, before, now, under } = compare.measured.reduce((best, one) => (one.before / one.now > best.before / best.now ? one : best))
+  const times = Math.round(before / now)
+  if (part === 'x') return `${under ? 'over ' : ''}<b data-count="${times}">${times.toLocaleString('en')}</b>× faster`
+  if (part === 'what') return escape(what)
+  if (part === 'before') return time(before)
+  if (part === 'now') return `${under ? 'under ' : ''}${time(now)}`
+  throw new Error(`no part ${part} of the record`)
+}
 function races() {
   const rows = Object.entries(compare.pieces).map(([piece, { with: others, race: measures }]) => `<tr><th scope="row"><a href="${BASE}${piece}/">${pieceNames[piece]}</a></th><td>${escape(list(others))}</td><td><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul></td><td><span class="tag">Not run yet</span></td></tr>`).join('')
   return `<div class="scroll"><table class="table"><thead><tr><th>Piece</th><th>Beside</th><th>What is measured</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div><p class="fine">Same machine, same load, the method and every number published, the ones we lose too. <a href="${BASE}roadmap/#stage-e">Stage E of the roadmap</a>.</p>`
@@ -149,7 +161,7 @@ function measured(from, to) {
     .slice(from, to)
     .map(({ what, before, now, under }) => {
       const times = Math.round(before / now)
-      return `<li data-lit style="--to:${+((now / before) * 100).toPrecision(2)}%"><i class="node"></i><p class="bars__what">${escape(what)}</p><div class="bars__was"><i></i><span>${time(before)} before</span></div><div class="bars__now"><i></i><span>${under ? 'under ' : ''}${time(now)} now</span></div><p class="bars__x">${under ? 'over ' : ''}<b data-count="${times}">${times.toLocaleString('en')}</b>× faster</p></li>`
+      return `<li data-lit style="--to:${+((now / before) * 100).toPrecision(2)}%;--k:${+(now / before).toPrecision(2)}"><i class="node"></i><p class="bars__what">${escape(what)}</p><div class="bars__was"><i></i><span>${time(before)} before</span></div><div class="bars__now"><i></i><span>${under ? 'under ' : ''}${time(now)} now</span></div><p class="bars__x">${under ? 'over ' : ''}<b data-count="${times}">${times.toLocaleString('en')}</b>× faster</p></li>`
     })
     .join('')}</ol>`
 }
@@ -158,11 +170,15 @@ function fill(html) {
   return html
     .replace(/\{\{compare:(\w+)\}\}/g, (_, piece) => matrix(piece))
     .replace(/\{\{race:(\w+)\}\}/g, (_, piece) => race(piece))
+    .replace(/\{\{tally:(\w+)\}\}/g, (_, piece) => tally(piece))
+    .replace(/\{\{record:(\w+)\}\}/g, (_, part) => record(part))
     .replace(/\{\{races\}\}/g, races)
     .replace(/\{\{measured(?::(\d+)(?:-(\d+))?)?\}\}/g, (_, a, b) => (b ? measured(Number(a) - 1, Number(b)) : measured(0, a ? Number(a) : undefined)))
-    .replace(/\{\{coming:(\w+)\}\}/g, (_, piece) => {
+    .replace(/\{\{(coming|state):(\w+)\}\}/g, (_, how, piece) => {
       if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
-      return pieces[piece].every((id) => steps.get(id).done) ? '' : '<span class="coming">Coming</span>'
+      // `coming` is a tag until the piece is built and nothing after; `state` says which of the two it is
+      if (!pieces[piece].every((id) => steps.get(id).done)) return '<span class="coming">Coming</span>'
+      return how === 'state' ? '<span class="coming coming--built">Built</span>' : ''
     })
     .replaceAll('{{base}}', BASE)
     .replaceAll('{{repo}}', REPO)

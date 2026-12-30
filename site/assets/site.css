@@ -480,9 +480,12 @@ html.wired .chat.is-playing > :not(.is-shown), html.wired .term:not(.is-on) .cha
 .bars .node { top: 14px; }
 .bars__what { grid-column: 1 / -1; padding-left: calc(var(--indent) - var(--lane)); font: 700 1.2rem/1.25 var(--display); transition: color .35s; }
 .bars__was, .bars__now { grid-column: 1; display: grid; grid-template-columns: minmax(0, 1fr) 9.6em; align-items: center; gap: 12px; min-height: 22px; font: 400 .8125rem/1 var(--mono); color: var(--ink-2); white-space: nowrap; }
-.bars__was i, .bars__now i { display: block; height: 16px; border-radius: 0 4px 4px 0; transform-origin: left; transition: transform 1.1s var(--ease); }
+.bars__was i, .bars__now i { display: block; height: 16px; border-radius: 0 4px 4px 0; transform-origin: left; transition: transform .3s; }
+/* a race in proportion: the pale bar always takes the same time, the blue one its true share of it */
+html.wired .bars li.is-on .bars__was i { transition: transform 2.4s linear; }
+html.wired .bars li.is-on .bars__now i { transition: transform calc(2.4s * var(--k)) linear; }
 .bars__was i { background: #c3cee6; }
-.bars__now i { width: max(var(--to), 5px); background: var(--blue); transition-delay: .25s; }
+.bars__now i { width: max(var(--to), 5px); background: var(--blue); }
 .bars__now span { color: var(--ink); font-weight: 600; }
 .bars__x { grid-column: 2; grid-row: 2 / 4; align-self: center; font: 600 1.0625rem/1 var(--body); color: var(--ink-2); white-space: nowrap; }
 .bars__x b { font: 800 clamp(2.2rem, 4vw, 3.4rem)/1 var(--display); letter-spacing: -.03em; color: var(--blue); font-variant-numeric: tabular-nums; }
@@ -920,6 +923,29 @@ html.wired .chat--steps > :not(.is-shown) { opacity: 0; transform: translateY(10
 html.wired .pairs li:not(.is-on) h3 { color: var(--ink-2); }
 html.wired .pairs li:not(.is-on) .node { background: var(--paper); }
 
+/* ---------- Speed: the length of a line is time ---------- */
+.wire__br--old path { stroke: #c3cee6; transition: stroke-dashoffset 2.6s linear; }
+.lap { display: grid; gap: 10px; }
+.lap__x { font: 600 1.125rem/1 var(--body); color: var(--ink-2); }
+.lap__x b { font: 800 clamp(3.4rem, 6.6vw, 5.8rem)/.9 var(--display); letter-spacing: -.035em; color: var(--blue); font-variant-numeric: tabular-nums; }
+.lap__what { font: 700 1.2rem/1.25 var(--display); }
+.lap__track { position: relative; height: 250px; margin-top: 8px; }
+.lap__l { position: absolute; z-index: 2; font: 400 .8125rem/1 var(--mono); color: var(--ink-2); background: var(--paper); padding: 4px 6px; white-space: nowrap; }
+.lap__l--old { left: 4%; top: calc(88% + 12px); padding-left: 0; }
+.lap__l--now { left: calc(50% + 12px); top: calc(100% - 1.6em); color: var(--ink); font-weight: 600; }
+.steps--next .node { background: var(--paper); border-color: #a9bbe8; }
+.steps--next li.is-on .node { background: var(--paper); }
+.steps--next .tag { border-color: #a9bbe8; }
+.coming--built { color: #fff; background: var(--blue); border-color: var(--blue); }
+.lap > .fine { max-width: 46%; }
+.tallies { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 44px clamp(36px, 5vw, 80px); }
+.tallies article { display: grid; gap: 14px; align-content: start; justify-items: start; }
+.tallies h3 { font: 700 1.45rem/1.2 var(--display); letter-spacing: -.01em; }
+.tallies .tally { justify-self: stretch; margin-bottom: 0; }
+.tallies .tally li { grid-template-columns: 9.4em minmax(0, 1fr) auto; gap: 14px; }
+.tallies .tally strong small { display: none; }
+.coda__acts { margin-top: 28px; }
+
 /* The line ends in the page that comes next */
 .onward { padding-bottom: clamp(72px, 10vh, 120px); }
 .next { position: relative; --next-y: 70px; padding-left: var(--indent); }
@@ -1150,6 +1176,10 @@ html.wired .pairs li:not(.is-on) .node { background: var(--paper); }
   .pairs { grid-template-columns: minmax(0, 1fr); }
   .pairs li:nth-last-child(2) { border-bottom: 0; }
   .pairs .node { left: -24px; top: 32px; }
+  /* speed */
+  .lap__track { height: 220px; }
+  .lap > .fine { max-width: 44%; }
+  .tallies { grid-template-columns: minmax(0, 1fr); gap: 36px; }
   /* shared by the pages of the pieces */
   .hero--page { min-height: 0; }
   .hero--page .hero__grid { grid-template-columns: minmax(0, 1fr); }

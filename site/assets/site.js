@@ -206,7 +206,7 @@
         x: Math.round(p.x * 2) / 2, y: Math.round(p.y * 2) / 2,
         mode: a.dataset.mode || 'vhv', at: parseFloat(a.dataset.at) || 0.5,
         cut: a.hasAttribute('data-cut') || a.hasAttribute('data-gate') || a.hasAttribute('data-seal'), gate: a.hasAttribute('data-gate'),
-        seal: a.hasAttribute('data-seal') ? a.dataset.seal || 'on' : '',
+        gateEnd: a.dataset.gate === 'end', seal: a.hasAttribute('data-seal') ? a.dataset.seal || 'on' : '',
         start: a.hasAttribute('data-run-start'), node: a
       };
     });
@@ -226,14 +226,14 @@
         else { var my = Math.round(a.y + dy * b.at); out.push({ x: a.x, y: my }, { x: b.x, y: my }); }
         end = { x: b.x, y: b.y };
       }
-      end.cut = b.cut; end.gate = b.gate; end.seal = b.seal;
+      end.cut = b.cut; end.gate = b.gate; end.gateEnd = b.gateEnd; end.seal = b.seal;
       out.push(end);
     }
     // drop a point that repeats, and a point in the middle of a straight stretch, unless the line is cut there
     var tidy = [];
     out.forEach(function (p) {
       var q = tidy[tidy.length - 1];
-      if (q && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) { q.cut = q.cut || p.cut; q.gate = q.gate || p.gate; q.seal = q.seal || p.seal; return; }
+      if (q && Math.abs(q.x - p.x) < 0.5 && Math.abs(q.y - p.y) < 0.5) { q.cut = q.cut || p.cut; q.gate = q.gate || p.gate; q.gateEnd = q.gateEnd || p.gateEnd; q.seal = q.seal || p.seal; return; }
       tidy.push(p);
     });
     return tidy.filter(function (p, i) {
@@ -292,7 +292,7 @@
         piece.push(cs[i]);
         if (cs[i].cut || i === cs.length - 1) {
           addSeg(piece, after, sealed); piece = [cs[i]];
-          if (cs[i].gate) after = true;
+          if (cs[i].gate) after = !cs[i].gateEnd;
           if (cs[i].seal) sealed = cs[i].seal !== 'off';
         }
       }
@@ -313,7 +313,8 @@
     order.forEach(function (n) {
       var pts = groups[n]; if (pts.length < 2) return;
       var dstr = pathOf(corners(pts));
-      var g = svg('g', { 'class': 'wire__br' }), p = svg('path', { d: dstr });
+      var tone = pts[0].node.dataset.tone;   // a branch may be drawn in another tone: the old, slow way
+      var g = svg('g', { 'class': 'wire__br' + (tone ? ' wire__br--' + tone : '') }), p = svg('path', { d: dstr });
       g.appendChild(p); W.gBr.appendChild(g);
       var len = p.getTotalLength();
       p.style.setProperty('--l', Math.ceil(len) + 1);
