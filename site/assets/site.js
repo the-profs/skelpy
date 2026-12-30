@@ -265,10 +265,10 @@
       W.svg.appendChild(W.gBr); W.svg.appendChild(W.gMain); W.svg.appendChild(W.gSeal); W.svg.appendChild(W.gPulse);
       d.body.appendChild(W.svg);
       W.bead = el('span', 'wbead'); W.bead.setAttribute('aria-hidden', 'true');
-      // what rides the line: the shared value, or on a page that says so, a stopwatch or a name
+      // what rides the line: the shared value, or on a page that says so, a reading of the line or a name
       var tag = $('[data-bead]');
-      if ($('[data-clock]')) {
-        W.bead.innerHTML = '<b data-clock-out>0:00</b>'; W.bead.classList.add('wbead--tag', 'wbead--clock');
+      if ($('[data-clock], [data-mark]')) {
+        W.bead.innerHTML = '<b data-read></b>'; W.bead.classList.add('wbead--tag', 'wbead--read');
       } else if (tag) {
         var name = tag.dataset.bead, b = el('b', '', name.charAt(0));
         b.appendChild(el('span', '', name.slice(1)));
@@ -672,7 +672,7 @@
 
   /* ---------- 4. The scroll loop ---------- */
 
-  var G = { V: w.innerHeight, docH: 0, knotTop: 0, knotBottom: 0, pinLen: 0, lits: [], clock: [], clockOut: [], clockT: -1, width: w.innerWidth };
+  var G = { V: w.innerHeight, docH: 0, knotTop: 0, knotBottom: 0, pinLen: 0, lits: [], marks: [], readOut: [], read: null, width: w.innerWidth };
   var X = 0, Xt = 0, lastT = 0, ticking = false, headY = -1, beadOn = null;
 
   function measure() {
@@ -686,21 +686,27 @@
       var y = node ? place(node).y + 8 : place(n).y + (isNaN(off) ? Math.min(n.offsetHeight * 0.5, 64) : off);
       return { el: n, y: y, on: n.classList.contains('is-on'), seen: n.classList.contains('is-on') };
     });
-    // a page may put times on the line: the stopwatch reads between them
-    G.clock = G.lits.filter(function (it) { return it.el.hasAttribute('data-clock'); }).map(function (it) { return { y: it.y, t: Number(it.el.dataset.clock) }; });
-    G.clockOut = $$('[data-clock-out]'); G.clockT = -1;
+    // a page may write on the line: times in seconds (data-clock) or names (data-mark), which the bead then reads
+    G.marks = G.lits.filter(function (it) { return it.el.hasAttribute('data-clock') || it.el.hasAttribute('data-mark'); }).map(function (it) { return { y: it.y, t: it.el.dataset.clock, s: it.el.dataset.mark }; });
+    G.readOut = $$('[data-read]'); G.read = null;
+    if (G.marks.length) reading(headY);
   }
 
-  /* The time the head of the line has reached, between the times a page wrote on it. */
-  function clock(y) {
-    var c = G.clock, n = c.length, t = c[n - 1].t;
-    if (y <= c[0].y) t = c[0].t;
-    else for (var i = 1; i < n; i++) if (y <= c[i].y) { t = c[i - 1].t + (c[i].t - c[i - 1].t) * (y - c[i - 1].y) / Math.max(1, c[i].y - c[i - 1].y); break; }
-    t = Math.round(t);
-    if (t === G.clockT) return;
-    G.clockT = t;
-    var s = Math.floor(t / 60) + ':' + ('0' + t % 60).slice(-2);
-    G.clockOut.forEach(function (o) { o.textContent = s; });
+  /* What the bead reads where the head of the line is: the name of the last mark it passed, or, between two times,
+     the time in between, as a stopwatch. */
+  function reading(y) {
+    var c = G.marks, n = c.length, i = 0, out;
+    while (i < n - 1 && y >= c[i + 1].y) i++;
+    if (c[i].s != null) out = c[i].s;
+    else {
+      var t = Number(c[i].t);
+      if (i < n - 1 && y > c[i].y) t += (Number(c[i + 1].t) - t) * (y - c[i].y) / Math.max(1, c[i + 1].y - c[i].y);
+      t = Math.round(t);
+      out = Math.floor(t / 60) + ':' + ('0' + t % 60).slice(-2);
+    }
+    if (out === G.read) return;
+    G.read = out;
+    G.readOut.forEach(function (o) { o.textContent = out; });
   }
 
   /* Where the head of the line should be, as a length, for this scroll position.
@@ -750,7 +756,7 @@
     if (inKnot !== beadOn) { beadOn = inKnot; W.bead.hidden = inKnot; if (K.bead) K.bead.hidden = !inKnot; }
     if (y !== headY) {
       headY = y;
-      if (G.clock.length) clock(y);
+      if (G.marks.length) reading(y);
       for (var i = 0; i < G.lits.length; i++) {
         var it = G.lits[i], on = y >= it.y - 0.5;
         if (on !== it.on) light(it, on);
@@ -790,7 +796,7 @@
       G.lits.forEach(function (it) { it.el.classList.add('is-on'); });
       W.branches.forEach(function (b) { b.g.classList.add('is-on'); });
       replayScroll();
-      if (G.clock.length) clock(Infinity);
+      if (G.marks.length) reading(Infinity);
     }
   }
 

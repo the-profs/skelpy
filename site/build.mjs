@@ -340,7 +340,8 @@ function first(words) {
     else if (here === ')' || here === ']') depth--
     else if (here === '.' && depth <= 0 && at > 30 && words[at + 1] === ' ') return words.slice(0, at + 1)
   }
-  return words
+  // a paragraph that only opens a list ends where the list would begin
+  return words.replace(/:$/, '.')
 }
 
 // The page of the roadmap: the foundation stage by stage, on the line of the page, then the phases that came before
@@ -350,6 +351,7 @@ function roadmap() {
   const done = all.filter((step) => step.done).length
   const next = all.find((step) => !step.done)
   let reached = false
+  let bead = 0
   const plan = []
   const stages = foundation
     .split(/^## /m)
@@ -363,12 +365,12 @@ function roadmap() {
       const made = mine.filter((step) => step.done).length
       const state = made === mine.length ? 'done' : reached ? 'todo' : 'now'
       if (state === 'now') reached = true
-      plan.push(`<a class="plan__st plan__st--${state}" href="#stage-${letter.toLowerCase()}" aria-label="Stage ${letter}, ${escape(name)}: ${made} of ${mine.length} done"><b>${letter}</b><span>${mine.map((step) => `<i class="${step.done ? 'done' : step === next ? 'up' : ''}"></i>`).join('')}</span></a>`)
+      plan.push(`<a class="plan__st plan__st--${state}" href="#stage-${letter.toLowerCase()}" aria-label="Stage ${letter}, ${escape(name)}: ${made} of ${mine.length} done"><b>${letter}</b><span>${mine.map((step) => `<i class="${step.done ? 'done' : step === next ? 'up' : ''}" style="--i:${bead++}"></i>`).join('')}</span></a>`)
       const lines = mine
         .map((step) => {
           const words = told.get(step.id)
           const tag = step.done ? `<span class="tag">Done${step.day ? ` · ${step.day}` : ''}</span>` : step === next ? '<span class="tag tag--up">Next up</span>' : ''
-          return `<li data-lit class="${step.done ? 'done' : step === next ? 'up' : 'todo'}"><i class="node"></i><i class="wa wa--l" data-wire="main"${step === next ? ' data-gate="stop"' : ''}></i><div><h4><b>${step.id}</b> ${inline(step.name)}</h4>${words ? `<p>${inline(step.done ? first(words) : words, 'foundation-roadmap.md')}</p>` : ''}</div>${tag}</li>`
+          return `<li data-lit data-mark="${step.id}" class="${step.done ? 'done' : step === next ? 'up' : 'todo'}"><i class="node"></i><i class="wa wa--l" data-wire="main"${step === next ? ' data-gate="stop"' : ''}></i><div><h4><b>${step.id}</b> ${inline(step.name)}</h4>${words ? `<p>${inline(step.done ? first(words) : words, 'foundation-roadmap.md')}</p>` : ''}</div>${tag}</li>`
         })
         .join('')
       const label = { done: 'Done', now: 'We are here', todo: 'To come' }[state]
@@ -411,7 +413,7 @@ function roadmap() {
     <div class="plan rise__b">
       <p class="plan__cap">${done} of ${all.length} steps done, ${share} percent. Each bead is a step, each group a stage.</p>
       <div class="plan__row">${plan.join('')}</div>
-      <p class="plan__next">${next ? `<b>Next up: ${next.id}, ${inline(next.name)}.</b> The line below is blue as far as the work has gone.` : '<b>The foundation is built.</b>'}</p>
+      <p class="plan__next">${next ? `<b>Next up: ${next.id}, ${inline(next.name)}.</b> The line below is blue as far as the work has gone, and it names the step it is passing.` : '<b>The foundation is built.</b>'}</p>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div></div>
