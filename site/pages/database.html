@@ -1,11 +1,12 @@
-<!--{"path":"database/","crumb":"Database","title":"Skelpy database: an event-sourced store with time travel","description":"Every commit is an event in a durable log you can replay, copy and restore. Keep PostgreSQL, MySQL or SQLite too, with every SQL statement checked before the program runs."}-->
+<!--{"path":"database/","crumb":"Skelpy Store","title":"Skelpy Store: an event-sourced database with time travel","description":"Skelpy Store is the module for data. Every commit is an event in a durable log you can replay, copy and restore. Keep PostgreSQL, MySQL or SQLite beside it, with every SQL statement checked before the program runs."}-->
 <!-- The idea of this page: the line is a log, and scrolling reads it. Scroll back up, and time goes back. -->
 <section class="hero hero--page">
   <div class="wrap">
     <div class="in hero__grid">
       <div class="hero__say">
+        {{modules:store}}
         <h1 class="rise is-in"><span class="rise__l">A database that</span> <span class="rise__l">remembers everything.</span></h1>
-        <p class="lead rise__b">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. And when a person asks to be forgotten, <strong>forget them for real, in every copy and every backup.</strong></p>
+        <p class="lead rise__b"><strong>Skelpy Store</strong> is the data, in place of MySQL or PostgreSQL and the audit tables around them. Every change your program ever made is an event in a durable log. Go back to any instant, ask why a value is what it is, replay a bug from production on your laptop. And when a person asks to be forgotten, <strong>forget them for real, in every copy and every backup.</strong></p>
         <div class="acts rise__b">
           <a class="btn" href="{{base}}install/">Install Skelpy</a>
           <a class="btn btn--ghost" href="{{docs}}/spec/log.md">The log, specified</a>
@@ -184,11 +185,11 @@ skelpy why bistro.sky tables
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="two ind">
         <div class="say rise">
-          <h2 class="rise__l">Keep your app. Take the store.</h2>
-          <p class="lead rise__b">The store under Skelpy is a product by itself: an event log with checkpoints, an index, archives sealed in a chain, and bytes that are specified, so every build reads every log.</p>
+          <h2 class="rise__l">Keep your app. Take Skelpy Store.</h2>
+          <p class="lead rise__b">Skelpy Store is a product by itself: an event log with checkpoints, an index, archives sealed in a chain, and bytes that are specified, so every build reads every log.</p>
         </div>
         <div class="stack">
-          <p class="joint" data-lit="20"><span class="chip">your app</span><i class="lane-row__w"></i><span class="joint__by">a C interface</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy store</span></p>
+          <p class="joint" data-lit="20"><span class="chip">your app</span><i class="lane-row__w"></i><span class="joint__by">a C interface</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy Store</span></p>
           <ul class="ticks">
             <li><strong>A specification, not a secret.</strong> The bytes of a value and the log are written down, and every build of Skelpy keeps them.</li>
             <li><strong>Beside your SQL.</strong> Use the log for what must be replayed, and your database for the rest.</li>
@@ -210,7 +211,7 @@ skelpy why bistro.sky tables
         <a class="next__card" href="{{base}}native/">
           <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
           <b>Next: every device is a window.</b>
-          <span>Skelpy on devices →</span>
+          <span>Skelpy Native →</span>
         </a>
       </div>
       <div class="acts ind">

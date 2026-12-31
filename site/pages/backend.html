@@ -1,11 +1,12 @@
-<!--{"path":"backend/","crumb":"Back end","title":"Skelpy back end: a real-time transactional server you never write","description":"Effects are transactions, permissions are checked by the compiler, and live updates are built in. Ship the back end as one standalone binary for Linux, macOS and Windows."}-->
+<!--{"path":"backend/","crumb":"Skelpy Back","title":"Skelpy Back: a real-time transactional server you never write","description":"Skelpy Back is the module for the server, in place of a back end written by hand. Effects are transactions, permissions are checked by the compiler, and live updates are built in. Ship it as one standalone binary for Linux, macOS and Windows."}-->
 <!-- The idea of this page: the line is one call, followed from the click to the file you ship. -->
 <section class="hero hero--page">
   <div class="wrap">
     <div class="in hero__grid">
       <div class="hero__say">
+        {{modules:back}}
         <h1 class="rise is-in"><span class="rise__l">The server</span> <span class="rise__l">writes itself.</span></h1>
-        <p class="lead rise__b">Say what may change, and who may change it. Skelpy makes the rest: the transactions, the permissions, the live updates to every client, the retries, the log. <strong>One command turns it into one file you can ship anywhere.</strong></p>
+        <p class="lead rise__b"><strong>Skelpy Back</strong> is the server, in place of the one you write by hand in TypeScript, Elixir, or Rust. Say what may change, and who may change it. Skelpy makes the rest: the transactions, the permissions, the live updates to every client, the retries, the log. <strong>One command turns it into one file you can ship anywhere.</strong></p>
         <div class="acts rise__b">
           <a class="btn" href="{{base}}install/">Install Skelpy</a>
           <a class="btn btn--ghost" href="{{docs}}/reference.md">The reference</a>
@@ -137,8 +138,8 @@ after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="two two--top ind">
         <div class="say rise">
-          <h2 class="rise__l">Keep your front end. Take the server.</h2>
-          <p class="lead rise__b">A Skelpy back end does not ask what draws the screen. It sits beside the services you run, speaks to the database you have, and serves any client that asks.</p>
+          <h2 class="rise__l">Keep your front end. Take Skelpy Back.</h2>
+          <p class="lead rise__b">Skelpy Back does not ask what draws the screen. It sits beside the services you run, speaks to the database you have, and serves any client that asks.</p>
           <ul class="ticks rise__b">
             <li><strong>Gates.</strong> Another system calls an effect with a signed request, once per key: your payments, your webhooks, your old back end.</li>
             <li><strong>Your databases and services.</strong> PostgreSQL, MySQL, SQLite, and any service over HTTP, asked from an effect.</li>
@@ -147,7 +148,7 @@ after 0.ms take(line.product, line.qty) key line.id then done(id) else undo(id)
           </ul>
         </div>
         <div class="stack" data-lit="40">
-          <p class="joint"><span class="chip">your front end</span><i class="lane-row__w"></i><span class="joint__by">any client</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy server</span></p>
+          <p class="joint"><span class="chip">your front end</span><i class="lane-row__w"></i><span class="joint__by">any client</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy Back</span></p>
           <code-block lang="sky" title="a door for another system">
 gate stripe secret stripe_key key event: Text { paid(id: Id) }
           </code-block>
@@ -167,7 +168,7 @@ gate stripe secret stripe_key key event: Text { paid(id: Id) }
     <div class="in">
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
-        <h2 class="rise__l">The back end, with the missing half already inside.</h2>
+        <h2 class="rise__l">A back end with the missing half already inside.</h2>
         <p class="lead rise__b">Beside the three stacks Skelpy races in the open. Each is excellent. Each leaves the hard parts to you.</p>
       </div>
       <div class="ind">
@@ -188,11 +189,11 @@ gate stripe secret stripe_key key event: Text { paid(id: Id) }
         <a class="next__card" href="{{base}}database/">
           <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
           <b>Next: where the data lives.</b>
-          <span>Skelpy for data →</span>
+          <span>Skelpy Store →</span>
         </a>
       </div>
       <div class="acts ind">
-        <a class="btn btn--ghost" href="{{base}}adopt/">Adopt piece by piece</a>
+        <a class="btn btn--ghost" href="{{base}}adopt/">The four modules</a>
         <a class="btn btn--ghost" href="{{docs}}/reference.md">The reference</a>
       </div>
     </div>

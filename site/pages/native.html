@@ -1,11 +1,12 @@
-<!--{"path":"native/","crumb":"Devices","title":"Skelpy on devices: one program for web, iOS, Android and hardware","description":"One Skelpy program drives the browser, native iOS and Android apps, the terminal and hardware. Typed clients are made from the program, and work offline."}-->
+<!--{"path":"native/","crumb":"Skelpy Native","title":"Skelpy Native: one program for web, iOS, Android and hardware","description":"Skelpy Native is the module for devices. One Skelpy program drives the browser, native iOS and Android apps, the terminal and hardware. Typed clients are made from the program, and work offline."}-->
 <!-- The idea of this page: every device hangs on the same line, and one of them goes offline and comes back. -->
 <section class="hero hero--page">
   <div class="wrap">
     <div class="in hero__grid">
       <div class="hero__say">
+        {{modules:native}}
         <h1 class="rise is-in"><span class="rise__l">Every device</span> <span class="rise__l">is a window.</span></h1>
-        <p class="lead rise__b">A browser tab. An iPhone. An Android tablet. A terminal. A sensor on a factory floor. To Skelpy they are the same thing: a window onto one program, receiving exactly what it may see, live. <strong>Write the rules once. Reach everything with a screen, and everything without one.</strong></p>
+        <p class="lead rise__b"><strong>Skelpy Native</strong> is every device, in place of the API client and the sync code inside each app. A browser tab, an iPhone, an Android tablet, a terminal, a sensor on a factory floor: to Skelpy they are the same thing, a window onto one program, receiving exactly what it may see, live. <strong>Write the rules once. Reach everything with a screen, and everything without one.</strong></p>
         <div class="acts rise__b">
           <a class="btn" href="{{base}}install/">Install Skelpy</a>
           <a class="btn btn--ghost" href="{{base}}roadmap/">The roadmap</a>
@@ -158,11 +159,11 @@ skelpy dev app.sky --slow
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="two ind">
         <div class="say rise">
-          <h2 class="rise__l">Keep your server. Take the client.</h2>
-          <p class="lead rise__b">The client library does one thing: it keeps a device in step with a server, with the calls numbered, the previews local, and the offline queue honest. It does not care what language the server is written in, as long as it speaks the protocol. {{coming:clients}}</p>
+          <h2 class="rise__l">Keep your server. Take Skelpy Native.</h2>
+          <p class="lead rise__b">The client library of Skelpy Native does one thing: it keeps a device in step with a server, with the calls numbered, the previews local, and the offline queue honest. It does not care what language the server is written in, as long as it speaks the protocol. {{coming:clients}}</p>
         </div>
         <div class="stack">
-          <p class="joint" data-lit="20"><span class="chip">your server</span><i class="lane-row__w"></i><span class="joint__by">the protocol of data</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy client</span></p>
+          <p class="joint" data-lit="20"><span class="chip">your server</span><i class="lane-row__w"></i><span class="joint__by">the protocol of data</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy Native</span></p>
           <ul class="cmds">
             <li><code>the calls, numbered</code><span>A call made twice is run once.</span></li>
             <li><code>the previews, local</code><span>What a call would do, worked out on the device by the code the server runs.</span></li>
@@ -188,8 +189,8 @@ skelpy dev app.sky --slow
         </a>
       </div>
       <div class="acts ind">
-        <a class="btn btn--ghost" href="{{base}}frontend/">The front end</a>
-        <a class="btn btn--ghost" href="{{base}}adopt/">Adopt piece by piece</a>
+        <a class="btn btn--ghost" href="{{base}}frontend/">Skelpy Front</a>
+        <a class="btn btn--ghost" href="{{base}}adopt/">The four modules</a>
       </div>
     </div>
   </div>

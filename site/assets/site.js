@@ -912,14 +912,15 @@
       replay(Number(range.value));
     }
 
-    // the pieces: a layer is yours or Skelpy's, and every button of a layer says the same
+    // the modules: a layer is yours or a module's, and every button of a layer says the same. All of them are Skelpy One
     var plugs = $$('button[data-piece]'), sum = $('#stack-sum'), lastOn = 'front', layers = [];
     plugs.forEach(function (p) { if (layers.indexOf(p.dataset.piece) < 0) layers.push(p.dataset.piece); });
     function one(piece) { return plugs.filter(function (p) { return p.dataset.piece === piece; })[0]; }
     function taken(piece) { return one(piece).getAttribute('aria-pressed') === 'true'; }
     function stack() {
       var on = layers.filter(taken);
-      if (on.length === layers.length) sum.innerHTML = '<b>All of it is Skelpy.</b> One program, one compiler, one binary.';
+      var whole = on.length === layers.length;
+      if (whole) sum.innerHTML = '<b>Skelpy One.</b> One program, one compiler, one binary.';
       else if (!on.length) sum.textContent = 'Your whole stack, exactly as it is. Skelpy waits beside it.';
       else {
         var parts = layers.map(function (n) {
@@ -928,7 +929,7 @@
         var s = parts.join(', ') + '.';
         sum.innerHTML = s.charAt(0) === '<' ? s : s.charAt(0).toUpperCase() + s.slice(1);
       }
-      var show = on.indexOf(lastOn) >= 0 ? lastOn : (on[0] || 'none');
+      var show = whole ? 'one' : on.indexOf(lastOn) >= 0 ? lastOn : (on[0] || 'none');
       $$('[data-note]').forEach(function (n) { n.hidden = n.dataset.note !== show; });
       mark();
     }
@@ -941,11 +942,13 @@
     plugs.forEach(function (p) {
       p.addEventListener('click', function () { setPlug(p.dataset.piece, !taken(p.dataset.piece)); stack(); pulse(true); });
     });
-    var all = $('#take-all'), none = $('#take-none');
-    if (all) all.addEventListener('click', function () {
-      layers.forEach(function (n, i) { setTimeout(function () { setPlug(n, true); lastOn = 'rules'; stack(); }, motion ? i * 90 : 0); });
+    // every layer at once: all of them to Skelpy, one after the other, or all of them back
+    $$('button[data-take]').forEach(function (b) {
+      b.addEventListener('click', function () {
+        if (b.dataset.take === 'all') layers.forEach(function (n, i) { setTimeout(function () { setPlug(n, true); stack(); }, motion ? i * 90 : 0); });
+        else { layers.forEach(function (n) { setPlug(n, false); }); stack(); }
+      });
     });
-    if (none) none.addEventListener('click', function () { layers.forEach(function (n) { setPlug(n, false); }); stack(); });
     if (layers.length) mark();
 
     // the exchange between an agent and the compiler

@@ -1,11 +1,12 @@
-<!--{"path":"frontend/","crumb":"Front end","title":"Skelpy front end: live UI in HTML and CSS, with no API calls","description":"Build reactive, real-time user interfaces in plain HTML and CSS. Skelpy screens need no fetch, no client cache and no state manager: the compiler sends what changed."}-->
+<!--{"path":"frontend/","crumb":"Skelpy Front","title":"Skelpy Front: live UI in HTML and CSS, with no API calls","description":"Skelpy Front is the module for screens, in place of React, Vue or Svelte. Build reactive, real-time user interfaces in plain HTML and CSS, with no fetch, no client cache and no state manager: the compiler sends what changed."}-->
 <!-- The idea of this page: the line strikes out the plumbing a live screen usually takes, and one line of template is left. -->
 <section class="hero hero--page">
   <div class="wrap">
     <div class="in hero__grid">
       <div class="hero__say">
+        {{modules:front}}
         <h1 class="rise is-in"><span class="rise__l">A front end with</span> <span class="rise__l">nothing to fetch.</span></h1>
-        <p class="lead rise__b">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <strong>The data is simply there, and it is always the latest.</strong></p>
+        <p class="lead rise__b"><strong>Skelpy Front</strong> is the screens of your product, in place of React, Vue, or Svelte. Write your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <strong>The data is simply there, and it is always the latest.</strong></p>
         <div class="acts rise__b">
           <a class="btn" href="{{base}}install/">Install Skelpy</a>
           <a class="btn btn--ghost" href="{{docs}}/reference.md#views">Views in the reference</a>
@@ -156,11 +157,11 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="two ind">
         <div class="say rise">
-          <h2 class="rise__l">Keep your back end. Take the screens.</h2>
-          <p class="lead rise__b">Skelpy screens speak one small, versioned protocol of data. Anything that speaks it can stand behind them: the Skelpy server, or the back end you already run, in the language it is already written in.</p>
+          <h2 class="rise__l">Keep your back end. Take Skelpy Front.</h2>
+          <p class="lead rise__b">Skelpy Front speaks one small, versioned protocol of data. Anything that speaks it can stand behind the screens: Skelpy Back, or the back end you already run, in the language it is already written in.</p>
         </div>
         <div class="stack">
-          <p class="joint" data-lit="20"><span class="chip">your back end</span><i class="lane-row__w"></i><span class="joint__by">the protocol of data</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy screens</span></p>
+          <p class="joint" data-lit="20"><span class="chip">your back end</span><i class="lane-row__w"></i><span class="joint__by">the protocol of data</span><i class="lane-row__w"></i><span class="chip chip--to">Skelpy Front</span></p>
           <ul class="ticks">
             <li><strong>The protocol of data</strong>, specified and versioned, for any server and any client. {{coming:protocol}}</li>
             <li><strong>The client library</strong> in WebAssembly for the browser: the connection, the calls, and the previews, for the framework you already use. {{coming:clients}}</li>
@@ -182,11 +183,11 @@
         <a class="next__card" href="{{base}}backend/">
           <i class="wa" data-wire="main" data-m="k" style="left:0;top:var(--next-y)"></i>
           <b>Next: the server those screens talk to.</b>
-          <span>Skelpy for the back end →</span>
+          <span>Skelpy Back →</span>
         </a>
       </div>
       <div class="acts ind">
-        <a class="btn btn--ghost" href="{{base}}adopt/">Adopt piece by piece</a>
+        <a class="btn btn--ghost" href="{{base}}adopt/">The four modules</a>
         <a class="btn btn--ghost" href="{{docs}}/reference.md#views">Views in the reference</a>
       </div>
     </div>

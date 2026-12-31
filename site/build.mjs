@@ -34,6 +34,7 @@ const pieces = {
   offline: ['G4'],
   native: ['H1', 'H2'], // native functions and native systems
   library: ['H3'], // the runtime as a library
+  devices: ['G2', 'G3', 'G4', 'H2', 'H3'], // every device that is not a browser: Skelpy Native
   tools: ['I1', 'I2'], // the language server, the formatter, and the debugger that replays
   e1: ['E1'], // the steps of the fast runtime
   e2: ['E2'],
@@ -45,15 +46,23 @@ const pieces = {
 // The version of the last release is written once, in Cargo.toml.
 const version = /^\[workspace\.package\][^[]*?^version = "([^"]+)"/ms.exec(readFileSync(join(here, '..', 'Cargo.toml'), 'utf8'))[1]
 
-const nav = [
+// Skelpy One is four modules. Each takes the place of one layer of a stack that exists, and can be taken alone. They
+// are named here once: the menu, the foot of every page, and the line of four stops on a module's own page
+// (`{{modules:front}}`) are drawn from this list. `piece` names the steps a module still waits for, if any.
+const modules = [
+  { id: 'front', path: 'frontend/', name: 'Front', holds: 'screens' },
+  { id: 'back', path: 'backend/', name: 'Back', holds: 'server' },
+  { id: 'store', path: 'database/', name: 'Store', holds: 'data' },
+  { id: 'native', path: 'native/', name: 'Native', holds: 'devices', piece: 'devices' },
+]
+// What every module is made of, and what is said about all of them.
+const base = [
   ['language/', 'Language'],
-  ['frontend/', 'Front end'],
-  ['backend/', 'Back end'],
-  ['database/', 'Database'],
-  ['native/', 'Devices'],
   ['privacy/', 'Privacy'],
   ['ai/', 'AI'],
   ['performance/', 'Speed'],
+]
+const after = [
   ['adopt/', 'Adopt'],
   ['roadmap/', 'Roadmap'],
 ]
@@ -163,7 +172,7 @@ function racedTable() {
 // How fast a piece runs beside the others: the back end was raced, and its page draws one program of the three. The
 // others have not been, and their pages say so in words: what will be measured, against whom, and that no number is
 // drawn until one exists.
-const pieceNames = { language: 'The language', frontend: 'The front end', backend: 'The back end', database: 'The database' }
+const pieceNames = { language: 'The language', ...Object.fromEntries(modules.map(({ path, name }) => [path.slice(0, -1), `Skelpy ${name}`])) }
 const list = (names) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
 function race(piece) {
   if (piece === 'backend') {
@@ -210,6 +219,22 @@ function measured(which) {
     .join('')}</ol>`
 }
 
+// `coming` is a tag until the piece is built and nothing after; `state` says which of the two it is.
+function tag(piece, how = 'coming') {
+  if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
+  if (!pieces[piece].every((id) => steps.get(id).done)) return '<span class="coming">Coming</span>'
+  return how === 'state' ? '<span class="coming coming--built">Built</span>' : ''
+}
+
+// The four modules as four stops on one line, which is Skelpy One. A module's own page marks its stop.
+function stops(here) {
+  if (here && !modules.some(({ id }) => id === here)) throw new Error(`no module is named ${here}`)
+  const each = modules
+    .map(({ id, path, name, holds, piece }) => `<li${id === here ? ' class="is-here"' : ''}><a href="${BASE}${path}"${id === here ? ' aria-current="page"' : ''}><b><span class="vh">Skelpy </span>${name}</b><span>${holds}</span></a>${piece ? tag(piece) : ''}</li>`)
+    .join('')
+  return `<nav class="mods rise__b" aria-label="The four modules of Skelpy One"><a class="mods__one" href="${BASE}adopt/">Skelpy One</a><ol>${each}</ol></nav>`
+}
+
 function fill(html) {
   return html
     .replace(/\{\{compare:(\w+)\}\}/g, (_, piece) => matrix(piece))
@@ -218,12 +243,8 @@ function fill(html) {
     .replace(/\{\{record:(\w+)\}\}/g, (_, part) => record(part))
     .replace(/\{\{races\}\}/g, races)
     .replace(/\{\{measured(?::([\d,-]+))?\}\}/g, (_, which) => measured(which))
-    .replace(/\{\{(coming|state):(\w+)\}\}/g, (_, how, piece) => {
-      if (!(piece in pieces)) throw new Error(`no piece is named ${piece}`)
-      // `coming` is a tag until the piece is built and nothing after; `state` says which of the two it is
-      if (!pieces[piece].every((id) => steps.get(id).done)) return '<span class="coming">Coming</span>'
-      return how === 'state' ? '<span class="coming coming--built">Built</span>' : ''
-    })
+    .replace(/\{\{modules(?::(\w+))?\}\}/g, (_, here) => stops(here))
+    .replace(/\{\{(coming|state):(\w+)\}\}/g, (_, how, piece) => tag(piece, how))
     .replaceAll('{{base}}', BASE)
     .replaceAll('{{repo}}', REPO)
     .replaceAll('{{docs}}', DOCS)
@@ -297,7 +318,11 @@ const before = `(function(c){c.add('js');if(!matchMedia('(prefers-reduced-motion
 
 function frame(one) {
   const url = ORIGIN + BASE + one.path
-  const links = nav.map(([path, name]) => `<a href="${BASE}${path}"${path === one.path ? ' aria-current="page"' : ''}>${name}</a>`).join('')
+  const link = ([path, name], said = name) => `<a href="${BASE}${path}"${path === one.path ? ' aria-current="page"' : ''}>${said}</a>`
+  const [language, ...rest] = base
+  const four = modules.map(({ path, name }) => [path, name])
+  const links = `${link(language)}<span class="nav__one" role="group" aria-labelledby="nav-one"><b id="nav-one">Skelpy One</b>${four.map(([path, name]) => link([path, name], `<span class="vh">Skelpy </span>${name}`)).join('')}</span>${[...rest, ...after].map((to) => link(to)).join('')}`
+  const sheet = `${link(language)}<div class="sheet__one" role="group" aria-labelledby="sheet-one"><p id="sheet-one"><b>Skelpy One</b> four modules, one program</p>${modules.map(({ path, name, holds }) => link([path, name], `<b><span class="vh">Skelpy </span>${name}</b><span>${holds}</span>`)).join('')}</div>${[...rest, ...after].map((to) => link(to)).join('')}`
   return `<!doctype html>
 <html lang="en">
 <head>
@@ -331,13 +356,13 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <header class="nav" id="nav">
 <div class="nav__in">
 <a class="brand" href="${BASE}" aria-label="Skelpy, home">${mark(28)}<span>Skelpy</span></a>
-<nav class="nav__links" aria-label="The pieces of Skelpy">${links}</nav>
+<nav class="nav__links" aria-label="Skelpy">${links}</nav>
 <div class="nav__end"><a class="nav__gh" href="${REPO}">GitHub</a><a class="btn btn--s" href="${BASE}install/">Install</a><button class="nav__menu" type="button" aria-expanded="false" aria-controls="sheet" id="menu-open"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="vh">Menu</span></button></div>
 </div>
 </header>
 <div class="sheet" id="sheet" hidden>
 <div class="sheet__top"><a class="brand" href="${BASE}">${mark(28)}<span>Skelpy</span></a><button class="nav__menu" type="button" id="menu-close"><svg viewBox="0 0 24 24" width="24" height="24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg><span class="vh">Close the menu</span></button></div>
-<nav class="sheet__links" aria-label="The pieces of Skelpy">${links}</nav>
+<nav class="sheet__links" aria-label="Skelpy">${sheet}</nav>
 <div class="sheet__end"><a class="btn" href="${BASE}install/">Install Skelpy</a><a class="btn btn--ghost" href="${REPO}">GitHub</a></div>
 </div>
 <main id="main">${one.body}</main>
@@ -345,7 +370,8 @@ ${one.hidden ? '<meta name="robots" content="noindex">' : `<link rel="canonical"
 <div class="wrap">
 <div class="foot__cols">
 <div class="foot__about"><a class="brand" href="${BASE}">${mark(28)}<span>Skelpy</span></a><p>One program for the screen, the server, the data, and the device. Open source, under the MIT licence.</p></div>
-<div class="foot__pieces"><h2>Pieces</h2><div class="foot__two">${links}</div></div>
+<div><h2>Skelpy One</h2>${four.map(([path, name]) => link([path, `Skelpy ${name}`])).join('')}${link(['adopt/', 'Take one module'])}</div>
+<div><h2>In every module</h2>${link(['language/', 'The language'])}${rest.map((to) => link(to)).join('')}</div>
 <div><h2>Learn</h2><a href="${BASE}install/">Install</a><a href="${DOCS}/guide.md">Guide</a><a href="${DOCS}/reference.md">Reference</a><a href="${DOCS}/errors.md">Every mistake, fixed</a><a href="${DOCS}/spec/grammar.md">Grammar</a></div>
 <div><h2>Project</h2><a href="${REPO}">GitHub</a><a href="${REPO}/releases/latest">Release ${version}</a><a href="${REPO}/blob/main/CHANGELOG.md">Changelog</a><a href="${BASE}roadmap/">Roadmap</a><a href="${REPO}/blob/main/CONTRIBUTING.md">Contribute</a></div>
 </div>

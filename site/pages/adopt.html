@@ -1,89 +1,83 @@
-<!--{"path":"adopt/","crumb":"Adopt","title":"Adopt Skelpy one piece at a time, inside the stack you have","description":"Use only the Skelpy front end, back end, database, device clients or language. See what each piece plugs into, and bring Skelpy into your stack without a rewrite."}-->
-<!-- The idea of this page: the line is your stack. A stretch of it is grey while the layer is yours and blue once it is
-     Skelpy's, and the reader decides which, layer by layer. -->
+<!--{"path":"adopt/","crumb":"Adopt","title":"Skelpy One: four modules you can adopt one at a time","description":"Skelpy One is four modules: Skelpy Front, Skelpy Back, Skelpy Store and Skelpy Native. Take one into the stack you already run, see what it takes the place of, and keep the rest."}-->
+<!-- The idea of this page: the line is your stack. A stretch of it is grey while the layer is yours and blue once a
+     module of Skelpy holds it, and the reader decides which, layer by layer. All four blue is Skelpy One. -->
 <section class="hero hero--page">
   <div class="wrap">
     <div class="in hero__grid">
       <div class="hero__say">
-        <h1 class="rise is-in"><span class="rise__l">Keep your stack.</span> <span class="rise__l">Add one piece.</span></h1>
-        <p class="lead rise__b">Nobody rewrites a working product for a new language, and nobody should. So Skelpy comes apart. The language, the screens, the server, the store, and the clients are separate pieces with specified edges. <strong>Take the one that solves today's problem. The rest of your stack does not notice.</strong></p>
+        <h1 class="rise is-in"><span class="rise__l">Keep your stack.</span> <span class="rise__l">Take one module.</span></h1>
+        <p class="lead rise__b">Nobody rewrites a working product for a new language, and nobody should. So Skelpy comes in four modules: <strong>Skelpy Front</strong> for the screens, <strong>Skelpy Back</strong> for the server, <strong>Skelpy Store</strong> for the data, <strong>Skelpy Native</strong> for the devices. Each takes the place of one layer of the stack you run. <strong>All four together are Skelpy One.</strong></p>
         <div class="acts rise__b">
           <a class="btn" href="{{base}}install/">Install Skelpy</a>
-          <a class="btn btn--ghost" href="#pieces">See the pieces</a>
+          <a class="btn btn--ghost" href="#modules">See the four modules</a>
         </div>
       </div>
-      <div class="fig mine" role="group" aria-label="Your stack, layer by layer. Press a layer to hand it to Skelpy, and press it again to take it back.">
-        <p class="fig__cap">your stack, on one line: press a layer</p>
+      <div class="fig mine" role="group" aria-label="A stack, layer by layer. Press a layer to hand it to a module of Skelpy, and press it again to take it back.">
+        <p class="fig__cap">a stack you may run today, on one line: press a layer</p>
         <ol class="mine__stack">
-          <li data-layer="front"><i class="wa" data-wire="main" data-m="k" data-seg="front" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="front" aria-pressed="true"><span class="plug__y">your screens</span><span class="plug__s">Skelpy screens</span></button></li>
-          <li data-layer="back"><i class="wa" data-wire="main" data-m="k" data-seg="back" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="back" aria-pressed="false"><span class="plug__y">your server</span><span class="plug__s">Skelpy server</span></button></li>
-          <li data-layer="data"><i class="wa" data-wire="main" data-m="k" data-seg="data" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="data" aria-pressed="false"><span class="plug__y">your database</span><span class="plug__s">Skelpy store</span></button></li>
-          <li data-layer="devices"><i class="wa" data-wire="main" data-m="k" data-seg="devices" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="devices" aria-pressed="false"><span class="plug__y">your mobile apps</span><span class="plug__s">Skelpy clients</span></button></li>
-          <li data-layer="rules"><i class="wa" data-wire="main" data-m="k" data-seg="rules" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="rules" aria-pressed="false"><span class="plug__y">your business rules</span><span class="plug__s">Skelpy language</span></button><i class="wa" data-wire="main" data-m="k" data-seg="off" style="left:var(--mx);top:100%"></i></li>
+          <li data-layer="front"><i class="wa" data-wire="main" data-m="k" data-seg="front" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="front" aria-pressed="true"><span class="plug__y">Vue</span><span class="plug__s">Skelpy Front</span></button></li>
+          <li data-layer="back"><i class="wa" data-wire="main" data-m="k" data-seg="back" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="back" aria-pressed="false"><span class="plug__y">TypeScript on Node</span><span class="plug__s">Skelpy Back</span></button></li>
+          <li data-layer="store"><i class="wa" data-wire="main" data-m="k" data-seg="store" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="store" aria-pressed="false"><span class="plug__y">MySQL</span><span class="plug__s">Skelpy Store</span></button></li>
+          <li data-layer="native"><i class="wa" data-wire="main" data-m="k" data-seg="native" style="left:var(--mx);top:0"></i><i class="node"></i><button type="button" class="swap" data-piece="native" aria-pressed="false"><span class="plug__y">Swift and Kotlin apps</span><span class="plug__s">Skelpy Native</span></button><i class="wa" data-wire="main" data-m="k" data-seg="off" style="left:var(--mx);top:100%"></i></li>
         </ol>
-        <p class="edge__sum" aria-live="polite" id="stack-sum"><b>Skelpy screens</b>, your server, your database, your mobile apps, your business rules.</p>
+        <p class="edge__sum" aria-live="polite" id="stack-sum"><b>Skelpy Front</b>, TypeScript on Node, MySQL, Swift and Kotlin apps.</p>
         <p class="edge__acts">
-          <button class="btn btn--s" type="button" id="take-all">Take all of it</button>
-          <button class="btn btn--s btn--ghost" type="button" id="take-none">Keep my whole stack</button>
+          <button class="btn btn--s" type="button" data-take="all">Take all four</button>
+          <button class="btn btn--s btn--ghost" type="button" data-take="none">Keep my whole stack</button>
         </p>
       </div>
     </div>
   </div>
 </section>
 
-<section class="sec" id="pieces">
+<section class="sec" id="modules">
   <div class="wrap">
     <div class="in">
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
-        <h2 class="rise__l">Seven ways in. Five of them are layers.</h2>
-        <p class="lead rise__b">Grey is yours, in the language it is in. Blue is Skelpy's. Switch any layer, here or above: <strong>the others stay exactly as they are.</strong></p>
+        <h2 class="rise__l">Four modules. Each&nbsp;one stands alone.</h2>
+        <p class="lead rise__b">A module is a part of Skelpy that takes the place of something you already run. Grey is yours, in the language it is in. Blue is Skelpy's. Switch any layer, here or above: <strong>the others stay exactly as they are.</strong></p>
       </div>
       <ol class="layers">
         <li class="layer" data-layer="front" data-lit>
           <i class="wa wa--l" data-wire="main" data-seg="front" style="top:0"></i><i class="node"></i>
-          <button type="button" class="swap" data-piece="front" aria-pressed="true"><span class="plug__y">your screens</span><span class="plug__s">Skelpy screens</span></button>
+          <button type="button" class="swap" data-piece="front" aria-pressed="true"><span class="plug__y">Vue</span><span class="plug__s">Skelpy Front</span></button>
           <dl>
+            <div><dt>in place of</dt><dd>Vue, React, or Svelte, with the state manager, the fetch code, and the socket code a live screen needs around them.</dd></div>
             <div><dt>you take</dt><dd><code>.skyview</code> screens and the client that keeps them live.</dd></div>
             <div><dt>it plugs into</dt><dd>Your own JavaScript components, as typed widgets, today. Your existing back end, in any language, through the protocol of data. {{coming:protocol}}</dd></div>
           </dl>
-          <a class="more" href="{{base}}frontend/">The front end →</a>
+          <a class="more" href="{{base}}frontend/">Skelpy Front →</a>
         </li>
         <li class="layer" data-layer="back" data-lit>
           <i class="wa wa--l" data-wire="main" data-seg="back" style="top:0"></i><i class="node"></i>
-          <button type="button" class="swap" data-piece="back" aria-pressed="false"><span class="plug__y">your server</span><span class="plug__s">Skelpy server</span></button>
+          <button type="button" class="swap" data-piece="back" aria-pressed="false"><span class="plug__y">TypeScript on Node</span><span class="plug__s">Skelpy Back</span></button>
           <dl>
+            <div><dt>in place of</dt><dd>A server in TypeScript, Elixir, or Rust: its routes, its permission checks, its transactions, and its code for live updates.</dd></div>
             <div><dt>you take</dt><dd>Effects, permissions, and live data, built into one server file.</dd></div>
             <div><dt>it plugs into</dt><dd>Your services, through gates and calls over HTTP, today. Your React, Vue, Svelte, Swift, or Kotlin app, through typed clients made from the program. {{coming:clients}}</dd></div>
           </dl>
-          <a class="more" href="{{base}}backend/">The back end →</a>
+          <a class="more" href="{{base}}backend/">Skelpy Back →</a>
         </li>
-        <li class="layer" data-layer="data" data-lit>
-          <i class="wa wa--l" data-wire="main" data-seg="data" style="top:0"></i><i class="node"></i>
-          <button type="button" class="swap" data-piece="data" aria-pressed="false"><span class="plug__y">your database</span><span class="plug__s">Skelpy store</span></button>
+        <li class="layer" data-layer="store" data-lit>
+          <i class="wa wa--l" data-wire="main" data-seg="store" style="top:0"></i><i class="node"></i>
+          <button type="button" class="swap" data-piece="store" aria-pressed="false"><span class="plug__y">MySQL</span><span class="plug__s">Skelpy Store</span></button>
           <dl>
+            <div><dt>in place of</dt><dd>MySQL or PostgreSQL for the data your product lives on, with the audit table and the erasure script written around them.</dd></div>
             <div><dt>you take</dt><dd>The durable log: replay, time travel, erasure by key.</dd></div>
-            <div><dt>it plugs into</dt><dd>PostgreSQL, MySQL, and SQLite beside it, today. Your own application, with the store as a library. {{coming:library}}</dd></div>
+            <div><dt>it plugs into</dt><dd>The SQL databases you keep, PostgreSQL, MySQL, and SQLite, beside it, today. Your own application, with the store as a library. {{coming:library}}</dd></div>
           </dl>
-          <a class="more" href="{{base}}database/">The database →</a>
+          <a class="more" href="{{base}}database/">Skelpy Store →</a>
         </li>
-        <li class="layer" data-layer="devices" data-lit>
-          <i class="wa wa--l" data-wire="main" data-seg="devices" style="top:0"></i><i class="node"></i>
-          <button type="button" class="swap" data-piece="devices" aria-pressed="false"><span class="plug__y">your mobile apps</span><span class="plug__s">Skelpy clients</span></button>
+        <li class="layer" data-layer="native" data-lit>
+          <i class="wa wa--l" data-wire="main" data-seg="native" style="top:0"></i><i class="node"></i>
+          <button type="button" class="swap" data-piece="native" aria-pressed="false"><span class="plug__y">Swift and Kotlin apps</span><span class="plug__s">Skelpy Native</span></button>
           <dl>
+            <div><dt>in place of</dt><dd>The API client, the sync code, and the offline queue inside each of your apps, written again for every device.</dd></div>
             <div><dt>you take</dt><dd>The client library, with offline built in.</dd></div>
-            <div><dt>it plugs into</dt><dd>Every browser, today. Native iOS and Android apps, terminals, and hardware. {{coming:clients}}</dd></div>
+            <div><dt>it plugs into</dt><dd>Every browser, today. Native iOS and Android apps, terminals, and hardware. {{coming:devices}}</dd></div>
           </dl>
-          <a class="more" href="{{base}}native/">The devices →</a>
-        </li>
-        <li class="layer" data-layer="rules" data-lit>
-          <i class="wa wa--l" data-wire="main" data-seg="rules" style="top:0"></i><i class="node"></i>
-          <button type="button" class="swap" data-piece="rules" aria-pressed="false"><span class="plug__y">your business rules</span><span class="plug__s">Skelpy language</span></button>
-          <dl>
-            <div><dt>you take</dt><dd>The compiler and its tools: <code>check</code>, <code>test</code>, <code>bench</code>, <code>doc</code>.</dd></div>
-            <div><dt>it plugs into</dt><dd>Any repository, today, for rules you want proven. Pure functions written in Rust, and the runtime as a library for any language that calls C. {{coming:library}}</dd></div>
-          </dl>
-          <a class="more" href="{{base}}language/">The language →</a>
+          <a class="more" href="{{base}}native/">Skelpy Native →</a>
           <i class="wa wa--l" data-wire="main" data-seg="off" style="top:100%"></i>
         </li>
       </ol>
@@ -92,18 +86,41 @@
   </div>
 </section>
 
-<section class="sec" id="doors">
+<section class="sec" id="one">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="ind">
+        <p class="coda adds" data-lit="60"><span data-mod="front">Front</span> <i>+</i> <span data-mod="back">Back</span> <i>+</i> <span data-mod="store">Store</span> <i>+</i> <span data-mod="native">Native</span> <span class="adds__is"><i>=</i> <b>Skelpy One.</b></span></p>
+        <div class="two two--top adds__say">
+          <h2 class="rise__l">All four are one program.</h2>
+          <div>
+            <p class="lead">Take all four and the edges between them are gone. No API between the screens and the server. No mapping between the server and the data. No second codebase for the devices. <strong>One program, one compiler, one thing to ship.</strong></p>
+            <div class="acts coda__acts">
+              <button class="btn" type="button" data-take="all">Take all four</button>
+              <a class="btn btn--ghost" href="{{base}}">See it as one program</a>
+            </div>
+          </div>
+        </div>
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="base">
   <div class="wrap">
     <div class="in">
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="two two--top ind">
         <div class="say rise">
-          <h2 class="rise__l">And two that touch no layer at all.</h2>
-          <p class="lead rise__b">Some of Skelpy is not a part of your product. It is a tool beside it, and you can use it this afternoon.</p>
+          <h2 class="rise__l">What every module is made of.</h2>
+          <p class="lead rise__b">Three things are not modules, because they take the place of nothing. They come with the first module you take, and with every one after it.</p>
         </div>
         <ul class="cmds doors">
-          <li data-lit="30"><code>map, person, processing, security, forget</code><span><strong>The privacy checks.</strong> Your review and your compliance work, today: put the part of the product that touches personal data in Skelpy, and get its records written. <a class="more" href="{{base}}privacy/">Privacy →</a></span></li>
-          <li data-lit="30"><code>skelpy mcp, skelpy agents</code><span><strong>The AI tooling.</strong> Any agent that speaks the Model Context Protocol, today. <a class="more" href="{{base}}ai/">Skelpy for AI agents →</a></span></li>
+          <li data-lit="30"><code>skelpy check, test, bench, doc</code><span><strong>The language.</strong> All four modules are written in it: typed, checked before it runs, and tested against a network that misbehaves. <a class="more" href="{{base}}language/">The language →</a></span></li>
+          <li data-lit="30"><code>map, person, processing, security, forget</code><span><strong>Privacy.</strong> The compiler follows personal data through every module, refuses a leak, and writes the records the law asks for. <a class="more" href="{{base}}privacy/">Privacy →</a></span></li>
+          <li data-lit="30"><code>skelpy mcp, skelpy agents</code><span><strong>AI tooling.</strong> Any agent that speaks the Model Context Protocol writes, checks, and fixes a module, today. <a class="more" href="{{base}}ai/">Skelpy for AI agents →</a></span></li>
         </ul>
       </div>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
@@ -123,7 +140,7 @@
         <li data-lit><i class="node"></i><h3>One live screen</h3><p>Pick the page your users keep refreshing: the board, the queue, the stock. Build it in Skelpy on the database you already have. Leave everything else alone.</p></li>
         <li data-lit><i class="node"></i><h3>One door in, one door out</h3><p>Your back end calls Skelpy through a gate, signed and delivered once. Skelpy calls your services through an outbox. Two systems, no shared mess.</p></li>
         <li data-lit><i class="node"></i><h3>The sensitive part</h3><p>Move what touches personal data, and let the compiler hold the line, write the GDPR record, and answer "who can see this?"</p></li>
-        <li data-lit><i class="node"></i><h3>The next piece, or not</h3><p>Each piece earns its place by itself. Skelpy never asks for the whole stack. It just keeps making the next piece the easy choice.</p></li>
+        <li data-lit><i class="node"></i><h3>The next module, or not</h3><p>Each module earns its place by itself. Skelpy never asks for the whole stack. It just keeps making the next module the easy choice, until the four of them are Skelpy One.</p></li>
       </ol>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
@@ -137,7 +154,7 @@
       <div class="two ind">
         <div class="say rise">
           <h2 class="rise__l">The edges are written down.</h2>
-          <p class="lead rise__b">A piece can stand alone only if its edges are specified, not implied. Skelpy's are: the grammar, the bytes of a value, the log, and the protocols each have a specification, and a conformance suite holds every build to them.</p>
+          <p class="lead rise__b">A module can stand alone only if its edges are specified, not implied. Skelpy's are: the grammar, the bytes of a value, the log, and the protocols each have a specification, and a conformance suite holds every build to them.</p>
         </div>
         <ul class="cmds specs" data-lit="40">
           <li><a class="more" href="{{docs}}/spec/grammar.md">The grammar →</a><span>Written once, and published for editors and for models.</span></li>

@@ -109,10 +109,15 @@ button[data-buy][aria-disabled="true"] { background: var(--tint); border-color: 
 .brand { display: inline-flex; align-items: center; gap: 10px; font: 800 1.3rem/1 var(--display); letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
 .brand:hover { color: var(--ink); }
 .brand--s { font-size: 1rem; gap: 8px; vertical-align: middle; }
-.nav__links { display: flex; gap: 2px; margin-inline: auto; }
+.nav__links { display: flex; align-items: center; gap: 2px; margin-inline: auto; }
 .nav__links a { padding: 9px 10px; border-radius: 8px; font: 500 .9375rem/1 var(--body); color: var(--ink-2); text-decoration: none; transition: color .15s, background-color .15s; }
 .nav__links a:hover { color: var(--ink); background: var(--tint); }
 .nav__links a[aria-current] { color: var(--blue-ink); }
+/* Skelpy One in the menu: the four modules sit together in one capsule, under the one name */
+.nav__one { display: flex; align-items: center; margin-inline: 6px; padding: 2px 3px 2px 14px; border: 1px solid var(--line); border-radius: 999px; }
+.nav__one > b { margin-right: 4px; font: 700 .875rem/1 var(--display); letter-spacing: -.01em; color: var(--ink); white-space: nowrap; }
+.nav__one a { border-radius: 999px; }
+.nav__one a[aria-current] { background: var(--tint); }
 .nav__end { display: flex; align-items: center; gap: 14px; }
 .nav__gh { font: 500 .9375rem/1 var(--body); color: var(--ink-2); text-decoration: none; padding: 9px 6px; }
 .nav__gh:hover { color: var(--ink); }
@@ -123,6 +128,13 @@ button[data-buy][aria-disabled="true"] { background: var(--tint); border-color: 
 .sheet .nav__menu { display: grid; }
 .sheet__links { display: grid; align-content: start; padding-top: 12px; }
 .sheet__links a { padding: 13px 4px; border-bottom: 1px solid var(--line); font: 700 1.5rem/1.1 var(--display); letter-spacing: -.02em; color: var(--ink); text-decoration: none; }
+.sheet__one { display: grid; grid-template-columns: 1fr 1fr; column-gap: 14px; padding: 15px 4px 4px; border-bottom: 1px solid var(--line); }
+.sheet__one p { grid-column: 1 / -1; font: 500 .9375rem/1.2 var(--body); color: var(--ink-2); }
+.sheet__one p b { margin-right: 8px; font: 700 1.5rem/1.1 var(--display); letter-spacing: -.02em; color: var(--blue-ink); }
+.sheet__one a { position: relative; display: grid; gap: 4px; padding: 13px 0 13px 24px; border-bottom: 0; font-size: 1.25rem; }
+.sheet__one a::before { content: ""; position: absolute; left: 2px; top: 18px; width: 12px; height: 12px; box-sizing: border-box; border-radius: 50%; border: 2.5px solid var(--blue); }
+.sheet__one a[aria-current]::before { background: var(--blue); }
+.sheet__one a > span { font: 500 .875rem/1.2 var(--body); letter-spacing: 0; color: var(--ink-2); }
 .sheet__end { display: grid; gap: 10px; padding-top: 20px; }
 
 /* The wire */
@@ -478,7 +490,7 @@ html.wired .chat.is-playing > :not(.is-shown), html.wired .term:not(.is-on) .cha
 .bars { display: grid; gap: 30px; margin-bottom: 40px; }
 .bars li { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) minmax(9.5em, auto); column-gap: clamp(20px, 4vw, 56px); row-gap: 8px; align-items: center; padding-left: var(--lane); }
 .bars .node { top: 14px; }
-.bars__what { grid-column: 1 / -1; padding-left: calc(var(--indent) - var(--lane)); font: 700 1.2rem/1.25 var(--display); transition: color .35s; }
+.bars__what { grid-column: 1 / -1; padding-left: calc(var(--indent) - var(--lane)); font: 700 1.2rem/1.3 var(--display); transition: color .35s; }
 .bars__was, .bars__now { grid-column: 1; display: grid; grid-template-columns: minmax(0, 1fr) 9.6em; align-items: center; gap: 12px; min-height: 22px; font: 400 .8125rem/1 var(--mono); color: var(--ink-2); white-space: nowrap; }
 .bars__was i, .bars__now i { display: block; height: 16px; border-radius: 0 4px 4px 0; transform-origin: left; transition: transform .3s; }
 /* a race in proportion: the pale bar always takes the same time, the blue one its true share of it */
@@ -517,7 +529,7 @@ html.wired .bars li:not(.is-on) .bars__what { color: var(--ink-2); }
 /* 6. Pieces */
 .bus { position: relative; --bus-y: 118px; height: 150px; margin-bottom: 28px; }
 .bus__sockets { position: absolute; inset: 0; }
-.plug { position: absolute; left: calc(var(--lane) + (100% - var(--lane) * 2) * var(--f)); top: 0; width: min(196px, 17.5%); height: 66px; margin-left: calc(min(196px, 17.5%) / -2); border-radius: 12px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink-2); font: 600 1rem/1.15 var(--body); display: grid; place-items: center; padding: 0 8px; z-index: 2; transform: translateY(0); transition: transform .6s var(--ease), background-color .3s, border-color .3s, color .3s; }
+.plug { position: absolute; left: calc(var(--lane) + (100% - var(--lane) * 2) * var(--f)); top: 0; width: min(216px, 20%); height: 66px; margin-left: calc(min(216px, 20%) / -2); border-radius: 12px; border: 1.5px solid var(--line); background: var(--paper); color: var(--ink-2); font: 600 1rem/1.15 var(--body); display: grid; place-items: center; padding: 0 8px; z-index: 2; transform: translateY(0); transition: transform .6s var(--ease), background-color .3s, border-color .3s, color .3s; }
 .plug:hover { border-color: var(--blue); color: var(--blue-ink); }
 .plug__pins { position: absolute; left: 50%; top: 100%; width: 22px; height: 26px; margin-left: -11px; border-inline: 3px solid currentColor; opacity: .55; transition: opacity .3s; }
 .plug::after { content: ""; position: absolute; left: 50%; top: calc(100% + 44px); width: 16px; height: 16px; margin: 0 0 0 -8px; border-radius: 50%; background: var(--paper); border: 3px solid var(--blue); transition: transform .6s var(--ease), background-color .3s; }
@@ -572,9 +584,7 @@ html.m .caret { animation: caret 1.1s steps(2, jump-none) infinite; }
 .prompt__card > .wa { margin-left: -17px; }
 
 .foot { border-top: 1px solid var(--line); padding-block: 56px 110px; font-size: .9375rem; color: var(--ink-2); }
-.foot__cols { display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1.5fr) repeat(2, minmax(0, 1fr)); gap: 32px clamp(24px, 4vw, 64px); margin-bottom: 40px; }
-.foot__two { columns: 2; column-gap: 24px; }
-.foot__two a { break-inside: avoid; }
+.foot__cols { display: grid; grid-template-columns: minmax(0, 1.5fr) repeat(4, minmax(0, 1fr)); gap: 32px clamp(20px, 3vw, 48px); margin-bottom: 40px; }
 .foot__about p { margin-top: 14px; max-width: 26em; }
 .foot h2 { font: 600 .8125rem/1.3 var(--mono); letter-spacing: 0; color: var(--ink); margin-bottom: 10px; }
 .foot__cols a:not(.brand) { display: block; padding: 5px 0; color: var(--ink-2); text-decoration: none; }
@@ -972,8 +982,8 @@ html.wired .pairs li:not(.is-on) .node { background: var(--paper); }
 
 /* ---------- Adopt: the line is your stack, grey where a layer is yours and blue where it is Skelpy's ---------- */
 .wire path.seg { transition: stroke .5s var(--ease); }
-html[data-yours~="front"] .wire path.seg--front, html[data-yours~="back"] .wire path.seg--back, html[data-yours~="data"] .wire path.seg--data, html[data-yours~="devices"] .wire path.seg--devices, html[data-yours~="rules"] .wire path.seg--rules { stroke: #aab5cf; }
-html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"] [data-layer="back"] > .node, html[data-yours~="data"] [data-layer="data"] > .node, html[data-yours~="devices"] [data-layer="devices"] > .node, html[data-yours~="rules"] [data-layer="rules"] > .node { background: var(--paper); border-color: #aab5cf; }
+html[data-yours~="front"] .wire path.seg--front, html[data-yours~="back"] .wire path.seg--back, html[data-yours~="store"] .wire path.seg--store, html[data-yours~="native"] .wire path.seg--native { stroke: #aab5cf; }
+html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"] [data-layer="back"] > .node, html[data-yours~="store"] [data-layer="store"] > .node, html[data-yours~="native"] [data-layer="native"] > .node { background: var(--paper); border-color: #aab5cf; }
 [data-layer] > .node { transition: background-color .4s, border-color .4s; }
 /* a layer's switch: both names in sight, the one that holds is filled */
 .swap { position: relative; z-index: 2; display: inline-grid; grid-template-columns: 1fr 1fr; align-items: stretch; min-height: 46px; padding: 3px; border: 1.5px solid var(--line); border-radius: 999px; background: var(--paper); font: 600 .9375rem/1.1 var(--body); color: var(--ink-2); transition: border-color .2s; }
@@ -1003,6 +1013,16 @@ html[data-yours~="front"] [data-layer="front"] > .node, html[data-yours~="back"]
 .layer dd { font-size: 1.0625rem; color: var(--ink-2); }
 .layer dd code { color: var(--ink); font-weight: 500; }
 .layer > .more { grid-column: 1; justify-self: start; margin-left: 4px; }
+/* the sum: a module's name is grey while its layer is yours, and the name of the whole comes on when all four are blue */
+.adds { margin-top: 0; max-width: none; display: flex; flex-wrap: wrap; align-items: baseline; gap: .1em .34em; font-size: clamp(2rem, 4.5vw, 4.2rem); }
+.adds [data-mod] { color: var(--blue); transition: color .45s; }
+.adds__is { white-space: nowrap; }
+.adds i { font-style: normal; font-weight: 500; color: #7f8cab; }
+.adds b { font-weight: 800; color: #7f8cab; transition: color .45s; }
+html:not(.js) .adds b, html[data-yours=""] .adds b { color: var(--ink); }
+html[data-yours~="front"] .adds [data-mod="front"], html[data-yours~="back"] .adds [data-mod="back"], html[data-yours~="store"] .adds [data-mod="store"], html[data-yours~="native"] .adds [data-mod="native"] { color: #7f8cab; }
+.adds__say { margin-top: clamp(28px, 5vh, 52px); }
+.adds__say h2 { font-size: clamp(1.7rem, 2.8vw, 2.5rem); }
 .doors li, .specs li { gap: 6px; padding: 18px 0; }
 .doors code { font-size: .8125rem; color: var(--blue-ink); }
 .doors strong { color: var(--ink); }
@@ -1126,6 +1146,25 @@ html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
 .lost__end { position: absolute; left: calc(0px - var(--gap) + 34px); right: 100%; top: 50%; border-top: 3px dashed #a9bbe8; margin-top: -1.5px; }
 .lost__end::before, .lost__end::after { content: ""; position: absolute; left: 0; top: -1.5px; width: 22px; height: 3px; margin: -1.5px 0 0 0; border-radius: 2px; background: var(--red); transform: rotate(45deg); box-shadow: 0 0 0 3px var(--paper); }
 .lost__end::after { transform: rotate(-45deg); box-shadow: none; }
+
+/* The four modules as four stops on one line, which is Skelpy One. A module's own page fills its stop. */
+.mods { display: grid; gap: 13px; justify-items: start; }
+.mods .mods__one { font: 700 1rem/1 var(--display); letter-spacing: -.01em; color: var(--blue-ink); text-decoration: none; }
+.mods .mods__one:hover { text-decoration: underline; text-underline-offset: 3px; }
+.mods ol { display: flex; }
+.mods li { position: relative; display: flex; align-items: flex-start; gap: 9px; padding: 21px 36px 0 0; }
+.mods li:last-child { padding-right: 0; }
+.mods li::before { content: ""; position: absolute; left: 0; right: 0; top: 5px; height: 3px; background: var(--blue); }
+.mods li:last-child::before { right: auto; width: 6px; }
+.mods li::after { content: ""; position: absolute; left: 0; top: 0; width: 13px; height: 13px; box-sizing: border-box; border-radius: 50%; background: var(--paper); border: 3px solid var(--blue); transition: background-color .2s; }
+.mods li.is-here::after, .mods li:hover::after { background: var(--blue); }
+.mods li.is-here::after { box-shadow: 0 0 0 4px #d6e2ff; }
+.mods a { display: grid; gap: 3px; color: var(--ink-2); text-decoration: none; }
+.mods a b { font: 600 .9375rem/1.2 var(--body); color: var(--ink); transition: color .15s; }
+.mods a > span { font: 400 .8125rem/1.2 var(--body); }
+.mods a:hover b, .mods .is-here b { color: var(--blue-ink); }
+.mods .is-here b { font-weight: 700; }
+.mods .coming { margin: -3px 0 0; padding: 4px 8px; font-size: .75rem; transform: none; }
 
 /* The line ends in the page that comes next */
 .onward { padding-bottom: clamp(72px, 10vh, 120px); }
@@ -1419,6 +1458,10 @@ html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
   .lost__to { left: -68px; }
   .lost__end { left: -44px; }
   .lost .dev { min-height: 210px; }
+  .mods { justify-items: stretch; }
+  .mods ol { justify-content: space-between; max-width: 420px; }
+  .mods li { padding-right: 14px; }
+  .adds { font-size: clamp(1.7rem, 8.4vw, 2.6rem); }
   /* shared by the pages of the pieces */
   .hero--page { min-height: 0; }
   .hero--page .hero__grid { grid-template-columns: minmax(0, 1fr); }
@@ -1434,7 +1477,7 @@ html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
   .next__card { min-height: 112px; padding: 20px; }
   .foot { padding-bottom: 96px; }
   .foot__cols { grid-template-columns: 1fr 1fr; }
-  .foot__about, .foot__pieces { grid-column: 1 / -1; }
+  .foot__about { grid-column: 1 / -1; }
   .foot__cols a:not(.brand) { padding: 9px 0; }
 }
 @media (max-width: 420px) {

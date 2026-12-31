@@ -193,7 +193,7 @@
       </div>
       <div class="say rise">
         <h2 class="rise__l">Your HTML. Your CSS. Live.</h2>
-        <p class="lead rise__b">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <strong>The data is simply there, and it is always the latest.</strong> <a class="more" href="{{base}}frontend/">The front end →</a></p>
+        <p class="lead rise__b">Write the screen. Only the screen. Your HTML, your CSS, a few holes for the values. No request, no loading flag, no cache to invalidate, no store to keep in sync. <strong>The data is simply there, and it is always the latest.</strong> <a class="more" href="{{base}}frontend/">Skelpy Front →</a></p>
         <ul class="ticks rise__b">
           <li><code>{stock}</code> shows a value, and stays right when it changes.</li>
           <li><code>@click</code>, <code>s-if</code>, <code>s-for</code>, <code>s-model</code> are the whole vocabulary.</li>
@@ -211,7 +211,7 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
         <h2 class="rise__l">The server you never write.</h2>
-        <p class="lead rise__b">Somebody presses buy. Six things happen. <strong>You wrote one of them.</strong> <a class="more" href="{{base}}backend/">The back end →</a></p>
+        <p class="lead rise__b">Somebody presses buy. Six things happen. <strong>You wrote one of them.</strong> <a class="more" href="{{base}}backend/">Skelpy Back →</a></p>
       </div>
       <div class="back__grid">
         <ol class="steps" id="steps">
@@ -256,7 +256,7 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
         <h2 class="rise__l">Every change kept. Any moment replayed.</h2>
-        <p class="lead rise__b">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. <a class="more" href="{{base}}database/">The database →</a></p>
+        <p class="lead rise__b">Every change your program ever made is an event in a durable log. Go back to any instant. Ask why a value is what it is. Replay a bug from production on your laptop. <a class="more" href="{{base}}database/">Skelpy Store →</a></p>
       </div>
 
       <div class="tl" id="replay" data-lit="40">
@@ -306,7 +306,7 @@
       <i class="wa wa--r" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split rise">
         <h2 class="rise__l">Every device is a window. {{coming:clients}}</h2>
-        <p class="lead rise__b">A browser tab. A phone. A terminal. A sensor on a factory floor. To Skelpy they are the same thing: a window onto one program, receiving exactly what it may see, live. <a class="more" href="{{base}}native/">Skelpy on devices →</a></p>
+        <p class="lead rise__b">A browser tab. A phone. A terminal. A sensor on a factory floor. To Skelpy they are the same thing: a window onto one program, receiving exactly what it may see, live. <a class="more" href="{{base}}native/">Skelpy Native →</a></p>
       </div>
       <div class="devs">
         <i class="wa wa--r" data-wire="main" style="top:-40px"></i>
@@ -510,38 +510,37 @@ shop.sky: ok
     <div class="in">
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
-        <h2 class="rise__l">Take all of it. Or take just one piece.</h2>
-        <p class="lead rise__b">Skelpy is not all or nothing. Every piece stands on its own and plugs into the stack you already run. Start with one. Keep everything else. Replace the rest when you are ready, or never. <a class="more" href="{{base}}adopt/">Adopt piece by piece →</a></p>
+        <h2 class="rise__l">Take Skelpy One. Or&nbsp;take one module.</h2>
+        <p class="lead rise__b">Skelpy is not all or nothing. It is four modules, and each takes the place of one layer of the stack you already run. Start with one. Keep everything else. <strong>All four together are Skelpy One.</strong> <a class="more" href="{{base}}adopt/">The four modules →</a></p>
       </div>
 
       <div class="bus" id="bus" data-lit="100">
         <i class="wa wa--l" data-wire="main" style="top:var(--bus-y)"></i>
         <i class="wa wa--r" data-wire="main" style="top:var(--bus-y)"></i>
-        <div class="bus__sockets" role="group" aria-label="Choose which layers are Skelpy's">
-          <button type="button" class="plug" style="--f:.1" data-piece="front" aria-pressed="true"><i class="plug__pins"></i><span class="plug__y">your screens</span><span class="plug__s">Skelpy screens</span></button>
-          <button type="button" class="plug" style="--f:.3" data-piece="back" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your server</span><span class="plug__s">Skelpy server</span></button>
-          <button type="button" class="plug" style="--f:.5" data-piece="data" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your database</span><span class="plug__s">Skelpy store</span></button>
-          <button type="button" class="plug" style="--f:.7" data-piece="devices" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your mobile apps</span><span class="plug__s">Skelpy clients</span></button>
-          <button type="button" class="plug" style="--f:.9" data-piece="rules" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your business rules</span><span class="plug__s">Skelpy language</span></button>
+        <div class="bus__sockets" role="group" aria-label="Choose which layers a module of Skelpy holds">
+          <button type="button" class="plug" style="--f:.125" data-piece="front" aria-pressed="true"><i class="plug__pins"></i><span class="plug__y">your screens</span><span class="plug__s">Skelpy Front</span></button>
+          <button type="button" class="plug" style="--f:.375" data-piece="back" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your server</span><span class="plug__s">Skelpy Back</span></button>
+          <button type="button" class="plug" style="--f:.625" data-piece="store" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your database</span><span class="plug__s">Skelpy Store</span></button>
+          <button type="button" class="plug" style="--f:.875" data-piece="native" aria-pressed="false"><i class="plug__pins"></i><span class="plug__y">your mobile apps</span><span class="plug__s">Skelpy Native</span></button>
         </div>
       </div>
 
       <div class="edge">
         <div class="edge__stack">
-          <p class="edge__sum" aria-live="polite" id="stack-sum">Skelpy screens, your server, your database, your mobile apps, your business rules.</p>
+          <p class="edge__sum" aria-live="polite" id="stack-sum"><b>Skelpy Front</b>, your server, your database, your mobile apps.</p>
           <p class="edge__acts">
-            <button class="btn btn--s" type="button" id="take-all">Take all of it</button>
-            <button class="btn btn--s btn--ghost" type="button" id="take-none">Keep my whole stack</button>
+            <button class="btn btn--s" type="button" data-take="all">Take all four</button>
+            <button class="btn btn--s btn--ghost" type="button" data-take="none">Keep my whole stack</button>
           </p>
         </div>
         <div class="edge__notes" aria-live="polite">
           <p class="edge__cap">where it plugs in</p>
-          <p data-note="none" hidden>Nothing changes until you say so. Press a layer on the line and see where it plugs in.</p>
-          <p data-note="front">Your back end stays, in whatever language it is in, and feeds the screens through the protocol of data. Your own JavaScript components come along as typed widgets. {{coming:protocol}}</p>
-          <p data-note="back" hidden>Your React, Vue, Svelte, Swift, or Kotlin app stays, and talks to it through typed clients made from the program. Your other services are reached through gates and calls over HTTP. {{coming:clients}}</p>
-          <p data-note="data" hidden>PostgreSQL, MySQL, and SQLite stay beside it. Your own application uses the store as a library: replay, time travel, erasure by key. {{coming:library}}</p>
-          <p data-note="devices" hidden>The server you already run stays. Native iOS and Android apps, terminals, and hardware get one client library, with offline built in. {{coming:clients}}</p>
-          <p data-note="rules" hidden>Any repository stays as it is. The rules you want proven become pure functions, checked and tested by the compiler, and called from Rust or anything that calls C. {{coming:library}}</p>
+          <p data-note="none" hidden>Nothing changes until you say so. Press a layer on the line and see which module takes its place.</p>
+          <p data-note="front"><strong>Skelpy Front</strong> takes the place of React, Vue, or Svelte. Your back end stays, in whatever language it is in, and feeds the screens through the protocol of data. Your own JavaScript components come along as typed widgets. {{coming:protocol}}</p>
+          <p data-note="back" hidden><strong>Skelpy Back</strong> takes the place of the server you write by hand. Your React, Vue, Svelte, Swift, or Kotlin app stays, and talks to it through typed clients made from the program. Your other services are reached through gates and calls over HTTP. {{coming:clients}}</p>
+          <p data-note="store" hidden><strong>Skelpy Store</strong> takes the place of the database your product lives on. PostgreSQL, MySQL, and SQLite stay beside it, and your own application uses it as a library: replay, time travel, erasure by key. {{coming:library}}</p>
+          <p data-note="native" hidden><strong>Skelpy Native</strong> takes the place of the API client and the sync code inside each app. The server you already run stays. Native iOS and Android apps, terminals, and hardware get one client library, with offline built in. {{coming:devices}}</p>
+          <p data-note="one" hidden><strong>Skelpy One.</strong> All four modules, and the edges between them are gone: no API between the screens and the server, no mapping between the server and the data, no second codebase for the devices.</p>
         </div>
       </div>
       <i class="wa wa--r" data-wire="main" style="top:100%"></i>
@@ -562,7 +561,7 @@ shop.sky: ok
         <div class="faq__list">
           <details><summary>What is Skelpy?</summary><p>Skelpy is an open-source programming language in which the server and the screens are one program. A <code>.sky</code> file holds the data, what is worked out from it, what may change it, the tests, and the rules on who may see what. A <code>.skyview</code> file holds a screen, in HTML with any CSS. The compiler checks every rule before the program runs.</p></details>
           <details><summary>Is Skelpy a framework on top of JavaScript?</summary><p>No. Skelpy is a language of its own, with its own compiler, its own runtime, and its own store, written in Rust and shipped as a single binary. The screen in the browser runs on WebAssembly.</p></details>
-          <details><summary>Can I use only one part of Skelpy in my existing stack?</summary><p>Yes, that is the plan of the language. The front end, the back end, the data store, the device clients, and the language itself are pieces that stand alone and plug into other stacks. <a href="#pieces">The pieces above</a> say what each one connects to.</p></details>
+          <details><summary>Can I use only one part of Skelpy in my existing stack?</summary><p>Yes, that is the plan. Skelpy comes in four modules: Skelpy Front for the screens, Skelpy Back for the server, Skelpy Store for the data, and Skelpy Native for the devices. Each one stands alone and plugs into other stacks, and all four together are Skelpy One. <a href="#pieces">The modules above</a> say what each one connects to.</p></details>
           <details><summary>Do I have to leave my database?</summary><p>No. A Skelpy program reads and writes PostgreSQL, MySQL, and SQLite, and <code>skelpy check --db</code> asks the database about every statement before the program runs. Skelpy's own durable log is there when you want a store that replays.</p></details>
           <details><summary>How does Skelpy protect personal data?</summary><p>A person's data has its own kind, <code>Personal[T]</code>. The compiler follows it wherever it goes and refuses a program that would send it where it must not go. <code>forget caller</code> erases a person from the log and from every copy of it.</p></details>
           <details><summary>Does Skelpy work with AI coding agents?</summary><p>Yes. <code>skelpy mcp</code> serves the language, its documentation, and its checker to an agent over the Model Context Protocol, and the grammar is published as GBNF and Lark for constrained decoding.</p></details>
