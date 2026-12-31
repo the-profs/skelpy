@@ -422,6 +422,7 @@ Skelpy is at its best where several windows look at data that changes: a board, 
 | [Roadmap](docs/roadmap.md) | What comes next, phase by phase |
 | [Research](docs/research.md) | What would make Skelpy worth choosing, with sources |
 | [Measure](docs/measure.md) | How well an AI model writes Skelpy compared with TypeScript |
+| [The comparison](docs/compare.md) | The programs of `projects/` beside the same programs on Node.js, Phoenix, and axum, under one load |
 
 ## Contributing
 

@@ -3,7 +3,8 @@
 //! key each row answers to, its `id` or itself, so a row of a collection is found, changed, or dropped at the cost of
 //! the rows on its path, and not of the rows the collection holds. The index is made the second time a list is asked
 //! for a row by its key, and carried by each change to the list it makes. A list may also be indexed by what a field of
-//! its rows holds, as the rows of an organisation are found by its field, made when first asked and carried as well.
+//! its rows holds, as the rows of an organisation are found by its field, made when first asked and carried as well; a
+//! program's own walk of the rows that hold a value in a field has it made the second time (`kept_under`).
 
 use super::Value;
 use super::order::{SortKey, sort_key};
@@ -234,6 +235,8 @@ struct Inner {
     rows: Tree<u64, Value>,
     index: OnceLock<Index>,
     asked: AtomicBool,
+    // The fields a walk asked the list by, or a list this one was made from, each a bit by its name (`kept_under`).
+    walked: AtomicU64,
     fields: OnceLock<Mutex<Fields>>,
     orders: OnceLock<Mutex<Vec<OrderIndex>>>,
 }
@@ -313,7 +316,8 @@ impl List {
         if let Some(orders) = orders {
             let _ = ordered.set(Mutex::new(orders));
         }
-        List(Arc::new(Inner { rows, index: lock, asked: AtomicBool::new(false), fields: by, orders: ordered }))
+        let (asked, walked) = (AtomicBool::new(false), AtomicU64::new(0));
+        List(Arc::new(Inner { rows, index: lock, asked, walked, fields: by, orders: ordered }))
     }
 
     /// The rows at the places `from` to `from + count` in the order a flow sorts them by a field, as `sort_key` orders
@@ -391,6 +395,36 @@ impl List {
                 Found { rows: List::of(Tree::from_sorted(both), None), alike: false }
             }
         }
+    }
+
+    /// The rows a walk that tests each goes over in place of every row, when it keeps only those whose field holds a key:
+    /// what `found` finds. None of a short list and of what is no key, and none the first time a list is asked so by a
+    /// field no index was made of, which it notes: the next time, the index is made, of this list or of one made from it
+    /// by a change. So a collection, which is walked turn after turn, is read through the index, and a list a program
+    /// makes on its way and reads once is read as it is, with no index made of it for that.
+    #[must_use]
+    pub fn kept_under(&self, field: &str, key: &Value) -> Option<List> {
+        RowKey::of_field(key).filter(|_| self.len() >= SMALL)?;
+        // Two fields may share a bit, and the index of one is then made the first time: nothing is found wrong by it.
+        let bit = 1 << (hashed(0, field.as_bytes()) % 64);
+        let first = self.0.walked.fetch_or(bit, Ordering::Relaxed) & bit == 0;
+        if first && !self.indexed_by(field) {
+            return None;
+        }
+        Some(self.found(field, key).rows)
+    }
+
+    // Whether an index of a field was made.
+    fn indexed_by(&self, field: &str) -> bool {
+        self.0.fields.get().is_some_and(|fields| {
+            fields.lock().unwrap_or_else(PoisonError::into_inner).iter().any(|(name, _)| **name == *field)
+        })
+    }
+
+    // What walks asked this list by is known of a list made from it.
+    fn walked_as(self, earlier: &List) -> List {
+        self.0.walked.fetch_or(earlier.0.walked.load(Ordering::Relaxed), Ordering::Relaxed);
+        self
     }
 
     /// How many rows `found` finds.
@@ -490,7 +524,7 @@ impl List {
             || (was.fields.get().is_some() && now.fields.get().is_none())
             || (was.orders.get().is_some() && now.orders.get().is_none());
         if !behind || slots.len() > earlier.len() / CARRIED + SMALL {
-            return self;
+            return self.walked_as(earlier);
         }
         let row = |list: &List, slot: &Slot| list.0.rows.get(&slot.0).cloned();
         slots.iter().fold(earlier.clone(), |list, slot| {
@@ -779,7 +813,7 @@ impl List {
             Some(now) => self.0.rows.insert(number, now),
             None => self.0.rows.remove(&number),
         };
-        List::with_indexes(rows, index, fields, orders)
+        List::with_indexes(rows, index, fields, orders).walked_as(self)
     }
 
     /// The list with the row in a slot replaced, in its place.
@@ -814,7 +848,7 @@ impl List {
             let number = *rows.nth(at)?.0;
             rows.put(number, value);
         }
-        Some(List::with_indexes(rows, None, None, None))
+        Some(List::with_indexes(rows, None, None, None).walked_as(self))
     }
 
     /// This list with the value at a place replaced, where it has one: one nothing else holds, and that no index was made
@@ -1445,6 +1479,48 @@ mod tests {
         let slots = far.apart_from(&list).expect("the slots apart");
         assert_eq!(slots.len(), 1_001);
         assert_eq!(far.clone().following(&list, &slots).look_for(&Value::Int(9_000)).1, 9_001);
+    }
+
+    // A walk that keeps the rows of a key is given every row the first time it asks a list by a field, and the rows the
+    // index has under the key from the second, of that list and of the lists a change makes from it: so a list made
+    // again each time it is read is never indexed for a walk, and a collection is.
+    #[test]
+    fn a_walk_is_given_the_rows_under_a_key_the_second_time_a_list_is_asked_by_the_field() {
+        let made = || (0..500).map(|n| row(n, n % 9)).collect::<List>();
+        let fours = |list: &List| list.iter().filter(|row| row.field("n") == Some(&Value::Int(4))).count();
+        let list = made();
+        assert!(list.kept_under("n", &Value::Int(4)).is_none());
+        assert!(list.stamp("n", &Value::Int(4)).is_none(), "no index is made the first time");
+        let under = list.kept_under("n", &Value::Int(4)).expect("the second time");
+        assert_eq!((under.len(), fours(&under)), (56, 56));
+        // In the order of the list, as going over every row gives them.
+        let walked: Vec<Value> = list.iter().filter(|row| row.field("n") == Some(&Value::Int(4))).cloned().collect();
+        assert_eq!(under.to_vec(), walked);
+        assert_eq!(list.kept_under("n", &Value::Int(77)).map(|none| none.len()), Some(0));
+        // One made the same way was not asked, and neither was this one by another field.
+        assert!(made().kept_under("n", &Value::Int(4)).is_none());
+        assert!(list.kept_under("id", &Value::Int(4)).is_none());
+        // What was asked once is known of the list a write makes, and of one that follows it.
+        let asked = made();
+        assert!(asked.kept_under("n", &Value::Int(4)).is_none());
+        let written = asked.set(asked.slot_at(3).expect("a slot"), row(3, 4)).push(row(500, 4));
+        assert_eq!(written.kept_under("n", &Value::Int(4)).map(|under| under.len()), Some(58));
+        let again = made();
+        assert!(again.kept_under("n", &Value::Int(4)).is_none());
+        let apart = again.slice(0, 250).concat(&again.slice(250, 500)).following(&again, &[]);
+        assert_eq!(apart.kept_under("n", &Value::Int(4)).map(|under| under.len()), Some(56));
+        // The index goes on with each change, as that of a flow does.
+        let changed = written.set(written.slot_at(4).expect("a slot"), row(4, 5));
+        assert_eq!(changed.kept_under("n", &Value::Int(4)).map(|under| under.len()), Some(57));
+        assert_eq!(changed.kept_under("n", &Value::Int(4)).map(|under| fours(&under)), Some(57));
+        // An index a flow made is one a walk reads the first time.
+        let shown = made();
+        assert_eq!(shown.found("n", &Value::Int(4)).rows.len(), 56);
+        assert_eq!(shown.kept_under("n", &Value::Int(4)).map(|under| under.len()), Some(56));
+        // A short list is read as it is however often it is asked, and so is any by what is no key.
+        let short: List = (0..20).map(|n| row(n, n % 9)).collect();
+        assert!((0..3).all(|_| short.kept_under("n", &Value::Int(4)).is_none()));
+        assert!((0..3).all(|_| list.kept_under("n", &Value::List(List::new())).is_none()));
     }
 
     // A value put anywhere in a list, or taken out of it, by its parts joined again, makes the list a vector with the

@@ -240,6 +240,11 @@ fn ends_early(body: &Expr) -> bool {
     found
 }
 
+// What a place holds, which is read there as often as it is asked for.
+fn stays(src: Src) -> Src {
+    if let Src::Take(slot) = src { Src::Slot(slot) } else { src }
+}
+
 // The field a body reads of the row it is given and nothing else, `l.price` of `l`: one that is no person's, whose
 // forgotten value the code says nothing of.
 fn row_field<'e>(item: &str, body: &'e Expr) -> Option<&'e str> {
@@ -491,10 +496,22 @@ impl Builder<'_> {
     }
 
     // A walk of a list begun, once it is found to be one. Those beside it are worked out after it, and their walks begun
-    // before its own, which is the innermost.
-    fn walk(&mut self, list: &Expr, word: &str, others: &[&Expr]) -> Over {
+    // before its own, which is the innermost. Where every row it is walked for holds a value in a field, one of `under`,
+    // the rows walked are those the list keeps under it, the fewest of them (`List::kept_under`).
+    fn walk(&mut self, list: &Expr, word: &str, others: &[&Expr], under: &[(&str, &Expr)]) -> Over {
         let before = self.next;
-        let src = self.src(list);
+        let mut src = self.src(list);
+        if !under.is_empty() {
+            let (whole, found) = (stays(src), self.slot());
+            self.op(Op::Move { dst: found, src: whole });
+            for (field, key) in under {
+                let (field, kept) = (self.code.str(*field), self.next);
+                let key = self.src(key);
+                self.op(Op::Under { found, list: whole, field, key });
+                self.next = kept;
+            }
+            src = Src::Slot(found);
+        }
         let beside = self.beside(others);
         self.next = before;
         let text = self.code.str(format!("{word} expects a list"));
@@ -506,7 +523,7 @@ impl Builder<'_> {
     fn beside(&mut self, others: &[&Expr]) -> u16 {
         let around = self.loops;
         for other in others {
-            self.walk(other, "zip", &[]);
+            self.walk(other, "zip", &[], &[]);
             self.loops += 1;
         }
         std::mem::replace(&mut self.loops, around) - around
@@ -1409,8 +1426,8 @@ impl Builder<'_> {
     }
 
     // What a loop goes over, worked out once: the numbers of a range written there, or a list, whose walk is begun.
-    fn over(&mut self, list: &Expr, word: &str, others: &[&Expr]) -> Over {
-        let ExprKind::Range { from, to } = &list.kind else { return self.walk(list, word, others) };
+    fn over(&mut self, list: &Expr, word: &str, others: &[&Expr], under: &[(&str, &Expr)]) -> Over {
+        let ExprKind::Range { from, to } = &list.kind else { return self.walk(list, word, others, under) };
         let at = self.slot();
         self.into(from, at);
         let to = match self.src(to) {

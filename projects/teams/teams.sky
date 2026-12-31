@@ -72,19 +72,16 @@ effect copy_name(name: Text) locks company_names {
   company_names[tenant] <- Company { id: tenant, name: name }
 }
 
-effect join(person: Id) {
-  allow caller == clock
-  let id = Id.new()
-  members[id] <- Member { id: id, person: person }
-}
-
+// The member is written by the effect that looked for one, which holds the members meanwhile: two members who add
+// one person at once make one member of them.
 effect add_member(number: Text) locks members {
   allow anyone
   let some(person) = Id.parse(number) else { reject "a number is 32 letters and digits" }
   if members.count(|m| m.person == person) > 0 {
     reject "already a member"
   }
-  after 0.ms join(person)
+  let id = Id.new()
+  members[id] <- Member { id: id, person: person }
 }
 
 effect add_project(title: Text) -> Id {

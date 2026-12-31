@@ -338,10 +338,13 @@ last; a store with a root at event 0 and no segment is given its first.
 
 A write the disk refuses, as when it is full, is cut away again, so the segment ends at the last frame that was whole,
 and so is one written that could not be made durable: the commit it was of is answered `unavailable`, and the log takes
-no more until it is opened again, as a server does by itself ([a disk that refuses](../reference.md#the-log)). A `forget`, once its event is on disk, takes the checkpoints away, then writes each
-segment that holds an event it clears again, whole, to the segment's name and `.tmp`, made durable and renamed over it:
-the index of a full one is deleted before and written after, and an index that is not there, or does not say where an
-event is, is made again from its segment. A copy is
+no more until it is opened again, as a server does by itself ([a disk that refuses](../reference.md#the-log)). A `forget` writes no frame
+again: once its event is on disk it deletes its people's keys ([the keys](#the-keys)), and what was sealed with them, in
+the segments, in the checkpoints, and in the archive, is read as `forgotten` by every reader from then on. So a segment
+only grows, and a full one is never written again. A build before this one wrote each segment that held an event a
+`forget` cleared again, whole, with `forgotten` where the value was, and took the checkpoints away: a store it wrote is
+read by the same rules. An index that is not there, or does not say where an event is, is made again from its segment.
+A copy is
 the root, the checkpoints, the segments, the last up to its last frame that reads, and the archive, whose chain it
 holds and whose links a reader checks. A copy made while a server writes lists and reads `segments/` before the archive,
 then the chain and the archive's files, each held to the length and hash the chain's last record of it says; the archive
@@ -369,9 +372,7 @@ it, and room is asked for again then. A last segment whose file ends where its f
 left for the next when room is ready, though it is not full, unless it holds frames that take less than a sixty-fourth
 of a segment. One that begins `SKS1` is left at the next write whatever it holds, with room ready or without. A segment
 left with room it did not use is cut to its frames before the next is begun, so only the last segment is longer than
-its frames. A `forget` that writes the last segment again writes it in the room, when room is ready, and the zeros not
-written over follow its frames; with no room ready, or when the segment begins `SKS1`, it is written as any other, and
-ends where its frames do. A file `ahead` that is
+its frames. A file `ahead` that is
 not as long as a segment, or holds anything but zeros after its first 12 bytes, where a stop may have left the head of
 a segment, is taken away and made again; one beside a store that makes no room is left as it is. A copy of the log and
 [the log before a change](#the-log-before-a-change) hold the last segment up to its last frame, and neither `ahead`
@@ -504,8 +505,8 @@ listing that folder alone, empty when nothing stopped, and opening costs nothing
 `check --log`, `why`, `person`, `--at`, finishes the same in memory and writes nothing. A record of a segment whose file
 is not there, while its `bytes` say one is, is damage.
 
-A `forget` does not write an archived segment again: a person's values there are sealed with their keys, which it
-deletes, so nothing of them is read. The chain holds as it was.
+A `forget` changes nothing of the archive, as it changes nothing of the segments: a person's values there are sealed
+with their keys, which it deletes, so nothing of them is read. The chain holds as it was.
 
 A program that says how long its log is kept, `log keep 2.years`, has the events of the archive that are older removed,
 and only those that hold nothing of a person's that still opens: no sealed value whose key the log still holds. Once the
@@ -543,8 +544,10 @@ transaction of its own, when the log has grown by 1000 frames and as many bytes 
 processes wrote them, but for its `marks`, which
 are of the events since the archive and would space checkpoints further apart the further apart they are; the last two
 are kept. A
-`forget`, and a log written whole, take them all away, since they hold what was cleared; a `forget` of a store writes one
-of the state after it first, so the log opens from a checkpoint of its own. A checkpoint that cannot be
+log written whole takes them all away, and so does a `forget` in SQLite, since they hold what was cleared. A `forget` of
+a store leaves them as they are: a person's values in a checkpoint are sealed with their keys, as in an event, so a log
+opened from one taken before the `forget` reads them as `forgotten`, and then the `forget`, among the events after it. A
+checkpoint that cannot be
 read, or does not fit the log, is passed over, and the log is read whole: none is ever needed to be right.
 
 Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of its key, a text, and its value:
@@ -566,7 +569,7 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `gateKeys` | Empty; in a checkpoint of a format before 6, every key of a crossing taken, `cross\0...`, as its text. One written before `gateHours` holds here the keys of the gates' calls too, `<gate>\0<key>`, without their times; a reader takes each as taken at the checkpoint's time |
 | `released` | What each delivery let go of, a map of lists of lists of texts |
 | `deliveries` | Each message this log took from another, `{key, subjects}`, the people in its arguments by hex |
-| `marks` | Where each person's values are in the events before it that the archive did not hold when it was written, `log:<seq>` and the rows under it, a map by the hex of the person: a `forget` clears those of the archive by deleting the person's keys, and `archive/kept` says which of its segments a retention looks at again |
+| `marks` | Where each person's values are in the events before it that the archive did not hold when it was written, `log:<seq>` and the rows under it, a map by the hex of the person: a `forget` clears them in the events a world holds, and every one on the disk by deleting the person's keys, and `archive/kept` says which of its segments a retention looks at again |
 | `answered` | The event that answered each call by its key, a map, of the calls answered in the thirty days before it whose window has not said it heard the answer ([protocols](protocols.md#what-a-window-sends)); one before that, or heard, is let go of |
 | `answeredHours` | The hours those calls were answered in, each a list of its start, a multiple of 3600000, and the `seq` of the first event that answered one in it, in order, so a reader lets an id go thirty days after it was answered, within the hour, and not thirty days after it read the checkpoint. Without it, as in a format before 6, each is taken as answered at the checkpoint's `time` |
 | `everyLast` | When the clock last ran each job of `every`, by `job:` and its key, and each effect that no event says a job of, by `clock:` and its name, a map |

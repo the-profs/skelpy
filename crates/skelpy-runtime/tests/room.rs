@@ -1,9 +1,9 @@
 //! The room of a segment made ahead of its frames, and the writes of a segment that say where they begin
 //! (docs/design/disk.md, "A commit that waits for its own bytes"): frames written over zeros read back, the log opens
 //! with its room and goes on in it, room a segment did not use is cut away before the next begins, a stop at any change
-//! of beginning a segment in its room leaves a log that opens, the last segment written again has room after, a copy
-//! and what a log keeps of itself hold the frames and not the room, a frame written again says of its write what it
-//! said, and the last segment of a build before is read by its own rule and never appended to.
+//! of beginning a segment in its room leaves a log that opens, a copy and what a log keeps of itself hold the frames
+//! and not the room, the first frame of a write says so, and the last segment of a build before is read by its own
+//! rule and never appended to.
 //!
 //! Room is made ahead on Linux alone (`MADE_AHEAD`), and the tests of the room a store makes say nothing elsewhere:
 //! they return at once. What a store does with a segment that has room is the same on every system, and is tested on
@@ -129,20 +129,12 @@ fn done(dir: &Path) {
     fs::remove_dir_all(dir.parent().expect("the folder of the test")).expect("it goes");
 }
 
-// An event written again by a forget: its name changed.
-fn lifted(value: Value) -> Value {
-    match value.field("seq") {
-        Some(Value::Int(seq)) => rec(vec![("seq", Value::Int(*seq)), ("name", Value::text("lifted"))]),
-        _ => value,
-    }
-}
-
 // What a store does with a segment that has room, on any system. Room it did not use is cut away before the next
-// segment begins; a write the disk refuses is cut away with the room, and the store goes on where its frames end; the
-// last segment written again with no room made ends where its frames do; and a copy, and what a log keeps of itself,
-// hold the frames and not the room, nor a file still under the name it is made by.
+// segment begins; a write the disk refuses is cut away with the room, and the store goes on where its frames end; and
+// a copy, and what a log keeps of itself, hold the frames and not the room, nor a file still under the name it is
+// made by.
 #[test]
-fn a_segment_with_room_is_cut_copied_and_written_again_as_its_frames_on_any_system() {
+fn a_segment_with_room_is_cut_and_copied_as_its_frames_on_any_system() {
     let (dir, mut store) = with_zeros("zeros-unused", 4096);
     store.set_segment_bytes(700);
     let mut next = 4;
@@ -169,15 +161,6 @@ fn a_segment_with_room_is_cut_copied_and_written_again_as_its_frames_on_any_syst
     assert_eq!(frames_of(&dir, Reading::FromCheckpoint), (events(1, 6), None));
     done(&dir);
 
-    let (dir, mut store) = with_zeros("zeros-again", 4096);
-    store.rewrite(&[2], &mut lifted).expect("written again");
-    assert_eq!(segments(&dir)[0].1.len() as u64, store.written());
-    commit(&mut store, &events(4, 4));
-    drop(store);
-    let (frames, cut) = frames_of(&dir, Reading::FromCheckpoint);
-    assert_eq!((frames.len(), frames[1].field("name"), cut), (4, Some(&Value::text("lifted")), None));
-    done(&dir);
-
     let (dir, store) = with_zeros("zeros-copied", 4096);
     let written = usize::try_from(store.written()).expect("a length");
     fs::write(dir.join("segments").join("0000000000000001.idx.tmp"), [1; 40]).expect("a file");
@@ -196,56 +179,6 @@ fn a_segment_with_room_is_cut_copied_and_written_again_as_its_frames_on_any_syst
         }
     }
     done(&dir);
-}
-
-// A segment the disk refused to write again is as it was, or written again whole, and the store that goes on reads
-// every event of it either way: what it holds of the segment is what the disk holds.
-#[test]
-fn a_segment_the_disk_refused_to_write_again_is_read_by_the_store_that_goes_on() {
-    for only in 1..60 {
-        let dir = scratch(&format!("again-refused-{only}")).join("app.sky.log");
-        let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(400);
-        let mut next = 1;
-        while segments(&dir).len() < 2 {
-            commit(&mut store, &events(next, next + 2));
-            next += 3;
-        }
-        // Every event of the full segment is made shorter: the segment loses more than a frame, so a store that took
-        // it for written again when it was not would not read to its end.
-        let (path, before) = segments(&dir).remove(0);
-        let full = i64::try_from(places(&before).len()).expect("a count");
-        let all: Vec<u64> = (1..=full).map(|seq| u64::try_from(seq).expect("a number")).collect();
-        refuse(Some(Refusal::Only(only)));
-        let written = store.rewrite(&all, &mut lifted).is_ok();
-        let made = steps();
-        refuse(None);
-        let after = fs::read(&path).expect("the segment");
-        let last_frame = before.len() - places(&before).last().expect("a frame");
-        assert!(after == before || after.len() + last_frame < before.len(), "change {only} refused");
-        for seq in 1..next {
-            let read = store.event(u64::try_from(seq).expect("a number")).expect("a read");
-            let as_it_was = read == Some(event(seq));
-            assert!(
-                as_it_was || (seq <= full && read == Some(lifted(event(seq)))),
-                "change {only} refused: event {seq}"
-            );
-            assert!(seq > full || !written || !as_it_was, "change {only} refused: event {seq} is written again");
-        }
-        let mut frames = 0;
-        let mut count = |_| {
-            frames += 1;
-            Ok(())
-        };
-        store.each_frame(&mut count).expect("every frame reads");
-        assert_eq!(frames, next - 1, "change {only} refused");
-        drop(store);
-        done(&dir);
-        if made < only {
-            assert!(written && only > 4, "{only} changes");
-            return;
-        }
-    }
-    panic!("writing a full segment again makes fewer changes than that");
 }
 
 // A segment that is not the last is as long as its frames: zeros after them are damage, whatever follows.
@@ -504,44 +437,6 @@ fn a_segment_with_no_frame_gives_its_name_to_the_one_begun_in_the_room() {
     done(&dir);
 }
 
-// A forget writes the last segment again when it holds an event of the person. It is written in the room of the
-// next, so the frames after it are written over zeros as those before were; with no room there, it is as long as its
-// frames, and gives way to the next once that has room.
-#[test]
-fn the_last_segment_written_again_has_room_after() {
-    if !MADE_AHEAD {
-        return;
-    }
-    let (dir, mut store) = with_room("again");
-    commit(&mut store, &events(4, 9));
-    assert!(store.room_made());
-    let before = store.written();
-    let mut lifted = |value: Value| match value.field("seq") {
-        Some(Value::Int(seq)) => rec(vec![("seq", Value::Int(*seq)), ("name", Value::text("lifted"))]),
-        _ => value,
-    };
-    store.rewrite(&[5, 6], &mut lifted).expect("written again");
-    let written = usize::try_from(store.written()).expect("a length");
-    let held = segments(&dir);
-    assert!(store.written() < before && held[1].1.len() == 4096 && held[1].1[written..] == vec![0u8; 4096 - written]);
-    // The room it took is made again, and with none there the segment written again is as long as its frames.
-    assert!(store.room_made() && others(&dir) == ["ahead"]);
-    fs::remove_file(dir.join("segments").join("ahead")).expect("the room goes");
-    store.rewrite(&[7], &mut lifted).expect("written again");
-    assert_eq!(segments(&dir)[1].1.len() as u64, store.written());
-    assert!(store.room_made());
-    // The write after it begins a segment in the room made since.
-    commit(&mut store, &events(10, 12));
-    drop(store);
-    let held = segments(&dir);
-    assert_eq!((held.len(), held[2].1.len()), (3, 4096));
-    let (frames, cut) = frames_of(&dir, Reading::FromCheckpoint);
-    let names: Vec<_> = frames.iter().map(|frame| frame.field("name").cloned()).collect();
-    let lifted: Vec<_> =
-        (1..=12).map(|seq| Some(Value::text(if (5..=7).contains(&seq) { "lifted" } else { "lay" }))).collect();
-    assert_eq!((names, cut), (lifted, None));
-}
-
 #[test]
 fn a_copy_and_what_a_log_keeps_of_itself_hold_the_frames_and_not_the_room() {
     if !MADE_AHEAD {
@@ -613,10 +508,9 @@ fn places(segment: &[u8]) -> Vec<usize> {
 }
 
 // The first frame of each write says so, and no other: a write that follows one not yet on the disk puts it there
-// first. A frame written again says of its write what it said, so what tells damage from a write a crash cut is
-// what it was.
+// first. It is what tells damage from a write a crash cut.
 #[test]
-fn a_frame_says_whether_it_begins_a_write_and_says_so_when_it_is_written_again() {
+fn a_frame_says_whether_it_begins_a_write() {
     let dir = scratch("said").join("app.sky.log");
     let mut store = Store::create(&dir, &root()).expect("a store");
     refuse(None);
@@ -630,15 +524,7 @@ fn a_frame_says_whether_it_begins_a_write_and_says_so_when_it_is_written_again()
         places(&held).into_iter().map(|at| begins_write(&held, at)).collect()
     };
     assert_eq!(first(&dir), [true, false, false, true, false, true]);
-    let mut changed = |value: Value| match value.field("seq") {
-        Some(Value::Int(seq)) => rec(vec![("seq", Value::Int(*seq)), ("name", Value::text("lifted"))]),
-        _ => value,
-    };
-    store.rewrite(&[1, 2, 4], &mut changed).expect("written again");
     drop(store);
-    assert_eq!(first(&dir), [true, false, false, true, false, true]);
-    let (frames, _) = frames_of(&dir, Reading::FromCheckpoint);
-    assert_eq!(frames.iter().filter(|frame| frame.field("name") == Some(&Value::text("lifted"))).count(), 3);
     // A frame of the second write that does not read has the third write after it, and is damage.
     let (path, mut held) = segments(&dir).remove(0);
     let at = places(&held)[4];
@@ -692,22 +578,6 @@ fn the_last_segment_of_a_build_before_is_read_by_its_rule_and_never_appended_to(
     commit(&mut store, &events(8, 8));
     assert!(!store.room_made() && !dir.join("segments").join("ahead").exists());
     drop(store);
-    // Written again while it is the last, it is as long as its frames whatever room there is: zeros after the
-    // frames of a segment of a build before are what a crash left, by the rule it is read with.
-    let dir = scratch("before-again").join("app.sky.log");
-    drop(Store::create(&dir, &root()).expect("a store"));
-    let (path, _) = segments(&dir).remove(0);
-    fs::write(&path, &before).expect("a write");
-    let (mut store, _) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
-    store.set_segment_bytes(4096);
-    store.make_room_ahead();
-    assert_eq!(store.room_made(), MADE_AHEAD);
-    store.rewrite(&[2], &mut lifted).expect("written again");
-    let held = fs::read(&path).expect("the segment");
-    assert!(held.starts_with(b"SKS1") && held.len() as u64 == store.written(), "{} bytes", held.len());
-    drop(store);
-    let (frames, cut) = frames_of(&dir, Reading::FromCheckpoint);
-    assert_eq!((frames.len(), frames[1].field("name"), cut), (5, Some(&Value::text("lifted")), None));
     // One with no frame in it gives its name to the segment begun.
     let dir = scratch("before-empty").join("app.sky.log");
     drop(Store::create(&dir, &root()).expect("a store"));

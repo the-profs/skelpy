@@ -1,6 +1,6 @@
 //! The store of the log ([design](../../../../docs/design/storage.md#the-store-of-the-rust-build)): a folder that holds
 //! the root, the frames after it in segments with an index of their events, and the checkpoints. A commit appends its
-//! frames to the last segment, and is on disk when `sync` returns; a forget writes again only the segments it changes.
+//! frames to the last segment, and is on disk when `sync` returns; no frame is written again once it is there.
 //!
 //! What it `expect`s is its own: a store always has a segment, and a value of the log always has bytes.
 #![allow(clippy::missing_panics_doc)]
@@ -166,23 +166,21 @@ pub fn write_checkpoint(store: &Path, checkpoint: &Checkpoint) -> Result<Checkpo
     Ok(Checkpointed { n: checkpoint.n, time, gone })
 }
 
-/// A full segment of a store, as what makes it ready for the archive reads it: its first frame, its file, how many
-/// frames it holds, and how many times the store had written a segment again when it was said.
+/// A full segment of a store, as what makes it ready for the archive reads it: its first frame, its file, and how many
+/// frames it holds.
 #[derive(Clone, Debug)]
 pub struct Full {
     first: u64,
     path: PathBuf,
     frames: u64,
-    written_again: u64,
 }
 
 /// A full segment ready for the archive: its record, and the bytes of its index and of its finder, each when the file
-/// was not beside it. It is the store's segment for as long as the store writes no segment again.
+/// was not beside it. It is the store's segment whenever it is taken: a full segment is never written again.
 #[derive(Debug)]
 pub struct Ready {
     path: PathBuf,
     record: Record,
-    written_again: u64,
     index: Option<Vec<u8>>,
     finder: Option<Vec<u8>>,
 }
@@ -190,8 +188,7 @@ pub struct Ready {
 /// A full segment made ready for the archive: its record, from its bytes, and its index and its finder where they are
 /// not beside it. It reads the segment, which is 64 MiB, and nothing a store holds in memory; it writes nothing, so a
 /// thread that does not hold the store makes a segment ready while the store reads and writes what is beside it, and
-/// the store then writes what is missing and moves the segment (`Store::archive_segments`). A full segment is written
-/// again only by a forget, and what was made ready before one is not taken.
+/// the store then writes what is missing and moves the segment (`Store::archive_segments`).
 ///
 /// # Errors
 /// When the segment does not read.
@@ -210,7 +207,7 @@ pub fn ready_segment(full: &Full, salt: Option<&[u8]>) -> Result<Ready, Trouble>
         None
     };
     let record = record_of(full.first, &bytes, Some(full.frames), salt)?;
-    Ok(Ready { path: full.path.clone(), record, written_again: full.written_again, index, finder })
+    Ok(Ready { path: full.path.clone(), record, index, finder })
 }
 
 /// Of the full segments of a store's folder, those whose frames all come at or before its oldest checkpoint, made
@@ -316,8 +313,6 @@ pub struct Store {
     found_until: usize,
     // How many bytes a segment takes before the next is begun.
     segment_bytes: u64,
-    // How many times a segment was written again: what was made ready of a segment before is no longer the segment's.
-    written_again: u64,
     // Whether the index and the finder of a segment that became full are written off the thread that appends
     // (`write_beside_off`), and the thread that is writing them.
     beside_off: bool,
@@ -464,7 +459,6 @@ impl Store {
             finds_whole: true,
             found_until: 0,
             segment_bytes: SEGMENT_BYTES,
-            written_again: 0,
             beside_off: false,
             beside: Mutex::default(),
             archive: None,
@@ -635,7 +629,6 @@ impl Store {
             finds_whole,
             found_until: 0,
             segment_bytes: SEGMENT_BYTES,
-            written_again: 0,
             beside_off: false,
             beside: Mutex::default(),
             archive,
@@ -833,7 +826,7 @@ impl Store {
             }
         }
         let path = self.dir.join("segments").join(segment_name(self.next));
-        self.put_last(&path, &segment_head(self.next), true)?;
+        self.put_last(&path, &segment_head(self.next))?;
         self.of_before = false;
         if !held {
             self.segments.pop();
@@ -861,16 +854,12 @@ impl Store {
         Ok(())
     }
 
-    // The last segment put at its place, begun or written again, and opened to be written after its bytes: in the room
-    // of the next segment when asked and it is there, and otherwise whole beside its place and moved there. When the
-    // disk refuses, the segment may be under its name already while this store holds what was there before it: nothing
-    // more is appended until the log is opened again, which reads what is there.
-    fn put_last(&mut self, path: &Path, bytes: &[u8], in_room: bool) -> Result<(), Trouble> {
-        let put = if in_room {
-            self.room.put(&self.dir.join("segments"), path, bytes)
-        } else {
-            replace_file(path, bytes).map(|()| bytes.len() as u64)
-        };
+    // The last segment put at its place as it is begun, and opened to be written after its bytes: in the room of the
+    // next segment when it is there, and otherwise whole beside its place and moved there. When the disk refuses, the
+    // segment may be under its name already while this store holds what was there before it: nothing more is appended
+    // until the log is opened again, which reads what is there.
+    fn put_last(&mut self, path: &Path, bytes: &[u8]) -> Result<(), Trouble> {
+        let put = self.room.put(&self.dir.join("segments"), path, bytes);
         match put.and_then(|length| Ok((length, writable(path, bytes.len() as u64)?))) {
             Ok((length, last)) => {
                 self.last_bytes = length;
@@ -885,8 +874,8 @@ impl Store {
     }
 
     /// The event of this number, read from its segment at the place its index says, and only its bytes. The index of a
-    /// full segment that is not there, or does not say where the event is, as when a process stopped between a forget's
-    /// segment and its index, is made again from the segment.
+    /// full segment that is not there, or does not say where the event is, as when a process stopped before it was
+    /// written, is made again from the segment.
     ///
     /// # Errors
     /// When its segment does not read.
@@ -1229,105 +1218,6 @@ impl Store {
         Ok(())
     }
 
-    /// The events of these numbers written again as `change` gives them, each segment that holds one written again
-    /// whole beside itself and renamed over itself; the checkpoints, which may hold what changed, are taken away.
-    ///
-    /// # Errors
-    /// When a segment does not read, or the disk refuses.
-    pub fn rewrite(&mut self, seqs: &[u64], change: &mut impl FnMut(Value) -> Value) -> Result<(), Trouble> {
-        self.rewrite_keeping(seqs, None, change)
-    }
-
-    /// The events of these numbers written again, as `rewrite` writes them, with the checkpoint of this frame kept: one
-    /// written of the state after what changed, so the log always opens from a checkpoint of its own.
-    ///
-    /// # Errors
-    /// When a segment does not read, or the disk refuses.
-    pub fn rewrite_keeping(
-        &mut self,
-        seqs: &[u64],
-        keep: Option<u64>,
-        change: &mut impl FnMut(Value) -> Value,
-    ) -> Result<(), Trouble> {
-        self.settle(None);
-        let mut wanted = seqs.to_vec();
-        wanted.sort_unstable();
-        wanted.dedup();
-        let holds = |index: &[(u64, u64)]| index.iter().any(|(seq, _)| wanted.binary_search(seq).is_ok());
-        // The checkpoints hold what changes, and none is needed to be right: they go first.
-        let dir = self.dir.join("checkpoints");
-        for path in files_of(&dir, "ckp")? {
-            let n = number_of(&path);
-            if n.is_some() && n == keep {
-                continue;
-            }
-            disk::remove_in_pieces(&path)?;
-            if let Some(n) = n {
-                self.times.remove(&n);
-            }
-        }
-        sync_dir(&dir)?;
-        let count = self.segments.len();
-        for at in 0..count {
-            let segment = self.segments[at].clone();
-            let last = at + 1 == count;
-            // A segment that holds none of the events is not read: its index says what it holds.
-            let held = if last { holds(&self.index) } else { holds(&self.index_of(&segment)?) };
-            if !held {
-                continue;
-            }
-            let bytes = fs::read(&segment.path)?;
-            let end = usize::try_from(segment.len).unwrap_or(usize::MAX).min(bytes.len());
-            let mut out = bytes[..12].to_vec();
-            let mut index = Vec::new();
-            let mut place = 12;
-            while place < end {
-                let unread = || format!("unreadable log record at byte {place} of {}", segment.path.display());
-                let Skimmed::Frame(seq, next) = skim_frame(&bytes, place, self.salt.as_deref()) else {
-                    return damage(unread());
-                };
-                if let Some(seq) = seq {
-                    index.push((seq, out.len() as u64));
-                }
-                // A frame that does not change is kept as its bytes are; one that does is read, changed, and framed.
-                if seq.is_some_and(|seq| wanted.binary_search(&seq).is_ok()) {
-                    let Found::Frame(value, _) = read_frame(&bytes, place, self.salt.as_deref()) else {
-                        return damage(unread());
-                    };
-                    // It is the first of its write as it was.
-                    let framed = if begins_write(&bytes, place) { Framed::First } else { Framed::Log };
-                    frame_into(&change(value), self.salt.as_deref(), framed, &mut out)
-                        .expect("a value of the log has bytes");
-                } else {
-                    out.extend_from_slice(&bytes[place..next]);
-                }
-                place = next;
-            }
-            // The index of a full segment goes before the segment and comes back after it, so one that a stop left
-            // out of date is not there, and is made again from the segment.
-            let idx = segment.path.with_extension("idx");
-            if !last && idx.exists() {
-                disk::remove(&idx)?;
-                sync_dir(&self.dir.join("segments"))?;
-            }
-            self.written_again += 1;
-            if last {
-                // The last segment is written again in the room of the next, when that is there, so it has room
-                // after: the frames that follow are written over zeros as those before were. One of a build before
-                // has none, by the rule it is read with.
-                self.put_last(&segment.path, &out, !self.of_before)?;
-                self.segments[at].len = out.len() as u64;
-                self.index = index;
-                self.want_room();
-            } else {
-                replace_file(&segment.path, &out)?;
-                self.segments[at].len = out.len() as u64;
-                replace_file(&idx, &index_bytes(&index))?;
-            }
-        }
-        Ok(())
-    }
-
     /// The full segments whose frames all come at or before the oldest checkpoint kept moved into the archive, each
     /// sealed in its chain, so opening the log from either checkpoint reads none of them; with `keep_checkpoint`, that
     /// checkpoint kept in the archive first, where it stands after them, unless one was kept less than a day before
@@ -1353,7 +1243,6 @@ impl Store {
                 first: pair[0].first,
                 path: pair[0].path.clone(),
                 frames: pair[1].first - pair[0].first,
-                written_again: self.written_again,
             })
             .collect()
     }
@@ -1408,16 +1297,12 @@ impl Store {
             self.settle(Some(segment.first));
             let frames = self.segments[1].first - segment.first;
             let made = ready.iter().position(|ready| {
-                ready.written_again == self.written_again
-                    && ready.path == segment.path
-                    && ready.record.first == segment.first
-                    && ready.record.frames == frames
+                ready.path == segment.path && ready.record.first == segment.first && ready.record.frames == frames
             });
             let made = if let Some(at) = made {
                 ready.swap_remove(at)
             } else {
-                let written_again = self.written_again;
-                let full = Full { first: segment.first, path: segment.path.clone(), frames, written_again };
+                let full = Full { first: segment.first, path: segment.path.clone(), frames };
                 ready_segment(&full, self.salt.as_deref())?
             };
             // What was not beside the segment when it was read is written now, unless it came meanwhile: it is the

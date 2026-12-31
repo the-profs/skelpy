@@ -16,6 +16,21 @@ use skelpy_core::value::{Rec, Value};
 /// How many writes a database takes at once; the others wait in the outbox, in their order.
 const WRITERS: usize = 8;
 
+/// How many writes of a file of SQLite a round delivers, one after the other: as many as a server makes together
+/// inside its turn, which holds every other call no longer than a moment.
+const TOGETHER: usize = 32;
+
+// Where a write of a server goes now.
+enum Goes {
+    // Nowhere off the world: it is answered here, at once or with what is wrong with it, or its answer has come or is
+    // awaited.
+    Here,
+    // Off the world, by this ask.
+    Off(Box<crate::outside::Ask>),
+    // Into the file with the others the round delivers to it, once the round has gone through its messages.
+    Together,
+}
+
 /// What became of a message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Ran {
@@ -44,6 +59,11 @@ pub(crate) fn people_in(job: &Crossing) -> Vec<Value> {
     people
 }
 
+// Whether a write lost a value since it was sent: one of a person who was forgotten, which no other system is given.
+fn lost_a_value(job: &Crossing) -> bool {
+    job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten)))
+}
+
 // Whether a message is a job without a key, sent to the node that runs it by the key `send_job` made of its opening and
 // its event: it runs once, and one its effect refuses is done, as it is where the job was sent.
 pub(crate) fn of_a_job(key: &str) -> bool {
@@ -53,11 +73,14 @@ pub(crate) fn of_a_job(key: &str) -> bool {
     })
 }
 
+// How many messages are delivered at most before what they committed is written.
+const HELD_MOST: usize = 1024;
+
 impl World {
     /// The messages that are due delivered, round after round, until a round delivers none: order is kept within an
     /// intention, and a message that cannot be delivered now holds back the later ones of its own intention alone.
     pub(crate) fn deliver_crossings(&mut self) -> Result<usize, Thrown> {
-        // What a commit held for the server's turn sent goes out once it is on disk.
+        // What a commit held for the server's turn sent goes out when the turn is written.
         if self.delivery.running || self.holding {
             return Ok(0);
         }
@@ -70,31 +93,127 @@ impl World {
         delivered
     }
 
+    // What leaves the log goes out once the commit that sent it is on the disk, so nothing is done outside that the
+    // log may not come to hold. A message to an effect of this log that asks nothing outside does not wait for that:
+    // its commit comes after the one that sent it, in a log that never holds the later of two events without the
+    // earlier. So the messages are delivered round after round with nothing written, for as long as a round delivers
+    // one, and what they committed is made durable together, with the turn that sent them when a server's turn did:
+    // one wait for the disk, however many they are and however far from the turn. Then what waited for the disk goes
+    // out, the same way.
     fn deliver_rounds(&mut self) -> Result<usize, Thrown> {
         let mut count = 0;
         let mut skip: Set<i64> = Set::default();
         loop {
-            let mut delivered = false;
-            for job in self.ready(&skip) {
-                if skip.contains(&job.intent) {
-                    continue;
+            let on_disk = self.disk.as_ref().map_or(i64::MAX, super::disk::Disk::last_seq);
+            self.holding = true;
+            let mut delivered = 0;
+            let mut waits = false;
+            let ended = loop {
+                match self.deliver_round(&mut skip, on_disk, &mut waits) {
+                    Ok(0) => break Ok(()),
+                    Ok(round) => delivered += round,
+                    Err(thrown) => break Err(thrown),
                 }
-                // Once the disk refused the log, nothing can record that a message was delivered.
-                if self.disk_failed.is_some() {
-                    return Ok(count);
+                // A program whose messages send each other without end is written as it goes.
+                if delivered >= HELD_MOST {
+                    waits = true;
+                    break Ok(());
                 }
-                if self.receive(&job)? == "done" {
-                    self.retries.remove(&(job.key, job.intent));
-                    count += 1;
-                    delivered = true;
-                } else {
-                    skip.insert(job.intent);
-                }
-            }
-            if !delivered {
+            };
+            self.holding = false;
+            self.persist();
+            ended?;
+            count += delivered;
+            if !waits || self.disk_failed.is_some() {
                 return Ok(count);
             }
         }
+    }
+
+    // Whether what a message does stays in this log: it runs an effect, and one that asks no other system. A write to a
+    // database, a person a service is asked to delete, and an effect that asks a model, a service, or a database do
+    // not.
+    fn stays(&self, job: &Crossing) -> bool {
+        job.exec.is_none()
+            && self.c.effect_at.get(job.name.as_str()).is_some_and(|at| self.c.effects[*at].asks.is_none())
+    }
+
+    // The messages that are due now, each delivered, but for those that leave the log and were sent by a commit the
+    // disk does not hold yet, which `waits` says there were: how many were delivered.
+    //
+    // The writes a server makes to a file of SQLite inside its turn are not made one by one, each waiting for the disk:
+    // the round goes through its messages first, and those writes are then made together, each file's in one
+    // transaction, before anything is recorded of what they came to. Their messages are taken again after, with it.
+    fn deliver_round(&mut self, skip: &mut Set<i64>, on_disk: i64, waits: &mut bool) -> Result<usize, Thrown> {
+        let mut delivered = 0;
+        self.together = Some(Vec::new());
+        let ended = self.deliver_each(self.ready(skip), skip, on_disk, waits, &mut delivered);
+        let together = self.together.take().unwrap_or_default();
+        ended?;
+        if !together.is_empty() {
+            let written = self.write_together(&together);
+            self.deliver_each(written, skip, on_disk, waits, &mut delivered)?;
+        }
+        Ok(delivered)
+    }
+
+    fn deliver_each(
+        &mut self,
+        jobs: Vec<Crossing>,
+        skip: &mut Set<i64>,
+        on_disk: i64,
+        waits: &mut bool,
+        delivered: &mut usize,
+    ) -> Result<(), Thrown> {
+        for job in jobs {
+            if skip.contains(&job.intent) {
+                continue;
+            }
+            if job.intent > on_disk && job.intent <= self.seq() && !self.stays(&job) {
+                *waits = true;
+                continue;
+            }
+            // Once the disk refused the log, nothing can record that a message was delivered.
+            if self.disk_failed.is_some() {
+                break;
+            }
+            match self.receive(&job)? {
+                "done" => {
+                    self.retries.remove(&(job.key, job.intent));
+                    *delivered += 1;
+                }
+                // It is taken again once its write is made, with the others of the round.
+                "together" => {}
+                _ => {
+                    skip.insert(job.intent);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    // The writes a round gathered, made together: those of each file in one transaction, in the order they were sent,
+    // and each as the outbox holds it now, so without what a message of the round forgot. What each came to is kept
+    // for its message, which is taken again after: these are the messages. One that was not made, because it lost a
+    // value, or does not end in a moment, or another writer holds the file, is left to its message, which answers it
+    // or sends it off the world.
+    fn write_together(&mut self, gathered: &[JobId]) -> Vec<Crossing> {
+        let jobs: Vec<Crossing> = gathered.iter().filter_map(|id| self.st.outbox.get(*id)).cloned().collect();
+        let mut files: Vec<(&str, Vec<&Crossing>)> = Vec::new();
+        for job in jobs.iter().filter(|job| !lost_a_value(job)) {
+            let Some((db, _)) = &job.exec else { continue };
+            match files.iter_mut().find(|(file, _)| file == db) {
+                Some((_, writes)) => writes.push(job),
+                None => files.push((db, vec![job])),
+            }
+        }
+        for (db, writes) in files {
+            let made = self.write_at_once(db, &writes);
+            for (job, written) in writes.iter().zip(made) {
+                self.written.insert(job.key.clone(), written);
+            }
+        }
+        jobs
     }
 
     /// The messages that are due, first of their intention, and delivered here, earliest intention first: to effects,
@@ -120,7 +239,11 @@ impl World {
                 ready.extend(heads.filter(due).filter(here).map(|(_, job)| job.clone()));
             } else {
                 let flying = self.outside.writing.to(group);
-                let room = if self.one_at_a_time(group) && flying > 0 { 0 } else { WRITERS.saturating_sub(flying) };
+                let room = match (self.one_at_a_time(group), flying) {
+                    (true, 0) => TOGETHER,
+                    (true, _) => 0,
+                    (false, _) => WRITERS.saturating_sub(flying),
+                };
                 let writes = heads.filter(due).map(|(_, job)| job);
                 ready.extend(writes.filter(|job| !self.outside.writing.holds(&job.key)).take(room).cloned());
             }
@@ -146,6 +269,29 @@ impl World {
 
     pub(crate) fn hash_of(&mut self, job: &Crossing) -> String {
         if job.hash.is_empty() { self.hash_args(&job.args) } else { job.hash.clone() }
+    }
+
+    // What a write that is not made here comes to, and none of one that is. One that goes off the world leaves its
+    // message where it is, first of its intention, until it is answered, and so does one that waits for the write
+    // before it; one that a round makes with the others of its file is taken again when they are made.
+    fn sent_elsewhere(&mut self, listed: JobId, db: &str, sql: &str) -> Option<&'static str> {
+        if self.one_at_a_time(db) && self.outside.writing.to(db) > 0 {
+            return Some("held");
+        }
+        // What is sent is the message as the outbox holds it now, and not as the pass took it: a person forgotten
+        // since is not in it.
+        let now = self.st.outbox.get(listed).cloned().expect("the message just found");
+        match self.off_world_ask(&now, db, sql) {
+            Goes::Off(ask) => {
+                self.write_off(&now, db, *ask);
+                Some("held")
+            }
+            Goes::Together => {
+                self.together.get_or_insert_default().push(listed);
+                Some("together")
+            }
+            Goes::Here => None,
+        }
     }
 
     pub(crate) fn receive(&mut self, job: &Crossing) -> Result<&'static str, Thrown> {
@@ -201,16 +347,10 @@ impl World {
         if !self.ended.trailing.is_empty() && job.erases().is_some() {
             return Ok("held");
         }
-        // A write that goes off the world leaves its message where it is, first of its intention, until it is answered;
-        // and so does one that waits for the write before it.
-        if let Some((db, sql)) = &job.exec {
-            if self.one_at_a_time(db) && self.outside.writing.to(db) > 0 {
-                return Ok("held");
-            }
-            if let Some(ask) = self.off_world_ask(job, db, sql) {
-                self.write_off(job, db, ask);
-                return Ok("held");
-            }
+        if let Some((db, sql)) = &job.exec
+            && let Some(told) = self.sent_elsewhere(listed, db, sql)
+        {
+            return Ok(told);
         }
         let listed = self.st.outbox.delete(listed).expect("the message just found");
         self.last_crossing = Some(listed.clone());
@@ -336,8 +476,10 @@ impl World {
             if self.outside.writing.holds(&job.key) {
                 return None;
             }
-            if let Some(ask) = self.off_world_ask(job, db, sql) {
-                self.write_off(job, db, ask);
+            // Its message found where it goes before it came here: off the world it has gone, and what is made here
+            // has its answer above.
+            if let Goes::Off(ask) = self.off_world_ask(job, db, sql) {
+                self.write_off(job, db, *ask);
                 return None;
             }
         }
@@ -352,70 +494,78 @@ impl World {
         Some(self.send_to_database(job, db, sql))
     }
 
-    // The ask of a write that a server does off the world now: to a database, or the delete a forget asks of a service;
-    // none for one answered here, at once or with what is wrong with it, and for one whose answer has come or is
-    // awaited. A write of a file of SQLite is made here first, and most are done at once.
-    fn off_world_ask(&mut self, job: &Crossing, db: &str, sql: &str) -> Option<crate::outside::Ask> {
+    // Where a write of a server goes now: off the world, to a database, or to a service for the delete a forget asks of
+    // it; here for one answered here, with what is wrong with it, and for one whose answer has come or is awaited. A
+    // write of a file of SQLite is made here first, with the others of its round, and most are done so; one the round
+    // did not make goes off the world.
+    fn off_world_ask(&mut self, job: &Crossing, db: &str, sql: &str) -> Goes {
         if !self.outside.off_world || self.written.contains_key(&job.key) || self.outside.writing.holds(&job.key) {
-            return None;
+            return Goes::Here;
         }
         let prog = self.prog.clone();
-        let secret = prog.secret(db)?;
-        let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
-        let material = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
+        let Some(secret) = prog.secret(db) else { return Goes::Here };
+        let material = self.address_of(db);
         if secret.source == Source::Http && job.erases().is_some() {
             if !crate::outside::Outside::reached(secret) {
-                return None;
+                return Goes::Here;
             }
-            let by = self.outside.answers(secret, &material).ok()?;
-            return Some(crate::outside::Ask::Delete { by, path: sql.to_string() });
+            let Ok(by) = self.outside.answers(secret, &material) else { return Goes::Here };
+            return Goes::Off(Box::new(crate::outside::Ask::Delete { by, path: sql.to_string() }));
         }
         // A database that is down, and a write of a person forgotten before it was sent, are answered here.
-        let forgotten = job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten)));
         let over = matches!(secret.source, Source::Postgres | Source::Mysql | Source::Sqlite);
-        if !over || material == "down" || forgotten {
-            return None;
+        if !over || material == "down" || lost_a_value(job) {
+            return Goes::Here;
         }
-        if secret.source == Source::Sqlite
-            && let Some(written) = self.write_at_once(job, db, secret, &material, sql)
-        {
-            self.written.insert(job.key.clone(), written);
-            return None;
+        // None is made here when the last one of the file did not end in a moment; and none in a test, where what
+        // happens before it ends is a simulation's to choose.
+        let quick = secret.source == Source::Sqlite && self.outside.pools.quick(db) && !self.outside.is_of_a_test();
+        if quick && self.together.is_some() {
+            return Goes::Together;
         }
-        Some(crate::outside::Ask::Write {
+        Goes::Off(Box::new(crate::outside::Ask::Write {
             way: self.outside.way(material),
             secret: secret.clone(),
             sql: sql.to_string(),
             params: job.args.clone(),
             key: job.key.clone(),
             hash: job.hash.clone(),
-        })
+        }))
     }
 
-    // What a write of a file of SQLite came to, made here: none when another writer holds the file, when it does not end
-    // in a moment, or when the last one did not; and none in a test, where what happens before it ends is a simulation's
-    // to choose.
-    fn write_at_once(
-        &mut self,
-        job: &Crossing,
-        db: &str,
-        secret: &skelpy_core::syntax::ast::Secret,
-        address: &str,
-        sql: &str,
-    ) -> Option<Result<Written, Fault>> {
-        if !self.outside.pools.quick(db) || self.outside.is_of_a_test() {
-            return None;
-        }
+    // The address a connection was given.
+    fn address_of(&self, db: &str) -> String {
+        let at = self.st.secrets.iter().position(|(held, _)| **held == *db);
+        at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default()
+    }
+
+    // What the writes of a file of SQLite came to, made here together and in their order, for as many as were made
+    // (`Sqlite::exec_at_once`): none when another writer holds the file, and none after the first that does not end in
+    // a moment.
+    fn write_at_once(&mut self, db: &str, jobs: &[&Crossing]) -> Vec<Result<Written, Fault>> {
+        let prog = self.prog.clone();
+        let Some(secret) = prog.secret(db) else { return Vec::new() };
+        let address = self.address_of(db);
         let mut databases = self.outside.databases();
-        let file = match databases.link(db, secret, address, &self.outside.data_dir) {
+        let file = match databases.link(db, secret, &address, &self.outside.data_dir) {
             Ok(crate::outside::Link::Sqlite(file)) => file,
-            Ok(_) => return None,
-            Err(why) => return Some(Err(Fault::for_now(why))),
+            Ok(_) => return Vec::new(),
+            Err(why) => return jobs.iter().map(|_| Err(Fault::for_now(why.clone()))).collect(),
         };
-        let began = std::time::Instant::now();
-        let written = file.exec_at_once(sql, &job.args, &job.key, &job.hash)?;
-        self.outside.pools.wrote(db, began.elapsed());
-        Some(written)
+        let writes: Vec<crate::outside::sqlite::Write<'_>> = jobs
+            .iter()
+            .filter_map(|job| {
+                let (_, sql) = job.exec.as_ref()?;
+                Some(crate::outside::sqlite::Write { sql, values: &job.args, key: &job.key, hash: &job.hash })
+            })
+            .collect();
+        let (made, alone) = file.exec_at_once(&writes);
+        // How long the file holds a turn for one write, whatever it writes: one it holds long is written off the world
+        // next.
+        if !made.is_empty() {
+            self.outside.pools.wrote(db, alone);
+        }
+        made
     }
 
     // A write's ask, done off the world by the server; its answer is delivered when it comes.
@@ -440,7 +590,7 @@ impl World {
         }
         // A person forgotten before the write was sent is not written to the database: the write is refused, and `else`
         // records that it was not done.
-        if job.args.iter().any(|arg| arg.any(&|item| matches!(item, Value::Forgotten))) {
+        if lost_a_value(job) {
             return Err(Fault::for_good("a value of the write was forgotten before it was sent, so it is not sent"));
         }
         let address = at.and_then(|at| self.st.material.get(at)).cloned().unwrap_or_default();
@@ -661,7 +811,8 @@ impl World {
             answers: Value::None,
         };
         self.st.log.push(event);
-        self.note_event(None);
+        // It wrote nothing, so the marks of the state are those there: only the people it names are marked.
+        self.note_event(Some(&[]));
     }
 
     // A message that was not delivered, tried again later, longer each time.

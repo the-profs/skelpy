@@ -1,0 +1,22 @@
+# projects/booking on Rust with axum and SQLite, for the comparison of docs/compare.md. It is a program of its own, and
+# no part of the workspace of Skelpy.
+[package]
+name = "booking-axum"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+axum = { version = "0.8.9", features = ["ws"] }
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+serde_json = "1"
+sha2 = "0.11"
+tokio = { version = "1.55", features = ["rt-multi-thread", "macros", "net", "sync"] }
+uuid = { version = "1", features = ["v4"] }
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[workspace]

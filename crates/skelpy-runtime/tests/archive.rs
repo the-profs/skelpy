@@ -1,11 +1,13 @@
 //! The archive of a store (docs/spec/log.md, "The archive"): a log that grows past its checkpoints moves its old
 //! segments into `archive/`, each sealed in a chain the root anchors; what changes the archive or cuts its chain is
-//! told, and what a stop left half done is finished when the log opens. A forget leaves the archive as it is and only
-//! deletes the person's key. A program that keeps its log for a time removes the old events that hold nothing of a
+//! told, and what a stop left half done is finished when the log opens. A forget leaves the archive, the segments, and
+//! the checkpoints as they are, and only deletes the person's key. A program that keeps its log for a time removes the old events that hold nothing of a
 //! person's, keeps a checkpoint in the archive to open from, and refuses an instant whose events are gone.
 
 use skelpy_core::check::program::Program;
+use skelpy_core::log::event::Event;
 use skelpy_core::value::Value;
+use skelpy_runtime::disk::{refuse, steps};
 use skelpy_runtime::log::archive::{Archive, Record};
 use skelpy_runtime::log::room::MADE_AHEAD;
 use skelpy_runtime::log::store::{Reading, Store};
@@ -38,6 +40,9 @@ effect forget_me() {
 ";
 
 const DAY: i64 = 86_400_000;
+
+// How many changes of the disk a forget makes.
+const FORGET_CHANGES: u64 = 19;
 
 fn resolved(text: &str) -> Result<Program, String> {
     let source = skelpy_core::syntax::lexer::read_source(text);
@@ -508,11 +513,26 @@ fn a_forget_of_an_archived_event_still_in_memory_has_it_removed_from_a_log_kept_
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// A forget takes the checkpoints away, as they hold what it cleared, and writes one of the state after it first: a
-// stop right after it leaves a log that opens from a checkpoint of its own, and never from its archive.
+// What a folder of the log holds, each file with its bytes.
+fn held(dir: &Path, ext: &str) -> Vec<(PathBuf, Vec<u8>)> {
+    let bytes = |file: &PathBuf| std::fs::read(file).expect("the file reads");
+    files_in(dir, ext).into_iter().map(|file| (bytes(&file), file)).map(|(bytes, file)| (file, bytes)).collect()
+}
+
+// The calls of `keep` in the history of a log whose note reads as forgotten: how many they are.
+fn notes_forgotten(world: &World) -> usize {
+    let history = world.history().expect("the history reads");
+    let forgotten = |event: &&Event| event.name == "keep" && event.args.items().first() == Some(&Value::Forgotten);
+    history.iter().filter(forgotten).count()
+}
+
+// A forget deletes its person's key and writes nothing of the log again: the checkpoints are those that were there,
+// and each segment is as it was, the last with the frames of the forget after what it held. What they hold of the
+// person is sealed with the key that went, so the log opens from a checkpoint of before the forget with the person
+// forgotten in every event.
 #[test]
-fn a_forget_leaves_a_checkpoint_of_the_state_after_it() {
-    let base = folder("forget-checkpoint");
+fn a_forget_writes_nothing_of_the_log_again() {
+    let base = folder("forget-writes-nothing");
     let path = base.join("app.sky.log");
     let prog = compiled(PROGRAM);
     let mut world = opened(&prog, &path);
@@ -522,16 +542,24 @@ fn a_forget_leaves_a_checkpoint_of_the_state_after_it() {
     }
     drop(world);
     let mut world = opened(&prog, &path);
-    assert!(world.call("forget_me", "anna", Vec::new(), Some(anna)).ok());
-    let held = files_in(&path.join("checkpoints"), "ckp");
-    assert_eq!(held.len(), 1, "the checkpoint of the state after the forget, and no other");
+    // No checkpoint is due at the forget, so what is there after it is what the forget left.
+    world.checkpoint_every(1000);
+    let (segments, checkpoints) = (held(&path.join("segments"), "seg"), held(&path.join("checkpoints"), "ckp"));
+    assert!(segments.len() > 1 && !checkpoints.is_empty(), "{} segments", segments.len());
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
     drop(world);
-    let (_, opened) =
-        skelpy_runtime::log::store::Store::open(&path, skelpy_runtime::log::store::Reading::FromCheckpoint)
-            .expect("it opens");
-    assert!(opened.checkpoint.is_some_and(|checkpoint| checkpoint.seq == 201));
+    assert!(!subjects(&path).contains(&anna.key()), "anna's key is deleted");
+    assert!(held(&path.join("checkpoints"), "ckp") == checkpoints, "the checkpoints are those of before the forget");
+    let after = held(&path.join("segments"), "seg");
+    for (file, bytes) in &segments {
+        let now = after.iter().find(|(held, _)| held == file).map(|(_, bytes)| bytes);
+        assert!(now.is_some_and(|now| now.starts_with(bytes)), "{} is written again", file.display());
+    }
+    let (_, read) = Store::open(&path, Reading::FromCheckpoint).expect("it opens");
+    assert!(read.checkpoint.is_some_and(|checkpoint| checkpoint.seq < 201), "a checkpoint of before the forget");
     let again = World::open(&prog, &path, Ids::Seeded(5)).expect("it opens");
-    assert_eq!(seqs(&again).len(), 201);
+    assert_eq!((seqs(&again).len(), notes_forgotten(&again)), (201, 200));
+    assert!(shown(&again, "notes").is_some_and(|notes| !notes.contains("note 199")), "the note is forgotten");
     drop(again);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -677,10 +705,41 @@ fn newest_checkpoint(path: &Path) -> (Option<u64>, u64) {
     (of, store.next() - 1)
 }
 
-// A checkpoint being written when a forget comes is of the state before it: the forget waits for it, so the one
-// checkpoint the forget leaves is its own, and none of before it comes after.
+// A forget changes the disk as often whatever the log and the state hold, since it reads and writes nothing of them:
+// its event is written and made durable, its key is written over and that made durable, the forgets begun are said
+// and then ended, and the root says the person forgotten.
 #[test]
-fn a_forget_waits_for_the_checkpoint_a_thread_is_writing() {
+fn a_forget_changes_the_disk_as_often_whatever_the_log_holds() {
+    let mut changes = Vec::new();
+    for others in [2, 400] {
+        let base = folder(&format!("forget-cost-{others}"));
+        let path = base.join("app.sky.log");
+        let prog = compiled(PROGRAM);
+        let mut world = opened(&prog, &path);
+        // One segment and no checkpoint, so nothing else is due at the forget.
+        world.segment_bytes(64 << 20);
+        world.checkpoint_every(100_000);
+        let anna = world.session("anna", None);
+        assert!(world.call("keep", "anna", vec![Value::text("anna's note")], None).ok());
+        for n in 0..others {
+            let who = format!("caller-{n}");
+            assert!(world.call("keep", &who, vec![Value::text(format!("a note of {who}").as_str())], None).ok());
+        }
+        refuse(None);
+        assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
+        changes.push(steps());
+        drop(world);
+        assert!(!subjects(&path).contains(&anna.key()), "anna's key is deleted");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    assert_eq!(changes, [FORGET_CHANGES, FORGET_CHANGES], "the changes of the disk of a forget");
+}
+
+// A checkpoint being written when a forget comes is of the state before it. The forget does not wait for it, and it
+// is taken when it is there, as any other: what it holds of the person is sealed with the key that went. The log
+// opens from the checkpoints written across the forgets as the world that wrote it, each person forgotten in it.
+#[test]
+fn a_forget_waits_for_no_checkpoint_a_thread_is_writing() {
     let base = folder("off-world-forget");
     let path = base.join("app.sky.log");
     let prog = compiled(PROGRAM);
@@ -689,21 +748,22 @@ fn a_forget_waits_for_the_checkpoint_a_thread_is_writing() {
     for (round, session) in sessions.into_iter().enumerate() {
         // The forget comes at once after the turn that starts the thread.
         a_long_turn(&mut world, round);
+        let before = files_in(&path.join("checkpoints"), "ckp");
         let who = format!("caller-{round}");
         assert!(world.call("forget_me", &who, Vec::new(), Some(session)).ok(), "{who} is forgotten");
         turn(&mut world);
         let own = files_in(&path.join("checkpoints"), "ckp");
-        assert_eq!(own.len(), 1, "the checkpoint of the state after the forget of {who}, and no other");
+        assert!(before.iter().rev().take(1).all(|one| own.contains(one)), "the forget of {who} took a checkpoint away");
         bump(&mut world, 1);
         turn(&mut world);
-        let held = files_in(&path.join("checkpoints"), "ckp");
-        assert!(held.iter().all(|one| *one >= own[0]), "a checkpoint of before the forget of {who} came after it");
     }
     let live = (count(&world), shown(&world, "notes"), seqs(&world));
     drop(world);
     assert_eq!(subjects(&path).len(), 600 - 12 + 1, "each person forgotten has no key");
+    assert!(newest_checkpoint(&path).0.is_some(), "the log has a checkpoint to open from");
     let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
     assert_eq!((count(&again), shown(&again, "notes"), seqs(&again)), live);
+    assert_eq!(notes_forgotten(&again), 12, "the note of each person forgotten reads as forgotten");
     drop(again);
     let _ = std::fs::remove_dir_all(&base);
 }
@@ -799,17 +859,17 @@ fn where_the_values_of_many_people_were_in_what_the_archive_took_is_let_go_of_ov
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// The events a forget writes again are those the world holds when it comes. A checkpoint being written then is waited
-// for and not taken: the world would let go of the events it stands for, a note of the person among them, before
-// they are written again, and they would stay in the log as they were.
+// The events a checkpoint stands for are let go of by the world that takes it, a note of a person forgotten since
+// among them. They are on the store alone, as they were written, sealed with the key the forget deleted: no forget
+// writes them again, and they read as forgotten.
 #[test]
-fn a_forget_writes_again_the_events_a_checkpoint_being_written_stands_for() {
+fn a_forget_leaves_the_events_a_checkpoint_being_written_stands_for_sealed_with_no_key() {
     let base = folder("off-world-forget-events");
     let path = base.join("app.sky.log");
     let prog = compiled(PROGRAM);
     let mut world = served(&prog, &path, true);
-    // One segment, so the archive, which a forget leaves as it is, takes none of them; and no event kept in memory
-    // past a checkpoint, so one that is taken lets go at once of the events it stands for.
+    // One segment, so the archive takes none of them; and no event kept in memory past a checkpoint, so one that is
+    // taken lets go at once of the events it stands for.
     world.segment_bytes(64 << 20);
     world.keep_events(0);
     a_crowd(&mut world);
@@ -823,13 +883,15 @@ fn a_forget_writes_again_the_events_a_checkpoint_being_written_stands_for() {
         let (_, read) = Store::open(&path, Reading::Look).expect("the log reads");
         let sealed =
             |frame: &Value| frame.any(&|item| matches!(item, Value::Locked(locked) if locked.subject == session));
-        assert!(!read.frames.iter().any(sealed), "an event holds a value sealed with the key of {who}");
+        assert!(read.frames.iter().any(sealed), "the event of {who} is as it was written");
+        assert!(!subjects(&path).contains(&session.key()), "the key of {who} is deleted");
     }
     let live = (count(&world), shown(&world, "notes"));
     drop(world);
     assert_eq!(subjects(&path).len(), 600 + 1, "each person forgotten has no key");
     let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
     assert_eq!((count(&again), shown(&again, "notes")), live);
+    assert_eq!(notes_forgotten(&again), 8, "the note of each person forgotten reads as forgotten");
     drop(again);
     let _ = std::fs::remove_dir_all(&base);
 }

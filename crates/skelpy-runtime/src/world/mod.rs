@@ -525,6 +525,9 @@ pub struct World {
     // once answered.
     after_writes: Vec<call::AfterWrites>,
     written: HashMap<String, Result<crate::outside::Written, Fault>>,
+    // While a round of messages is delivered, the writes of files of SQLite it would make inside the turn, which are
+    // made together once the round has gone through its messages.
+    together: Option<Vec<skelpy_core::log::outbox::JobId>>,
     rerun: Option<call::Rerun>,
     // While the log is let go of for a new version, what other systems answered meanwhile, given to the world once it
     // takes the log back: a call that committed then would be answered and never be on the disk.
@@ -581,12 +584,10 @@ pub struct World {
     // Whether commits are held for the server's turn, to share one wait for the disk.
     holding: bool,
     log_work: LogWork,
-    // The people the commit being saved forgets, whose keys go once it is on disk, and the events it cleared.
+    // The people the commit being saved forgets, whose keys go once it is on disk, and the events that held their
+    // values, which a log that removes its old events looks at again where its archive holds them.
     forgetting: Vec<String>,
     redacted: Vec<i64>,
-    // The events a forget cleared that are before the checkpoint the world was opened from, and the person each is
-    // cleared of, read from the store when the forget is saved.
-    redacted_base: Vec<(i64, Value)>,
     // What a world opened from a checkpoint keeps of the events before it, and where its messages stood.
     base: Option<checkpoint::Base>,
     // Of a world that only looks a few events of its log up, as `why` and `person` do, the store it reads the events
@@ -733,6 +734,7 @@ impl World {
             ended: call::Ended::default(),
             after_writes: Vec::new(),
             written: HashMap::new(),
+            together: None,
             rerun: None,
             answered_meanwhile: None,
             rewinding: None,
@@ -764,7 +766,6 @@ impl World {
             log_work: LogWork::OnWorld,
             forgetting: Vec::new(),
             redacted: Vec::new(),
-            redacted_base: Vec::new(),
             base: None,
             looked: None,
             node,
@@ -836,13 +837,14 @@ impl World {
         drawn_id(self.ids, &mut self.next_id, self.node.as_ref().map(|node| &*node.placed))
     }
 
-    // The time the next event gets: the time the clock's pass is at, when it runs a job, and a second after the last
-    // event when a call moves the time, or right after it when both are of the calls a test makes at once; always later
-    // than the last event.
+    // The time the next event gets, never before the last event's. A server's is its clock's, and the events of one
+    // millisecond share it: so the time of the log is the clock's however many events a second it commits, and what is
+    // due after a time is due that long after on the clock. Without a clock it is the time the clock's pass is at, when
+    // it runs a job, and a second after the last event when a call moves the time, or right after it when both are of
+    // the calls a test makes at once: later than the last event.
     fn next_stamp(&self) -> i64 {
-        // A server's call is stamped with the wall clock, and never before the last event.
         if let Some(now) = self.wall() {
-            return if now > self.st.time { now } else { self.st.time + 1 };
+            return now.max(self.st.time);
         }
         match self.due_now {
             Some(due) if due > self.st.time => due,

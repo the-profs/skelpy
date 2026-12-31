@@ -221,7 +221,8 @@ fn a_forget_of_a_person_with_events_in_the_archive_and_after_it_clears_both() {
 
 // A person's value in an event that a checkpoint stands for and the archive does not hold: a world opened from the
 // checkpoint does not hold the event, and each checkpoint it writes says the place still, as one opened from that one
-// does; so a forget, however many checkpoints later, clears the event.
+// does. A forget, however many checkpoints later, writes no checkpoint: a world opened from the one of before it reads
+// the forget after it, and the next checkpoint says no place. The event reads as forgotten, its key gone.
 #[test]
 fn a_place_in_an_event_before_a_checkpoint_is_said_by_each_checkpoint_after_it() {
     let base = folder("carried");
@@ -254,7 +255,16 @@ fn a_place_in_an_event_before_a_checkpoint_is_said_by_each_checkpoint_after_it()
     assert_eq!(archived(&path), 0, "no event is archived");
     assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
     assert!(world.forgotten(&anna));
-    assert_eq!(newest_marks(&path).expect("a checkpoint").1, [0i64; 0], "the forget's checkpoint says no place");
+    let (file, marked) = newest_marks(&path).expect("a checkpoint");
+    assert!(last == Some(file) && marked == [first, first], "the checkpoint of before the forget is as it was");
+    drop(world);
+    world = again(&path);
+    assert!(world.forgotten(&anna), "a world opened from the checkpoint of before the forget reads the forget");
+    for _ in 0..45 {
+        assert!(world.call("bump", "bruno", Vec::new(), None).ok());
+    }
+    let (file, marked) = newest_marks(&path).expect("a checkpoint");
+    assert!(last != Some(file) && marked.is_empty(), "the checkpoint after the forget says no place: {marked:?}");
     drop(world);
     let looked = World::reading(&prog, &path).expect("it reads");
     let history = looked.history().expect("the history");

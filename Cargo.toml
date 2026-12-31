@@ -2,7 +2,7 @@
 # docs/foundation-roadmap.md; since its switch (step B12) it is `skelpy`.
 [workspace]
 resolver = "3"
-members = ["crates/*", "conformance/runner", "conformance/grammar", "measure/checks", "scripts/release"]
+members = ["crates/*", "conformance/runner", "conformance/grammar", "measure/checks", "scripts/release", "compare/load"]
 
 [workspace.package]
 # The version of the last release; it moves only with a release's tag.

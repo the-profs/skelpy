@@ -9,7 +9,7 @@ mod common;
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::event_value;
 use skelpy_core::value::Value;
-use skelpy_runtime::disk::{Refusal, refuse};
+use skelpy_runtime::disk::{Refusal, refuse, steps};
 use skelpy_runtime::world::{Ids, World};
 
 // What a world is, as a start again from its log reads it: each shared value, each event, what waits, and who was
@@ -151,7 +151,7 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
 }
 
 #[test]
-fn a_world_opened_from_a_checkpoint_reads_the_events_before_it_from_the_store_and_a_forget_clears_them_there() {
+fn a_world_opened_from_a_checkpoint_reads_the_events_before_it_from_the_store_and_forgotten_after_a_forget() {
     let base = std::env::temp_dir().join(format!("skelpy-checkpoint-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&base);
     std::fs::create_dir_all(&base).expect("a folder");
@@ -175,7 +175,7 @@ fn a_world_opened_from_a_checkpoint_reads_the_events_before_it_from_the_store_an
     assert!(again.log().len() < 80, "the events before the checkpoint are not read into memory");
     assert_eq!(summary(&prog, &again), want, "it is the world that was, its history read from the store");
     // Carla is forgotten, from her window, which comes back as the person she is: the events before the checkpoint that
-    // hold her values are cleared where they are.
+    // hold her values are read from the store as forgotten, her key gone.
     assert!(again.call("forget_me", "carla", Vec::new(), Some(carla.clone())).ok());
     let history = again.history().expect("the history reads");
     let held = |event: &skelpy_core::log::event::Event| {
@@ -187,16 +187,19 @@ fn a_world_opened_from_a_checkpoint_reads_the_events_before_it_from_the_store_an
     }
     assert!(again.root().forgotten.contains(&carla.key()));
     assert!(!subjects(&path).contains(&carla.key()), "her key is deleted");
-    // And in the store itself: no frame holds a value sealed with her key, before the checkpoint or after it.
+    // The store itself is as it was written: the frames that held her values hold them sealed with the key that went,
+    // before the checkpoint and after it, and no forget writes them again.
     let (_, opened) =
         skelpy_runtime::log::store::Store::open(&path, skelpy_runtime::log::store::Reading::Look).expect("it reads");
     let sealed_hers =
         |value: &Value| value.any(&|item| matches!(item, Value::Locked(locked) if locked.subject == carla));
-    assert!(!opened.frames.iter().any(sealed_hers), "no frame holds a value sealed with carla's key");
+    assert_eq!(opened.frames.iter().filter(|frame| sealed_hers(frame)).count(), 40, "her frames are as written");
     let after = summary(&prog, &again);
     drop(again);
     let third = World::open(&prog, &path, Ids::Seeded(9)).expect("opens again");
     assert_eq!(summary(&prog, &third), after, "the store holds the forget");
+    let history = third.history().expect("the history reads");
+    assert!(!history.iter().any(held), "a world opened again reads none of carla's values");
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -992,4 +995,64 @@ fn a_log_whose_end_a_refused_write_left_in_doubt_is_read_again_and_written_once_
     drop((world, next, last));
     assert_eq!(World::open(&prog, &path, Ids::Seeded(2)).expect("it opens").account("another device"), person);
     let _ = std::fs::remove_dir_all(&base);
+}
+
+// A kiln that fires pots, each of which cools by a message of its own, and is then glazed by another.
+const KILN: &str = "shared cooled = 0
+shared glazed = 0
+
+effect fire(pots: Int) {
+  allow anyone
+  for pot in 0..pots limit 20 {
+    let sent = Id.new()
+    after 0.ms cool(pot) key sent else nothing
+  }
+}
+
+effect cool(pot: Int) {
+  allow caller == clock
+  cooled <- cooled + 1
+  let sent = Id.new()
+  after 0.ms glaze(pot) key sent else nothing
+}
+
+effect glaze(pot: Int) {
+  allow caller == clock
+  glazed <- glazed + 1
+}
+";
+
+// A message to an effect of the log is delivered with the turn that sent it, and what it commits is written with the
+// turn: its commit comes after the one that sent it, in a log that never holds the later of two events without the
+// earlier. So a kiln that fires twelve pots changes the disk as often as one that fires two, whether one call fires
+// them all or each has a call of its own in the turn: one write, and one wait for it, for the firing, the pots that
+// cool, and the pots that are glazed.
+#[test]
+fn the_messages_a_turn_sends_to_its_own_log_are_written_with_the_turn() {
+    let mut changes = Vec::new();
+    for (calls, pots) in [(1, 2), (1, 12), (2, 1), (12, 1)] {
+        let base = std::env::temp_dir().join(format!("skelpy-kiln-{calls}-{pots}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("a folder");
+        let path = base.join("app.sky.log");
+        let prog = compiled(KILN, &base);
+        let mut world = World::open(&prog, &path, Ids::Seeded(3)).expect("made");
+        world.logs.echo = false;
+        world.hold_commits();
+        for _ in 0..calls {
+            assert!(world.call("fire", "potter", vec![Value::Int(pots)], None).ok());
+        }
+        assert_eq!(world.read("cooled"), Some(&Value::Int(0)), "no pot cools before the turn ends");
+        refuse(None);
+        world.write_held().expect("the turn is written");
+        changes.push(steps());
+        let all = Value::Int(calls * pots);
+        assert_eq!((world.read("cooled"), world.read("glazed")), (Some(&all), Some(&all)));
+        drop(world);
+        let again = World::open(&prog, &path, Ids::Seeded(3)).expect("it opens");
+        assert_eq!((again.read("cooled"), again.read("glazed")), (Some(&all), Some(&all)), "it is all on the disk");
+        drop(again);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+    assert_eq!(changes, [2, 2, 2, 2], "the changes of the disk, for pots fired by one call and by a call each");
 }

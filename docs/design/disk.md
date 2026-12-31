@@ -68,7 +68,7 @@ A server calls `World::log_off_world`, and four things are then done by threads 
 
 Three things wait for a checkpoint that is being written, so that it is never there after something that should have removed it:
 
-- **A `forget`.** It takes the checkpoints away, since they hold what it clears, and leaves one of the state after it. A checkpoint of before, still on its way, would come after: the `forget` waits for it first, and takes it away with the others. The world does not move to it meanwhile, which would let go of events the `forget` has still to write again, and would seal a root that says the person forgotten before the log holds the forget.
+- **A `forget`.** It waits for no checkpoint and takes none away ([below](#a-forget-that-writes-nothing-again)): one that a thread is writing is of the state before the forget, with the person's values sealed in it, and a log opened from it reads them as `forgotten`, and then the forget, among the events after it.
 - **Letting go of the log**, to close it or to give it to a new version.
 - **The end of the world.** A server that stops waits for its threads, so a checkpoint is whole or not there.
 
@@ -130,7 +130,7 @@ Both are done on Linux, where they were measured. Making a piece durable asks mo
 | the file before it taken away at once | one for each file | 9 to 14 ms |
 | taken away a megabyte at a time | none | 2 to 5 ms |
 
-Writing the file takes half as long again, 33 to 49 ms where it took 23 to 31. A server's checkpoints, and what is beside a full segment, are written by a thread nothing waits for. A forget writes its checkpoint and the segments it clears on the thread that runs the calls, and a command writes a checkpoint when its commit returns: those wait half as long again, so that the other logs of the disk, those of a server's other cores among them, wait for none of it. Pieces of 256 KiB make the commits wait no less and the file take twice as long; with pieces of 4 MiB the slowest commit took 4 ms.
+Writing the file takes half as long again, 33 to 49 ms where it took 23 to 31. A server's checkpoints, and what is beside a full segment, are written by a thread nothing waits for. A command writes a checkpoint when its commit returns: that waits half as long again, so that the other logs of the disk, those of a server's other cores among them, wait for none of it. Pieces of 256 KiB make the commits wait no less and the file take twice as long; with pieces of 4 MiB the slowest commit took 4 ms.
 
 **The places of a segment the archive took.** With the values of 200,000 people in the log, the turn that sent a segment to the archive took 25 to 29 ms more: 100,000 places dropped from the front of 100,000 lists. The tree is still cut at once, and from then on those places are nobody's: asking whether a person is anywhere, or which events hold their values, passes over them. The lists let go of theirs as the part of the tree that was cut is gone through at the end of each turn: a thousand places, a quarter of a millisecond, and as many more as the turn added, so a turn goes through no more than a thousand and its own work, and those left never grow. A segment taken before the places of the one before are all gone through joins them, and nothing is hurried; a server with no call to answer takes its turns until they all are; and what they were is freed by a thread then. A command has no turn after, and does it all when its commit returns. A thousand people or fewer, when they are fewer than those places, are looked through at once, as before.
 
@@ -176,11 +176,55 @@ Of 10,000 turns, with the values of 500 people and of 200,000, the build before 
 
 The median is the wait for the disk, a third shorter. The rare long ends are as they were. Where each step was timed, they were waits of 5 to 19 ms of the commit itself, most of them while the thread of a checkpoint or the one that makes room wrote its megabytes to the same disk, and some with no write near them that was found; two longer ones, of 35 and 45 ms, came in runs where the timing did not say what they were.
 
-Opening a log whose last segment has room reads its zeros too, about 10 ms more for a segment of 64 MiB. So does whatever else reads the last segment whole, as a copy and a `forget` that writes it again do; and a server that starts reads the room a server before it left for the next segment, on the thread that makes room, to see that it holds nothing but zeros.
+Opening a log whose last segment has room reads its zeros too, about 10 ms more for a segment of 64 MiB. So does whatever else reads the last segment whole, as a copy does; and a server that starts reads the room a server before it left for the next segment, on the thread that makes room, to see that it holds nothing but zeros.
 
 **A log looked at while it is written.** What only looks at a log holds no lock, and may read the last segment while a server writes a turn over its room: the first frames of the write not yet there, a later one whole, which reads as a write a crash cut, or, with the next write begun, as damage. A file that only grew never showed that. So what looks at a log reads it again, twice, before it says damage; what opens it to write holds its lock, so no one writes beside it, and reads it once.
 
 **A segment the disk refuses to begin.** Beginning a segment in its room is several steps, the head, the name, the folder. When the disk refuses one of them, what `segments/` holds is not known to the store, and it takes no more until it is opened again, as after a write the disk refused: a server reads its log again and goes on with what the disk holds.
+
+## A forget that writes nothing again
+
+Found by [the comparison](../compare.md), step E4, while its load had one visit in ten end with the person asking to be forgotten, where it now has one in a hundred. A built server of `projects/booking` then answered 206 to 220 visits a second, where it answered about 2,000 with no forget, and each forget stopped it for 60 to 70 ms. What the thread of the world did in one was looked at with `strace` and `gdb`:
+
+- It read the last segment whole, its 64 MiB of room with it, to write it again without the person's values, in the room made ahead, and a new room of 64 MiB was then written for the next segment.
+- It wrote a checkpoint of the whole state, and took the others away.
+- It waited for the checkpoint a thread was writing, most of the time it took once the two above were set aside.
+
+None of it was needed. A person's value is sealed with their key wherever the log writes it, in an event, in a checkpoint, in the archive, and a value whose key is gone is read as `forgotten` by everything that reads a log. That was already all a forget did for the archive, for a log that removes its old events, and for every copy and backup, which no forget can write again; and it was already what a store held after a process stopped between a forget's event and its writing again, which opening never took up again. So a forget now does that everywhere: once its event is on the disk it deletes its people's keys, written over where they were, and writes nothing of the log again. A segment only grows, a full one is never written again, and a checkpoint is never taken away for what it holds.
+
+What changes is what the files hold after a forget. The person's values were written over with `forgotten` in the segments not yet archived, and are now left there as they are left in the archive: bytes sealed with a key that no longer exists. They go when the log removes its old events, `log keep`, and a checkpoint goes when two newer ones are kept. What the program reads, what `skelpy person`, `why`, and `check --log` say, and what a copy put back holds are the same as before.
+
+The same server, the same load, before and after by turns, 6 seconds each:
+
+| One visit in ten ends with a forget | Before | After |
+| --- | --- | --- |
+| Visits a second, 32 guests at once | 206, 208 | 1,626, 1,470 |
+| Visits a second, 128 guests at once | 220 | 1,885 |
+| A forget, the median, 32 guests | 63 to 70 ms | 7.6 to 8.6 ms |
+| A forget, 99 in 100, 32 guests | 199 to 207 ms | 15 to 17 ms |
+
+A forget changes the disk 19 times, whatever the log and the state hold (`crates/skelpy-runtime/tests/archive.rs`). That is still more than it needs, and [what still costs](#what-still-costs-the-worlds-thread) says what is left.
+
+## A message that stays in the log waits for no disk of its own
+
+The same load found the other thing. A guest's request writes the booking and sends a message to the slot, `after 0.ms take(...) key attempt`, which takes the seats and sends one back to confirm. A message was delivered only once the commit that sent it was on the disk, so that nothing would be delivered that the log might not come to hold. The commits of a turn share one wait for the disk, but each message delivered after it was written and made durable alone: with 32 requests in a turn, one wait for the turn and 64 for its messages, and the server answered about 2,000 visits a second whatever it was asked.
+
+That rule is for what leaves the log. A write to a database, and an effect that asks a model, a service, or a database, do something outside that a log cut short would not know of, so they go out once the commit that sent them is on the disk, as before. A message to an effect that asks nothing outside does nothing but commit to the same log, after the commit that sent it, and a log never holds the later of two events without the earlier: a write cut by a crash is cut at its last whole frame. So such a message does not wait:
+
+- The messages a turn sent to effects of its log are delivered when the turn ends, round after round with nothing written, for as long as a round delivers one, and what they committed is written with the turn: one write, and one wait for the disk, for the turn, its messages, and theirs.
+- What waited for the disk then goes out, and what it commits shares a wait in the same way.
+- The messages of one intention are still delivered in their order, and a window is still told nothing, and a call answered nothing, before its turn is on the disk.
+- A program whose messages send each other without end is written every 1,024 messages, as it goes.
+
+So a kiln that fires twelve pots, each of which cools by a message and is then glazed by another, changes the disk twice, as one that fires two does: the write, and the wait for it (`crates/skelpy-runtime/tests/disk.rs`). And a turn the disk refuses writes nothing to a database and runs no effect that asks one (`crates/skelpy-runtime/tests/sqlite.rs`).
+
+| Visits a second, no forget | A wait for each message | A wait for each round | With the turn |
+| --- | --- | --- | --- |
+| 32 guests at once | 2,015, 1,926 | 2,797, 2,736 | |
+| 128 guests at once | 2,250, 2,279 | 3,606, 3,604 | |
+| A booking, one guest alone, the median | | 0.74, 0.67 ms | 0.54, 0.60 ms |
+
+The first two columns and the last two were measured in two sessions, each by turns. The disk of this machine makes a write durable in a tenth of a millisecond, so the waits saved count for little here once they are shared; on a disk that takes a millisecond or more, a booking waits once where it waited three times.
 
 ## What still costs the world's thread
 
@@ -193,6 +237,7 @@ Opening a log whose last segment has room reads its zeros too, about 10 ms more 
   | computes, 2,000 turns of a loop, and writes | 15,900 | 16,000 |
 
   A thread that made the turns durable while the world ran the next ones could give no more than that: about a quarter more calls that only write, and nothing for calls that compute. It gives no call its answer sooner, since an answer is not sent before its turn is on the disk, nor is anything a later turn shows of it. The turns already share the wait: every call that came while one was made durable is of the next turn, which is written once, so the more a server is asked, the smaller the part of its time the disk takes. And it would cost what the log is surest of. The world would run on commits the disk has not taken, so a disk that refuses would be known a turn or more late, and each of those turns undone; and a write would begin before the one before it is durable, so it could no longer say that all before it was on the disk, only how far the log was durable when it began. It is not built. A disk that takes ten times as long to keep a write would make it worth measuring again.
+- **A forget.** It ends the turn it is in, with a wait of its own, and beside its event and its keys it writes the forgets begun twice, before and after, each time a file written whole, made durable, and renamed, and then the root, which names every person the log forgot: 19 changes of the disk where a turn takes 2, and 8 ms on a server that is asked much where a turn takes 0.3. A server that is asked to forget one visit in ten answers 1,500 to 1,900 visits a second where it answers 2,700 to 3,600 with no forget. Forgets that were kept as they come, and written in the root when it is next sealed, would cost what a commit and a key cost: to be done at the recheck of this phase.
 - **A commit that the disk keeps waiting.** A few times in 10,000 turns a commit waits 5 to 19 ms for the disk, and once in some runs the end of a turn takes 28 to 45 ms. Nothing the server does was found to cause those that no other write is near.
 - **Taking the state.** What a checkpoint is of is taken in a moment, but the calls answered lately and the last times of the jobs of `every` are read for it, 1 to 3 ms with 200,000 rows, and the keys of 200,000 people are shared with the thread that seals it in 1 to 5 ms, the first time.
 - **Moving to a checkpoint.** The events a world keeps in memory are moved to the front of their list when the ones before a checkpoint are let go of, 1 to 5 ms for 10,000 events once every thousand or more.

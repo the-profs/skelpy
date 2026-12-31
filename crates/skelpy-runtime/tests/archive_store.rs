@@ -575,39 +575,6 @@ fn a_store_whose_slow_work_is_done_off_its_thread_holds_the_files_of_one_that_do
     let _ = std::fs::remove_dir_all(&base);
 }
 
-// A segment written again after it was made ready, as a forget writes one, is not the segment that was read: the
-// store makes it ready again, and its record in the chain is of the bytes it has.
-#[test]
-fn a_segment_written_again_after_it_was_made_ready_is_made_ready_again() {
-    let base = folder("ready-then-written-again");
-    let mut archives = Vec::new();
-    for given in [false, true] {
-        let path = base.join(if given { "given.sky.log" } else { "plain.sky.log" });
-        let mut store = Store::create(&path, &root()).expect("created").with_segment_bytes(300);
-        for seq in 1..=60 {
-            store.append(&[called(seq)]).expect("appended");
-        }
-        store.sync().expect("synced");
-        let checkpoint = |store: &mut Store| {
-            let n = store.next() - 1;
-            store.checkpoint(&Checkpoint { n, seq: 60, value: record(vec![("time", Value::Int(60_000))]) })
-        };
-        checkpoint(&mut store).expect("a checkpoint");
-        let ready = ready_segments(store.dir(), &store.full_segments(), None);
-        assert!(ready.len() > 2, "{} segments made ready", ready.len());
-        let cleared = |event: Value| record(vec![("seq", event.field("seq").cloned().expect("a seq"))]);
-        store.rewrite(&[2], &mut { cleared }).expect("written again");
-        checkpoint(&mut store).expect("a checkpoint");
-        assert!(store.archive_segments(None, if given { ready } else { Vec::new() }).expect("archived"));
-        drop(store);
-        assert!(Archive::read(&path).expect("the chain reads").is_some());
-        Store::open(&path, Reading::FromCheckpoint).expect("it opens");
-        archives.push(held(&path.join("archive")));
-    }
-    assert!(archives[0] == archives[1], "a record made of a segment before it was written again is in the chain");
-    let _ = std::fs::remove_dir_all(&base);
-}
-
 // What a thread writes beside a segment that became full is waited for by what reads or moves that segment, and by
 // nothing else of the store: the full segments are said, and another segment is moved into the archive, while it
 // writes. The thread is held here where it begins the index: a pipe is in the place of the file it writes it to,

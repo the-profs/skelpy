@@ -1,0 +1,4 @@
+# What mix makes of the ports on Phoenix.
+_build/
+deps/
+erl_crash.dump

@@ -1775,8 +1775,11 @@ impl World {
             return self.remember_filed(Outcome::Done(result), &filed);
         }
         self.st.seq += 1;
-        let turn_time = self.st.turn_time.unwrap_or(0);
-        self.st.time = if turn_time > self.st.time { turn_time } else { self.next_stamp() };
+        // The event is of the time its call read as `now`, unless an event since is of a later one. A server's events
+        // of one millisecond share it; without a clock each event is later than the one before.
+        let read = self.st.turn_time.unwrap_or(0);
+        let shared = read == self.st.time && self.devices.clock.is_some();
+        self.st.time = if read > self.st.time || shared { read } else { self.next_stamp() };
         let event = Event {
             seq: self.st.seq,
             time: self.st.time,

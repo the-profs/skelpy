@@ -6,8 +6,10 @@ use skelpy_core::check::compile::compile;
 use skelpy_core::errors::CompileError;
 use skelpy_core::eval::code::Code;
 use skelpy_core::eval::machine::Machine;
-use skelpy_core::eval::{NoHooks, NoNames};
+use skelpy_core::eval::{Hooks, NoHooks, NoNames};
 use skelpy_core::syntax::parser::parse;
+use skelpy_core::value::list::List;
+use skelpy_core::value::{Rec, Value};
 
 const PIECES: &str = "
 enum Color { White, Black }
@@ -300,6 +302,164 @@ fn a_chain_goes_over_its_list_once_each_value_through_all_of_it_before_the_next(
         let gave = gives(kind, e);
         assert!(if want == stops { gave.contains(want) } else { gave == want }, "{e}: {gave}");
     }
+}
+
+const STONES: &str = "
+enum Color { White, Black }
+record Stone { id: Int, shelf: Int, color: Color, name: Text, weight: Int }
+pure half(n: Int) -> Option[Int] { if n % 2 == 0 { some(n / 2) } else { none } }
+";
+
+// A stone on a shelf: one in three is white, and six names and seven weights go round.
+fn stone(n: i64, shelf: i64) -> Value {
+    let color = Value::Tag(if n % 3 == 0 { "White" } else { "Black" }.into());
+    Value::Rec(Rec::sorted(vec![
+        ("id".into(), Value::Int(n)),
+        ("shelf".into(), Value::Int(shelf)),
+        ("color".into(), color),
+        ("name".into(), Value::text(format!("stone {}", n % 6))),
+        ("weight".into(), Value::Int(n % 7)),
+    ]))
+}
+
+// So many stones, on ten shelves.
+fn stones(many: i64) -> List {
+    (0..many).map(|n| stone(n, n % 10)).collect()
+}
+
+struct Steps(u64);
+
+impl Hooks for Steps {
+    fn steps(&self) -> u64 {
+        self.0
+    }
+
+    fn spent(&mut self, steps: u64) {
+        self.0 -= steps;
+    }
+}
+
+// What a pure gives of stones and a shelf, and the steps it takes.
+fn of_stones(code: &Code, pure: &str, stones: &List, shelf: i64) -> (String, u64) {
+    const MOST: u64 = 100_000_000;
+    let (func, mut hooks) = (code.pure(pure).expect("the pure"), Steps(MOST));
+    let given = [Value::List(stones.clone()), Value::Int(shelf)];
+    let gave = Machine::new().run(code, func, given, &mut hooks, &NoNames);
+    (gave.map_or_else(|stop| format!("{stop:?}"), |value| value.show()), MOST - hooks.0)
+}
+
+// The rows a chain keeps for what a field of theirs holds are those the list has under it, and the chain gives what it
+// gives when every row is tested: `<<a == b>>` is written `a == b`, which is read through the index of the field from the
+// second time on, and `(a == b) == true`, which is no field equal to a value and tests each row.
+#[test]
+fn a_chain_that_keeps_the_rows_a_field_says_gives_what_testing_every_row_does() {
+    let chains = [
+        ("Int", "stones.count(|s| <<s.shelf == shelf>> and s.weight > 2)"),
+        ("Int", "stones.count(|s| s.weight > 2 and <<shelf == s.shelf>>)"),
+        ("List[Int]", "stones.filter(|s| <<s.shelf == shelf>>).map(|s| s.id)"),
+        ("Bool", "stones.any(|s| <<s.color == White>> and <<s.shelf == shelf>> and s.weight == 6)"),
+        ("Option[Stone]", "stones.find(|s| <<s.shelf == shelf>> and s.weight == 6)"),
+        ("Option[Stone]", "stones.filter(|s| <<s.shelf == shelf>>).min_by(|s| s.weight)"),
+        ("Option[Int]", "stones.filter(|s| <<s.shelf == shelf>>).find_index(|s| s.weight == 6)"),
+        ("Int", "stones.filter(|s| <<s.shelf == shelf>>).filter(|s| <<s.color == Black>>).sum(|s| s.weight)"),
+        ("Int", "var all = 0\n for s in stones.filter(|s| <<s.shelf == shelf>>) { all = all + s.weight }\n all"),
+        ("List[(Int, Int)]", "stones.filter(|s| <<s.shelf == shelf>>).enumerate().map(|(at, s)| (at, s.id)).take(4)"),
+        (
+            "(Option[Stone], Int)",
+            "(stones.filter(|s| <<s.shelf == shelf>>).last(), stones.filter(|s| <<s.shelf == shelf>>).length())",
+        ),
+        ("Int", "stones.count(|s| <<s.name == \"stone 4\">>)"),
+        ("Bool", "stones.filter(|s| <<s.shelf == shelf>>).all(|s| <<s.color == White>>)"),
+        (
+            "List[Int]",
+            "stones.filter(|s| s.weight < 3).flat_map(|light| stones.filter(|s| <<s.id == light.id>>)).map(|s| s.id).take(5)",
+        ),
+        // What is no row of the list, or not every row that comes to the end, is not looked for by a field.
+        ("Bool", "stones.all(|s| <<s.shelf == shelf>>)"),
+        ("Option[Int]", "stones.find_index(|s| <<s.shelf == shelf>>)"),
+        ("Int", "stones.skip(15).count(|s| <<s.shelf == shelf>>)"),
+        ("Int", "stones.take(45).count(|s| <<s.shelf == shelf>>)"),
+        ("Int", "stones.map(|s| s.shelf).count(|n| <<n == shelf>>)"),
+        ("Int", "stones.count(|s| <<s.shelf == s.weight>>)"),
+        ("Int", "stones.count(|s| <<s.shelf == shelf>> or s.weight == 0)"),
+        // A name the function gives itself, of each row, is not known before the first: reading it there stopped the
+        // call, as a name that is not there.
+        ("Int", "stones.count(|s| half(s.weight) is some(h) and <<s.shelf == h>>)"),
+        ("Int", "stones.filter(|s| half(s.weight) is some(h) and <<h == s.shelf>>).length()"),
+    ];
+    let pures = |found: bool| {
+        let (open, close) = if found { ("", "") } else { ("(", ") == true") };
+        let pure = |(at, (kind, e)): (usize, &(&str, &str))| {
+            let e = e.replace("<<", open).replace(">>", close);
+            format!("pure p{at}(stones: List[Stone], shelf: Int) -> {kind} {{ {e} }}\n")
+        };
+        let text = format!("{STONES}{}", chains.iter().enumerate().map(pure).collect::<String>());
+        Code::new(&parse(&text, None).and_then(compile).unwrap_or_else(|why| panic!("{why}\n{text}")))
+    };
+    let (found, tested) = (pures(true), pures(false));
+    for (at, (_, e)) in chains.iter().enumerate() {
+        let pure = format!("p{at}");
+        // The first time the list is asked by a field, the second, when its index is made, and with the index there.
+        let mut all = stones(200);
+        for turn in 0..5 {
+            for shelf in [3, 7, 12] {
+                let want = of_stones(&tested, &pure, &stones(0).concat(&all), shelf).0;
+                assert_eq!(of_stones(&found, &pure, &all, shelf).0, want, "{e}, shelf {shelf}, turn {turn}");
+            }
+            // A stone moved to another shelf, one more, and one taken away: the index goes on with each.
+            let moved = all.slot_at(turn * 31 + 3).expect("a slot");
+            all = all.set(moved, stone(900 + i64::try_from(turn).expect("few"), 7)).push(stone(990, 3));
+            all = all.remove(all.slot_at(13).expect("a slot"));
+        }
+    }
+    // What the chains give is what a count by hand does.
+    assert_eq!(of_stones(&found, "p0", &stones(200), 3).0, "12");
+    assert_eq!(of_stones(&tested, "p0", &stones(200), 3).0, "12");
+}
+
+// The rows of a long list that hold a value in a field are found, and the others not gone over, from the second time the
+// list is asked by the field: by an index the list keeps and each change brings on. A list a program makes on its way is
+// gone over as it is, and so is a short one.
+#[test]
+fn the_rows_a_field_says_are_found_without_going_over_the_others() {
+    let text = format!(
+        "{STONES}pure found(stones: List[Stone], shelf: Int) -> Int {{ stones.count(|s| s.shelf == shelf and s.weight > 2) }}
+pure tested(stones: List[Stone], shelf: Int) -> Int {{ stones.count(|s| (s.shelf == shelf) == true and s.weight > 2) }}
+pure fewest(stones: List[Stone], shelf: Int) -> Int {{ stones.count(|s| s.color == Black and s.id == shelf) }}
+pure made(stones: List[Stone], shelf: Int) -> Int {{
+  let light = stones.filter(|s| s.weight < 9)
+  light.count(|s| s.shelf == shelf and s.weight > 2)
+}}"
+    );
+    let code = Code::new(&parse(&text, None).and_then(compile).unwrap_or_else(|why| panic!("{why}")));
+    let all = stones(4000);
+    let every = of_stones(&code, "tested", &all, 3);
+    assert_eq!(every.0, "229");
+    // Every row the first time, and a tenth of them after.
+    let first = of_stones(&code, "found", &all, 3);
+    assert_eq!(first.0, every.0);
+    assert!(first.1 * 10 > every.1 * 9, "{first:?} {every:?}");
+    for _ in 0..2 {
+        let then = of_stones(&code, "found", &all, 3);
+        assert_eq!(then.0, every.0);
+        assert!(then.1 * 6 < every.1, "{then:?} {every:?}");
+    }
+    // The list a change makes is found in as the one before it.
+    let moved = all.set(all.slot_at(3).expect("a slot"), stone(3, 4)).push(stone(4003, 3));
+    let (after, want) = (of_stones(&code, "found", &moved, 3), of_stones(&code, "tested", &moved, 3));
+    assert_eq!(after.0, want.0);
+    assert!(after.1 * 6 < want.1, "{after:?} {want:?}");
+    // Of two fields, the rows are those of the one that has the fewest: one stone, and not the two in three that are black.
+    let asked: Vec<(String, u64)> = (0..3).map(|_| of_stones(&code, "fewest", &all, 3)).collect();
+    assert_eq!((asked[0].0.as_str(), asked[2].0.as_str()), ("0", "0"));
+    assert!(asked[2].1 * 100 < asked[0].1, "{asked:?}");
+    // A list made on the way is another each time, and no index is made of it to be read once.
+    let on_the_way: Vec<u64> = (0..3).map(|_| of_stones(&code, "made", &all, 3).1).collect();
+    assert!(on_the_way.iter().all(|steps| *steps == on_the_way[0]), "{on_the_way:?}");
+    // A short list is gone over.
+    let few = stones(30);
+    let short: Vec<u64> = (0..3).map(|_| of_stones(&code, "found", &few, 3).1).collect();
+    assert!(short.iter().all(|steps| *steps == short[0]), "{short:?}");
 }
 
 #[test]

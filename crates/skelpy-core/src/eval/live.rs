@@ -139,6 +139,7 @@ fn does<'o>(op: &'o mut Op, code: &Code) -> Does<'o> {
         Op::Tally { total, src } | Op::AddTo { total, src } => {
             Does { counts: Some(*total), ..Does::of([Some(src), None]) }
         }
+        Op::Under { found, list, key, .. } => Does { counts: Some(*found), ..Does::of([Some(list), Some(key)]) },
         Op::UnlessIs { src, to, .. } | Op::Unless { src, to } | Op::When { src, to } => {
             Does::of([Some(src), None]).or(*to, On::Both)
         }

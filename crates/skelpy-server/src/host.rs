@@ -116,6 +116,18 @@ struct Window {
     away: Map<String, (String, Value)>,
 }
 
+/// The page every window opens, as it was worked out for a program.
+pub(crate) struct Page {
+    of: Arc<Program>,
+    /// The stylesheets it loads.
+    pub(crate) sheets: Vec<Sheet>,
+    /// What the browser is given.
+    pub(crate) html: String,
+    /// What says a window loaded this page: its runtime and its look, with the stylesheets served at an address that
+    /// does not change with them.
+    pub(crate) version: String,
+}
+
 /// The world, with the windows of the server and what it works out once for each version of the program.
 pub(crate) struct Host {
     pub(crate) world: World,
@@ -134,6 +146,8 @@ pub(crate) struct Host {
     opened: u64,
     /// The hash of what the program decides of what a window holds, for the program it was worked out for.
     decided: Option<(Arc<Program>, String)>,
+    /// The page of a built server, for the program it was worked out for.
+    page: Option<Arc<Page>>,
     /// The calls of the operator and of the gates that wait, behind another call or off the world for another system,
     /// each answered when it ends, by the number it was given here, which is of this process alone; and the last given.
     waits: Map<u64, Answered>,
@@ -296,6 +310,7 @@ pub(crate) fn start(
         order: Vec::new(),
         opened: 0,
         decided: None,
+        page: None,
         waits: Map::default(),
         asked: 0,
         leaving: Leaving::No,
@@ -621,9 +636,8 @@ impl Host {
         self.world.server_log(format!("error: {}", thrown.said()));
     }
 
-    /// The stylesheets the page loads: the program's own `app.css`, read as it is now, so `dev` serves a style as it
-    /// is edited, and the style of each package it uses.
-    pub(crate) fn sheets(&self) -> Vec<Sheet> {
+    // The stylesheets the page loads: the program's own `app.css`, and the style of each package it uses.
+    fn sheets(&self) -> Vec<Sheet> {
         let mut out = Vec::new();
         if let Ok(Some(text)) = self.opts.files.0.read("app.css") {
             out.push(Sheet { href: page::SHEET.into(), text });
@@ -637,22 +651,28 @@ impl Host {
         out
     }
 
-    /// The page every window opens.
-    pub(crate) fn page_html(&self) -> String {
-        page::page_html(self.world.program(), &self.sheets())
-    }
-
-    // The version of the page a window loaded: its runtime and its look, with the stylesheets served at an address that
-    // does not change with them.
-    fn page_version(&self) -> String {
-        let styles: Vec<String> = self.sheets().into_iter().map(|sheet| sheet.text).collect();
-        digest(&format!(
-            "{}\0{}\0{}\0{}",
+    /// The page every window opens, with its stylesheets and its version. `dev` reads the files as they are now, so it
+    /// serves a style as it is edited; a built server carries its files, which are what they were while it runs, so it
+    /// works its page out once for a program, and not for every window that opens.
+    pub(crate) fn page(&mut self) -> Arc<Page> {
+        let prog = self.world.shared_program();
+        if let Some(page) = self.page.as_ref().filter(|page| Arc::ptr_eq(&page.of, prog)) {
+            return page.clone();
+        }
+        let sheets = self.sheets();
+        let html = page::page_html(prog, &sheets);
+        let styles: Vec<&str> = sheets.iter().map(|sheet| sheet.text.as_str()).collect();
+        let version = digest(&format!(
+            "{}\0{}\0{html}\0{}",
             skelpy_core::VERSION,
             if self.opts.embedded { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
-            self.page_html(),
             styles.join("\0")
-        ))
+        ));
+        let page = Arc::new(Page { of: prog.clone(), sheets, html, version });
+        if self.opts.embedded {
+            self.page = Some(page.clone());
+        }
+        page
     }
 
     // What a window's screen and its values were worked out by: what the program decides of them, the log its commits
@@ -902,7 +922,8 @@ impl Host {
     // sent its screen whole, or what changed since the commit it was last sent when what it holds is of this program,
     // this log, and this person. One whose tab is hidden is not there for the others.
     fn hello(&mut self, name: &Arc<str>, msg: &Value) -> Result<(), Thrown> {
-        let page = self.page_version();
+        let page = self.page();
+        let page = page.version.as_str();
         let said = text(msg, "page");
         if !said.is_empty() && said != page {
             self.send(name, &record(vec![("k", Value::text("reload"))]));
@@ -954,7 +975,7 @@ impl Host {
             self.world.reconnect(name, cursor)?
         } else {
             let snapshot = self.world.snapshot(name, true)?;
-            with(with(snapshot, "page", Value::text(page.as_str())), "drawn", Value::text(drawn.as_str()))
+            with(with(snapshot, "page", Value::text(page)), "drawn", Value::text(drawn.as_str()))
         };
         self.send(name, &first);
         if !opened {

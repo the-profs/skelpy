@@ -3,7 +3,8 @@
 //! each inside the call first (`read_at_once`, `exec_at_once`), and one that another writer of the file holds back, or
 //! that does not end in a moment, is stopped and run again off its thread, for as long as a statement may take. The
 //! file is opened twice. The handle that reads is read-only, so a query that writes is
-//! refused by SQLite itself; the handle that writes runs each write in a transaction with its key.
+//! refused by SQLite itself; the handle that writes runs each write in a transaction with its key, and the writes a
+//! server makes inside one turn in one transaction, which waits for the disk once.
 
 use super::rows::{Cell, exact};
 use super::{Fault, Written};
@@ -15,6 +16,8 @@ use skelpy_core::value::Value;
 use skelpy_core::value::number::Number;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 /// The table that holds the key of each write that was done, made the first time a program writes, if it is not there.
@@ -283,7 +286,7 @@ fn changed_by_a_float(values: &[Value]) -> Vec<String> {
 // connection on each table with a column that makes one, which look at each row as it is written, by whatever statement
 // or trigger wrote it. They are made in the transaction of the write and dropped in it, and only a write of such a
 // number makes them.
-fn guards(tx: &rusqlite::Transaction<'_>, digits: &[String]) -> Result<Vec<String>, rusqlite::Error> {
+fn guards(tx: &Connection, digits: &[String]) -> Result<Vec<String>, rusqlite::Error> {
     let named = |name: &str| format!("\"{}\"", name.replace('"', "\"\""));
     let columns: Vec<(String, String, Option<String>)> = tx
         .prepare_cached(
@@ -400,7 +403,7 @@ impl Sqlite {
         if self.reader.is_none() {
             self.reader = Some(self.open(true)?);
         }
-        let db = held_within(self.reader.as_mut(), within)?;
+        let (db, _) = held_within(self.reader.as_mut(), within)?;
         let text = format!("select * from ({}) limit {}", plain(sql), limit + 1);
         let run = || -> Result<Vec<Row>, rusqlite::Error> {
             let mut statement = db.prepare_cached(&text)?;
@@ -425,87 +428,167 @@ impl Sqlite {
     /// # Errors
     /// Why the write failed, and whether trying it again may help.
     pub fn exec(&mut self, sql: &str, values: &[Value], key: &str, hash: &str) -> Result<Written, Fault> {
-        self.exec_within(WHOLE, sql, values, key, hash).map_err(Refused::fault)
+        let write = Write { sql, values, key, hash };
+        let run = |(db, _): (&mut Connection, Moment)| -> Result<Written, Refused> {
+            // `immediate` takes the lock of the file when it begins, so two writers never both find a key missing.
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            let written = write.run(&tx, now())?;
+            tx.commit()?;
+            Ok(written)
+        };
+        self.writer_within(WHOLE).and_then(run).map_err(Refused::fault)
     }
 
-    /// A write, as `exec` makes it, when it ends in a moment: none when it does not, or when another writer holds the
-    /// file; nothing of it is then done, and it is made with `exec`, off the thread the calls run on.
-    pub fn exec_at_once(
-        &mut self,
-        sql: &str,
-        values: &[Value],
-        key: &str,
-        hash: &str,
-    ) -> Option<Result<Written, Fault>> {
-        match self.exec_within(AT_ONCE, sql, values, key, hash) {
-            Err(refused) if refused.needs_longer() => None,
-            ran => Some(ran.map_err(Refused::fault)),
+    /// Writes made as `exec` makes one, when each ends in a moment: all in one transaction of the file, which is so
+    /// made durable once for all of them, and each under a savepoint of its own, so one the database refuses takes
+    /// nothing of the others with it. What each came to, in their order, for as many as were made: those that begin
+    /// within the moment one may take, so the thread is held for two moments and one wait for the disk at most,
+    /// however many they are; and they stop at the first that does not end in a moment, of which nothing is done. None
+    /// is made when another writer holds the file, or when the file did not keep them. What was not made is made with
+    /// `exec`, off the thread the calls run on.
+    ///
+    /// With them, how long the file would have held the thread for the longest of them alone, which is what the next
+    /// one made here is expected to take: the transaction and its wait for the disk, without the other writes.
+    pub fn exec_at_once(&mut self, writes: &[Write<'_>]) -> (Vec<Result<Written, Fault>>, Duration) {
+        let mut writes = writes;
+        while !writes.is_empty() {
+            match self.writer_within(AT_ONCE).and_then(|held| together(held, writes)) {
+                Ok(Together::Made(made, alone)) => return (made, alone),
+                // Those before the write the transaction went with are made again without it: each ended in a moment
+                // once.
+                Ok(Together::Undone(before)) => writes = &writes[..before],
+                Err(_) => break,
+            }
         }
+        (Vec::new(), Duration::ZERO)
     }
 
-    fn exec_within(
-        &mut self,
-        within: Within,
-        sql: &str,
-        values: &[Value],
-        key: &str,
-        hash: &str,
-    ) -> Result<Written, Refused> {
-        let bound = params(values).map_err(|message| Refused { message, code: None })?;
-        let wide = changed_by_a_float(values);
+    // The handle that writes, opened when it is first asked, whose next statements hold who asks no longer than they
+    // may. The table of keys is made by the first write that gets the file; one that found it busy leaves it to the next.
+    fn writer_within(&mut self, within: Within) -> Result<(&mut Connection, Moment), Refused> {
         if self.writer.is_none() {
             self.writer = Some(self.open(false)?);
         }
         let made = self.table_made;
-        let db = held_within(self.writer.as_mut(), within)?;
-        // The table of keys is made by the first write that gets the file; one that found it busy leaves it to the next.
+        let (db, moment) = held_within(self.writer.as_mut(), within)?;
         if !made {
             db.execute_batch(&format!(
                 "create table if not exists {DONE_TABLE} (key text primary key, hash text not null, done_at integer not null)"
             ))?;
             self.table_made = true;
         }
-        let now = i64::try_from(
-            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_millis(),
-        )
-        .unwrap_or(i64::MAX);
-        // `immediate` takes the lock of the file when it begins, so two writers never both find a key missing.
-        let run = |db: &mut Connection| -> Result<Written, rusqlite::Error> {
-            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            let inserted = tx
-                .prepare_cached(&format!(
-                    "insert into {DONE_TABLE} (key, hash, done_at) values (?1, ?2, ?3) on conflict (key) do nothing"
-                ))?
-                .execute(rusqlite::params![key, hash, now])?;
-            let written = if inserted == 0 {
-                let known: Option<String> = tx
-                    .prepare_cached(&format!("select hash from {DONE_TABLE} where key = ?1"))?
-                    .query_row(rusqlite::params![key], |row| row.get(0))
-                    .ok();
-                if known.as_deref() == Some(hash) { Written::Done } else { Written::Conflict }
-            } else {
-                let guards = if wide.is_empty() { Vec::new() } else { guards(&tx, &wide)? };
-                tx.prepare_cached(plain(sql))?.execute(rusqlite::params_from_iter(bound.iter()))?;
-                for guard in guards {
-                    tx.execute_batch(&format!("drop trigger {guard}"))?;
-                }
-                Written::Done
-            };
-            tx.commit()?;
-            Ok(written)
-        };
-        Ok(run(db)?)
+        Ok((db, moment))
     }
 }
 
-// A connection whose next statements hold who asks no longer than they may, from now.
-fn held_within(slot: Option<&mut Connection>, within: Within) -> Result<&mut Connection, Refused> {
+// What a transaction of several writes came to.
+enum Together {
+    // What each of those made came to, and how long the transaction took without all of them but the longest: all of
+    // them, or those that began within a moment and came before the first that did not end in one.
+    Made(Vec<Result<Written, Fault>>, Duration),
+    // None: SQLite undid the whole transaction with the write at this place, which it does with one it stops while it
+    // writes, and with one the disk fails.
+    Undone(usize),
+}
+
+// The writes in one transaction of the handle that writes, each under a savepoint of its own.
+fn together((db, moment): (&mut Connection, Moment), writes: &[Write<'_>]) -> Result<Together, Refused> {
+    let began = Instant::now();
+    let mut tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let (mut made, now) = (Vec::with_capacity(writes.len()), now());
+    let (mut all, mut longest) = (Duration::ZERO, Duration::ZERO);
+    for write in writes {
+        // The first is made whatever came before it, and another only while the moment one may take has not passed.
+        let from = began.elapsed();
+        if !made.is_empty() && from >= AT_ONCE.run {
+            break;
+        }
+        // Each has its own moment to run in.
+        moment.store(true, Ordering::Relaxed);
+        let point = tx.savepoint()?;
+        match write.run(&point, now) {
+            Ok(written) => {
+                point.commit()?;
+                made.push(Ok(written));
+            }
+            Err(_) if point.is_autocommit() => return Ok(Together::Undone(made.len())),
+            // One stopped while it only read is stopped alone.
+            Err(refused) if refused.needs_longer() => break,
+            // What the write did goes with its savepoint.
+            Err(refused) => made.push(Err(refused.fault())),
+        }
+        let took = began.elapsed().saturating_sub(from);
+        all += took;
+        longest = longest.max(took);
+    }
+    tx.commit()?;
+    Ok(Together::Made(made, began.elapsed().saturating_sub(all) + longest))
+}
+
+/// A write: its statement and its values, and the key it is done once by, with the hash of what it writes.
+pub struct Write<'w> {
+    /// The statement.
+    pub sql: &'w str,
+    /// Its values.
+    pub values: &'w [Value],
+    /// The key it is done once by.
+    pub key: &'w str,
+    /// What says whether a write under the key is the same one.
+    pub hash: &'w str,
+}
+
+impl Write<'_> {
+    // The write made in a transaction that is open: its key goes in with it, and one whose key is there is not run again.
+    fn run(&self, db: &Connection, now: i64) -> Result<Written, Refused> {
+        let bound = params(self.values).map_err(|message| Refused { message, code: None })?;
+        let wide = changed_by_a_float(self.values);
+        let inserted = db
+            .prepare_cached(&format!(
+                "insert into {DONE_TABLE} (key, hash, done_at) values (?1, ?2, ?3) on conflict (key) do nothing"
+            ))?
+            .execute(rusqlite::params![self.key, self.hash, now])?;
+        if inserted == 0 {
+            let known: Option<String> = db
+                .prepare_cached(&format!("select hash from {DONE_TABLE} where key = ?1"))?
+                .query_row(rusqlite::params![self.key], |row| row.get(0))
+                .ok();
+            return Ok(if known.as_deref() == Some(self.hash) { Written::Done } else { Written::Conflict });
+        }
+        let guards = if wide.is_empty() { Vec::new() } else { guards(db, &wide)? };
+        db.prepare_cached(plain(self.sql))?.execute(rusqlite::params_from_iter(bound.iter()))?;
+        for guard in guards {
+            db.execute_batch(&format!("drop trigger {guard}"))?;
+        }
+        Ok(Written::Done)
+    }
+}
+
+// The time a write is done at, in milliseconds.
+fn now() -> i64 {
+    let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+    i64::try_from(since.as_millis()).unwrap_or(i64::MAX)
+}
+
+// What says that the time the statements of a connection may run begins again, with the next of them.
+type Moment = Arc<AtomicBool>;
+
+// A connection whose next statements hold who asks no longer than they may, from now, or from when its moment is said
+// to begin again.
+fn held_within(slot: Option<&mut Connection>, within: Within) -> Result<(&mut Connection, Moment), Refused> {
     let db = slot.ok_or_else(|| Refused { message: "the database is not open".into(), code: None })?;
     db.busy_timeout(within.busy)?;
     // The clock starts at the first look at it, once the statement runs: what it waited for the file is not of its time.
     let mut began: Option<Instant> = None;
-    db.progress_handler(STEPS, Some(move || began.get_or_insert_with(Instant::now).elapsed() >= within.run))?;
-    Ok(db)
+    let moment = Moment::default();
+    let again = moment.clone();
+    let over = move || {
+        if again.swap(false, Ordering::Relaxed) {
+            began = None;
+        }
+        began.get_or_insert_with(Instant::now).elapsed() >= within.run
+    };
+    db.progress_handler(STEPS, Some(over))?;
+    Ok((db, moment))
 }
 
 impl Drop for Sqlite {

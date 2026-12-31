@@ -62,6 +62,7 @@ fn weight(op: &Op, code: &Code) -> u64 {
         | Op::Least { .. }
         | Op::Place { .. }
         | Op::Walk { .. }
+        | Op::Under { .. }
         | Op::SkipRows { .. }
         | Op::Along { .. }
         | Op::Tally { .. }

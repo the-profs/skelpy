@@ -1,0 +1,197 @@
+# The comparison
+
+Status: step E4 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026, on main and not released yet. The code is in [`compare/`](../compare), and [how to run it again](#how-to-run-it-again) gives the numbers of another machine.
+
+The three programs of [`projects/`](../projects) are written three more times, each on a stack people build such programs on today, and the same load is played against the four through their windows. It answers what a program in Skelpy costs beside the same program built by hand: in visits answered, in time, in processor, in memory, and in lines.
+
+It is one small machine, three programs, and a load written by the people who make Skelpy. [What the numbers say](#what-the-numbers-say) says where Skelpy is ahead and where it is behind, and nothing here is a claim about a program or a machine that was not measured.
+
+## What is compared
+
+| Stack | What a program is on it | Measured with |
+| --- | --- | --- |
+| `skelpy` | The program of `projects/` as it is, built by `skelpy build --host`: one process, one thread for the state, and the log in a folder of its own. | This repository, at the commit of the results |
+| `node` | One process of Node.js, with `ws` for the windows and `pg` for PostgreSQL, sixteen connections. | Node.js 26.15.1, `ws` 8.23.4, `pg` 8.23.1, PostgreSQL 16.16 |
+| `phoenix` | A release of Elixir, with Phoenix channels on Bandit and Ecto for PostgreSQL, sixteen connections. | Elixir 1.20.5 on Erlang/OTP 29.2.1, Phoenix 1.8.19, Bandit 1.16.0, Ecto 3.15.0, Postgrex 0.23.1, PostgreSQL 16.16 |
+| `axum` | One process of Rust, with axum on tokio and SQLite inside it. | Rust 1.97.0, axum 0.8.9, tokio 1.55.1, rusqlite 0.44.0 with the SQLite 3.55.0 it carries |
+
+Each port locks its versions (`package-lock.json`, `mix.lock`, `Cargo.lock`). PostgreSQL is as Ubuntu 24.04 installs it, with nothing changed: `synchronous_commit` and `fsync` on, 128 MB of shared buffers. `projects/courses` tells a registry that is not its own who is admitted: a file of SQLite for Skelpy, as the program says, and for the `axum` port; a second database of the same PostgreSQL for the other two.
+
+A port is a server and no page. A window is a WebSocket that is sent the page whole when it opens, as data, and then what changed of what it shows; the tool plays the browser, so what is checked and timed is what a page is sent, the same on every stack. A port is written as someone who knows its stack would write it for these loads, with what the stack gives: statements prepared once and a pool on PostgreSQL, one writer whose waiting calls share a commit on SQLite, processes and PubSub on Phoenix.
+
+How long each is, in lines that are neither empty nor a comment:
+
+| Program | Skelpy | Node | Phoenix | axum |
+| --- | --- | --- | --- | --- |
+| `booking` | 109 | 303 | 404 | 465 |
+| `teams` | 79 | 273 | 376 | 480 |
+| `courses` | 204 | 446 | 632 | 715 |
+
+The lines of Skelpy are the program without its tests and without its pages, which a port does not have; those of a port are its code and the tables it makes, and for Phoenix its configuration and migrations too.
+
+## The same behaviour
+
+`skelpy-compare check` runs the checks of a program against a server of any stack: 34 in all, 11 of `booking`, 10 of `teams`, and 13 of `courses`. A check is a test of the program's own test file, or a step of its browser test, played through windows, so it reads only what a page is sent and what a call was answered. Nine more ask what `skelpy test --simulate` tries of a program of Skelpy and a port has to be asked from outside: that people who act at once come to what the rules allow.
+
+- **`booking`**: a guest books and the seats are taken; a full slot declines and leaves the seats alone; a slot gives the seats it has to whoever they are enough for; a party is one to eight, and a guest holds one booking; a cancelled booking gives the seats back; only the host opens slots; forgetting a guest removes the name and keeps the seats taken; the quoted deposit moves when the host publishes it; guests at once take no more seats than a slot has; two requests of one guest at once hold one booking; what one window does the others see.
+- **`teams`**: a new person is in no company; making a company makes its maker its first member; a company has a name; a member adds projects and finishes them; a page shows a company's first hundred projects; a member adds a person by their number; a person in two companies sees each in its own; a person who is no member is not let in; members who add one person at once make one member of them; people who make companies at once each work in their own.
+- **`courses`**: a student enrols and takes a seat, and the next one waits; a student holds one place in a course; a student who withdraws passes the seat to the first who waits; the last to withdraw gives the seat back; only the teacher of the course marks, and only a student admitted; only the office opens courses and adds seats; the office says a title and how many seats; a student forgotten keeps the place, and loses the name and the mark; the teacher sees the class by name, and no student another's; students at once take no more seats than a course has; two enrolments of one student at once hold one place; students who withdraw at once pass each seat to one who waits; what one window does the others see.
+
+Every stack passes every check. The checks found a mistake in a program of Skelpy too: `projects/teams` wrote a new member in a job of its own, after the effect that had looked for one, so two members who added the same person at once made two members of them. No test of the program asked; `skelpy test --simulate` finds it now that one does, and the effect that looks writes.
+
+## The same guarantees
+
+A port promises what the program promises, since a faster server that promises less is another program.
+
+- **Answered is on disk.** A call is answered once what it changed is durable: a commit of PostgreSQL with `synchronous_commit` on, a commit of SQLite in WAL mode with `synchronous = FULL`, the `fdatasync` of Skelpy's log.
+- **A window is told.** What changes of what a page shows is sent to every window that shows it, without the window asking, and a window never shows something older than it showed. Two calls that change one row are not always heard of in the order they were committed, so each row of a port carries a version, and each window keeps what it shows of each list.
+- **At once comes to the rules.** No slot or course gives more seats than it has, a person holds one place, a seat given back goes to one who waits. The ports say it to their database, with a row locked or a statement that only changes a row that still allows it, and SQLite has one writer.
+- **The registry holds each admission once**, though a server may stop between its own commit and the registry's. A port writes what it owes the registry in the transaction that admits, and a worker sends it and marks it sent, by a key the registry refuses twice; Skelpy does so for any write to a database.
+- **A person is forgotten.** Their name, their phone, and their mark go from every page, and what they held stays held.
+
+## What a port does not do
+
+A port does what the program says, and not what Skelpy does for every program without being asked. So the four are the same program for the people who use it, and not for the one who runs it, and the numbers of a port are of less work:
+
+- **No history.** Skelpy's log holds every change, who made it, and through which call, which `skelpy why`, `skelpy person`, and a replay read. A port holds the rows as they are now.
+- **No sealed values.** Skelpy writes a person's values sealed with that person's key, and `forget` deletes the key, so no segment, checkpoint, archive, or copy holds them after. A port clears the columns; what the database's own log, a replica, or a backup holds of them stays.
+- **No quotas.** Skelpy bounds the windows and the calls of an address and of a person. A port takes what it is sent.
+- **No commands for an operator**, beyond the calls the checks need: no status, no copy and restore, no take-over by a new version.
+- **No tests of the orders things happen in.** A port has the checks of this comparison, from outside.
+- **No pages.** The pages of Skelpy are part of the program, checked with it; a port sends data.
+
+## The load
+
+A load is a number of visitors who each make one visit after another, with no pause, for as long as it is measured. A visit opens a window, does what a person comes to do, waits until the page shows it, and closes. Each visit is of a new person, but for the members of `teams` who come back.
+
+- **`booking`, an evening.** Twelve slots, ten with seats for everyone and two of 40 seats that fill. A guest opens the page, asks a slot that the page says has the seats for a party of one to eight, and waits for the page to say confirmed or declined. One guest in eight then cancels.
+- **`teams`, a working day.** One visit in eight makes a company: a new person makes it, adds two projects, and adds a colleague by their number; the colleague, whose first page shows the company, goes in and finishes a project. The other visits are of a member who comes back: the first page shows their companies, they go into one, add a project, and finish one. A company is left alone at sixty projects.
+- **`courses`, a term.** Twelve courses, each with its teacher, ten with seats for everyone and two of 40 seats that fill. A student opens the page, enrols in a course, and waits for the page to say admitted or waiting. Of one student in eight the teacher then marks the one admitted, from a window of their own, and the student's page says the mark; one in eight withdraws. Each admission is told to the registry.
+
+In `booking` and `courses` one visit in a hundred ends with its person asking to be forgotten, and waiting until the page no longer says their name.
+
+Eight more windows stay open through a run of `booking` and of `courses`, and read what they are sent. When the run ends, each has to show what the visitors were told, the seats left of every slot or course, and so does a page opened then. `courses` also counts the rows of the registry where it is kept, which has to hold as many students as seats are taken. `teams` has no page that everyone sees: when a run ends, a member opens each company the visits made, the first two hundred of them, and it has to show the projects the visits left it, done or not. A run that does not end so is not a result. None did.
+
+A run is a server started on a database that holds nothing, three seconds of load that are not measured, and ten that are. The quotas of Skelpy stay on: each device of the load comes from an address of its own, said by the header of a proxy the server is told to trust. Each program is run on each stack with 1, 16, and 64 visitors, three times, the stacks one after the other in each round, so that a machine that changes its pace changes it for all. A table gives, of each number, the middle one of the three runs.
+
+`founds` of `teams` is one message and its answer on Skelpy, where the effect that makes a company moves the window into it, and two on a port, a call and then the page of the company asked for.
+
+## What is measured
+
+- **Visits a second**: the visits that ended in the ten seconds, by ten.
+- **A step**: from the call sent to the page showing what it did, so the answer and the change both. `opens` is from the connection asked for to the page whole. A table gives the time half the steps took and the time 99 in 100 took.
+- **Processor**: the time of the processor that the processes of the stack were given in the ten seconds, by the visits. The processes are the server and those it starts, and PostgreSQL with them for the stacks that use it.
+- **Memory**: what those processes hold when the run ends, each page counted once among the processes that share it (`Pss`).
+- **The load's own processor**, since it runs on the same machine.
+- **The registry**: how long after the last visit of `courses` it held every admission. The count is a command of its own, which takes about 40 ms, so nothing below that is seen.
+
+## The machine
+
+A container of a cloud: 4 cores of an Intel Xeon at 2.30 GHz shared with other tenants, 15 GB of memory, Linux 6.18, and ext4 on a virtual disk mounted with `nobarrier`.
+
+Three things follow, for every table below.
+
+- **The disk is quick, and does not flush.** An `fdatasync` returns in 0.1 to 0.5 ms and does not make the device write. All four stacks pay that same price for a commit. On a disk that takes milliseconds for it the numbers are others, and were not measured.
+- **The load runs beside the server**, on two threads. With 64 visitors the four cores are full, and what a table says then is how the machine was shared, the load's part in the last column.
+- **The pace changes.** The same run made twice differs by a tenth, sometimes more. A difference of a tenth between two stacks is none.
+
+## What was found
+
+The tables are what `compare/run.sh table` writes of the 108 runs in [`compare/results/`](../compare/results). A step is given as the time half of them took and the time 99 in 100 took. Every run ended with no visit failed and with what the program promises kept.
+
+### booking
+
+| At once | Stack | Visits a second | opens, ms | books, ms | cancels, ms | forgets, ms | CPU, ms a visit | Memory, MB | The load's own CPU, ms a visit | Runs |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | skelpy | 549 | 0.69 / 1.23 | 0.88 / 1.61 | 0.60 / 1.07 | 2.44 / 3.92 | 1.34 | 149 | 0.58 | 3 |
+| 1 | node | 508 | 0.93 / 1.95 | 0.82 / 1.63 | 0.66 / 1.63 | 0.46 / 0.75 | 1.68 | 303 | 0.38 | 3 |
+| 1 | phoenix | 276 | 2.00 / 3.13 | 1.32 / 2.44 | 1.05 / 1.97 | 0.76 / 1.84 | 3.99 | 324 | 0.41 | 3 |
+| 1 | axum | 881 | 0.60 / 1.34 | 0.37 / 0.82 | 0.36 / 0.73 | 0.30 / 0.54 | 0.93 | 9.40 | 0.34 | 3 |
+| 16 | skelpy | 2104 | 4.37 / 12.0 | 2.21 / 7.80 | 1.81 / 7.70 | 5.98 / 12.2 | 0.66 | 296 | 0.38 | 3 |
+| 16 | node | 1513 | 5.17 / 10.5 | 4.09 / 9.11 | 3.69 / 8.59 | 1.99 / 5.10 | 1.32 | 332 | 0.36 | 3 |
+| 16 | phoenix | 1300 | 6.73 / 12.4 | 4.60 / 10.4 | 4.06 / 9.21 | 2.58 / 5.54 | 2.53 | 324 | 0.30 | 3 |
+| 16 | axum | 4133 | 1.82 / 9.07 | 1.26 / 8.35 | 1.13 / 7.91 | 1.04 / 7.29 | 0.44 | 21.4 | 0.18 | 3 |
+| 64 | skelpy | 2459 | 16.1 / 34.4 | 7.10 / 20.7 | 5.69 / 19.8 | 12.5 / 22.3 | 0.66 | 351 | 0.39 | 3 |
+| 64 | node | 1292 | 39.5 / 62.1 | 5.92 / 26.0 | 5.51 / 22.1 | 2.76 / 15.2 | 1.48 | 336 | 0.43 | 3 |
+| 64 | phoenix | 1063 | 36.5 / 51.9 | 19.9 / 39.2 | 18.6 / 37.9 | 15.4 / 27.6 | 3.19 | 334 | 0.46 | 3 |
+| 64 | axum | 4382 | 6.73 / 17.5 | 5.40 / 16.0 | 4.95 / 16.1 | 4.75 / 16.3 | 0.46 | 37.7 | 0.21 | 3 |
+
+### courses
+
+| At once | Stack | Visits a second | opens, ms | enrols, ms | withdraws, ms | is marked, ms | is forgotten, ms | CPU, ms a visit | Memory, MB | The load's own CPU, ms a visit | Runs |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | skelpy | 411 | 0.70 / 1.38 | 1.27 / 2.68 | 0.81 / 1.69 | 1.77 / 3.06 | 2.66 / 4.72 | 1.78 | 148 | 0.64 | 3 |
+| 1 | node | 494 | 0.93 / 1.94 | 0.69 / 1.33 | 0.85 / 1.69 | 1.69 / 3.17 | 0.43 / 0.69 | 2.45 | 322 | 0.40 | 3 |
+| 1 | phoenix | 236 | 2.26 / 3.29 | 1.25 / 2.00 | 1.54 / 2.28 | 3.60 / 5.38 | 0.88 / 1.23 | 6.07 | 349 | 0.46 | 3 |
+| 1 | axum | 717 | 0.65 / 1.37 | 0.40 / 1.50 | 0.40 / 0.89 | 1.52 / 2.45 | 0.42 / 0.92 | 1.23 | 14.2 | 0.38 | 3 |
+| 16 | skelpy | 1190 | 7.23 / 16.9 | 3.80 / 10.7 | 3.25 / 9.30 | 11.7 / 22.6 | 6.85 / 16.4 | 1.07 | 249 | 0.50 | 3 |
+| 16 | node | 1320 | 5.61 / 13.3 | 3.98 / 9.46 | 4.98 / 11.2 | 7.55 / 16.1 | 2.32 / 5.45 | 1.68 | 358 | 0.33 | 3 |
+| 16 | phoenix | 948 | 9.07 / 15.9 | 4.97 / 10.7 | 6.20 / 12.6 | 13.4 / 21.3 | 3.23 / 7.51 | 3.51 | 357 | 0.37 | 3 |
+| 16 | axum | 2694 | 2.51 / 9.81 | 1.78 / 8.94 | 1.62 / 8.84 | 3.89 / 11.5 | 1.57 / 8.50 | 0.69 | 27.9 | 0.24 | 3 |
+| 64 | skelpy | 1402 | 25.9 / 48.2 | 11.9 / 31.8 | 10.7 / 30.6 | 39.7 / 68.0 | 16.9 / 33.3 | 1.09 | 278 | 0.57 | 3 |
+| 64 | node | 1248 | 36.1 / 65.3 | 6.61 / 19.9 | 8.54 / 28.8 | 39.3 / 70.6 | 3.82 / 12.6 | 1.73 | 356 | 0.42 | 3 |
+| 64 | phoenix | 842 | 44.5 / 61.6 | 20.9 / 38.5 | 31.7 / 54.5 | 55.4 / 78.0 | 16.1 / 27.4 | 4.01 | 366 | 0.58 | 3 |
+| 64 | axum | 3170 | 8.76 / 20.4 | 6.90 / 18.5 | 6.47 / 18.3 | 13.7 / 27.7 | 6.50 / 19.1 | 0.64 | 48.2 | 0.27 | 3 |
+
+### teams
+
+| At once | Stack | Visits a second | opens, ms | enters, ms | adds, ms | finishes, ms | founds, ms | joins, ms | CPU, ms a visit | Memory, MB | The load's own CPU, ms a visit | Runs |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| 1 | skelpy | 603 | 0.39 / 0.73 | 0.25 / 0.53 | 0.35 / 0.81 | 0.31 / 0.72 | 0.64 / 1.13 | 0.32 / 0.72 | 1.21 | 106 | 0.47 | 3 |
+| 1 | node | 524 | 0.51 / 1.10 | 0.29 / 0.59 | 0.40 / 0.90 | 0.31 / 0.78 | 0.62 / 1.32 | 0.39 / 0.85 | 1.52 | 278 | 0.28 | 3 |
+| 1 | phoenix | 249 | 1.19 / 2.27 | 0.75 / 1.38 | 0.71 / 1.44 | 0.64 / 1.33 | 1.50 / 2.92 | 0.78 / 2.30 | 3.11 | 321 | 0.43 | 3 |
+| 1 | axum | 783 | 0.28 / 0.69 | 0.19 / 0.43 | 0.27 / 0.76 | 0.21 / 0.56 | 0.41 / 1.02 | 0.24 / 0.70 | 0.90 | 8.60 | 0.23 | 3 |
+| 16 | skelpy | 1864 | 3.12 / 6.16 | 1.36 / 3.42 | 1.22 / 3.34 | 1.32 / 3.39 | 2.08 / 4.08 | 1.37 / 3.40 | 0.70 | 128 | 0.47 | 3 |
+| 16 | node | 1746 | 3.34 / 7.74 | 1.15 / 3.21 | 1.50 / 3.90 | 1.46 / 3.80 | 2.72 / 5.79 | 1.62 / 3.85 | 1.17 | 338 | 0.21 | 3 |
+| 16 | phoenix | 1280 | 3.99 / 7.88 | 2.27 / 5.15 | 2.02 / 4.62 | 1.99 / 4.73 | 4.27 / 7.85 | 2.12 / 4.74 | 2.45 | 323 | 0.31 | 3 |
+| 16 | axum | 3071 | 0.82 / 2.54 | 0.62 / 1.78 | 1.09 / 8.19 | 1.01 / 7.80 | 1.64 / 8.78 | 1.07 / 7.59 | 0.63 | 25.5 | 0.19 | 3 |
+| 64 | skelpy | 2385 | 9.88 / 19.3 | 4.20 / 10.9 | 3.56 / 10.6 | 4.10 / 11.1 | 5.65 / 12.7 | 4.03 / 11.0 | 0.64 | 156 | 0.45 | 3 |
+| 64 | node | 1786 | 25.1 / 41.9 | 1.30 / 5.74 | 1.71 / 6.53 | 1.66 / 6.26 | 3.15 / 11.2 | 1.84 / 5.69 | 1.22 | 340 | 0.22 | 3 |
+| 64 | phoenix | 1327 | 17.1 / 29.4 | 9.03 / 17.3 | 7.55 / 14.5 | 7.15 / 13.8 | 16.0 / 27.1 | 7.37 / 14.0 | 2.53 | 340 | 0.35 | 3 |
+| 64 | axum | 3308 | 3.01 / 11.9 | 2.01 / 6.42 | 4.79 / 14.3 | 4.04 / 13.8 | 6.34 / 16.5 | 4.20 / 14.6 | 0.65 | 47.6 | 0.20 | 3 |
+
+## What the numbers say
+
+The visits a second of Skelpy as a part of those of each of the others, from the tables above:
+
+| Program, at once | Of Node's | Of Phoenix's | Of axum's |
+| --- | ---: | ---: | ---: |
+| `booking`, 1 | 1.08 | 1.99 | 0.62 |
+| `booking`, 16 | 1.39 | 1.62 | 0.51 |
+| `booking`, 64 | 1.90 | 2.31 | 0.56 |
+| `teams`, 1 | 1.15 | 2.42 | 0.77 |
+| `teams`, 16 | 1.07 | 1.46 | 0.61 |
+| `teams`, 64 | 1.34 | 1.80 | 0.72 |
+| `courses`, 1 | 0.83 | 1.74 | 0.57 |
+| `courses`, 16 | 0.90 | 1.26 | 0.44 |
+| `courses`, 64 | 1.12 | 1.67 | 0.44 |
+
+- **Beside the two stacks on PostgreSQL, Skelpy answers about as many visits or more, on less processor.** More than Phoenix in every run, 1.3 to 2.4 times as many. More than Node in `booking` with 16 and with 64 visitors, 1.4 and 1.9 times as many, and in `teams` with 64, 1.3 times; as many, within what two runs differ by, with one visitor and in `teams` with 16. In `courses` fewer than Node with one visitor, 0.83 of its visits, and as many within what runs differ by with more. A visit costs Skelpy 0.64 to 1.78 ms of processor, Node with its PostgreSQL 1.17 to 2.45 ms, and Phoenix with its PostgreSQL 2.45 to 6.07 ms.
+- **Beside a server written by hand in Rust with SQLite in its process, Skelpy is behind in every run.** The `axum` ports answer 1.3 to 2.3 times the visits of Skelpy, on 0.6 to 1.0 of its processor, and are sooner at most steps.
+- **Memory.** A server of Skelpy held 106 to 351 MB, more the more a run did: its state is in memory, with the keys of the people who came and where their values are. The stacks on PostgreSQL held 278 to 366 MB whatever the run did, and the `axum` ports 9 to 48 MB.
+- **A step.** With 16 visitors a booking is on the guest's page in 2.2 ms on Skelpy, 4.1 ms on Node, 4.6 ms on Phoenix, and 1.3 ms on `axum`, for half of them; 99 in 100 are there in 7.8 to 10.4 ms on all four.
+- **A forget takes Skelpy longer**: about 2.5 ms alone and 6 to 17 ms under load, where a port takes under a millisecond alone. It is not the same work. Skelpy deletes the person's keys, written over where they were on the disk, so no file holds their values after; a port clears columns.
+- **Lines.** A program of Skelpy is 0.29 to 0.46 of the lines of its port to Node, and less of the others', and it is the only one of the four that comes with its pages, its tests, and its history.
+
+Why Skelpy is behind the `axum` ports was looked at on `booking` with 16 visitors. The state of a server of Skelpy has one thread, and that thread was on the processor for 70% of the time and waited for its disk for about a quarter of it, so it is what bounds the server, on a machine that had cores to spare; the four threads that read and write the windows took less than half a core among them. A visit costs that one thread 0.35 ms of processor. An `axum` port reads its pages on several threads and gives its one writer the writes alone. What that thread does for a visit, a window opened for a new person, a call, the messages it sends, a window closed, is what is looked at next ([limits](limits.md#a-server-under-load)).
+
+## What the comparison changed in Skelpy
+
+The load was a kind of use no bench of Skelpy had: many people at once, each for a short while, through the whole server. It found what the benches of single calls did not, and each was fixed before the numbers above were taken ([changelog](../CHANGELOG.md)):
+
+- **A forget wrote the log again.** It read the last segment whole and wrote it without the person's values, wrote a checkpoint, and waited for another: 60 to 70 ms with the server stopped. A value whose key is gone is read as forgotten wherever it is, so a forget now deletes the keys and writes nothing again: 8 ms ([design](design/disk.md#a-forget-that-writes-nothing-again)).
+- **A message waited for the disk alone.** A call that sends a message which sends another waited three times for the disk. A message that stays in the log is now delivered when its turn ends and written with it: a server of `booking` went from about 2,000 visits a second to about 2,700 ([design](design/disk.md#a-message-that-stays-in-the-log-waits-for-no-disk-of-its-own)).
+- **A message marked done read every person's marks**, 5.5 ms with 8,000 rows that hold a person's value, and now 0.010 ms.
+- **A walk in an effect read every row.** `enrolments.count(|e| e.course == course and e.student == student)` went over all the enrolments at each call. An effect and a pure now find the rows a field says through an index, as the windows already did: 0.015 ms among 100,000 rows where it took 3.9 ms ([design](design/library.md#one-walk)).
+- **The time of a server ran ahead of its clock** when it committed more than a thousand events a second, so what was due after a time waited: seats given back were shown 18 seconds late. The events of one millisecond now share it.
+- **Each write to a file of SQLite waited for the disk alone.** The writes that the calls of a turn send to a file are now one transaction ([design](design/databases.md#how-sqlite-was-built)).
+- **A built server worked its page out for every window that opened**: read its stylesheets, wrote the page, and hashed it. It does so once.
+- **`projects/teams` made two members of one person** added by two members at once, as [the checks](#the-same-behaviour) say.
+
+## How to run it again
+
+```sh
+compare/run.sh all
+```
+
+builds the four stacks of the three programs, checks each, loads each, and writes the tables. It needs `cargo`, `node` with `npm`, `mix`, `python3`, and `psql` with a PostgreSQL it may make databases in, told as `psql` is told (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`). `compare/run.sh` alone says the rest: one program or one stack, how many visitors, how long. What a load measured is a line of JSON in `compare/results/<program>.jsonl`, with every step, the counts, and whether the run kept its promises; the lines of the tables above are in the repository.

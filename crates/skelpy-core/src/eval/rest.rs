@@ -364,6 +364,19 @@ impl Machine {
                 self.walks.truncate(self.walks.len() - usize::from(walks));
                 self.gathered.truncate(self.gathered.len() - usize::from(gathers));
             }
+            // What is no list is said by the walk.
+            Op::Under { found, list, field, key } => {
+                if let Value::List(rows) = get!(self, code, at, list) {
+                    let rows = rows.clone();
+                    let under = rows.kept_under(&code.strs[field as usize], get!(self, code, at, key));
+                    let held = &mut self.frames[at.base + usize::from(found)];
+                    if let (Some(under), Value::List(now)) = (under, &*held)
+                        && under.len() < now.len()
+                    {
+                        *held = Value::List(under);
+                    }
+                }
+            }
             Op::Walk { src, text } => {
                 let Value::List(rows) = get!(self, code, at, src) else {
                     return Err(Stop::said(&*code.strs[text as usize]).into());

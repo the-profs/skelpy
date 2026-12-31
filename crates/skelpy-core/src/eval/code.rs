@@ -227,6 +227,9 @@ pub(crate) enum Op {
     Woven { dst: u16, apart: Src },
     /// `of`, the times a name is among the names.
     Of { dst: u16, names: Src, name: Src },
+    /// The rows a list keeps under what a field of theirs holds, to a place, when they are fewer than those the place
+    /// has: what a walk goes over in place of every row (`List::kept_under`).
+    Under { found: u16, list: Src, field: u32, key: Src },
     /// A walk of a list begun, the innermost; stops with the text when it is not one.
     Walk { src: Src, text: u32 },
     /// The innermost walk, which has not begun, put past so many of its rows.

@@ -1,14 +1,18 @@
 //! What a window may cost a server, and what it may still do once the server closed it: a window that sends without end
 //! or reads nothing holds up no one and is held to what may wait for it; one whose device was signed out, or that sent
-//! what no window sends, does nothing more, whatever its client does; and a name of another site is no way in.
+//! what no window sends, does nothing more, whatever its client does; a name of another site is no way in; and a built
+//! server works its page out once, not for each window.
 
 mod common;
 
 use common::{Window, hello, operator, request, served, token_of};
 use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
+use skelpy_core::package::Tree;
 use skelpy_core::value::{Value, codec};
-use skelpy_server::Options;
+use skelpy_server::{Files, Options};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use tokio_tungstenite::tungstenite::Message;
 
@@ -264,6 +268,56 @@ fn a_name_of_another_site_that_leads_to_this_machine_is_no_way_in() {
     let (behind, third) = served(NOTES, &[("Home", VIEW)], Options { trust_proxy: true, ..Options::default() });
     assert_eq!(asked(behind, "app.example"), 200);
     for dir in [dir, other, third] {
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+// The files of a program, which count how often its stylesheet is read.
+struct Counted(AtomicUsize);
+
+impl Tree for Counted {
+    fn read(&self, path: &str) -> Result<Option<String>, String> {
+        Ok((path == "app.css").then(|| {
+            self.0.fetch_add(1, Ordering::Relaxed);
+            "body { color: teal }".to_string()
+        }))
+    }
+
+    fn list(&self, _: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn bytes(&self, _: &str) -> Result<Option<Vec<u8>>, String> {
+        Ok(None)
+    }
+
+    fn at(&self, _: &str) -> Option<Box<dyn Tree>> {
+        None
+    }
+}
+
+// A built server read its stylesheet, wrote its page, and hashed both with its runtime for every window that opened and
+// every page it was asked for, though it carries its files and they are what they were.
+#[test]
+fn a_built_server_works_its_page_out_once_and_dev_reads_it_as_it_is_now() {
+    for built in [true, false] {
+        let files = Arc::new(Counted(AtomicUsize::new(0)));
+        let opts = Options { embedded: built, files: Files(files.clone()), ..Options::default() };
+        let (port, dir) = served(NOTES, &[("Home", VIEW)], opts);
+        let host = format!("localhost:{port}");
+        let asked = |path: &str| request(port, "GET", path, &[("host", &host)], b"");
+        let first = asked("/");
+        runtime().block_on(async {
+            for _ in 0..3 {
+                Window::open(port, None, None).await;
+            }
+        });
+        let (again, sheet) = (asked("/"), asked("/app.css"));
+        assert_eq!((first.0, sheet.0, String::from_utf8_lossy(&sheet.2).as_ref()), (200, 200, "body { color: teal }"));
+        assert!(String::from_utf8_lossy(&first.2).contains("href=\"/app.css\""), "the page loads the stylesheet");
+        assert_eq!(first.2, again.2);
+        // Two pages, three windows, and the stylesheet.
+        assert_eq!(files.0.load(Ordering::Relaxed), if built { 1 } else { 6 });
         let _ = std::fs::remove_dir_all(dir);
     }
 }

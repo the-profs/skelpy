@@ -347,6 +347,67 @@ fn writes(bench: &mut Bench) {
     }
 }
 
+// The loans of a library, each of a book to a reader, three in four of them given back.
+const LOANS: &str = "record Loan {
+  id: Id
+  book: Int
+  reader: Int
+  back: Bool
+}
+shared loans: List[Loan] = []
+pure loan(book: Int, reader: Int, back: Bool) -> List[Loan] {
+  if Id.parse(\"{book}\".pad_start(32, \"0\")) is some(id) { [Loan { id: id, book: book, reader: reader, back: back }] } else { [] }
+}
+effect fill(from: Int, to: Int) locks loans commits 1.mib {
+  allow anyone
+  loans <- loans + (from..to).flat_map(|at| loan(at, at / 4, at % 4 > 0))
+}
+effect lend(book: Int, reader: Int) -> Int locks loans {
+  allow anyone
+  let held = loans.count(|one| one.reader == reader and one.back == false)
+  if loans.any(|one| one.book == book and one.back == false) {
+    reject \"the book is out\"
+  }
+  loans <- loans + loan(book, reader, false)
+  held
+}
+";
+
+// A book lent, which asks the loans for those of the reader and for those of the book, and writes one: the call finds
+// them through the indexes of the two fields, which its write brings on, so it costs the same with a thousand loans and
+// with a hundred thousand.
+fn found(bench: &mut Bench) {
+    println!("found");
+    let turns = std::cell::Cell::new(0_i64);
+    let lent = |many: i64| {
+        let turn = turns.replace(turns.get() + 1);
+        vec![Value::Int(many + turn), Value::Int(turn % (many / 4))]
+    };
+    let held = |many: i64| {
+        let mut world = world(with_page("found", LOANS, "<p>x</p>"));
+        for from in (0..many).step_by(2_000) {
+            call(&mut world, "fill", "anna", vec![Value::Int(from), Value::Int((from + 2_000).min(many))]);
+        }
+        // The index of a field is made the second time the collection is asked by it, which is not what a call costs.
+        for _ in 0..3 {
+            call(&mut world, "lend", "anna", lent(many));
+        }
+        world
+    };
+    let sizes = [1_000, 100_000];
+    let mut worlds = sizes.map(held);
+    let costs = in_turns(sizes.len(), |at| {
+        let (many, world) = (sizes[at], &mut worlds[at]);
+        median((0..101).map(|_| lent(many)).map(|args| timed(|| call(world, "lend", "bruno", args))).collect())
+    });
+    println!(
+        "  a book lent, with 1000 loans: {:.4} ms\n  a book lent, with 100000 loans: {:.4} ms",
+        costs[0], costs[1]
+    );
+    let what = "a call that finds rows by what a field holds got dearer as the collection grew";
+    bench.ratio(what, costs[1] / costs[0].max(0.002), 4.0);
+}
+
 fn outbox(bench: &mut Bench) {
     println!("outbox");
     let source = "record Line {
@@ -644,6 +705,15 @@ effect leave_for_good() {
   allow anyone
   forget caller
 }
+effect knock() {
+  allow anyone
+  let once = Id.new()
+  after 0.ms shut() key once else nothing
+}
+effect shut() {
+  allow caller == clock
+  reject \"shut\"
+}
 ";
 
 fn personal(bench: &mut Bench) {
@@ -666,10 +736,13 @@ fn personal(bench: &mut Bench) {
         call(world, "leave", who, Vec::new());
         call(world, "join", who, vec![Value::text(format!("back{i}"))]);
     };
+    // A message that is refused and says `else nothing` is marked done by an event that writes no value.
+    let knock = |world: &mut World, _: usize, who: &str| call(world, "knock", who, Vec::new());
     for (what, step, limit) in [
         ("commit", &update as &dyn Fn(&mut World, usize, &str), 8.0),
         ("forget", &forget, 12.0),
         ("drop and join", &again, 8.0),
+        ("message marked done", &knock, 8.0),
     ] {
         let (early, late) = (sample(400, step), sample(8000, step));
         println!("  {what} with 400 personal rows: {early:.4} ms\n  {what} with 8000 personal rows: {late:.4} ms");
@@ -1219,11 +1292,12 @@ fn domains(bench: &mut Bench) {
 fn main() {
     let only: Vec<String> = std::env::args().skip(1).filter(|arg| !arg.starts_with('-')).collect();
     let mut bench = Bench { failed: false };
-    let all: [Named; 18] = [
+    let all: [Named; 19] = [
         ("commit", commit),
         ("fanout", fanout),
         ("table", table),
         ("writes", writes),
+        ("found", found),
         ("outbox", outbox),
         ("tenant", tenant),
         ("domains", domains),

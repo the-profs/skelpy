@@ -8,11 +8,11 @@ use super::super::library::{Bin, Lib};
 use super::super::lists::Keyed;
 use super::super::texts::Matching;
 use super::super::{Site, Totalled};
-use super::{Builder, Held, Over, Rows, asks, ends_early, name_of, places, row_field};
+use super::{Builder, Held, Over, Rows, asks, ends_early, name_of, places, row_field, stays};
 use crate::check::each::{Asked, Each, asked, of_one, written};
-use crate::check::walk::{each_stmt, free_names};
+use crate::check::walk::{bound_by, conjuncts, each_stmt, free_names, tuple_place};
 use crate::pattern::Pattern;
-use crate::syntax::ast::{Expr, ExprKind, Lambda, Stmt, StmtKind};
+use crate::syntax::ast::{Base, Expr, ExprKind, Lambda, Stmt, StmtKind};
 use crate::syntax::show::show_expr;
 use crate::value::Value;
 use std::collections::BTreeSet;
@@ -129,6 +129,42 @@ impl<'e> Chain<'e> {
         by_itself && whole
     }
 
+    // What a field of a row holds in every row that comes to the end of the chain, each `field == value` among the
+    // conditions joined by `and` of the `filter`s the chain begins with, and of a `count`, an `any`, or a `find` that ends
+    // one of nothing else: the walk then goes over the rows the list keeps under one of them, each still tested, and not
+    // over every row (`List::kept_under`). The value is one that is known before the first row, where reading it neither stops
+    // nor asks: a constant, or a name that is neither the row nor one the function gives of each row with `is`, and a
+    // field of one, as they are written. The functions are those written there, which ask no other system and end at
+    // their end: one that asks is asked of every row.
+    fn under(&self) -> Vec<(&'e str, &'e Expr)> {
+        let tests = |stage: &Asked<'e>| {
+            let (row, body) = stage.by.and_then(written).and_then(|it| match it.params.as_slice() {
+                [row] if row.shape.is_none() => Some((row.name.as_str(), &it.body)),
+                _ => None,
+            })?;
+            (!ends_early(body) && !asks(body)).then_some((row, body))
+        };
+        let mut filters = self.stages.iter().take_while(|stage| stage.what == Each::Filter).map(tests);
+        let mut tested: Vec<(&str, &Expr)> = filters.by_ref().map_while(|test| test).collect();
+        let every = tested.len() == self.stages.len();
+        if let (true, End::Asked(end @ Asked { what: Each::Count | Each::Any | Each::Find, .. })) = (every, self.end) {
+            tested.extend(tests(&end));
+        }
+        let mut found = Vec::new();
+        for (row, body) in tested {
+            let mut of_each = BTreeSet::from([row.to_string()]);
+            bound_by(body, &mut of_each);
+            for part in conjuncts(body) {
+                let ExprKind::Binop { op, a, b } = &part.kind else { continue };
+                let held = [(a, b), (b, a)].into_iter().find_map(|(field, value)| {
+                    Some((row_field(row, field)?, &**value)).filter(|(_, value)| known_before(value, &of_each))
+                });
+                found.extend(held.filter(|_| op == "=="));
+            }
+        }
+        found
+    }
+
     // The lists its `zip`s go over with its own.
     fn beside(&self) -> Vec<&'e Expr> {
         self.stages.iter().filter(|stage| stage.what == Each::Zip).filter_map(|stage| stage.given).collect()
@@ -138,8 +174,9 @@ impl<'e> Chain<'e> {
     pub(super) fn places(&self) -> usize {
         let end = if let End::Asked(end) = self.end { Some(end) } else { None };
         let mut parts = vec![self.list];
-        // What the loop keeps, with what a stage does and what its function gives, which stay for those after it.
-        let mut stay = 12;
+        // What the loop keeps, with what a stage does and what its function gives, which stay for those after it, and the
+        // rows it goes over with the value they are found by.
+        let mut stay = 14;
         for Asked { what, by, given, .. } in self.stages.iter().copied().chain(end) {
             parts.extend(by.into_iter().chain(given));
             let made = by.and_then(written).map(|it| &it.body);
@@ -151,6 +188,19 @@ impl<'e> Chain<'e> {
             };
         }
         stay + parts.into_iter().map(places).max().unwrap_or(0)
+    }
+}
+
+// Whether a value is the same for every row of a walk, and read before the first with nothing that stops or asks: a
+// constant, a name that is not `of_each`, the row and what the function gives of it, or a field of one that is there.
+fn known_before(value: &Expr, of_each: &BTreeSet<String>) -> bool {
+    match &value.kind {
+        ExprKind::Int(_) | ExprKind::Number(_) | ExprKind::Text(_) | ExprKind::Bool(_) | ExprKind::Money { .. } => true,
+        ExprKind::Name(name) => !of_each.contains(name),
+        ExprKind::Field { a, name, blank: None, base: Base::There, .. } => {
+            tuple_place(name).is_none() && known_before(a, of_each)
+        }
+        _ => false,
     }
 }
 
@@ -180,11 +230,6 @@ struct Out {
 // What is done with a value at the end of its way.
 type Body<'b, 'c> = &'b mut dyn FnMut(&mut Builder<'c>, Held);
 
-// What a place holds, which is read there as often as it is asked for.
-fn stays(src: Src) -> Src {
-    if let Src::Take(slot) = src { Src::Slot(slot) } else { src }
-}
-
 impl<'c> Builder<'c> {
     /// What a chain gives, to a place.
     pub(super) fn chain(&mut self, e: &Expr, chain: &Chain, dst: u16) {
@@ -199,7 +244,7 @@ impl<'c> Builder<'c> {
         }
         let mut gone = if released {
             // The rows of a total that a `declassify` releases are kept, which those of a walk are.
-            let over = self.walk(chain.list, word, &chain.beside());
+            let over = self.walk(chain.list, word, &chain.beside(), &[]);
             self.gone(over, chain)
         } else {
             self.goes_over(chain, word)
@@ -265,7 +310,7 @@ impl<'c> Builder<'c> {
 
     /// The loop of a chain, begun.
     pub(super) fn goes_over<'e>(&mut self, chain: &Chain<'e>, word: &str) -> Gone<'e> {
-        let over = self.over(chain.list, word, &chain.beside());
+        let over = self.over(chain.list, word, &chain.beside(), &chain.under());
         self.gone(over, chain)
     }
 

@@ -262,8 +262,9 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
         .ask({
             let path = path.clone();
             move |host| {
-                let sheet = host.sheets().into_iter().find(|sheet| sheet.href == path).map(|sheet| sheet.text);
-                let html = sheet.is_none().then(|| host.page_html());
+                let page = host.page();
+                let sheet = page.sheets.iter().find(|sheet| sheet.href == path).map(|sheet| sheet.text.clone());
+                let html = sheet.is_none().then(|| page.html.clone());
                 (sheet, html)
             }
         })

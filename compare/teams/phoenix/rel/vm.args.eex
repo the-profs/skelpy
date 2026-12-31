@@ -1,0 +1,5 @@
+## The schedulers sleep when they have nothing to run. By default they spin for a while looking for work, which the
+## system counts as the server's processor time although nothing of the program ran.
++sbwt none
++sbwtdcpu none
++sbwtdio none

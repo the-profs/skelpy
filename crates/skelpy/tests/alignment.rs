@@ -24,7 +24,7 @@ fn re(pattern: &str) -> Regex {
 }
 
 // What a build, an install, or a run writes, and git ignores, is not of the repository.
-const WRITTEN: [&str; 7] = ["node_modules", ".git", "dist", "release", "packages", "work", "target"];
+const WRITTEN: [&str; 9] = ["node_modules", ".git", "dist", "release", "packages", "work", "target", "_build", "deps"];
 
 // Every Markdown file the repository holds, as git would list it, by its path from the root with `/`.
 fn documents() -> Vec<String> {

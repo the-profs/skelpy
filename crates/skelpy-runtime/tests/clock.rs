@@ -1,7 +1,8 @@
 //! The clock of a server over its starts and stops: a job of `every` is first due a period after a server first has it,
 //! runs once for the time a server was down, keeps its own periods whatever else runs its effect, and is not run again
-//! and again when it stops with a mistake; a message whose effect stops with one is not lost; and a key of a message is
-//! remembered for a year, at the cost of its hash.
+//! and again when it stops with a mistake; a message whose effect stops with one is not lost; a key of a message is
+//! remembered for a year, at the cost of its hash; and the time of the log is the clock's however many events a
+//! millisecond holds.
 
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
@@ -217,6 +218,61 @@ effect undo(b: Int) {
     pass(3000);
     world.tick().expect("the clock moves");
     assert_eq!((int(&world, "n"), world.waiting().len()), (3, 0));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+const KILN: &str = "shared fired = 0
+shared cooled = 0
+shared glazed = 0
+effect fire() {
+  allow anyone
+  fired <- fired + 1
+}
+effect cool() {
+  allow caller == clock
+  cooled <- cooled + 1
+}
+effect glaze() {
+  allow caller == clock
+  glazed <- glazed + 1
+}
+effect unload() {
+  allow anyone
+  after 0.ms cool()
+  after 2.s glaze()
+}
+";
+
+// A server that commits more events than a second has milliseconds keeps the clock's time: the events of one
+// millisecond share it, so what is due at once runs at the next look at the clock, and what is due in two seconds runs
+// two seconds later, and not as many milliseconds later as there were events.
+#[test]
+fn the_time_of_a_servers_log_is_its_clocks_however_many_events_a_millisecond_holds() {
+    let base = folder("many");
+    let mut world = served(KILN, &base.join("app.log"));
+    let began = wall();
+    for _ in 0..3000 {
+        call(&mut world, "fire", Vec::new());
+    }
+    let times: Vec<i64> = world.history().expect("the log reads").iter().map(|event| event.time).collect();
+    assert_eq!(times.len(), 3000);
+    assert!(times.iter().all(|time| *time == began), "an event is of {:?}, and the clock says {began}", times.last());
+    call(&mut world, "unload", Vec::new());
+    assert!(world.next_due().is_some_and(|due| due <= wall()), "due {:?}, and it is {}", world.next_due(), wall());
+    world.tick().expect("the clock moves");
+    assert_eq!((int(&world, "cooled"), int(&world, "glazed")), (1, 0));
+    pass(1999);
+    world.tick().expect("the clock moves");
+    assert_eq!(int(&world, "glazed"), 0, "a millisecond early");
+    pass(1);
+    world.tick().expect("the clock moves");
+    assert_eq!(int(&world, "glazed"), 1);
+    // A clock set back does not take the log back with it.
+    pass(-500);
+    call(&mut world, "fire", Vec::new());
+    let last = world.history().expect("the log reads").last().map(|event| event.time);
+    assert_eq!(last, Some(began + 2000));
+    drop(world);
     let _ = std::fs::remove_dir_all(&base);
 }
 

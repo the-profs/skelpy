@@ -1,6 +1,7 @@
 //! A person taken away (docs/design/personal.md): where each person's values are is kept as the state and the log
-//! change, so a `forget` clears them where they are, in the events that hold them, the rows of the state, and the
-//! messages that carry them, and reads nothing else.
+//! change, so a `forget` clears them where the world holds them, in its events, the rows of the state, and the
+//! messages that carry them, and reads nothing else. On the disk it deletes the person's keys, and writes nothing
+//! again (`World::save`).
 
 use super::call::Rewritten;
 use super::{LogWork, State, World};
@@ -293,15 +294,11 @@ impl World {
         let walk = |value: &Value| redact(value.clone(), id);
         let seqs: Vec<i64> = self.st.marks.events(&key).collect();
         for seq in seqs {
-            let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) else {
-                // An event before the checkpoint the world opened from is on the store alone, and is cleared there.
-                if self.base.as_ref().is_some_and(|base| seq <= base.seq) {
-                    self.redacted_base.push((seq, id.clone()));
-                }
-                continue;
-            };
             self.redacted.push(seq);
-            self.st.log[at].change(&walk);
+            // An event the world let go of is on the store alone, sealed with the keys that go.
+            if let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) {
+                self.st.log[at].change(&walk);
+            }
         }
         // A place in the state is the collection, and the row after it when the marks sit in a row.
         let mut held: Vec<(String, Option<Vec<String>>)> = Vec::new();

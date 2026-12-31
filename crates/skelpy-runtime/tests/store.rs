@@ -327,44 +327,6 @@ fn what_a_stop_left_of_a_checkpoint_as_it_was_written_goes_with_the_next() {
 }
 
 #[test]
-fn a_forget_writes_again_only_the_segments_it_changes() {
-    let dir = scratch("rewrite").join("app.sky.log");
-    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(300);
-    let all = events(1, 40);
-    store.append(&all).expect("an append");
-    store.append(&events(41, 50)).expect("an append");
-    store.sync().expect("a sync");
-    let value = rec(vec![("k", Value::text("checkpoint"))]);
-    store.checkpoint(&Checkpoint { n: 50, seq: 50, value }).expect("a checkpoint");
-    let segments = |dir: &Path| -> Vec<(PathBuf, Vec<u8>)> {
-        let mut all: Vec<_> = fs::read_dir(dir.join("segments"))
-            .expect("segments")
-            .map(|entry| entry.expect("an entry").path())
-            .map(|path| {
-                let bytes = fs::read(&path).expect("a segment");
-                (path, bytes)
-            })
-            .collect();
-        all.sort();
-        all
-    };
-    let before = segments(&dir);
-    store.rewrite(&[45], &mut |_| event(45, "cleared")).expect("a rewrite");
-    store.append(&events(51, 51)).expect("an append");
-    store.sync().expect("a sync");
-    let after = segments(&dir);
-    let changed = before.iter().zip(&after).filter(|(old, new)| old.1 != new.1).count();
-    assert_eq!(changed, 1, "only the last segment, which holds event 45 and took 51, changed");
-    assert_eq!(store.event(45).expect("a read"), Some(event(45, "cleared")));
-    drop(store);
-    let (store, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
-    assert_eq!(opened.checkpoint, None, "a forget takes the checkpoints away");
-    assert_eq!(opened.frames.len(), 51);
-    assert_eq!(opened.frames[44], event(45, "cleared"));
-    assert_eq!(store.event(46).expect("a read"), Some(event(46, &"x".repeat(138))));
-}
-
-#[test]
 fn an_index_that_is_not_there_or_out_of_date_is_made_again_from_its_segment() {
     let dir = scratch("index").join("app.sky.log");
     let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(300);
