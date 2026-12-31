@@ -9,9 +9,11 @@ use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Stop};
 use skelpy_core::map::Map;
 use skelpy_core::value::Value;
+use skelpy_core::value::list::RowKey;
 use skelpy_core::wire::expr_of;
 use std::cell::{Cell, RefCell};
 use std::collections::HashSet;
+use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
 /// A name the nodes inside see: a row of a `for`, what `is some(name)` found, or an own value, with the place of the
@@ -26,9 +28,9 @@ pub struct Binding {
     pub own: Option<Arc<str>>,
 }
 
-/// What drawing a row of a `for` read of what the window holds and changes, with what it was then: a local, a flow, an
-/// own value, what became of a call. While each still is what it was, the row drawn from the same row inside the same
-/// names would be drawn the same, so it is not drawn again.
+/// What drawing a part of a screen read of what the window holds and changes, with what it was then: a local, a flow,
+/// an own value, what became of a call. While each still is what it was, the part drawn from the same node inside the
+/// same names would be drawn the same, so it is not drawn again (`crate::watch`).
 #[derive(Clone, Debug)]
 pub enum Read {
     /// A name of the window, and what it held, or that it held nothing.
@@ -55,21 +57,39 @@ fn same(was: Option<&Value>, is: Option<&Value>) -> bool {
 }
 
 impl Read {
-    /// Whether what was read is still what it was.
-    #[must_use]
-    pub fn stands(&self, session: &Session, owns: &Map<Arc<str>, Value>) -> bool {
+    /// Whether what was read is no more what it was: it is then what is read now.
+    pub fn changed(&mut self, session: &Session, owns: &Map<Arc<str>, Value>) -> bool {
         match self {
-            Read::Name(name, held) => same(held.as_ref(), session.env.get(&**name)),
-            Read::Own(at, held) => same(held.as_ref(), owns.get(at)),
-            Read::Pending(name, first, held) => session.calls.pending(name, first) == *held,
-            Read::Refusal(name, first, held) => session.calls.refusal(name, first) == *held,
-            Read::Offline(held) => session.offline == *held,
-            Read::Forgotten(held) => session.told.forgotten == *held,
+            Read::Name(name, held) => {
+                let now = session.env.get(&**name);
+                let changed = !same(held.as_ref(), now);
+                if changed {
+                    *held = now.cloned();
+                }
+                changed
+            }
+            Read::Own(at, held) => {
+                let now = owns.get(at);
+                let changed = !same(held.as_ref(), now);
+                if changed {
+                    *held = now.cloned();
+                }
+                changed
+            }
+            Read::Pending(name, first, held) => std::mem::replace(held, session.calls.pending(name, first)) != *held,
+            Read::Refusal(name, first, held) => {
+                let now = session.calls.refusal(name, first);
+                let changed = now != *held;
+                *held = now;
+                changed
+            }
+            Read::Offline(held) => std::mem::replace(held, session.offline) != *held,
+            Read::Forgotten(held) => std::mem::replace(held, session.told.forgotten) != *held,
         }
     }
 
     // Whether two say what was read of one thing.
-    fn of_one(&self, other: &Read) -> bool {
+    pub(crate) fn of_one(&self, other: &Read) -> bool {
         match (self, other) {
             (Read::Name(name, _), Read::Name(other, _)) | (Read::Own(name, _), Read::Own(other, _)) => name == other,
             (Read::Pending(name, first, _), Read::Pending(other, others, _))
@@ -78,56 +98,66 @@ impl Read {
             _ => false,
         }
     }
+
+    // What `of_one` goes by, hashed: two that say what was read of one thing hash the same.
+    pub(crate) fn hash_of_one(&self, state: &mut impl Hasher) {
+        let given = |first: &[Value], state: &mut _| first.iter().for_each(|value| RowKey::of(value).hash(state));
+        match self {
+            Read::Name(name, _) => (0u8, name).hash(state),
+            Read::Own(at, _) => (1u8, at).hash(state),
+            Read::Pending(name, first, _) => {
+                (2u8, name).hash(state);
+                given(first, state);
+            }
+            Read::Refusal(name, first, _) => {
+                (3u8, name).hash(state);
+                given(first, state);
+            }
+            Read::Offline(_) => 4u8.hash(state),
+            Read::Forgotten(_) => 5u8.hash(state),
+        }
+    }
 }
 
-/// What the rows being drawn read, in the order they read it: a row's is what was read since it began, with what the
-/// rows inside it read, since they are drawn only when it is.
+/// What the parts of a screen being drawn read, in the order they read it: an element and a row of a `for` are each a
+/// part, and what one read is what was read since it began, without what the parts drawn inside it read, which is
+/// theirs, since each is drawn again on its own.
 #[derive(Debug, Default)]
 pub struct Reads {
     read: RefCell<Vec<Read>>,
-    // Where the row being drawn began, or nothing while none is, when no one asks what is read.
+    // Where the part being drawn began, or nothing while none is, when no one asks what is read.
     from: Cell<Option<usize>>,
-    // The names of the window that rows read, each held once, so a name read by every row asks for memory once.
+    // The names of the window that parts read, each held once, so a name read by every row asks for memory once.
     names: RefCell<Vec<Arc<str>>>,
 }
 
 impl Reads {
-    /// A row begins to be drawn: what to end it with.
+    /// A part begins to be drawn: what to end it with.
     pub fn begin(&self) -> Option<usize> {
         self.from.replace(Some(self.read.borrow().len()))
     }
 
-    /// The row is drawn: what it read, each thing once, put in `once` in place of what that held.
+    /// The part is drawn: what it read, each thing once, put in `once` in place of what that held. The part it is
+    /// drawn in goes on from what it had read before this one began.
     pub fn end(&self, around: Option<usize>, once: &mut Vec<Read>) {
         let from = self.from.replace(around).unwrap_or_default();
         let mut read = self.read.borrow_mut();
         once.clear();
-        for one in &read[from..] {
-            if !once.iter().any(|held| held.of_one(one)) {
-                once.push(one.clone());
+        for one in read.drain(from..) {
+            if !once.iter().any(|held| held.of_one(&one)) {
+                once.push(one);
             }
         }
-        // No row is being drawn, so no one is left to ask what was read.
-        if around.is_none() {
-            read.clear();
-        }
     }
 
-    /// What a row that is not drawn again read, which the row it is in read with it.
-    pub fn with(&self, read: &[Read]) {
-        if self.from.get().is_some() {
-            self.read.borrow_mut().extend_from_slice(read);
-        }
-    }
-
-    /// Something was read, said only while a row is being drawn.
+    /// Something was read, said only while a part is being drawn.
     pub fn add(&self, read: impl FnOnce() -> Read) {
         if self.from.get().is_some() {
             self.read.borrow_mut().push(read());
         }
     }
 
-    // A name of the window was read: one the row being drawn said already is not said again.
+    // A name of the window was read: one the part being drawn said already is not said again.
     fn name(&self, name: &str, held: Option<&Value>) {
         let Some(from) = self.from.get() else { return };
         let mut read = self.read.borrow_mut();
@@ -167,7 +197,7 @@ pub struct Known<'w> {
     pub offline: bool,
     /// The steps left of those a paint takes at most (`bounds::READ_STEPS`), so none holds the page for long.
     pub left: &'w mut u64,
-    /// What the rows being drawn read.
+    /// What the parts being drawn read.
     pub reads: &'w Reads,
 }
 
@@ -212,14 +242,14 @@ pub struct Scope<'w> {
     pub bound: &'w [Binding],
     /// The own values of the instances drawn, by their places.
     pub owns: &'w Map<Arc<str>, Value>,
-    /// What the rows being drawn read.
+    /// What the parts being drawn read.
     pub reads: &'w Reads,
 }
 
 impl<'w> Scope<'w> {
     /// What a name holds now: one an expression is drawn inside, an own value as its instance holds it, or a name of
-    /// the window. What is read of the window, which changes, is said to the row being drawn; a name bound is the same
-    /// for as long as the row and the names around it are.
+    /// the window. What is read of the window, which changes, is said to the part being drawn; a name bound is the same
+    /// for as long as the names the part is drawn inside are.
     #[must_use]
     pub fn find(&self, name: &str) -> Option<&'w Value> {
         for binding in self.bound.iter().rev() {

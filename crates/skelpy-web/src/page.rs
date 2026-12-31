@@ -2,7 +2,8 @@
 //! from, and what the window set of it; so a paint sends the page only what differs, and an event on an element is read
 //! with what the element was drawn from.
 
-use skelpy_client::holes::{Binding, Read};
+use skelpy_client::holes::Binding;
+use skelpy_client::watch::Watch;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
 use skelpy_core::wire::model_written;
@@ -53,7 +54,7 @@ impl Held {
     }
 
     /// What it remembers, written in one order whatever order it was drawn in (`Window::remembered`).
-    pub fn write(&self, out: &mut String) {
+    pub fn write(&self, watch: &Watch, out: &mut String) {
         let mut nodes: Vec<&(String, u32)> = self.nodes.iter().collect();
         nodes.sort_unstable();
         let mut fors: Vec<&Rows> = self.fors.iter().collect();
@@ -62,8 +63,9 @@ impl Held {
         for rows in fors {
             let _ = write!(out, " for {:?} [", rows.at);
             for drawn in rows.drawn.iter().flatten() {
-                let _ = write!(out, "({:?} {} {:?} {:?} ", drawn.key, drawn.said, drawn.ids, drawn.read);
-                drawn.held.write(out);
+                let read: Vec<_> = watch.of(&drawn.reads).collect();
+                let _ = write!(out, "({:?} {} {} {:?} {read:?} ", drawn.key, drawn.said, drawn.part, drawn.ids);
+                drawn.held.write(watch, out);
                 out.push(')');
             }
             out.push(']');
@@ -93,9 +95,11 @@ pub struct Drawn {
     /// row: what comes after tells it from the rows before it that said the same.
     pub key: Rc<str>,
     pub said: usize,
-    /// What drawing it read beside its row and the names around its `for`; nothing of a row that is drawn at every
-    /// paint, since it holds a control bound to a value, or said a mistake.
-    pub read: Option<Vec<Read>>,
+    /// The part it is, by a number no node and no other row has, once it is drawn; and what drawing it read beside its
+    /// row and the names around its `for`, outside the elements in it, which are parts of their own: where the window
+    /// keeps each (`Watch`).
+    pub part: u32,
+    pub reads: Vec<u32>,
     /// What is drawn in it.
     pub held: Held,
     /// Its nodes among the children of the element its `for` is in, in order.
@@ -107,6 +111,11 @@ pub struct Drawn {
 pub struct Node {
     pub kind: Kind,
     pub parent: u32,
+    /// The part it is drawn in: the element it is a child of, or the row of a `for` it is in, which is no element.
+    pub within: u32,
+    /// What drawing an element read, outside the elements and the rows in it, which are parts of their own: where the
+    /// window keeps each (`Watch`).
+    pub reads: Vec<u32>,
     /// What it was drawn from: the node of the screen.
     pub spec: Value,
     /// The attributes the template set, each its name and what it holds.
@@ -135,10 +144,12 @@ pub struct Node {
 }
 
 impl Node {
-    fn new(kind: Kind, parent: u32) -> Node {
+    fn new(kind: Kind, parent: u32, within: u32) -> Node {
         Node {
             kind,
             parent,
+            within,
+            reads: Vec::new(),
             spec: Value::None,
             attrs: Vec::new(),
             data: String::new(),
@@ -169,6 +180,8 @@ impl Node {
 pub struct Page {
     pub nodes: Map<u32, Node>,
     next: u32,
+    /// The part each row of a `for` is drawn in, by the part the row is.
+    pub rows: Map<u32, u32>,
     /// The controls a person changed since the template last said what they hold.
     pub touched: Set<u32>,
     /// How many inputs were typed into, for the names of their calls.
@@ -178,8 +191,8 @@ pub struct Page {
 impl Default for Page {
     fn default() -> Page {
         let mut nodes = Map::default();
-        nodes.insert(0, Node::new(Kind::Element { tag: "div".into(), svg: false }, 0));
-        Page { nodes, next: 1, touched: Set::default(), inputs: 0 }
+        nodes.insert(0, Node::new(Kind::Element { tag: "div".into(), svg: false }, 0, 0));
+        Page { nodes, next: 1, rows: Map::default(), touched: Set::default(), inputs: 0 }
     }
 }
 
@@ -191,12 +204,26 @@ fn text_of<'v>(value: Option<&'v Value>, name: &str) -> &'v str {
 }
 
 impl Page {
-    /// A node made, under a parent: its number, given to no other.
-    pub fn add(&mut self, kind: Kind, parent: u32) -> u32 {
+    /// A node made, under a parent, drawn in a part: its number, given to no other.
+    pub fn add(&mut self, kind: Kind, parent: u32, within: u32) -> u32 {
         let id = self.next;
         self.next += 1;
-        self.nodes.insert(id, Node::new(kind, parent));
+        self.nodes.insert(id, Node::new(kind, parent, within));
         id
+    }
+
+    /// A row of a `for` drawn for the first time, in a part: the number of the part it is, given to no other.
+    pub fn row(&mut self, within: u32) -> u32 {
+        let part = self.next;
+        self.next += 1;
+        self.rows.insert(part, within);
+        part
+    }
+
+    /// The part a part is drawn in, and the screen, 0, of one drawn in no other.
+    #[must_use]
+    pub fn around(&self, part: u32) -> u32 {
+        self.nodes.get(&part).map(|node| node.within).or_else(|| self.rows.get(&part).copied()).unwrap_or(0)
     }
 
     /// The nodes of the page under one, in the order of the document.

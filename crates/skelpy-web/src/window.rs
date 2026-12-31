@@ -5,8 +5,9 @@
 use crate::ops::{self, Ops};
 use crate::page::Page;
 use crate::paint::Spare;
-use skelpy_client::holes::{Binding, Holes, Known, Reads, Scope};
+use skelpy_client::holes::{Binding, Holes, Known, Read, Reads, Scope};
 use skelpy_client::session::{Happened, Session};
+use skelpy_client::watch::Watch;
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
@@ -32,13 +33,32 @@ pub struct Window {
     /// Where a text is written before it is compared with what the page holds.
     pub(crate) scratch: String,
     pub(crate) spare: Spare,
-    /// What the rows being drawn read of the window, by which each is known to stand at the paints after.
+    /// What the part being drawn reads of the window, and the part: an element, a row of a `for`, or the screen, 0,
+    /// which is what is drawn outside every element.
     pub(crate) reads: Reads,
-    /// The controls a person changed since the template last said what they hold, with the elements each is in.
+    pub(crate) part: u32,
+    /// How many of the mistakes said while that part is drawn were said by the parts in it, which are theirs.
+    pub(crate) inner: usize,
+    /// What each part read when it was last drawn, by which a paint knows the parts to draw again.
+    pub(crate) watch: Watch,
+    /// The screen the window last drew: another is drawn whole.
+    pub(crate) screen: Value,
+    /// The parts this paint is still to draw again: those that read what changed, the controls a person changed since
+    /// the template last said what they hold, and those that said a mistake; with, of a row, the part its `for` is
+    /// drawn in, which goes through its rows.
     pub(crate) stirred: Set<u32>,
-    /// What is being drawn holds a control bound to a value, so the row it is in is drawn at every paint.
-    pub(crate) restless: bool,
-    /// The paint takes no row as it was drawn before.
+    /// The parts that said a mistake when they were last drawn, which say it at every paint.
+    pub(crate) mistaken: Set<u32>,
+    /// Each `<select>` an option of which was drawn since it was last told what it holds.
+    pub(crate) choices: Vec<u32>,
+    /// Where what a part read, the parts that read what changed, and the elements to draw again, each with how deep
+    /// it is, are gathered: kept from one paint to the next.
+    pub(crate) read: Vec<Read>,
+    pub(crate) turned: Vec<u32>,
+    pub(crate) again: Vec<(u32, u32)>,
+    /// How many parts the paints drew, all told.
+    pub(crate) drew: u64,
+    /// The paint takes no part as it was drawn before.
     pub(crate) whole: bool,
     /// The nodes that went, which the page lets go of at the end of the paint.
     pub(crate) gone: Vec<u32>,
@@ -63,8 +83,17 @@ impl Window {
             scratch: String::new(),
             spare: Spare::default(),
             reads: Reads::default(),
+            part: 0,
+            inner: 0,
+            watch: Watch::default(),
+            screen: Value::None,
             stirred: Set::default(),
-            restless: false,
+            mistaken: Set::default(),
+            choices: Vec::new(),
+            read: Vec::new(),
+            turned: Vec::new(),
+            again: Vec::new(),
+            drew: 0,
             whole: false,
             gone: Vec::new(),
         }
@@ -233,11 +262,19 @@ impl Window {
 
     /// A local the window sets: shown at once, and told to the server, unless it is more than a window keeps.
     pub(crate) fn assign(&mut self, name: &str, value: Value) {
+        if self.set(name, value) {
+            self.paint();
+        }
+    }
+
+    /// A local the window sets, which the paint after shows, told to the server: whether it is set, which it is not
+    /// when it would hold more than a window keeps.
+    pub(crate) fn set(&mut self, name: &str, value: Value) -> bool {
         if !Session::keepable(&value) {
             self.warn(&format!("{name} is not set: it would hold more than a window keeps"));
-            return;
+            return false;
         }
         self.session.assign(name, value);
-        self.paint();
+        true
     }
 }

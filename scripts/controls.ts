@@ -47,6 +47,13 @@ try {
   await holds("what the program sets is shown, also over what was typed", "true large Large b 7, true Large b 7 true, nothing");
   await anna.locator("#send").click();
   await holds("a call is given a Bool and a tag, and clears the controls of its form", "false medium Medium b 2, false Medium b 2 true, true Large b 7");
+  await anna.locator("#ready").check();
+  await anna.locator("#large").check();
+  await anna.locator("#choice").selectOption("a");
+  await anna.locator("#seats").fill("9");
+  await holds("the form holds what the person chose", "true large Large a 9, true Large a 9 true, true Large b 7");
+  await anna.locator("#clear").click();
+  await holds("a reset button puts the form back to what it starts with", "false medium Medium b 2, false Medium b 2 true, true Large b 7");
 
   await anna.locator("#start").click();
   const luigi = await open();

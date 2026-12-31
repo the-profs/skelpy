@@ -97,6 +97,12 @@ impl Window {
     /// What an element does on an event it says, with the names it was drawn inside: whether the page is to do nothing
     /// more of its own, as a link it would follow.
     pub fn fire(&mut self, id: u32, event: &str) -> bool {
+        // A form a person reset, which the browser put back to what the attributes of its controls say: it goes back
+        // to what it starts with, as when its call commits, and each control is told what it holds.
+        if event == "reset" {
+            self.reset_form(id);
+            return false;
+        }
         let Some(node) = self.page.nodes.get(&id) else { return false };
         let Some(on) = list_of(Some(&node.spec), "on").into_iter().find(|item| text_of(Some(item), "event") == event)
         else {
@@ -213,7 +219,8 @@ impl Window {
         sent
     }
 
-    /// The inputs of a form cleared, when its call commits: each own value or local it resets, to its value again.
+    /// The inputs of a form cleared, when its call commits or a person resets it: each own value or local it resets, to
+    /// its value again, and one paint shows them all.
     pub(crate) fn reset_form(&mut self, form: u32) {
         let Some(node) = self.page.nodes.get(&form) else { return };
         let resets = list_of(Some(&node.spec), "resets");
@@ -224,15 +231,20 @@ impl Window {
             let input = inputs.iter().copied().find(|input| self.page.model_name(*input) == name).unwrap_or(form);
             let captured = self.page.captured(input);
             let init = self.value_in(reset.field("init"), &captured);
-            self.keep(input, &name, init);
+            match self.own_of(input, &name) {
+                Some(own) => drop(self.owns.insert(own, init)),
+                None => drop(self.set(&name, init)),
+            }
         }
-        // Every input of the form shows its value again, also one that held what is not of its kind.
+        // Every input of the form shows its value again, also one that held what is not of its kind, or the value it
+        // has, written another way: each is told at the next paint what it holds, as one a person changed is.
         for input in inputs {
             let Some(node) = self.page.nodes.get_mut(&input) else { continue };
             node.given = None;
             if std::mem::take(&mut node.invalid) {
                 self.ops.node(ops::INVALID, input, &[""]);
             }
+            self.page.touched.insert(input);
         }
         self.ops.bare(ops::PAINT);
     }

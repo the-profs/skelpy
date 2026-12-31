@@ -21,6 +21,7 @@
       <label>Choice <select id="choice" s-model="choice"><option value="a">A</option><option value="b">B</option></select></label>
       <label>Seats <input id="seats" s-model="seats" /></label>
       <button id="send" @click="send(ready, size, choice, seats)">Send</button>
+      <button id="clear" type="reset">Clear</button>
     </form>
     <label><input id="turn" type="checkbox" s-model="turn" /> Turn</label>
     <p id="held">{ready} {size} {choice} {seats} {turn}</p>

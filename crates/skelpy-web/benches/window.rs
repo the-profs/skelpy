@@ -1,10 +1,11 @@
 //! What a window costs, with 10 and with 100 rows of a flow on its screen, the most a flow sends: its screen first
-//! drawn from a snapshot, a patch that changes one row drawn, and a key typed in an input whose value a condition of
-//! each row reads. Each is the median of many, the window's work alone, as the page is asked to change, and the least of
-//! a few rounds in which the two sizes take turns, so a machine that slows down for a while does not tell as a cost.
-//! `cargo bench -p skelpy-web --bench window` prints each, and fails when 100 rows cost more than their bound times 10
-//! rows, which is how a cost that grows where it should not shows up. A row that did not change is not drawn again, so
-//! the patch of one row has the tightest bound: the other rows are only seen to be the rows they were.
+//! drawn from a snapshot, a patch that changes one row drawn, one that moves the last row before all the others, a key
+//! typed in an input whose value a condition of each row reads, and a paint when nothing changed. Each is the median of
+//! many, the window's work alone, as the page is asked to change, and the least of a few rounds in which the two sizes
+//! take turns, so a machine that slows down for a while does not tell as a cost. `cargo bench -p skelpy-web --bench
+//! window` prints each, and fails when 100 rows cost more than their bound times 10 rows, which is how a cost that
+//! grows where it should not shows up. A part that read nothing that changed is not drawn again, so a patch of one row
+//! has a tight bound, the other rows being only seen to be the rows they were, and a paint of nothing the tightest.
 
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::{Ids, World};
@@ -36,6 +37,12 @@ export effect bump(id: Id) {
   allow anyone
   if items[id] is some(item) {
     items[id] <- Item { id: id, n: item.n + 1, label: item.label }
+  }
+}
+export effect place(id: Id, n: Int) {
+  allow anyone
+  if items[id] is some(item) {
+    items[id] <- Item { id: id, n: n, label: item.label }
   }
 }
 ";
@@ -103,7 +110,9 @@ fn find(ops: &[u8], tag: &str) -> u32 {
 struct Costs {
     first: Duration,
     patch: Duration,
+    moved: Duration,
     typed: Duration,
+    nothing: Duration,
 }
 
 impl Costs {
@@ -111,7 +120,9 @@ impl Costs {
         Costs {
             first: self.first.min(other.first),
             patch: self.patch.min(other.patch),
+            moved: self.moved.min(other.moved),
             typed: self.typed.min(other.typed),
+            nothing: self.nothing.min(other.nothing),
         }
     }
 }
@@ -159,7 +170,48 @@ fn measure(rows: i64, samples: usize) -> Costs {
         window.take_ops_into(&mut out);
         typed.push(started.elapsed());
     }
-    Costs { first: median(first), patch: median(patch), typed: median(typed) }
+    // A paint of nothing is shorter than a clock tells, so a hundred are timed together.
+    let mut nothing = Vec::new();
+    for _ in 0..samples {
+        let started = Instant::now();
+        for _ in 0..100 {
+            window.paint();
+            window.take_ops_into(&mut out);
+        }
+        nothing.push(started.elapsed() / 100);
+    }
+    // The row that is last goes before all the others, each time: one row of the page moves, and the others stay.
+    let mut order: Vec<Value> = match world.read("items") {
+        Some(Value::List(items)) => {
+            let mut items: Vec<&Value> = items.iter().collect();
+            items.sort_by_key(|row| match row.field("n") {
+                Some(Value::Int(n)) => *n,
+                _ => 0,
+            });
+            items.iter().map(|row| row.field("id").cloned().unwrap()).collect()
+        }
+        _ => panic!("items"),
+    };
+    let mut moved = Vec::new();
+    let mut before = -1;
+    for _ in 0..samples {
+        order.rotate_right(1);
+        assert!(world.call("place", "w", vec![order[0].clone(), Value::Int(before)], None).ok());
+        before -= 1;
+        let sent = bytes(&world.snapshot("w", false).unwrap());
+        let started = Instant::now();
+        window.receive(&sent);
+        window.paint();
+        window.take_ops_into(&mut out);
+        moved.push(started.elapsed());
+    }
+    Costs {
+        first: median(first),
+        patch: median(patch),
+        moved: median(moved),
+        typed: median(typed),
+        nothing: median(nothing),
+    }
 }
 
 fn main() {
@@ -171,18 +223,21 @@ fn main() {
     });
     let mut failed = false;
     // Where every row is drawn, as a view first drawn is, and as each row is again when what it reads of the window
-    // changed, 10 times the rows may cost up to 15 times as much. Where one row changed, the others are not drawn, and
-    // 10 times the rows may cost up to 5 times as much.
+    // changed, 10 times the rows may cost up to 15 times as much. Where one row changed or moved, the others are not
+    // drawn, and 10 times the rows may cost up to 5 times as much. Where nothing changed, no part is looked at, and the
+    // rows there are cost nothing.
     for (name, small, large, bound) in [
         ("first drawn", small.first, large.first, 15.0),
         ("a patch of one row", small.patch, large.patch, 5.0),
+        ("a row moved first", small.moved, large.moved, 5.0),
         ("a key typed", small.typed, large.typed, 15.0),
+        ("a paint of nothing", small.nothing, large.nothing, 3.0),
     ] {
         let ratio = large.as_secs_f64() / small.as_secs_f64();
         let ok = ratio <= bound;
         failed |= !ok;
         println!(
-            "{name:<20} 10 rows {:>9.1} µs   100 rows {:>9.1} µs   ×{ratio:.1}{}",
+            "{name:<20} 10 rows {:>9.2} µs   100 rows {:>9.2} µs   ×{ratio:.1}{}",
             small.as_secs_f64() * 1e6,
             large.as_secs_f64() * 1e6,
             if ok { "" } else { "  over its bound" }

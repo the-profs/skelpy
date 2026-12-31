@@ -65,9 +65,10 @@ fn build_window(root: &Path, target: &Path) -> PathBuf {
         .env_remove("CARGO_TARGET_DIR")
         // The names of its functions are of no use to a browser.
         .env("CARGO_PROFILE_RELEASE_STRIP", "symbols")
-        // As small as the compiler makes it, a fifth less to download than made for speed, 381 KB with Brotli where
-        // it was 488 KB, which a first visit on a phone's network sees as half a second. The work of a window for a
-        // change is a third to a half more, a millisecond of a list of a hundred rows, which no one sees.
+        // As small as the compiler makes it, a fifth less to download than made for speed, 107 KB with Brotli, which
+        // a first visit on a phone's network sees as half a second, 2.4 s where it would be 2.9. Made for speed, a
+        // change would cost a page 75 to 86 µs less of script, a seventh, which no one sees. Both were measured with
+        // the screens beside others (docs/compare.md), and are again when a window is made otherwise.
         .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z");
     let status = command.status().unwrap_or_else(|err| panic!("cargo did not start: {err}"));
     assert!(

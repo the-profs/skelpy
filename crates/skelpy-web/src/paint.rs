@@ -8,9 +8,12 @@
 //! the attributes and texts are written in another and compared with what the page holds, and the names a node was
 //! drawn inside are shared by every node drawn inside them.
 //!
-//! A paint costs what changed, and not what the screen holds: a row of a `for` is not drawn again while it is the row
-//! it was drawn from, inside the same names, and nothing it read of the window changed (`Read`); and what goes is what
-//! a place held that the paint did not find there, so no paint looks at every node to tell.
+//! A paint costs what changed, and not what the screen holds. An element and a row of a `for` are each a part: one is
+//! not drawn again while it is drawn from what it was drawn from, inside the same names, and nothing it read of the
+//! window changed. The window keeps who read what (`Watch`), looks at each thing read once as a paint begins, and
+//! draws again the elements that read one that changed, each where it stands: it does not walk the screen to reach
+//! them, nor draw what they are in. What goes is what a place held that the paint did not find there, so no paint
+//! looks at every node to tell.
 
 use crate::ops;
 use crate::page::{Drawn, Held, Kind};
@@ -227,9 +230,9 @@ impl Each<'_> {
     }
 }
 
-// Whether the names a `for` is drawn inside are those it was drawn inside before: each the same value, or the own value
-// of the same instance, which is read where the instance keeps it. The nodes of its rows hold these names for what
-// their events do, so a row stands only inside the same.
+// Whether the names a part is drawn inside are those it was drawn inside before: each the same value, or the own value
+// of the same instance, which is read where the instance keeps it. Its nodes hold these names for what their events
+// do, so a part stands only inside the same.
 fn inside(was: &[Binding], is: &[Binding]) -> bool {
     was.len() == is.len()
         && was.iter().zip(is).all(|(was, is)| {
@@ -237,25 +240,70 @@ fn inside(was: &[Binding], is: &[Binding]) -> bool {
         })
 }
 
+// Where a part began to be drawn: where what it reads begins, the part it is drawn in, how many mistakes were said by
+// then, and how many of those of the part it is drawn in were said by the parts in that one.
+struct Began {
+    reads: Option<usize>,
+    around: u32,
+    said: usize,
+    inner: usize,
+}
+
 impl Window {
-    /// The screen drawn now: the view whole, sending the page only what differs.
+    /// The screen drawn now: the parts that are to be drawn again, sending the page only what differs.
     pub fn paint(&mut self) {
         self.left = READ_STEPS;
-        self.restless = false;
-        // A row that holds a control a person changed since the template last said what it holds is drawn again, so
-        // the template says it: the controls changed, and the elements each is in.
+        // The parts to draw again: a control a person changed since the template last said what it holds, so the
+        // template says it; a part that said a mistake, which is said at every paint; and those that read what is no
+        // more what it was. A row is drawn by the part its `for` is drawn in, which finds it by its key among the
+        // others, so that part is drawn again.
+        let mut turned = std::mem::take(&mut self.turned);
+        turned.extend(&self.page.touched);
+        turned.extend(&self.mistaken);
+        self.watch.changed(&self.session, &self.owns, &mut turned);
         self.stirred.clear();
-        for id in &self.page.touched {
-            let mut at = *id;
-            while at != 0 && self.stirred.insert(at) {
-                at = self.page.nodes.get(&at).map_or(0, |node| node.parent);
+        let mut again = std::mem::take(&mut self.again);
+        // Another screen, or none drawn yet, is drawn whole.
+        if self.whole || !self.session.ui.same(&self.screen) {
+            self.screen = self.session.ui.clone();
+            self.stirred.insert(0);
+        }
+        for part in turned.drain(..) {
+            let mut at = part;
+            while self.stirred.insert(at) {
+                if let Some(around) = self.page.rows.get(&at) {
+                    at = *around;
+                } else {
+                    if at != 0 {
+                        again.push((self.depth(at), at));
+                    }
+                    break;
+                }
             }
         }
-        let nodes = match &self.session.ui {
-            Value::List(nodes) => nodes.clone(),
-            _ => List::default(),
-        };
-        self.place(0, &nodes);
+        self.turned = turned;
+        // What is outside every element is the screen's own part, drawn before the elements in it.
+        if self.stirred.contains(&0) {
+            let nodes = match &self.session.ui {
+                Value::List(nodes) => nodes.clone(),
+                _ => List::default(),
+            };
+            self.draw(0, |window| window.place(0, &nodes));
+        }
+        // Each element is drawn where it stands, one that others are in before them: drawing it may let go of them,
+        // or give them other names to be drawn inside, and it then drew those just under it that were to be drawn.
+        if again.len() > 1 {
+            again.sort_unstable();
+        }
+        for (_, id) in again.drain(..) {
+            self.again(id);
+        }
+        self.again = again;
+        // A `<select>` whose options were drawn after it was told what it holds is told again, now that they are there.
+        while let Some(select) = self.choices.last().copied() {
+            self.again(select);
+            self.choices.retain(|held| *held != select);
+        }
         // The page lets go of what went once every element holds the children it has now.
         let mut gone = std::mem::take(&mut self.gone);
         for id in gone.drain(..) {
@@ -267,28 +315,42 @@ impl Window {
         self.ops.painted(self.session.told.slow, arrived, self.session.told.audits, &note);
     }
 
-    /// The screen drawn with every row of every `for` drawn again, as if none had been drawn before. A paint that takes
-    /// a row as it stood leaves the page as this one would, which is how the tests tell that it does.
+    /// The screen drawn with every part drawn again, as if none had been drawn before. A paint that takes a part as it
+    /// stood leaves the page as this one would, which is how the tests tell that it does.
     pub fn paint_whole(&mut self) {
         self.whole = true;
         self.paint();
         self.whole = false;
     }
 
-    /// What the window remembers of what it drew, which the paint after goes by: the nodes of each place, and each row
-    /// with its key, its nodes, and what it read. A paint that takes a row as it stood leaves this, too, as the paint
-    /// that draws every row leaves it, so the paints after one are right when one is; the tests compare the two.
+    /// What the window remembers of what it drew, which the paint after goes by: the nodes of each place, each row
+    /// with its key and its nodes, what each part read and the part it is drawn in, what each control was last told,
+    /// and the parts that said a mistake. A paint that takes a part as it stood leaves this, too, as the paint that
+    /// draws every part leaves it, so the paints after one are right when one is; the tests compare the two.
     #[must_use]
     pub fn remembered(&self) -> String {
         let mut ids: Vec<&u32> = self.page.nodes.keys().collect();
         ids.sort_unstable();
         let mut out = String::new();
         for id in ids {
-            let _ = write!(out, "{id} ");
-            self.page.nodes[id].held.write(&mut out);
+            let node = &self.page.nodes[id];
+            let read: Vec<&Read> = self.watch.of(&node.reads).collect();
+            let _ = write!(out, "{id} in {} {read:?} {:?} ", node.within, node.given);
+            node.held.write(&self.watch, &mut out);
             out.push('\n');
         }
+        let mut rows: Vec<(&u32, &u32)> = self.page.rows.iter().collect();
+        rows.sort_unstable();
+        let mut mistaken: Vec<&u32> = self.mistaken.iter().collect();
+        mistaken.sort_unstable();
+        let _ = write!(out, "rows {rows:?} mistaken {mistaken:?} read {}", self.watch.len());
         out
+    }
+
+    /// How many parts the paints drew, all told, elements and rows: what they cost, which the tests go by.
+    #[must_use]
+    pub fn drew(&self) -> u64 {
+        self.drew
     }
 
     /// The last paint took more than a frame, which the note says from then on.
@@ -410,17 +472,106 @@ impl Window {
         }
         for rows in held.fors.drain(..) {
             for mut drawn in rows.drawn.into_iter().flatten() {
-                self.let_go(&mut drawn.held);
+                self.row_gone(&mut drawn);
             }
         }
     }
 
-    // A node goes, with all that is drawn in it.
+    // A node goes, with all that is drawn in it, and reads nothing from now on.
     fn release(&mut self, id: u32) {
         let Some(mut node) = self.page.nodes.remove(&id) else { return };
         self.gone.push(id);
         self.page.touched.remove(&id);
+        self.watch.gone(id, &mut node.reads);
+        self.mistaken.remove(&id);
         self.let_go(&mut node.held);
+    }
+
+    // A row of a `for` goes, with all that is drawn in it, and reads nothing from now on.
+    fn row_gone(&mut self, drawn: &mut Drawn) {
+        self.watch.gone(drawn.part, &mut drawn.reads);
+        self.page.rows.remove(&drawn.part);
+        self.mistaken.remove(&drawn.part);
+        self.let_go(&mut drawn.held);
+    }
+
+    // What follows is drawn as a part: what it reads and the mistakes it says are its own, and not of the part it is
+    // drawn in. What to end it with.
+    fn begin(&mut self, part: u32) -> Began {
+        Began {
+            reads: self.reads.begin(),
+            around: std::mem::replace(&mut self.part, part),
+            said: self.said.len(),
+            inner: std::mem::take(&mut self.inner),
+        }
+    }
+
+    // The part is drawn, and what it read kept as what it is drawn again for: a part that said a mistake is drawn at
+    // every paint, so the mistake is said at every paint.
+    fn end(&mut self, began: &Began) {
+        let part = self.part;
+        self.drew += 1;
+        if self.said.len() - began.said > self.inner {
+            self.mistaken.insert(part);
+        } else if !self.mistaken.is_empty() {
+            self.mistaken.remove(&part);
+        }
+        self.leave(began);
+    }
+
+    // The part around is the one drawn again, and all that was said since is of the parts in it.
+    fn leave(&mut self, began: &Began) {
+        self.part = began.around;
+        self.inner = began.inner + (self.said.len() - began.said);
+    }
+
+    // Whether an element drawn before stands where the part around it is drawn: it is drawn from the node it was drawn
+    // from, inside the same names. One that read what changed is drawn after, where it stands.
+    fn stands(&self, id: u32, node: &Value) -> bool {
+        !self.whole
+            && self.page.nodes.get(&id).is_some_and(|held| held.spec.same(node) && inside(&held.captured, &self.bound))
+    }
+
+    // How many parts a part is drawn in.
+    fn depth(&self, mut part: u32) -> u32 {
+        let mut depth = 0;
+        while part != 0 {
+            part = self.page.around(part);
+            depth += 1;
+        }
+        depth
+    }
+
+    // A part that is a node, an element or the screen, drawn: what drawing it read is kept for it, and this paint is
+    // to draw it no more.
+    fn draw(&mut self, id: u32, draw: impl FnOnce(&mut Window)) {
+        let around = self.begin(id);
+        draw(self);
+        self.reads.end(around.reads, &mut self.read);
+        match self.page.nodes.get_mut(&id) {
+            Some(held) => self.watch.read(id, &mut self.read, &mut held.reads),
+            None => self.read.clear(),
+        }
+        self.end(&around);
+        if !self.stirred.is_empty() {
+            self.stirred.remove(&id);
+        }
+    }
+
+    // An element that is still to be drawn again, drawn where it stands, from the node it was drawn from, inside the
+    // names it was drawn inside. They are the names it is inside now: the parts it is in are drawn before it, and one
+    // that gives it other names draws it then.
+    fn again(&mut self, id: u32) {
+        if !self.stirred.contains(&id) && !self.choices.contains(&id) {
+            return;
+        }
+        let Some(held) = self.page.nodes.get(&id) else { return };
+        let (node, captured) = (held.spec.clone(), held.captured.clone());
+        self.bound.extend(captured.iter().cloned());
+        self.shared = Some(captured);
+        self.draw(id, |window| window.fill(id, &node));
+        self.bound.clear();
+        self.shared = None;
     }
 
     // The node of the key `placing` is at, when it held one of `kind` the paint before: its key is taken with it.
@@ -448,14 +599,17 @@ impl Window {
                         None => (placing.at().to_string(), self.make(node, placing.svg, placing.parent)),
                     };
                     placing.placed(key, id);
-                    self.fill(id, node);
+                    // An element that stands is not drawn again, nor is anything in it looked at.
+                    if !self.stands(id, node) {
+                        self.draw(id, |window| window.fill(id, node));
+                    }
                 }
                 "text" => {
                     placing.key.push('#');
                     let (key, id) = if let Some(held) = self.claim(placing, |kind| *kind == Kind::Text) {
                         held
                     } else {
-                        let id = self.page.add(Kind::Text, placing.parent);
+                        let id = self.page.add(Kind::Text, placing.parent, self.part);
                         self.ops.node(ops::TEXT, id, &[]);
                         (placing.at().to_string(), id)
                     };
@@ -500,7 +654,7 @@ impl Window {
         let (key, id) = if let Some(held) = self.claim(placing, |kind| *kind == Kind::Widget) {
             held
         } else {
-            let id = self.page.add(Kind::Widget, placing.parent);
+            let id = self.page.add(Kind::Widget, placing.parent, self.part);
             self.ops.node(ops::WIDGET, id, &[text_of(node, "name"), text_of(node, "address")]);
             (placing.at().to_string(), id)
         };
@@ -555,7 +709,8 @@ impl Window {
     }
 
     // One copy of the children for each row, found again by its key. A row is not drawn again while it is the row it
-    // was drawn from, inside the same names, and nothing it read of the window changed: its nodes stand as they stood.
+    // was drawn from, inside the same names, and neither it nor a part in it read what changed: its nodes stand as
+    // they stood.
     fn rows(&mut self, node: &Value, placing: &mut Placing) {
         let list = match node.field("source") {
             Some(source) if !matches!(source, Value::None) => Some(self.value(source)),
@@ -592,7 +747,7 @@ impl Window {
         }
         // The rows that are no more go, with their nodes and what their instances kept.
         for mut gone in each.was.drain(..).flatten() {
-            self.let_go(&mut gone.held);
+            self.row_gone(&mut gone);
         }
         self.spare.rows.push(each.was);
         held.drawn = each.now;
@@ -603,26 +758,26 @@ impl Window {
     fn row(&mut self, each: &mut Each, index: usize, row: &Value, placing: &mut Placing) {
         let found = each.same(index, row);
         if let Some(at) = found
-            && each.was[at].as_deref().is_some_and(|drawn| self.stands(each, drawn))
+            && each.was[at].as_deref().is_some_and(|drawn| self.row_stands(each, drawn))
             && let Some(drawn) = each.take(at)
         {
-            return self.stood(each, drawn, placing);
+            return Window::stood(each, drawn, placing);
         }
         let hint = found.unwrap_or(each.next);
         let binding = Binding { name: each.item.clone(), value: row.clone(), own: None };
         self.within([binding], |window| {
-            let around = window.reads.begin();
-            let said = window.said.len();
-            let restless = std::mem::replace(&mut window.restless, false);
+            // What the key of the row reads is the row's, which is known only by its key.
+            let around = window.begin(0);
             let mut drawn = if let Some(expr) = each.key {
                 let (key, of, drawn) = each.by_key(window.value(expr).show(), hint);
                 let mut drawn = drawn.unwrap_or_default();
                 (drawn.key, drawn.said) = (key, of);
-                // A row that moved among the others is found by its key, and stands as one that did not.
-                if drawn.row.same(row) && window.stands(each, &drawn) {
-                    window.reads.end(around, &mut Vec::new());
-                    window.restless = restless;
-                    return window.stood(each, drawn, placing);
+                // A row that moved among the others is found by its key, and stands as one that did not: it read
+                // what it had read, its key among it.
+                if drawn.row.same(row) && window.row_stands(each, &drawn) {
+                    window.reads.end(around.reads, &mut Vec::new());
+                    window.leave(&around);
+                    return Window::stood(each, drawn, placing);
                 }
                 placing.key.push('@');
                 placing.key.push_str(&drawn.key);
@@ -631,6 +786,10 @@ impl Window {
                 let _ = write!(placing.key, "@{index}");
                 each.was.get_mut(index).and_then(Option::take).unwrap_or_default()
             };
+            if drawn.part == 0 {
+                drawn.part = window.page.row(around.around);
+            }
+            window.part = drawn.part;
             // The row's own nodes, rows and instances are found in what it held, and put in what it holds now.
             let before = std::mem::replace(&mut placing.before, std::mem::take(&mut drawn.held));
             let now = std::mem::replace(&mut placing.now, window.spare.helds.pop().unwrap_or_default());
@@ -646,29 +805,21 @@ impl Window {
             drawn.ids.clear();
             drawn.ids.extend_from_slice(&placing.order[from..]);
             drawn.row = row.clone();
-            let mut read = drawn.read.take().unwrap_or_default();
-            window.reads.end(around, &mut read);
-            // A row that holds a control bound to a value, which is told what it shows at every paint, or that said a
-            // mistake, which is said at every paint, is drawn at every paint; and so is the row it is in.
-            let again = window.restless || window.said.len() != said;
-            drawn.read = (!again).then_some(read);
-            window.restless = restless || again;
+            window.reads.end(around.reads, &mut window.read);
+            window.watch.read(drawn.part, &mut window.read, &mut drawn.reads);
+            window.end(&around);
             each.now.push(Some(drawn));
         });
     }
 
-    // Whether a row drawn before stands: its `for` does, nothing it read of the window changed, and no person changed
-    // a control in it since the template last said what the control holds.
-    fn stands(&self, each: &Each, drawn: &Drawn) -> bool {
-        each.stands
-            && drawn.read.as_ref().is_some_and(|read| read.iter().all(|read| read.stands(&self.session, &self.owns)))
-            && (self.stirred.is_empty() || !drawn.ids.iter().any(|id| self.stirred.contains(id)))
+    // Whether a row drawn before stands: its `for` does, and neither it nor a part in it is to be drawn again.
+    fn row_stands(&self, each: &Each, drawn: &Drawn) -> bool {
+        each.stands && drawn.part != 0 && !self.stirred.contains(&drawn.part)
     }
 
-    // A row that stands: its nodes are the children they were, and what it read, the row it is in read.
-    fn stood(&mut self, each: &mut Each, drawn: Box<Drawn>, placing: &mut Placing) {
+    // A row that stands: its nodes are the children they were.
+    fn stood(each: &mut Each, drawn: Box<Drawn>, placing: &mut Placing) {
         placing.order.extend_from_slice(&drawn.ids);
-        self.reads.with(drawn.read.as_deref().unwrap_or_default());
         each.now.push(Some(drawn));
     }
 
@@ -698,7 +849,7 @@ impl Window {
     fn make(&mut self, node: &Value, svg: bool, parent: u32) -> u32 {
         let tag = arc_of(node, "tag");
         let svg = svg || &*tag == "svg";
-        let id = self.page.add(Kind::Element { tag: tag.clone(), svg }, parent);
+        let id = self.page.add(Kind::Element { tag: tag.clone(), svg }, parent, self.part);
         self.ops.element(id, svg, &tag);
         if &*tag == "dialog" && !svg {
             self.ops.node(ops::DIALOG, id, &[]);
@@ -727,6 +878,7 @@ impl Window {
         }
         // What the person did to a control is taken back once no call of theirs is on its way, unless the data says so too.
         let again = !self.page.touched.is_empty() && !self.session.calling() && self.page.touched.remove(&id);
+        let told = self.ops.0.len();
         self.attributes(id, node, again);
         let live = match node.field("live") {
             Some(Value::Int(ms)) => *ms,
@@ -752,11 +904,30 @@ impl Window {
         } else if self.page.nodes.get(&id).is_some_and(|held| !held.children.is_empty()) {
             self.place(id, &List::default());
         }
+        // A `<select>` holds one of its options: once the page is told anything of them, or of it, it is told again
+        // what it holds, when all of them are there.
+        if self.ops.0.len() != told && matches!(text_of(node, "tag"), "option" | "optgroup" | "select") {
+            let mut at = id;
+            while let Some(held) = self.page.nodes.get(&at) {
+                match held.tag() {
+                    "option" | "optgroup" => at = held.parent,
+                    "select" if !self.choices.contains(&at) => {
+                        self.choices.push(at);
+                        break;
+                    }
+                    _ => break,
+                }
+            }
+        }
         self.control(id, node);
     }
 
     // What a control shows of the value it is bound to, once its options are there: what a person typed as they typed
-    // it, while that is still the value, and the value once the program changed it, even with the focus.
+    // it, while that is still the value, and the value once the program changed it, even with the focus. A control is
+    // told what it holds when that is not what it was last told or given by a person, and not at every paint: the page
+    // gives the window all a person does to a control (`Window::model`), so the window knows what each one holds. A
+    // `<select>` holds one of its options, which may be others now: it is told again each time the page is told
+    // anything of its options.
     fn control(&mut self, id: u32, node: &Value) {
         let mut text = std::mem::take(&mut self.scratch);
         text.clear();
@@ -773,12 +944,16 @@ impl Window {
         } else {
             bound = false;
         }
-        self.restless |= bound;
+        let options = self.choices.len();
+        self.choices.retain(|held| *held != id);
         if bound
             && let Some(held) = self.page.nodes.get_mut(&id)
-            && held.given.as_ref() != Some(&text)
+            && let other = held.given.as_ref() != Some(&text)
+            && (other || self.choices.len() != options)
         {
-            held.given = None;
+            if other {
+                held.given.get_or_insert_default().clone_from(&text);
+            }
             if std::mem::take(&mut held.invalid) {
                 self.ops.node(ops::INVALID, id, &[""]);
             }

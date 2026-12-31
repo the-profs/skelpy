@@ -432,6 +432,12 @@
     changed(ev.target);
     for (const el of heard(ev)) fire(el, "change");
   });
+  // A form a person resets: the browser puts each control back to what its attributes say, which is nothing for one
+  // bound to a value, so once that is done the window puts the form back to what it starts with and says what each
+  // control holds.
+  app.addEventListener("reset", (ev) => {
+    setTimeout(() => ev.defaultPrevented || fire(ev.target, "reset"));
+  });
   app.addEventListener("submit", (ev) => {
     // A view's form is sent by its actions, and never by the browser to an address.
     ev.preventDefault();
