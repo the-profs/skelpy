@@ -176,6 +176,64 @@ fn rows_that_come_last_need_no_place() {
     assert_eq!((delta.field("order"), delta.field("place")), (None, None));
 }
 
+// A delta of a few rows of a long list costs those rows and not the rows held: the list a window holds after it is the
+// one before with those rows put in, replaced, taken away, or put elsewhere, and keeps the index of its keys, so the
+// next delta finds its rows without reading every row. A row is found in it with none read.
+#[test]
+fn a_delta_of_a_few_rows_leaves_the_list_its_index() {
+    let before: Vec<Value> = (0..1000).map(|n| row(n * 2, 1)).collect();
+    let with = |change: &dyn Fn(&mut Vec<Value>)| {
+        let mut after = before.clone();
+        change(&mut after);
+        after
+    };
+    let cases: [(&str, Vec<Value>); 7] = [
+        ("a row changed", with(&|rows| rows[400] = row(800, 9))),
+        ("a row gone", with(&|rows| drop(rows.remove(400)))),
+        ("a row come last", with(&|rows| rows.push(row(5001, 1)))),
+        ("a row come between two", with(&|rows| rows.insert(400, row(5001, 1)))),
+        (
+            "a row come first, and the last gone",
+            with(&|rows| {
+                rows.insert(0, row(5001, 1));
+                rows.pop();
+            }),
+        ),
+        (
+            "a row put elsewhere",
+            with(&|rows| {
+                let moved = rows.remove(900);
+                rows.insert(20, moved);
+            }),
+        ),
+        (
+            "three rows changed, two gone, two come",
+            with(&|rows| {
+                for at in [5, 500, 995] {
+                    rows[at] = row(u32::try_from(at * 2).unwrap(), 7);
+                }
+                rows.remove(700);
+                rows.remove(300);
+                rows.insert(100, row(5001, 1));
+                rows.insert(0, row(5003, 1));
+            }),
+        ),
+    ];
+    for (name, after) in cases {
+        let held = list(before.clone());
+        let next = apply_delta(&held, &delta(&held, &list(after.clone()))).unwrap();
+        let (found, read) = next.items().look_for(&id(40));
+        assert_eq!(
+            (found.map(|slot| next.items().place(slot)), read),
+            (after.iter().position(|row| *row == before[20]), 0),
+            "{name}"
+        );
+        // And the delta after it is taken from that list as from any other.
+        let then = with(&|rows| rows[30] = row(60, 3));
+        delta(&next, &list(then));
+    }
+}
+
 // A window whose rows are not those a delta is of is told so, and asks for its screen whole; it neither stops nor goes on
 // with rows no one holds.
 #[test]

@@ -881,8 +881,9 @@ impl List {
 
     /// This list with the values at so many places from one on replaced by others, as a write of items says: a value that
     /// takes the place of another goes in its slot, those left without one are taken away, and those there is no place
-    /// for are put after them, at the end of the list as `push` puts them, and anywhere else between the rows before
-    /// and the rows after, joined again.
+    /// for are put after them: at the end of the list as `push` puts them, and anywhere else between two rows, a few of
+    /// them numbered into the room the two leave, so the list keeps its indexes, and more than there is room for joined
+    /// to the rows before and the rows after.
     #[must_use]
     pub fn spliced(&self, at: usize, gone: usize, came: &[Value]) -> List {
         let at = at.min(self.len());
@@ -905,6 +906,13 @@ impl List {
         }
         if at + kept == next.len() {
             return more.iter().fold(next, |list, value| list.pushed(value.clone()));
+        }
+        // A few values between two rows that have room for them are numbered into it, and the list keeps its indexes.
+        if next.takes_in(more.len())
+            && let Some(room) = next.room_before(at + kept, more.len())
+        {
+            let numbered = numbers(room.first, room.step).zip(more);
+            return numbered.fold(next, |list, (number, value)| list.with_row(number, None, Some(value.clone())));
         }
         let after = next.slice(at + kept, next.len());
         next.slice(0, at + kept).concat(&more.iter().cloned().collect()).concat(&after)
@@ -1023,8 +1031,7 @@ impl List {
             return Some(Moved { rows, first, step: STEP });
         };
         let (low, _) = self.0.rows.nth(before)?;
-        let step = (bound.checked_sub(*low)? / (many + 1)).min(STEP);
-        (step > 0).then_some(Moved { rows, first: low + step, step })
+        between(*low, bound, many).map(|(first, step)| Moved { rows, first, step })
     }
 
     // The numbers of the first so many rows of this list, given again above a number: spread between that number and
@@ -1035,9 +1042,24 @@ impl List {
             let last = bound.checked_add(STEP.checked_mul(many)?)?;
             return (last < END).then_some(Moved { rows, first: bound + STEP, step: STEP });
         };
-        let step = (high.checked_sub(bound)? / (many + 1)).min(STEP);
-        (step > 0).then_some(Moved { rows, first: bound + step, step })
+        between(bound, *high, many).map(|(first, step)| Moved { rows, first, step })
     }
+
+    // The numbers of so many rows put before the row at a place, between it and the row before it. None at either end
+    // of the list, where rows are put as `concat` puts them, and when the two rows have no room between them, as where
+    // rows were put again and again.
+    fn room_before(&self, at: usize, rows: usize) -> Option<Moved> {
+        let (low, _) = self.0.rows.nth(at.checked_sub(1)?)?;
+        let (high, _) = self.0.rows.nth(at)?;
+        between(*low, *high, u64::try_from(rows).ok()?).map(|(first, step)| Moved { rows, first, step })
+    }
+}
+
+// So many numbers between two, the first and how far apart: a step, or as far as the room between the two leaves them.
+// None when there is no room.
+fn between(low: u64, high: u64, many: u64) -> Option<(u64, u64)> {
+    let step = (high.checked_sub(low)? / (many + 1)).min(STEP);
+    (step > 0).then_some((low + step, step))
 }
 
 // How a list is put before another, as `List::meeting` finds.
@@ -1702,6 +1724,37 @@ mod tests {
             // Places past the end are its end.
             assert_eq!(list.spliced(held.len() + 5, 9, &[Value::Int(1)]).len(), held.len() + 1);
         }
+    }
+
+    // A value put between two rows of a long list is numbered between them, and the list keeps its index: a row is
+    // found in it without reading the rows, as a writer that finds its row, puts a value before it, and finds the
+    // next asks. Each value halves the room the two rows left, so now and then the rows next to them are numbered
+    // again and the index is made again, and the list is the rows in their order all along.
+    #[test]
+    fn a_value_put_between_two_rows_leaves_the_list_its_index() {
+        let mut list: List = (0..200).map(|n| row(n, 0)).collect();
+        let mut held = list.to_vec();
+        let mut kept = 0;
+        for turn in 0..60 {
+            assert_eq!(list.find_to_write(&Value::Int(100)).map(|slot| list.place(slot)), Some(100 + turn));
+            let (at, came) = (100, row(1000 + i64::try_from(turn).unwrap(), 0));
+            list = list.spliced(at, 0, std::slice::from_ref(&came));
+            held.insert(at, came);
+            assert_eq!(list.to_vec(), held, "turn {turn}");
+            let (found, read) = list.look_for(&Value::Int(7));
+            assert_eq!(found.map(|slot| list.place(slot)), Some(7));
+            kept += usize::from(read == 0);
+        }
+        assert!(kept >= 50, "the index was kept {kept} times of 60");
+        // A few values at once go between the two rows together, and one put where there is no row before is put as
+        // a list before another is.
+        let more = [row(2000, 0), row(2001, 0), row(2002, 0)];
+        let wide = list.spliced(30, 0, &more);
+        held.splice(30..30, more);
+        assert_eq!((wide.to_vec(), wide.look_for(&Value::Int(2001)).1), (held.clone(), 0));
+        let first = wide.spliced(0, 0, &[row(3000, 0)]);
+        held.insert(0, row(3000, 0));
+        assert_eq!((first.to_vec(), first.look_for(&Value::Int(3000)).1), (held, 0));
     }
 
     #[test]

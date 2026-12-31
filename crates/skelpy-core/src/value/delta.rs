@@ -8,7 +8,7 @@
 //! `order` says the key of every row instead. A key is a row's `id`, or the row itself when it has none, sent as the
 //! value it is (docs/spec/protocols.md, "What a window is sent").
 
-use super::list::List;
+use super::list::{List, RowKey, Slot};
 use super::{Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -54,7 +54,7 @@ impl Eq for Key<'_> {}
 
 impl std::hash::Hash for Key<'_> {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        match super::list::RowKey::of(self.0.reveal()) {
+        match RowKey::of(self.0.reveal()) {
             Some(key) => key.hash(state),
             None => self.0.show().hash(state),
         }
@@ -323,9 +323,68 @@ fn apply_entry_delta(mut held: Value, delta: &Value) -> Option<Value> {
     Some(held)
 }
 
+/// A delta that changes no more than one row in so many is taken row by row, each found through the index of the list:
+/// past that, reading every row once costs less than a path of the list made again for each. A row taken so costs what
+/// reading twelve to thirty rows does, the more the longer the list; and the list it leaves keeps its index, which one
+/// read whole makes again.
+const FEW: usize = 16;
+
+// The rows that answer to a key, in their order, found through the index a list keeps of its rows: of a key the index
+// holds rows by, which a person's value and a row with no `id` are not.
+fn answering<'l>(rows: &'l List, key: &'l Value) -> impl Iterator<Item = Slot> + 'l {
+    rows.find_all(key).into_iter().filter(move |slot| rows.row(*slot).is_some_and(|row| Key::of(row) == Key(key)))
+}
+
+// The first row that answers to a key: the one the list finds first, read once, but where that is a row a delta does not
+// find under the key, as one whose `id` is a person's value that holds it.
+fn first_answering(rows: &List, key: &Value) -> Option<Slot> {
+    let slot = rows.find_to_write(key)?;
+    if rows.row(slot).is_some_and(|row| Key::of(row) == Key(key)) { Some(slot) } else { answering(rows, key).next() }
+}
+
+// The rows a window holds after a delta of a few of them, as `apply_delta` says, at the cost of the rows of the delta
+// and not of the rows held: each is found by its key, and the list made shares all but those rows with the list held and
+// keeps its indexes, so the next delta finds its rows as this one did.
+fn apply_few(held: &List, drop: &List, upsert: &List, place: Option<(&List, &List)>) -> Option<List> {
+    let mut rows = held.clone();
+    for (nth, key) in drop.iter().enumerate() {
+        let gone: Vec<Slot> = answering(&rows, key).collect();
+        // A key said twice dropped its rows the first time.
+        if gone.is_empty() && !drop.iter().take(nth).any(|earlier| Key(earlier) == Key(key)) {
+            return None;
+        }
+        rows = gone.into_iter().fold(rows, |rows, slot| rows.remove(slot));
+    }
+    for row in upsert {
+        rows = match first_answering(&rows, Key::of(row).0) {
+            Some(slot) => rows.set(slot, row.clone()),
+            None => rows.push(row.clone()),
+        };
+    }
+    let Some((place, at)) = place else { return Some(rows) };
+    // Each row placed and the place it goes to, the first said of a place and of a row, found before any is moved.
+    let (mut filled, mut placed) = (HashedSet::default(), HashedSet::default());
+    let mut moved: Vec<(usize, Slot)> = Vec::new();
+    for (key, at) in place.iter().zip(at) {
+        let (Some(slot), Value::Int(at)) = (first_answering(&rows, key), at) else { return None };
+        let at = usize::try_from(*at).ok().filter(|at| *at < rows.len())?;
+        if !filled.contains(&at) && !placed.contains(&slot) {
+            filled.insert(at);
+            placed.insert(slot);
+            moved.push((at, slot));
+        }
+    }
+    // The rows placed are taken out, and put back from the first place to the last: each goes before the row that is
+    // then at its place, since the rows before it are there already, and the other rows keep their order.
+    moved.sort_unstable();
+    let taken: Vec<Value> = moved.iter().map(|(_, slot)| rows.row(*slot).cloned()).collect::<Option<_>>()?;
+    rows = moved.iter().fold(rows, |rows, (_, slot)| rows.remove(*slot));
+    Some(moved.iter().zip(taken).fold(rows, |rows, ((at, _), row)| rows.spliced(*at, 0, &[row])))
+}
+
 /// The rows a window holds after a delta: each row's key read once, and each row of the delta found by it; or the map or
 /// the set it holds after one of those. None when the delta is not of what is held, as it drops or places what is not
-/// there: whoever holds it asks for it whole.
+/// there: whoever holds it asks for it whole. A delta of a few rows of a long list costs those rows, `apply_few`.
 #[must_use]
 pub fn apply_delta(current: &Value, delta: &Value) -> Option<Value> {
     let held = match current {
@@ -339,6 +398,25 @@ pub fn apply_delta(current: &Value, delta: &Value) -> Option<Value> {
     if upsert.is_empty() && drop.is_empty() && order.is_none() && place.is_none() {
         return Some(current.clone());
     }
+    let places = place.map(|place| (place.items(), list("at")));
+    let keyed = |key: &Value| RowKey::of(key).is_some();
+    let few = order.is_none()
+        && drop.len() + upsert.len() + places.map_or(0, |(place, _)| place.len()) <= held.len() / FEW
+        && drop.iter().chain(places.iter().flat_map(|(place, _)| place.iter())).all(keyed)
+        && upsert.iter().all(|row| keyed(Key::of(row).0));
+    let rows = if few { apply_few(held, drop, upsert, places) } else { apply_whole(held, drop, upsert, order, places) };
+    rows.map(Value::List)
+}
+
+// The rows a window holds after a delta, as `apply_delta` says, each row held read once: what a delta of many rows, or
+// one that says the order of them all, costs anyway.
+fn apply_whole(
+    held: &List,
+    drop: &List,
+    upsert: &List,
+    order: Option<&Value>,
+    place: Option<(&List, &List)>,
+) -> Option<List> {
     // Each key dropped, and whether a row answered to it.
     let mut dropped: Hashed<Key, bool> = drop.iter().map(|key| (Key(key), false)).collect();
     let mut keys: Vec<Key> = Vec::with_capacity(held.len() + upsert.len());
@@ -381,12 +459,12 @@ pub fn apply_delta(current: &Value, delta: &Value) -> Option<Value> {
         let mut ranked: Vec<(usize, usize)> =
             keys.iter().enumerate().map(|(at, key)| (rank.get(key).copied().unwrap_or(usize::MAX), at)).collect();
         ranked.sort_unstable();
-        return Some(Value::List(ranked.into_iter().map(|(_, at)| rows[at].clone()).collect()));
+        return Some(ranked.into_iter().map(|(_, at)| rows[at].clone()).collect());
     }
-    if let Some(place) = place {
+    if let Some((place, at)) = place {
         let mut slots: Vec<Option<Value>> = vec![None; rows.len()];
         let mut placed = vec![false; rows.len()];
-        for (key, at) in place.items().iter().zip(list("at").iter()) {
+        for (key, at) in place.iter().zip(at) {
             let (Some(row), Value::Int(at)) = (index.get(&Key(key)).copied(), at) else { return None };
             let slot = usize::try_from(*at).ok().and_then(|at| slots.get_mut(at))?;
             if slot.is_none() && !placed[row] {
@@ -396,14 +474,15 @@ pub fn apply_delta(current: &Value, delta: &Value) -> Option<Value> {
         }
         // The other rows fill the places left, in the order they have: as many as the places left.
         let mut others = rows.into_iter().zip(placed).filter(|(_, placed)| !placed).map(|(row, _)| row);
-        return Some(Value::List(slots.into_iter().filter_map(|slot| slot.or_else(|| others.next())).collect()));
+        return Some(slots.into_iter().filter_map(|slot| slot.or_else(|| others.next())).collect());
     }
-    Some(Value::List(rows.into()))
+    Some(rows.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::value::Personal;
 
     fn row(id: i64, qty: i64) -> Value {
         Value::Rec(Rec::sorted(vec![("id".into(), Value::Int(id)), ("qty".into(), Value::Int(qty))]))
@@ -429,5 +508,71 @@ mod tests {
         assert_eq!(delta.field("order").unwrap().items(), &[Value::Int(3), Value::Int(2), Value::Int(1)]);
         assert_eq!(apply_delta(&before, &delta).unwrap(), after);
         assert_eq!(apply_delta(&Value::List(List::new()), &row_delta(None, &after)).unwrap(), after);
+    }
+
+    // A delta of a few rows taken row by row leaves what one taken whole leaves, whatever it says and whatever is held:
+    // rows held under one key more than once, rows that are no records or have no `id`, a row whose `id` is a person's,
+    // which answers to that value and not to the number it holds, a key dropped twice, a row sent twice, a row placed
+    // twice or where another is placed, a place past the rows or that is no number, fewer places than rows placed, and a
+    // key no row answers to, which both say is not of what is held.
+    #[test]
+    fn a_delta_taken_row_by_row_leaves_what_one_taken_whole_leaves() {
+        let seed = std::cell::Cell::new(29_u64);
+        let below = |n: usize| {
+            seed.set(seed.get().wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407));
+            usize::try_from((seed.get() >> 33) % (n as u64).max(1)).unwrap()
+        };
+        let int = |n: usize| Value::Int(i64::try_from(n).unwrap());
+        let (mut taken, mut refused) = (0, 0);
+        for round in 0..6000 {
+            let size = 1 + below(if round % 7 == 0 { 200 } else { 40 });
+            // Ids from fewer numbers than there are rows now and then, so some rows share one.
+            let ids = if round % 5 == 0 { size / 2 + 1 } else { size * 4 };
+            let held: Vec<Value> = (0..size)
+                .map(|at| match below(12) {
+                    0 => int(below(ids)),
+                    1 => Value::text(format!("word {}", below(ids))),
+                    2 => Value::Rec(Rec::sorted(vec![("qty".into(), int(at))])),
+                    3 if round % 4 == 0 => {
+                        let (subject, value) = (Value::Id([7; 16]), int(below(ids)));
+                        let id =
+                            Value::Personal(Arc::new(Personal { subject, value, until: None, readers: Vec::new() }));
+                        Value::Rec(Rec::sorted(vec![("id".into(), id), ("qty".into(), int(at))]))
+                    }
+                    _ => row(i64::try_from(if round % 5 == 0 { below(ids) } else { at }).unwrap(), 1),
+                })
+                .collect();
+            let key = |held: &[Value]| match below(10) {
+                0 => int(below(ids * 2)),
+                1 => Value::text(format!("word {}", below(ids))),
+                _ => Key::of(&held[below(held.len())]).sent(),
+            };
+            let drop: Vec<Value> = (0..below(4)).map(|_| key(&held)).collect();
+            let upsert: Vec<Value> = (0..below(4))
+                .map(|n| match key(&held) {
+                    Value::Int(id) if n % 3 != 2 => row(id, 2 + i64::from(round)),
+                    other => other,
+                })
+                .collect();
+            let place: Vec<Value> = (0..below(4)).map(|_| key(&held)).collect();
+            let at: Vec<Value> = (0..place.len().saturating_sub(usize::from(round % 11 == 0)))
+                .map(|_| match below(14) {
+                    0 => Value::text("first"),
+                    1 => Value::Int(-1),
+                    _ => int(below(size + 2)),
+                })
+                .collect();
+            let (held, drop, upsert): (List, List, List) = (held.into(), drop.into(), upsert.into());
+            let keyed = |key: &Value| RowKey::of(key).is_some();
+            if !drop.iter().chain(&place).all(keyed) || !upsert.iter().all(|row| keyed(Key::of(row).0)) {
+                continue;
+            }
+            let (place, at): (List, List) = (place.into(), at.into());
+            let places = (round % 3 != 0).then_some((&place, &at));
+            let few = apply_few(&held, &drop, &upsert, places);
+            assert_eq!(few, apply_whole(&held, &drop, &upsert, None, places), "round {round}: {held:?}");
+            *(if few.is_some() { &mut taken } else { &mut refused }) += 1;
+        }
+        assert!(taken > 1000 && refused > 1000, "{taken} taken, {refused} refused");
     }
 }
