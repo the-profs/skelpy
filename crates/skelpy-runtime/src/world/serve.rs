@@ -276,7 +276,11 @@ impl World {
         .then_some(now);
         // A call that waits is refused as busy once it has waited a second, whether or not what it waits for comes.
         let waits = self.first_wait_ends();
-        self.job_due().into_iter().chain(messages).chain(kept).chain(closing).chain(dropping).chain(waits).min()
+        // The places of people's values the archive took, which the end of each turn lets go of some of: turns
+        // follow one another until they all are, so a server that nothing calls does not hold them.
+        let letting_go = self.st.marks.going_through().then_some(now);
+        let due = self.job_due().into_iter().chain(messages).chain(kept).chain(closing).chain(dropping);
+        due.chain(waits).chain(letting_go).min()
     }
 
     /// A token for a new device: on a node of a cluster, one whose account is on this node.

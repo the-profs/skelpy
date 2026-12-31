@@ -624,7 +624,8 @@ impl World {
     }
 
     /// The commits held since the last turn, on disk at once, with one wait for the disk; then a checkpoint, when one is
-    /// due, and what they sent, which goes out once they are on disk.
+    /// due, some of the places of people's values the archive took let go of, and what the commits sent, which goes
+    /// out once they are on disk.
     ///
     /// # Errors
     /// When the log could not be written: it takes no more commits, none of those held may be answered, and nothing of
@@ -634,6 +635,7 @@ impl World {
         self.persist();
         if self.disk_failed.is_none() {
             self.maybe_checkpoint();
+            self.let_go_of_marks();
             if self.delivery.auto
                 && let Err(thrown) = self.deliver_crossings()
             {

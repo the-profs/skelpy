@@ -540,7 +540,7 @@ fn a_forget_leaves_a_checkpoint_of_the_state_after_it() {
 #[test]
 fn the_archive_keeps_a_checkpoint_a_day_at_most_named_by_its_time() {
     let base = folder("spaced");
-    let (_, path, _, _) = kept_log(&base);
+    let (_, path, _, counts) = kept_log(&base);
     let kept = files_in(&path.join("archive"), "ckp");
     assert!(kept.len() >= 2, "{} checkpoints in the archive", kept.len());
     let times: Vec<i64> = kept
@@ -551,6 +551,11 @@ fn the_archive_keeps_a_checkpoint_a_day_at_most_named_by_its_time() {
         })
         .collect();
     assert!(times.windows(2).all(|pair| pair[1] - pair[0] >= DAY), "{times:?}");
+    // Of those older than the thirty days the log is kept, the newest is kept, for the state at the first instant the
+    // log still holds, and the ones before it are gone.
+    let last = counts.last().expect("a bump").0;
+    let old = times.iter().filter(|time| **time < last - 30 * DAY).count();
+    assert_eq!(old, 1, "of {} checkpoints of the archive, those older than the log is kept", times.len());
     let _ = std::fs::remove_dir_all(&base);
 }
 
@@ -688,6 +693,87 @@ fn a_forget_waits_for_the_checkpoint_a_thread_is_writing() {
     let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
     assert_eq!((count(&again), shown(&again, "notes"), seqs(&again)), live);
     drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// The notes of many people, more than a turn goes through, in each segment the archive takes: a server's world lets go
+// of where their values were there at the ends of its turns, some at each, and says something is due until they all
+// are, so its turns follow one another; it is meanwhile the world that lets go of them at once, which never has any
+// left. A person forgotten in the turn after the archive took a segment is forgotten in both, whether their note is
+// one the archive took and the world went through, one it took and the world did not go through yet, or one it did
+// not take; a world that closes its log and opens it again with some left goes on as the other; and each log opens
+// as the world that wrote it.
+#[test]
+fn where_the_values_of_many_people_were_in_what_the_archive_took_is_let_go_of_over_the_turns_after() {
+    let base = folder("off-world-marks");
+    let prog = compiled(PROGRAM);
+    let people = 3000;
+    // What each world is at its end, and the turns after which a person was forgotten: those of the server's world,
+    // which the world that waits is then given to follow.
+    let (mut read, mut forgets): (Vec<_>, Vec<usize>) = (Vec::new(), Vec::new());
+    for off in [true, false] {
+        let path = base.join(if off { "off.sky.log" } else { "waited.sky.log" });
+        let mut world = served(&prog, &path, off);
+        // Segments of many notes, and no event kept in memory past a checkpoint, so the world lets go of the places
+        // in a segment once the archive took it.
+        world.segment_bytes(300_000);
+        world.keep_events(0);
+        let (mut archived, mut forgotten) = (0, Vec::new());
+        for round in 0..people {
+            let who = format!("caller-{round}");
+            assert!(world.call("keep", &who, vec![Value::text(format!("a note of {who}").as_str())], None).ok());
+            if round % 40 != 39 {
+                continue;
+            }
+            turn(&mut world);
+            let turn_at = round / 40;
+            let taken = records(&path).len();
+            let forget = if off { taken > archived } else { forgets.contains(&turn_at) };
+            // The turn in which the archive took a segment went through a thousand of its places and as many as
+            // the turn added, which are fewer than the two of each of 720 notes: on a server some are left, and
+            // nothing else of this program is ever due.
+            let left = world.next_due().is_some();
+            assert_eq!(left, off && taken > archived, "the archive took a segment: {}, off: {off}", taken > archived);
+            if left && archived > 0 {
+                let lock = world.close_log().expect("the lock of the log");
+                world.reopen_log(&path, lock).expect("the log opens again");
+                assert!(world.next_due().is_some(), "what is left to go through is left by a log closed and opened");
+            }
+            archived = taken;
+            if forget {
+                // A segment holds the notes of 720 people: one near its start, one near its end, which is gone
+                // through last, and the last to keep a note, which is in no segment the archive took.
+                let segment = 720 * (forgotten.len() / 3);
+                for who in [segment + 10, segment + 700, round] {
+                    let who = format!("caller-{who}");
+                    assert!(world.call("forget_me", &who, Vec::new(), None).ok(), "{who} is forgotten");
+                    forgotten.push(who);
+                }
+                turn(&mut world);
+                assert_eq!(world.next_due(), None, "the turn after went through what was left");
+                if off {
+                    forgets.push(turn_at);
+                }
+            }
+        }
+        turn(&mut world);
+        assert!(
+            forgotten.len() >= 6,
+            "the archive took segments {} times, off the world's thread: {off}",
+            forgotten.len() / 3
+        );
+        let history = |world: &World| -> Vec<String> {
+            world.history().expect("the history reads").iter().map(|event| format!("{event:?}")).collect()
+        };
+        let live = (count(&world), shown(&world, "notes"), history(&world));
+        drop(world);
+        assert_eq!(subjects(&path).len(), people - forgotten.len(), "each person forgotten has no key");
+        let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
+        assert!((count(&again), shown(&again, "notes"), history(&again)) == live, "off the world's thread: {off}");
+        drop(again);
+        read.push(live);
+    }
+    assert!(read[0] == read[1], "the days read from one log and from the other");
     let _ = std::fs::remove_dir_all(&base);
 }
 

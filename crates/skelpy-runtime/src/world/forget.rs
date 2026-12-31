@@ -3,7 +3,7 @@
 //! messages that carry them, and reads nothing else.
 
 use super::call::Rewritten;
-use super::{State, World};
+use super::{LogWork, State, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, ERASE, record};
 use skelpy_core::log::items::parts;
@@ -220,7 +220,18 @@ impl World {
     pub(crate) fn drop_archived_marks(&mut self) {
         let held_from = self.base.as_ref().map_or(0, |base| base.seq);
         let until = self.archived_until().min(held_from);
-        if let Some(let_go) = self.st.marks.drop_log_up_to(until) {
+        // A server goes through them at the ends of its turns (`let_go_of_marks`), and a world whose log work is its
+        // own lets go of them here.
+        let whole = self.log_work != LogWork::OffWorld;
+        if let Some(let_go) = self.st.marks.drop_log_up_to(until, whole) {
+            self.free(let_go);
+        }
+    }
+
+    /// Some of the places the archive took, which each person's own still holds, let go of at the end of a turn
+    /// (`Marks::let_go_of_some`). What they were is freed once they all are.
+    pub(crate) fn let_go_of_marks(&mut self) {
+        if let Some(let_go) = self.st.marks.let_go_of_some() {
             self.free(let_go);
         }
     }

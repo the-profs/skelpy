@@ -1503,7 +1503,13 @@ impl Archive {
         }
         for at in older.iter().rev() {
             let one = kept.remove(*at);
-            remove_if_there(&one.path)?;
+            // As a checkpoint of `checkpoints/` goes: its room is given back a piece at a time.
+            if one.path.exists() {
+                match disk::remove_in_pieces(&one.path) {
+                    Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(err.into()),
+                    _ => {}
+                }
+            }
         }
         sync_dir(&dir)?;
         Ok(())

@@ -9,6 +9,7 @@ use skelpy_core::log::frame::{frame, frame_kind, framed, legacy_frames, scan_fra
 use skelpy_core::value::codec::encode;
 use skelpy_core::value::json::{Json, parse_json};
 use skelpy_core::value::{Rec, Value};
+use skelpy_runtime::disk::{Refusal, refuse};
 use skelpy_runtime::log::keyfile::{KeyFile, SLOT};
 use skelpy_runtime::log::keys::{Keys, open_value};
 use skelpy_runtime::log::old::read_old;
@@ -193,6 +194,76 @@ fn the_last_two_checkpoints_are_kept_and_one_that_does_not_read_is_passed_over()
     let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
     assert_eq!(opened.checkpoint.as_ref().map(|checkpoint| checkpoint.n), Some(20));
     assert_eq!(opened.frames, events(21, 32));
+}
+
+// A checkpoint larger than the piece a large file is written and taken away by is kept as a small one is: it reads
+// back whole, and the third takes the first away, whose room is given back a piece at a time. One that has a second
+// name, as the archive gives a checkpoint it keeps, is whole under that name after.
+#[test]
+fn checkpoints_of_several_pieces_read_back_whole_and_are_kept_two_at_a_time() {
+    let dir = scratch("large-checkpoint").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    let large = |n: u64| {
+        let rows: Vec<Value> =
+            (0..100_000).map(|row| Value::text(format!("crate {row} of the load {n}, by the door"))).collect();
+        rec(vec![("k", Value::text("checkpoint")), ("rows", Value::List(rows.into()))])
+    };
+    for n in [10u64, 20, 30] {
+        let last = i64::try_from(n).expect("a seq");
+        store.append(&events(last - 9, last)).expect("an append");
+        store.sync().expect("a sync");
+        store.checkpoint(&Checkpoint { n, seq: n, value: large(n) }).expect("a checkpoint");
+        let written = dir.join("checkpoints").join(format!("{n:016}.ckp"));
+        assert!(fs::metadata(&written).expect("it is there").len() > 3 << 20);
+        let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
+        let read = opened.checkpoint.expect("a checkpoint");
+        assert!((read.n, &read.value) == (n, &large(n)), "the checkpoint at {n}");
+        if n == 10 {
+            fs::hard_link(&written, dir.join("kept.ckp")).expect("a second name");
+        }
+    }
+    drop(store);
+    // What gives the room of the first back had the time to: it gave none of it.
+    std::thread::sleep(std::time::Duration::from_millis(200));
+    let first = fs::read(dir.join("kept.ckp")).expect("the first checkpoint, under its second name");
+    fs::write(dir.join("checkpoints").join(format!("{:016}.ckp", 40)), &first).expect("a write");
+    let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
+    assert!(opened.checkpoint.is_some_and(|read| (read.n, &read.value) == (10, &large(10))), "the first is whole");
+    fs::remove_file(dir.join("checkpoints").join(format!("{:016}.ckp", 40))).expect("it goes");
+    let mut kept: Vec<String> = fs::read_dir(dir.join("checkpoints"))
+        .expect("checkpoints")
+        .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+        .collect();
+    kept.sort();
+    assert_eq!(kept, [format!("{:016}.ckp", 20), format!("{:016}.ckp", 30)]);
+}
+
+// A checkpoint whose writing a stop cut is left under a name nothing reads, as large as it had become: the next one
+// written takes it away.
+#[test]
+fn what_a_stop_left_of_a_checkpoint_as_it_was_written_goes_with_the_next() {
+    let dir = scratch("half-checkpoint").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    store.append(&events(1, 20)).expect("an append");
+    store.sync().expect("a sync");
+    let state = |n: u64| Checkpoint { n, seq: n, value: rec(vec![("k", Value::text("checkpoint"))]) };
+    let held = || -> Vec<String> {
+        let mut held: Vec<String> = fs::read_dir(dir.join("checkpoints"))
+            .expect("checkpoints")
+            .map(|entry| entry.expect("an entry").file_name().to_string_lossy().into_owned())
+            .collect();
+        held.sort();
+        held
+    };
+    // The file is made, and its bytes are refused.
+    refuse(Some(Refusal::From(2)));
+    assert!(store.checkpoint(&state(10)).is_err());
+    refuse(None);
+    assert_eq!(held(), [format!("{:016}.ckp.tmp", 10)]);
+    store.checkpoint(&state(20)).expect("a checkpoint");
+    assert_eq!(held(), [format!("{:016}.ckp", 20)]);
+    let (_, opened) = Store::open(&dir, Reading::FromCheckpoint).expect("it opens");
+    assert_eq!(opened.checkpoint.map(|read| read.n), Some(20));
 }
 
 #[test]

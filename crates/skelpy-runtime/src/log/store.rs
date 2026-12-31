@@ -124,16 +124,22 @@ pub fn write_checkpoint(store: &Path, checkpoint: &Checkpoint) -> Result<Checkpo
     bytes.extend_from_slice(&checkpoint.seq.to_le_bytes());
     bytes.extend_from_slice(&framed(&checkpoint.value, None));
     let dir = store.join("checkpoints");
+    // What a stop, or a disk that refused, left of a checkpoint as it was written goes first: nothing reads it, and
+    // it may be as large as the state.
+    for left in files_of(&dir, "tmp")? {
+        disk::remove_in_pieces(&left)?;
+    }
     replace_file(&dir.join(format!("{:016}.ckp", checkpoint.n)), &bytes)?;
     let time = match checkpoint.value.field("time") {
         Some(Value::Int(time)) => Some(*time),
         _ => None,
     };
-    let mut held = checkpoint_paths(&dir)?;
+    let mut held = files_of(&dir, "ckp")?;
     let mut gone = Vec::new();
     while held.len() > KEPT {
         let path = held.remove(0);
-        disk::remove(&path)?;
+        // One that is cut short is passed over, so it gives its room back a piece at a time.
+        disk::remove_in_pieces(&path)?;
         gone.extend(number_of(&path));
     }
     sync_dir(&dir)?;
@@ -192,7 +198,7 @@ pub fn ready_segment(full: &Full, salt: Option<&[u8]>) -> Result<Ready, Trouble>
 /// itself when it moves it, and says what is wrong of it.
 #[must_use]
 pub fn ready_segments(store: &Path, full: &[Full], salt: Option<&[u8]>) -> Vec<Ready> {
-    let oldest = checkpoint_paths(&store.join("checkpoints")).ok().and_then(|paths| number_of(paths.first()?));
+    let oldest = files_of(&store.join("checkpoints"), "ckp").ok().and_then(|paths| number_of(paths.first()?));
     let Some(n) = oldest else { return Vec::new() };
     full.iter()
         .take_while(|full| full.first + full.frames <= n + 1)
@@ -1084,12 +1090,12 @@ impl Store {
         let holds = |index: &[(u64, u64)]| index.iter().any(|(seq, _)| wanted.binary_search(seq).is_ok());
         // The checkpoints hold what changes, and none is needed to be right: they go first.
         let dir = self.dir.join("checkpoints");
-        for path in checkpoint_paths(&dir)? {
+        for path in files_of(&dir, "ckp")? {
             let n = number_of(&path);
             if n.is_some() && n == keep {
                 continue;
             }
-            disk::remove(&path)?;
+            disk::remove_in_pieces(&path)?;
             if let Some(n) = n {
                 self.times.remove(&n);
             }
@@ -1190,7 +1196,7 @@ impl Store {
             return Ok(false);
         }
         self.settle();
-        let paths = checkpoint_paths(&self.dir.join("checkpoints"))?;
+        let paths = files_of(&self.dir.join("checkpoints"), "ckp")?;
         let Some(oldest) = paths.first() else { return Ok(false) };
         let Some(n) = number_of(oldest) else { return Ok(false) };
         // A segment goes once the next begins after the checkpoint's last frame; the last is never moved.
@@ -1343,7 +1349,7 @@ impl Store {
     /// # Errors
     /// When the disk refuses.
     pub fn checkpoint_files(&self) -> Result<Vec<CheckpointFile>, Trouble> {
-        let mut out: Vec<CheckpointFile> = checkpoint_paths(&self.dir.join("checkpoints"))?
+        let mut out: Vec<CheckpointFile> = files_of(&self.dir.join("checkpoints"), "ckp")?
             .into_iter()
             .rev()
             .filter_map(|path| {
@@ -1498,9 +1504,9 @@ fn copy_once(from: &Path, to: &Path) -> Result<(), Copying> {
     fs::write(to.join("root"), &root_bytes)?;
     let root = one_frame(&root_bytes, ROOT, 0);
     let salt = root.as_ref().and_then(salt_of);
-    for path in checkpoint_paths(&from.join("checkpoints"))? {
+    for path in files_of(&from.join("checkpoints"), "ckp")? {
         // One taken away meanwhile has a newer one beside it.
-        copy_if_there(&path, &to.join("checkpoints").join(path.file_name().expect("a name")))?;
+        copy_checkpoint(&path, &to.join("checkpoints").join(path.file_name().expect("a name")))?;
     }
     // The segments listed and read before the archive is: one archived meanwhile is found in the archive, by its record
     // or, its record not yet written, beside it; one read and then archived is in the chain read after, and its copy
@@ -1606,6 +1612,20 @@ fn copy_if_there(from: &Path, to: &Path) -> Result<(), Copying> {
     }
 }
 
+// A checkpoint copied, unless it was taken away. One taken away as it was copied may have given a part of its room
+// back by then (`disk::remove_in_pieces`), and its name went before any of it did: a copy of one whose name is gone
+// is not kept. No test makes the two meet: nothing says when the thread that gives the room back runs.
+fn copy_checkpoint(from: &Path, to: &Path) -> Result<(), Copying> {
+    copy_if_there(from, to)?;
+    if !from.exists() {
+        match fs::remove_file(to) {
+            Err(err) if err.kind() != io::ErrorKind::NotFound => return Err(Copying::Failed(err.into())),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+
 // The archive copied, its chain first and then its files, each segment's held to the chain's last record of it: one
 // changed or deleted after the chain was read makes the copy again. Where the chain copied ends, and the segments beside
 // it that no record of it seals, moved before their records were written.
@@ -1662,6 +1682,8 @@ fn copy_archive(archived: &Path, to: &Path) -> Result<(u64, std::collections::BT
                     copy_if_there(&path, &to.join(&name))?;
                 }
             }
+            // A checkpoint the archive keeps, which goes as one of `checkpoints/` does.
+            ("ckp", _) => copy_checkpoint(&path, &to.join(&name))?,
             _ => copy_if_there(&path, &to.join(&name))?,
         }
     }
@@ -1918,7 +1940,7 @@ fn unbegun(dir: &Path) -> Result<(), Trouble> {
         let path = entry?.path();
         let begun = match path.file_name().and_then(|name| name.to_str()) {
             Some("lock" | "holder" | "handing" | "keys" | "root.tmp") => true,
-            Some("checkpoints") => checkpoint_paths(&path)?.is_empty(),
+            Some("checkpoints") => files_of(&path, "ckp")?.is_empty(),
             Some("segments") => segments_of(dir)?
                 .iter()
                 .all(|one| one.first == 1 && fs::metadata(&one.path).is_ok_and(|meta| meta.len() <= HEAD)),
@@ -1963,9 +1985,9 @@ fn segments_of(dir: &Path) -> Result<Vec<Segment>, Trouble> {
     Ok(segments)
 }
 
-// The checkpoints of a store, the oldest first; none when their folder is not there, as after a copy by a tool that
-// leaves out empty folders.
-fn checkpoint_paths(dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
+// The files of a folder whose names end so, in the order of their names, which for the checkpoints of a store, `ckp`,
+// is the oldest first; none when the folder is not there, as after a copy by a tool that leaves out empty folders.
+fn files_of(dir: &Path, ending: &str) -> Result<Vec<PathBuf>, Trouble> {
     let mut paths: Vec<PathBuf> = Vec::new();
     let held = match fs::read_dir(dir) {
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(paths),
@@ -1973,7 +1995,7 @@ fn checkpoint_paths(dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
     };
     for entry in held {
         let path = entry?.path();
-        if path.extension().is_some_and(|ext| ext == "ckp") {
+        if path.extension().is_some_and(|ext| ext == ending) {
             paths.push(path);
         }
     }
@@ -1983,7 +2005,7 @@ fn checkpoint_paths(dir: &Path) -> Result<Vec<PathBuf>, Trouble> {
 
 // The last checkpoint that reads; one that does not is passed over, since none is ever needed to be right.
 fn last_checkpoint(dir: &Path) -> Result<Option<Checkpoint>, Trouble> {
-    for path in checkpoint_paths(&dir.join("checkpoints"))?.into_iter().rev() {
+    for path in files_of(&dir.join("checkpoints"), "ckp")?.into_iter().rev() {
         let bytes = fs::read(&path)?;
         if let Some(value) = one_frame(&bytes, CHECKPOINT, 16) {
             return Ok(Some(Checkpoint { n: u64_at(&bytes, 4), seq: u64_at(&bytes, 12), value }));

@@ -1,8 +1,8 @@
 # What the disk costs
 
-Status: built in part, on main and not released yet, step E3 of the [foundation roadmap](../foundation-roadmap.md): what reading costs, what the world's thread is spared, and where the people's values are kept are built, and [what still costs](#what-still-costs-the-worlds-thread) says what is left of the step. The bytes of the log are in [its specification](../spec/log.md#the-store), and the figures are in [the limits](../limits.md#reading-the-log).
+Status: built in part, on main and not released yet, step E3 of the [foundation roadmap](../foundation-roadmap.md): what reading costs, what the world's thread is spared, where the people's values are kept, and what is done a piece at a time are built, and [what still costs](#what-still-costs-the-worlds-thread) says what is left. The bytes of the log are in [its specification](../spec/log.md#the-store), and the figures are in [the limits](../limits.md#reading-the-log).
 
-The roadmap said two things of this step: the log written through `io_uring` on Linux, and values read without copying their bytes. Both were measured before anything was built, and neither is where the time goes. What the measure found instead is what this step does: a log costs less to read, and the thread of a world does not stop for the slow work of its log.
+The roadmap said two things of this step: the log written through `io_uring` on Linux, and values read without copying their bytes. Both were measured before anything was built, and neither is where the time goes. What the measure found instead is what this step does: a log costs less to read, the thread of a world does not stop for the slow work of its log, and what is large beside the log is written, taken away, and let go of a piece at a time.
 
 ## What was measured
 
@@ -95,7 +95,7 @@ The places in the log are now kept apart from the others, twice. For each person
 
 - **A checkpoint takes the tree as it is**, which copies nothing, as it takes the state. The thread that writes the checkpoint makes of it what the file says, the people in order and the places of each in order, the same bytes as before.
 - **Moving to a checkpoint copies none.** The checkpoint a world stands on kept a copy of its places, to say again in the next one those of the events it no longer held. The tree holds them, so that copy is gone.
-- **Letting go of a segment's places is cutting the tree** where the segment ends, and dropping the same events from the front of each person's list. When the people are fewer than the places to drop, the people are looked through; when they are more, as with 200,000 people of one value each, the part of the tree that goes says whose they are. A person with nothing left is let go of whole.
+- **Letting go of a segment's places is cutting the tree** where the segment ends, and dropping the same events from the front of each person's list. When the people are fewer than the places to drop, the people are looked through; when they are more, as with 200,000 people of one value each, the part of the tree that goes says whose they are. A person with nothing left is let go of whole. A server does the cut at once and the lists [over the turns after](#what-is-done-a-piece-at-a-time).
 
 Two more things were found by timing what was left, and neither was the disk's:
 
@@ -113,9 +113,43 @@ A world of 200,000 rows and then 10,000 turns of 25 commits, 450,000 events that
 
 No turn ends in more than 100 ms, where up to six did. Opening the log takes the same as before: the places a checkpoint says are sorted once as they are read.
 
+## What is done a piece at a time
+
+The turns that still ended in 17 to 31 ms were timed, call by call of the system. None of them was a commit waiting for its own bytes. They were three large things, each done at once.
+
+**A large file written beside the log.** A checkpoint of 200,000 rows is 30 to 80 MiB. It was written whole and then made durable, and a disk given that much to write makes the commits of the log beside it wait until it is done. A file is now written a megabyte at a time, each made durable before the next (`disk::write_file`): a checkpoint, the index and the finder of a full segment, a segment written again. Each piece is a change a test stops the log at, as the whole was.
+
+**A checkpoint taken away.** The third checkpoint takes the first away. A file system gives back the room of a file when its name goes, all of it in one change, and the next commit waits behind that change. A checkpoint is now held open while it loses its name, and a thread of its own then makes the folder durable, so the name is gone on the disk, and the file shorter a megabyte at a time, each made durable (`disk::remove_in_pieces`): what took it away waits for its name to go and no longer. Whoever holds such a file open sees it end early, so only a checkpoint goes so, which is passed over when it does not read: the one the third replaces, those a forget takes away, one the archive kept and keeps no more, and what a stop left of one as it was written, which the next one written takes away. One that another name still holds, as the archive's does, is left whole. A segment is not passed over when it ends early: one written again, and one the archive deletes, give their room back at once, and so does the log before a change, thirty days after.
+
+Both are done on Linux, where they were measured. Making a piece durable asks more of macOS and of Windows, everything the disk holds unwritten and not the file's own, and neither was measured: there a file is written whole and taken away at once, as before.
+
+| A file of 32 MiB beside a log that commits | Commits over 5 ms | The slowest commit |
+| --- | --- | --- |
+| written whole | one for each file | 16 to 19 ms |
+| written a megabyte at a time | none | 1 to 3 ms |
+| the file before it taken away at once | one for each file | 9 to 14 ms |
+| taken away a megabyte at a time | none | 2 to 5 ms |
+
+Writing the file takes half as long again, 33 to 49 ms where it took 23 to 31. A server's checkpoints, and what is beside a full segment, are written by a thread nothing waits for. A forget writes its checkpoint and the segments it clears on the thread that runs the calls, and a command writes a checkpoint when its commit returns: those wait half as long again, so that the other logs of the disk, those of a server's other cores among them, wait for none of it. Pieces of 256 KiB make the commits wait no less and the file take twice as long; with pieces of 4 MiB the slowest commit took 4 ms.
+
+**The places of a segment the archive took.** With the values of 200,000 people in the log, the turn that sent a segment to the archive took 25 to 29 ms more: 100,000 places dropped from the front of 100,000 lists. The tree is still cut at once, and from then on those places are nobody's: asking whether a person is anywhere, or which events hold their values, passes over them. The lists let go of theirs as the part of the tree that was cut is gone through at the end of each turn: a thousand places, a quarter of a millisecond, and as many more as the turn added, so a turn goes through no more than a thousand and its own work, and those left never grow. A segment taken before the places of the one before are all gone through joins them, and nothing is hurried; a server with no call to answer takes its turns until they all are; and what they were is freed by a thread then. A command has no turn after, and does it all when its commit returns. A thousand people or fewer, when they are fewer than those places, are looked through at once, as before.
+
+The world of [the part before](#where-the-peoples-values-are), 450,000 events that each hold a person's value, the build before this part run eleven to fifteen times and this one thirteen to twenty-nine, the two in turn:
+
+| Of 10,000 turns | Before | Now |
+| --- | --- | --- |
+| the values of 500 people: turns that end in more than 5 ms | 6 to 12 | 0 to 7 |
+| and the worst end of a turn | 19 to 37 ms | 4 to 15 ms, and 22 to 41 ms in one run of five |
+| the values of 200,000 people: turns that end in more than 5 ms | 11 to 19 | 1 to 7 |
+| and the worst end of a turn | 19 to 57 ms | 5 to 27 ms, once 45 ms and once 173 ms |
+
+`cargo run --release -p skelpy-runtime --example turn_ends` is the measure. A machine that is shared takes its cores away now and then, and a turn that ends meanwhile is slow whatever the program does: a thread of the measure that only sleeps says when it woke late, and a turn that ended then is left out and said apart. In 42 runs it left out two turns, of 5 and 6 ms.
+
+The ends that still take 15 ms or more are one or two a run, and no longer at the same turns of each. Timed call by call, each is the wait of the turn's commits for the disk, 18 ms in one while no other thread of the server wrote anything: a commit makes its file longer, and waits for what the file system then writes of its own, which is [what is left](#what-still-costs-the-worlds-thread).
+
 ## What still costs the world's thread
 
-- **The wait for the disk.** The commits of a turn are written and made durable by the world's thread, 0.3 to 0.6 ms a turn, and nothing runs meanwhile. On one core that is an eighth of the thread under load; with the log on a disk that does not wait, a server on four cores answered 15% more calls. The wait is also what the 17 to 31 ms above are: while a thread writes a checkpoint to the same disk, the sync of a turn takes 8 to 41 ms now and then. A turn will be made durable by a thread while the next one runs, with what it sends held until it is. That is the last part of this step.
+- **The wait for the disk.** The commits of a turn are written and made durable by the world's thread, 0.3 to 0.5 ms a turn, and nothing runs meanwhile: an eighth of the thread with 90 windows that each wait for their answer. Most of that is not the bytes of the turn. A commit makes its file longer, and a file system writes the new length of a file, and the room it took, in a journal of its own, with whatever else changed on the disk meanwhile: the commit waits for all of it. Measured apart from Skelpy, on the disk of the measures above, 16 KiB written at the end of a file and made durable take 0.15 to 0.2 ms, and 16 KiB written over a part of the file that is already there 0.05 ms; with other files written and taken away beside it, a megabyte at a time, 0.36 to 0.44 ms and 0.17 to 0.18 ms. Room that is only set aside for the file, and not written, costs as much as none. This is the part of the step that is left.
 - **Taking the state.** What a checkpoint is of is taken in a moment, but the calls answered lately and the last times of the jobs of `every` are read for it: up to 2 ms with 200,000 rows.
-- **Moving to a checkpoint.** The events a world keeps in memory are moved to the front of their list when the ones before a checkpoint are let go of, 3 to 8 ms for 10,000 events once every thousand or more.
+- **Moving to a checkpoint.** The events a world keeps in memory are moved to the front of their list when the ones before a checkpoint are let go of, 1 to 4 ms for 10,000 events once every thousand or more.
 - **The keys that change while a checkpoint is written.** They are kept beside the shared map and put in it at the first change after: 3 ms for some tens of thousands of new people between two checkpoints.

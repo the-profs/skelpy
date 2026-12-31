@@ -29,6 +29,33 @@ pub(crate) struct Marks {
     by_person: Map<Arc<str>, Places>,
     // Those in the log, each once more.
     log: LogMarks,
+    // Those the archive took that a person's own may still hold, while they are let go of; none once they all are.
+    going: Option<Going>,
+    // How many places the events added since some of those were last gone through.
+    added: usize,
+}
+
+// The places in the events up to one, which the archive took: the log's own list holds them no more, nobody is at
+// one any more, and each person's own lets go of theirs as the list of them is gone through, some at the end of each
+// turn of a server, so no turn looks at more of them than a thousand and what it added itself. Many people at many
+// places are let go of so; a few are, at once.
+#[derive(Clone)]
+struct Going {
+    // The last of those events.
+    up_to: i64,
+    // The places, in the order of their events, and how many of them were gone through. Those the archive takes
+    // before these are all gone through follow them here.
+    places: LogMarks,
+    done: usize,
+    // What was let go of so far, freed with the places once they are all gone through.
+    freed: Freed,
+}
+
+// The people of whom nothing was left, and the places in the log of those at many.
+#[derive(Clone, Default)]
+struct Freed {
+    people: Vec<(Arc<str>, Places)>,
+    events: Vec<Vec<(i64, Arc<str>)>>,
 }
 
 #[derive(Clone, Default)]
@@ -46,6 +73,28 @@ impl Places {
     fn none(&self) -> bool {
         self.held.is_empty() && self.events.is_empty()
     }
+
+    // Whether the person is anywhere, the events up to one being the archive's: the last place in the log says it
+    // for all of them.
+    fn any_after(&self, taken: i64) -> bool {
+        !self.held.is_empty() || self.events.last().is_some_and(|(event, _)| *event > taken)
+    }
+
+    // The places in the events up to one let go of; whether nothing is left of the person, who is then let go of
+    // whole. Many are kept to be freed with the rest.
+    fn cut(&mut self, up_to: i64, freed: &mut Freed) -> bool {
+        let before = self.events.partition_point(|(event, _)| *event <= up_to);
+        if before == self.events.len() && self.held.is_empty() {
+            return true;
+        }
+        if before > FEW {
+            let kept = self.events.split_off(before);
+            freed.events.push(std::mem::replace(&mut self.events, kept));
+        } else {
+            self.events.drain(..before);
+        }
+        false
+    }
 }
 
 /// Where people's values are in the log, in the order of its events: holding it as it is costs a count, whatever is
@@ -56,13 +105,23 @@ pub(crate) struct LogMarks(Tree<InLog, ()>);
 /// The places let go of with the events the archive took. Freeing them takes as long as they are many, so whoever let
 /// go of them frees them where nothing waits for it.
 pub(crate) struct LetGo {
-    _people: Vec<(Arc<str>, Places)>,
-    _events: Vec<Vec<(i64, Arc<str>)>>,
+    _freed: Freed,
     _log: LogMarks,
+}
+
+impl Going {
+    fn let_go(self) -> LetGo {
+        LetGo { _freed: self.freed, _log: self.places }
+    }
 }
 
 // The most places of a person that are freed where they are let go of: more are freed with the rest.
 const FEW: usize = 32;
+
+/// The most people a server looks at, each one, when the archive takes events; and how many of the places the archive
+/// took are gone through at the end of a turn otherwise, beside as many as the turn added (`Marks::let_go_of_some`).
+/// A thousand of either take a quarter of a millisecond.
+pub(crate) const AT_A_TIME: usize = 1024;
 
 impl LogMarks {
     // How many places are in the events up to one.
@@ -90,9 +149,14 @@ impl LogMarks {
 }
 
 impl Marks {
+    // The last event whose places the archive took and a person's own may still hold.
+    fn taken(&self) -> i64 {
+        self.going.as_ref().map_or(i64::MIN, |going| going.up_to)
+    }
+
     /// Whether anything of a person is anywhere.
     pub(crate) fn holds(&self, person: &str) -> bool {
-        self.by_person.contains_key(person)
+        self.by_person.get(person).is_some_and(|places| places.any_after(self.taken()))
     }
 
     /// The places of a person's values in the state and in the messages that wait.
@@ -102,9 +166,9 @@ impl Marks {
 
     /// The events that hold a person's values, from the first on, each once.
     pub(crate) fn events(&self, person: &str) -> impl Iterator<Item = i64> {
-        let mut last = None;
+        let (taken, mut last) = (self.taken(), None);
         let events = self.by_person.get(person).into_iter().flat_map(|places| &places.events);
-        events.map(|(seq, _)| *seq).filter(move |seq| last.replace(*seq) != Some(*seq))
+        events.map(|(seq, _)| *seq).filter(move |seq| *seq > taken && last.replace(*seq) != Some(*seq))
     }
 
     /// Where people's values are in the log, as it is now.
@@ -137,6 +201,11 @@ impl Marks {
 
     /// The marks of an event added; a person found again is no longer one whose forget is done.
     pub(crate) fn add_event(&mut self, forgotten: &mut Forgotten, event: &Event) {
+        // An event the archive took that comes again, which no log gives, is a place like another: nothing of the
+        // archive's is left for a person's own to hold beside it.
+        if event.seq <= self.taken() {
+            drop(self.let_go_some(usize::MAX));
+        }
         let domain = format!("log:{}", event.seq);
         for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers] {
             each_mark(value, &domain, &mut |person, place| {
@@ -150,6 +219,7 @@ impl Marks {
                 if let Err(after) = events.binary_search(&at) {
                     self.log.0.put((event.seq, person, at.1.clone()), ());
                     events.insert(after, at);
+                    self.added += 1;
                 }
             });
         }
@@ -165,47 +235,81 @@ impl Marks {
 
     /// Every place of a person let go of, as a forget clears what is there.
     pub(crate) fn forget(&mut self, person: &str) {
+        let taken = self.taken();
         let Some((person, places)) = self.by_person.remove_entry(person) else { return };
-        for (seq, rows) in places.events {
+        // The log's own list holds none of the places the archive took.
+        let held = places.events.partition_point(|(event, _)| *event <= taken);
+        for (seq, rows) in places.events.into_iter().skip(held) {
             self.log.0 = self.log.0.remove(&(seq, person.clone(), rows));
         }
     }
 
-    /// The places in the events up to one let go of, as the archive takes the events, and given to be freed; none
-    /// when there is none. Each person who has any is looked at once, found among the people when they are fewer
-    /// than those places and by the places otherwise, so it costs the fewer of the two, and never every place there
-    /// is.
-    pub(crate) fn drop_log_up_to(&mut self, seq: i64) -> Option<LetGo> {
+    /// The places in the events up to one let go of, as the archive takes the events: from here on the log's own list
+    /// holds none of them and nobody is at one. `whole` says each person's own lets go of theirs here too, as a
+    /// command does it when its commit returns: the people are looked through when they are fewer than those places,
+    /// and the places are gone through otherwise, so it costs the fewer of the two, and never every place there is.
+    /// Without it, as on a server, a thousand people or fewer are looked through here, and with more the places are
+    /// gone through at the ends of the turns after (`let_go_of_some`), each person's own holding theirs until then;
+    /// what an earlier time left to go through is not hurried, and these follow it. What is to be freed, when
+    /// everything is let go of here: it takes as long to free as it is much.
+    pub(crate) fn drop_log_up_to(&mut self, seq: i64, whole: bool) -> Option<LetGo> {
         let gone = self.log.up_to(seq);
-        if gone == 0 {
+        if gone > 0 {
+            let places = self.log.0.slice(0, gone);
+            self.log = LogMarks(self.log.0.slice(gone, self.log.0.len()));
+            match &mut self.going {
+                // The log's list held nothing at or before the events taken earlier, so these come after those.
+                Some(going) => {
+                    going.places = LogMarks(going.places.0.join(&places));
+                    going.up_to = going.up_to.max(seq);
+                }
+                None => {
+                    self.going = Some(Going { up_to: seq, places: LogMarks(places), done: 0, freed: Freed::default() });
+                }
+            }
+        }
+        let Going { up_to, places, done, freed } = self.going.as_mut()?;
+        let people = self.by_person.len();
+        if people <= places.0.len() - *done && (whole || people <= AT_A_TIME) {
+            let left: Vec<_> = self.by_person.extract_if(|_, places| places.cut(*up_to, freed)).collect();
+            freed.people.extend(left);
+            return self.going.take().map(Going::let_go);
+        }
+        if whole { self.let_go_some(usize::MAX) } else { None }
+    }
+
+    /// Whether places the archive took are still to be gone through.
+    pub(crate) fn going_through(&self) -> bool {
+        self.going.is_some()
+    }
+
+    /// Some of the places the archive took gone through, as at the end of a turn: a thousand, and as many as the
+    /// events added since the last time, so those left never grow, whatever a turn adds, and a turn goes through no
+    /// more than its own work and a thousand. What is to be freed, once they all are.
+    pub(crate) fn let_go_of_some(&mut self) -> Option<LetGo> {
+        let added = std::mem::take(&mut self.added);
+        self.let_go_some(AT_A_TIME + added)
+    }
+
+    // As many as `most` of the places the archive took gone through, each let go of by the person at it. What is to be
+    // freed, once they all are.
+    fn let_go_some(&mut self, most: usize) -> Option<LetGo> {
+        let Marks { by_person, going, .. } = self;
+        let Going { up_to, places, done, freed } = going.as_mut()?;
+        let mut left: Vec<&Arc<str>> = Vec::new();
+        let before = *done;
+        for ((_, person, _), ()) in places.0.iter_from(before).take(most) {
+            *done += 1;
+            // A person at several of them lets go of all at the first, and is one of whom nothing is left once.
+            if by_person.get_mut(person).is_some_and(|places| places.cut(*up_to, freed)) {
+                left.push(person);
+            }
+        }
+        freed.people.extend(left.into_iter().filter_map(|person| by_person.remove_entry(person)));
+        if *done < places.0.len() {
             return None;
         }
-        let mut events = Vec::new();
-        // Whether nothing is left of a person, once their places in those events are let go of: one of whom nothing
-        // is left is let go of whole, as they are.
-        let mut cut = |places: &mut Places| {
-            let before = places.events.partition_point(|(event, _)| *event <= seq);
-            if before == places.events.len() && places.held.is_empty() {
-                return true;
-            }
-            if before > FEW {
-                let kept = places.events.split_off(before);
-                events.push(std::mem::replace(&mut places.events, kept));
-            } else {
-                places.events.drain(..before);
-            }
-            false
-        };
-        let people: Vec<(Arc<str>, Places)> = if self.by_person.len() <= gone {
-            self.by_person.extract_if(|_, places| cut(places)).collect()
-        } else {
-            let places = self.log.0.iter().take(gone);
-            let left = places.filter(|((_, person, _), ())| self.by_person.get_mut(person).is_some_and(&mut cut));
-            let left: Vec<&Arc<str>> = left.map(|((_, person, _), ())| person).collect();
-            left.into_iter().filter_map(|person| self.by_person.remove_entry(person)).collect()
-        };
-        let kept = LogMarks(self.log.0.slice(gone, self.log.0.len()));
-        Some(LetGo { _people: people, _events: events, _log: std::mem::replace(&mut self.log, kept) })
+        going.take().map(Going::let_go)
     }
 
     /// The places a checkpoint says, of the events before it, taken as where people's values are in the log, each a
@@ -227,6 +331,8 @@ impl Marks {
     /// Everything let go of but the places in the events up to one, which are on the store and not in memory to be
     /// looked through again: with none, everything. A person of those places is not one whose forget is done.
     pub(crate) fn keep_log_up_to(&mut self, seq: Option<i64>, forgotten: &mut Forgotten) {
+        // Each person's own is made again from the log's list, which holds nothing the archive took.
+        self.going = None;
         self.by_person.clear();
         let kept = seq.map_or(0, |seq| self.log.up_to(seq));
         self.log.0 = self.log.0.slice(0, kept);
@@ -323,11 +429,14 @@ mod tests {
 
         // The events the archive takes are let go of, those and no other, and a person with nothing else is held no more.
         marks.take(&Value::List(vec![row(8, BRUNO)].into()), "name:notes");
-        drop(marks.drop_log_up_to(4));
+        drop(marks.drop_log_up_to(4, true));
         assert_eq!(places(&marks, ANNA), (in_notes(7), vec![12]));
         assert_eq!(places(&marks, BRUNO), (vec![], vec![12, 13]));
         assert_eq!(said(&marks.log(), 0).len(), 2);
-        assert!(marks.drop_log_up_to(4).is_none(), "let go of twice, nothing more goes, and nothing is to be freed");
+        assert!(
+            marks.drop_log_up_to(4, true).is_none(),
+            "let go of twice, nothing more goes, and nothing is to be freed"
+        );
         assert_eq!(places(&marks, BRUNO).1, [12, 13]);
         assert_eq!(said(&before, 4), [(key(ANNA), twelfth.clone()), (key(BRUNO), twelfth.clone())]);
 
@@ -339,7 +448,7 @@ mod tests {
         marks.forget(&key(BRUNO));
         marks.clear_state();
         assert_eq!(places(&marks, ANNA), (vec![], vec![12]));
-        drop(marks.drop_log_up_to(i64::MAX));
+        drop(marks.drop_log_up_to(i64::MAX, true));
         assert!(!marks.holds(&key(ANNA)) && marks.log().after(0).is_empty());
     }
 
@@ -372,10 +481,10 @@ mod tests {
         assert_eq!(said(&read.log(), 0), [(key(ANNA), vec!["log:2".to_string()]), (key(BRUNO), fifth)]);
         // The events read after the checkpoint are added to those, and let go of with them.
         read.add_event(&mut forgotten, &event(9, of(ANNA, Value::Int(1))));
-        drop(read.drop_log_up_to(2));
+        drop(read.drop_log_up_to(2, true));
         assert_eq!((places(&read, ANNA).1, places(&read, BRUNO).1), (vec![9], vec![5]));
         // Found by the places when they are fewer than the people, a person with nothing else is held no more either.
-        drop(read.drop_log_up_to(5));
+        drop(read.drop_log_up_to(5, true));
         assert!(!read.holds(&key(BRUNO)) && places(&read, ANNA).1 == [9]);
         assert_eq!(said(&read.log(), 0), [(key(ANNA), vec!["log:9".to_string()])]);
         // With no checkpoint to stand on, nothing is kept.
@@ -393,14 +502,14 @@ mod tests {
         let events = |marks: &Marks| places(marks, ANNA).1;
         let counted = |marks: &Marks| said(&marks.log(), 0).iter().map(|(_, places)| places.len()).collect::<Vec<_>>();
         // More than are freed where they are, then a few, then none: each time those up to the event, and no other.
-        drop(marks.drop_log_up_to(70));
+        drop(marks.drop_log_up_to(70, true));
         assert_eq!((events(&marks), counted(&marks)), ((71..=80).collect(), vec![10, 1]));
-        drop(marks.drop_log_up_to(75));
+        drop(marks.drop_log_up_to(75, true));
         assert_eq!((events(&marks), counted(&marks)), ((76..=80).collect(), vec![5, 1]));
-        drop(marks.drop_log_up_to(75));
+        drop(marks.drop_log_up_to(75, true));
         assert_eq!((events(&marks), counted(&marks)), ((76..=80).collect(), vec![5, 1]));
         // The person all of whose places go is held no more, and the other is as they were.
-        drop(marks.drop_log_up_to(80));
+        drop(marks.drop_log_up_to(80, true));
         assert!(!marks.holds(&key(ANNA)) && places(&marks, BRUNO).1 == [81]);
         assert_eq!(counted(&marks), [1]);
         // An event added after is added to what is left.
@@ -428,7 +537,7 @@ mod tests {
         for seq in 1..=3 {
             marks.add_event(&mut forgotten, &event(seq, of(ANNA, Value::Int(seq))));
         }
-        assert!(marks.drop_log_up_to(3).is_some());
+        assert!(marks.drop_log_up_to(3, true).is_some());
         assert_eq!(places(&marks, ANNA), (in_notes.clone(), vec![]));
         // And found by the places, when the people are more, with more places than are freed where they are.
         for seq in 4..=43 {
@@ -437,7 +546,7 @@ mod tests {
         for other in 10..70 {
             marks.add(&mut forgotten, &row(other, [other; 16]), &format!("msg:m{other}"));
         }
-        assert!(marks.drop_log_up_to(43).is_some());
+        assert!(marks.drop_log_up_to(43, true).is_some());
         assert_eq!(places(&marks, ANNA), (in_notes, vec![]));
         assert!(marks.holds(&key([10; 16])) && marks.log().after(0).is_empty());
 
@@ -453,6 +562,120 @@ mod tests {
         assert_eq!(places(&marks, BRUNO).1, [2, 3, 4, 5]);
         let brunos: Vec<String> = [2, 3, 4, 5].iter().map(|seq| format!("log:{seq}")).collect();
         assert_eq!(said(&marks.log(), 0), [(key(BRUNO), brunos)]);
+    }
+
+    // Many people, each at an event the archive takes and some at a later one too: the places taken are nobody's
+    // from the moment they are, and each person's own lets go of theirs as they are gone through, a thousand at a
+    // time, whatever is done meanwhile.
+    #[test]
+    fn the_places_the_archive_took_are_nobody_s_at_once_and_are_gone_through_at_the_ends_of_turns() {
+        // The person an event is of, by its number.
+        let who = |n: usize| {
+            let mut who = [0u8; 16];
+            who[..8].copy_from_slice(&(n + 1).to_be_bytes());
+            who
+        };
+        let seq = |n: usize| i64::try_from(n).unwrap();
+        let (mut marks, mut forgotten) = (Marks::default(), Forgotten::default());
+        let people = 2 * AT_A_TIME + 300;
+        // Each person is at an event of their own, and each of the first ten at two rows of one more: the archive
+        // takes them all. One person in two is at an event after those too, and one who is not has a value in the
+        // state.
+        let taken = seq(people + 10);
+        let later = |n: usize| taken + 1 + seq(n);
+        for n in 0..people {
+            marks.add_event(&mut forgotten, &event(seq(n) + 1, of(who(n), Value::Int(1))));
+        }
+        for n in 0..10 {
+            let rows = Value::List(vec![row(1, who(n)), row(2, who(n))].into());
+            marks.add_event(&mut forgotten, &event(seq(people + n) + 1, rows));
+        }
+        for n in (0..people).step_by(2) {
+            marks.add_event(&mut forgotten, &event(later(n), of(who(n), Value::Int(2))));
+        }
+        marks.add(&mut forgotten, &of(who(3), Value::Int(9)), "name:kept");
+        let (taken_places, later_places) = (people + 20, people.div_ceil(2));
+        let own = |marks: &Marks| marks.by_person.values().map(|places| places.events.len()).sum::<usize>();
+        let left = |marks: &Marks| marks.going.as_ref().map(|going| going.places.0.len() - going.done);
+        // The turn that added them ends: nothing is to go through, and what it added is counted no more.
+        assert!(marks.let_go_of_some().is_none() && !marks.going_through());
+
+        assert!(marks.drop_log_up_to(taken, false).is_none(), "nothing is let go of whole, so nothing is to be freed");
+        // Nothing was gone through, and the places are nobody's: who was at those alone is held no more, who is at a
+        // later one too is at that one alone, and the log's list holds the later ones alone.
+        assert_eq!(
+            (left(&marks), own(&marks), marks.by_person.len()),
+            (Some(taken_places), taken_places + later_places, people)
+        );
+        for n in 0..people {
+            let at = if n % 2 == 0 { vec![later(n)] } else { vec![] };
+            assert_eq!((marks.holds(&key(who(n))), places(&marks, who(n)).1), (n % 2 == 0 || n == 3, at), "person {n}");
+        }
+        assert_eq!(said(&marks.log(), 0).len(), later_places);
+        // The end of a turn that added nothing goes through a thousand: each of the people at them lets go of all
+        // that the archive took, the first ten of three, and those at nothing else go, but the one in the state.
+        assert!(marks.let_go_of_some().is_none());
+        assert_eq!(
+            (left(&marks), own(&marks), marks.by_person.len()),
+            (
+                Some(taken_places - AT_A_TIME),
+                taken_places + later_places - AT_A_TIME - 20,
+                people - (AT_A_TIME / 2 - 1)
+            )
+        );
+        assert_eq!(places(&marks, who(3)), (vec!["name:kept".to_string()], vec![]));
+        // A turn that adds places goes through as many more. In it one who was gone through comes back, one who was
+        // not is forgotten and another is at a new event, and others come: with what it added, all but one of the
+        // places left are gone through, where a thousand alone would have left more.
+        let to_add = taken_places - 2 * AT_A_TIME - 1;
+        marks.add_event(&mut forgotten, &event(3 * taken, of(who(1), Value::Int(3))));
+        marks.forget(&key(who(people - 2)));
+        marks.add_event(&mut forgotten, &event(3 * taken + 1, of(who(people - 1), Value::Int(3))));
+        for n in 2..to_add {
+            marks.add_event(&mut forgotten, &event(3 * taken + seq(n), of(who(people + n), Value::Int(3))));
+        }
+        assert!(marks.let_go_of_some().is_none());
+        assert_eq!(left(&marks), Some(1));
+        assert!(marks.let_go_of_some().is_some(), "they are all gone through, and what they were is to be freed");
+        assert!(marks.let_go_of_some().is_none() && !marks.going_through());
+        // The people at a later event but the one forgotten, the one in the state, the two who came back or went
+        // on, and those who came.
+        let held = later_places - 1 + 1 + 2 + (to_add - 2);
+        assert_eq!((own(&marks), marks.by_person.len()), (held - 1, held));
+        assert_eq!(places(&marks, who(1)).1, [3 * taken]);
+        assert_eq!(places(&marks, who(people - 1)).1, [3 * taken + 1]);
+        assert!(!marks.holds(&key(who(people - 2))) && !marks.holds(&key(who(5))) && marks.holds(&key(who(3))));
+
+        // An event the archive took that comes again while the places are gone through is a place like another.
+        assert!(marks.drop_log_up_to(taken + 4, false).is_none() && marks.going_through());
+        marks.add_event(&mut forgotten, &event(2, of(who(7), Value::Int(4))));
+        assert!(!marks.going_through());
+        assert_eq!((marks.holds(&key(who(7))), places(&marks, who(7)).1), (true, vec![2]));
+        assert_eq!(
+            (marks.holds(&key(who(0))), marks.holds(&key(who(2))), marks.holds(&key(who(4)))),
+            (false, false, true)
+        );
+        assert!(marks.let_go_of_some().is_none());
+        // What the archive takes while some are left to go through follows them, and they are not hurried; nor are
+        // they when it is asked again for what it took.
+        assert!(marks.drop_log_up_to(taken + 8, false).is_none());
+        assert_eq!((left(&marks), marks.taken()), (Some(3), taken + 8));
+        assert!(marks.drop_log_up_to(taken + 12, false).is_none());
+        assert!(marks.drop_log_up_to(taken + 6, false).is_none());
+        assert_eq!((left(&marks), marks.taken()), (Some(5), taken + 12));
+        assert!(!marks.holds(&key(who(7))) && !marks.holds(&key(who(10))) && marks.holds(&key(who(12))));
+        let before = marks.by_person.len();
+        assert!(marks.let_go_of_some().is_some());
+        assert_eq!((left(&marks), marks.by_person.len()), (None, before - 5));
+        // A world that does it all where it is asked goes through what was left, too.
+        assert!(marks.drop_log_up_to(taken + 16, false).is_none() && marks.going_through());
+        assert!(marks.drop_log_up_to(taken + 16, true).is_some() && !marks.going_through());
+        assert_eq!(marks.by_person.len(), before - 7);
+        assert!(!marks.holds(&key(who(14))) && marks.holds(&key(who(16))));
+        // And what is left to go through is nothing once all is looked through again.
+        assert!(marks.drop_log_up_to(taken + 20, false).is_none() && marks.going_through());
+        marks.keep_log_up_to(None, &mut forgotten);
+        assert!(!marks.going_through() && marks.by_person.is_empty() && !marks.holds(&key(who(20))));
     }
 
     // The marks as they were kept before the places in the log had an order: of each person, every place as a text,
@@ -501,6 +724,19 @@ mod tests {
                 now.sort_unstable();
                 assert_eq!((now, marks.events(person).collect()), self.places(person), "{why}, {person}");
             }
+            // Once the places the archive took are all gone through, each person's own holds what these say and no
+            // more, and nobody is kept of whom nothing is left.
+            if marks.going.is_none() {
+                assert_eq!(marks.by_person.len(), self.0.len(), "{why}");
+                for (person, places) in &marks.by_person {
+                    let own = places.held.len() + places.events.len();
+                    assert_eq!(
+                        own,
+                        self.0.get(&**person).map_or(0, std::collections::BTreeSet::len),
+                        "{why}, {person}"
+                    );
+                }
+            }
         }
 
         fn places(&self, person: &str) -> (Vec<String>, Vec<i64>) {
@@ -533,15 +769,24 @@ mod tests {
         }
     }
 
+    // Some of the places the archive took gone through, as at the end of a turn: what they were is to be freed once
+    // they all are, and not before. Whether some are left.
+    fn a_turn_ends(marks: &mut Marks, some: usize) -> bool {
+        let left = marks.going.as_ref().map(|going| going.places.0.len() - going.done);
+        let freed = marks.let_go_some(some).is_some();
+        assert_eq!(freed, left.is_some_and(|left| left <= some), "{left:?} places left, {some} gone through");
+        left.is_some_and(|left| left > some)
+    }
+
     // Whatever is done with them, in whatever order, the marks say what the texts in no order said: who is held, the
     // places of each, the events of each, and what a checkpoint says of the log after any event; and what was held of
     // the log at a moment says what it said then, whatever was done since.
-    fn as_the_texts_said(people: u8, steps: usize, seed: u64) {
+    fn as_the_texts_said(people: u8, steps: usize, seed: u64, whole: bool) {
         let mut dice = Dice(seed);
         let (mut marks, mut texts, mut forgotten) = (Marks::default(), AsTexts::default(), Forgotten::default());
         let mut in_state: Vec<(Value, String)> = Vec::new();
         let mut held: Vec<(LogMarks, i64, Said)> = Vec::new();
-        let (mut last, mut archived, mut most) = (0i64, 0i64, 0);
+        let (mut last, mut archived, mut most, mut partly) = (0i64, 0i64, 0, 0);
         let mut events: Vec<Event> = Vec::new();
         let all: Vec<String> = (1..=people).map(|who| key([who; 16])).collect();
         let in_log_of = |texts: &AsTexts| texts.said(0).iter().map(|(_, places)| places.len()).sum::<usize>();
@@ -596,8 +841,10 @@ mod tests {
                     archived = archived.max(until).min(last);
                     let before = in_log_of(&texts);
                     texts.keep(|place| in_log(place).is_none_or(|(seq, _)| seq > until));
-                    let freed = marks.drop_log_up_to(until).is_some();
-                    assert_eq!(freed, in_log_of(&texts) < before, "seed {seed}, step {step}");
+                    let freed = marks.drop_log_up_to(until, whole).is_some();
+                    // All of it done there, something is freed when something went, and nothing is left to do.
+                    let went = in_log_of(&texts) < before;
+                    assert!(!whole || freed == went && marks.going.is_none(), "seed {seed}, step {step}");
                 }
                 // The state is to be looked through again; or everything but the events a checkpoint stands for.
                 89..=90 => {
@@ -627,7 +874,13 @@ mod tests {
                     }
                 }
             }
-            if step % 20 == 0 || step + 1 == steps {
+            // A turn ends, now and then, and goes through a few of the places the archive took, or none are left;
+            // the last goes through them all.
+            let some = if step + 1 == steps { usize::MAX } else { 1 + dice.below(3) };
+            if some == usize::MAX || dice.below(4) == 0 {
+                partly += usize::from(a_turn_ends(&mut marks, some));
+            }
+            if step % 20 == 0 || step % 7 == 0 && marks.going.is_some() || step + 1 == steps {
                 let why = format!("seed {seed}, step {step}");
                 texts.agree(&marks, &all, dice.event_up_to(last), &why);
                 for (log, after, then) in &held {
@@ -637,19 +890,24 @@ mod tests {
             }
         }
         assert!(most > 1024, "seed {seed}: the log held {most} places at most, no more than a tree of two levels");
+        // Where the places are gone through a few at a time, they were left partly gone through many times, with
+        // everything else done meanwhile.
+        assert!(whole || partly > 20, "seed {seed}: the places were left partly gone through {partly} times");
     }
 
     #[test]
     fn the_marks_say_what_the_texts_in_no_order_said_with_a_few_people() {
         for seed in 1..=3 {
-            as_the_texts_said(5, 2500, seed);
+            as_the_texts_said(5, 2500, seed, true);
+            as_the_texts_said(5, 2500, seed, false);
         }
     }
 
     #[test]
     fn the_marks_say_what_the_texts_in_no_order_said_with_many_people() {
         for seed in 4..=6 {
-            as_the_texts_said(240, 2500, seed);
+            as_the_texts_said(240, 2500, seed, true);
+            as_the_texts_said(240, 2500, seed, false);
         }
     }
 }
