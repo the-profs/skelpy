@@ -451,6 +451,8 @@ fn a_change_refused_as_a_segment_is_begun_in_its_room_leaves_a_log_that_goes_on(
         let made = steps();
         refuse(None);
         if made < only {
+            // The store ends before its folder goes: what makes the room of its next segment may still be writing.
+            drop(store);
             done(&dir);
             break;
         }
