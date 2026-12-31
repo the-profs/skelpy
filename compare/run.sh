@@ -7,6 +7,7 @@
 #   compare/run.sh load  [program] [stack]    the loads: a line for each run in compare/results/<program>.jsonl
 #   compare/run.sh table                      the tables of what the loads measured
 #   compare/run.sh all                        build, check, load, table
+#   compare/run.sh stores                     the stores side by side: compare/store/results.jsonl, and its tables
 #
 # A program is booking, teams, or courses, and a stack skelpy, node, phoenix, or axum; all of them when none is said.
 #
@@ -19,6 +20,14 @@
 # its person asking to be forgotten (100); COMPARE_SECONDS, how long a run is measured (10), after COMPARE_WARM
 # seconds that are not (3); COMPARE_ROUNDS, how many times each is run (3), the stacks one after the other in each
 # round, so that a machine that changes its pace changes it for all.
+#
+# The stores are Skelpy's, SQLite, PostgreSQL, and KurrentDB, each asked the same three things (compare/store/). They
+# need cargo, python3, curl, and the PostgreSQL above; KurrentDB is measured when KURRENTDB is the path of its server,
+# kurrentd, which is started on a database of its own on the port COMPARE_KURRENT_PORT (2113), and left out, and said
+# so, when it is not. STORES_SECONDS is how long commits are counted (5), after STORES_WARM that are not (2);
+# STORES_EVENTS how many events the log read holds (1000000) and STORES_READS how many of them are read (20000);
+# STORES_HISTORY how many notes the person erased wrote (1000,10000,100000); and COMPARE_ROUNDS how many times each
+# is run (3).
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -257,11 +266,101 @@ table() {
   "$tool" table "$results"/*.jsonl
 }
 
+# The client of KurrentDB for Rust as it was published, with the one line that the comparison adds to it, in the
+# folder the tool of the stores is built with (compare/store/Cargo.toml says why).
+kurrent_client() {
+  local folder=$root/compare/store/kurrentdb-1.2.0
+  [ -d "$folder" ] && return 0
+  mkdir -p "$work/stores"
+  curl -sSfL -o "$work/stores/kurrentdb.crate" https://static.crates.io/crates/kurrentdb/kurrentdb-1.2.0.crate
+  python3 - "$work/stores/kurrentdb.crate" "$root/compare/store" <<'PY'
+import hashlib, pathlib, sys, tarfile
+crate, into = sys.argv[1], pathlib.Path(sys.argv[2])
+published = "c28854f6a36ee0a68af34dd807cfc121956fd49e1911c9af3934ad7a892cc830"
+if hashlib.sha256(open(crate, "rb").read()).hexdigest() != published:
+    sys.exit("the crate fetched is not kurrentdb 1.2.0 as it was published")
+tarfile.open(crate).extractall(into, filter="data")
+source = into / "kurrentdb-1.2.0" / "src" / "grpc.rs"
+text, line = source.read_text(), "        http.enforce_http(false);\n"
+if text.count(line) != 1:
+    sys.exit("the client is not written as the line added expects")
+source.write_text(text.replace(line, line + "        http.set_nodelay(true);\n"))
+PY
+}
+
+# The node of KurrentDB the stores are measured on, stopped if it runs, and started on a database that holds nothing.
+kurrent_up() {
+  local port=${COMPARE_KURRENT_PORT:-2113} data=$work/stores/kurrent
+  down stores kurrent
+  rm -rf "$data"
+  mkdir -p "$data"
+  (
+    export KURRENTDB_TELEMETRY_OPTOUT=true
+    exec "$KURRENTDB" --insecure --db "$data/db" --index "$data/index" --log "$data/log" --node-ip 127.0.0.1 \
+      --node-port "$port" --run-projections None --stats-storage None --disable-log-file >"$work/stores-kurrent.log" 2>&1
+  ) &
+  echo $! >"$work/stores-kurrent.pid"
+  for _ in $(seq 600); do
+    if [ "$(curl -s -o /dev/null -w '%{http_code}' --noproxy 127.0.0.1,localhost "http://127.0.0.1:$port/health/live")" = 204 ]; then
+      return 0
+    fi
+    sleep 0.1
+  done
+  echo "the node of KurrentDB does not answer on $port: see $work/stores-kurrent.log" >&2
+  exit 1
+}
+
+stores() {
+  local tool=$target/compare-stores/release/skelpy-stores file=$root/compare/store/results.jsonl
+  local systems="skelpy sqlite postgres" folder said
+  kurrent_client
+  (cd "$root/compare/store" && CARGO_TARGET_DIR="$target/compare-stores" cargo build --release --locked)
+  if [ -n "${KURRENTDB:-}" ]; then
+    systems="$systems kurrent"
+  else
+    echo "KurrentDB is not measured: KURRENTDB is not the path of its server" >&2
+  fi
+  folder=$(psql -Atq -d postgres -c 'show data_directory' 2>/dev/null || true)
+  : >"$file"
+  for round in $(seq "${COMPARE_ROUNDS:-3}"); do
+    for system in $systems; do
+      rm -rf "$work/stores/$system"
+      said=(--work "$work/stores/$system" --seconds "${STORES_SECONDS:-5}" --warm "${STORES_WARM:-2}")
+      said+=(--events "${STORES_EVENTS:-1000000}" --reads "${STORES_READS:-20000}")
+      said+=(--history "${STORES_HISTORY:-1000,10000,100000}")
+      case $system in
+      postgres)
+        fresh skelpy_stores
+        said+=(--postgres "$postgres/skelpy_stores")
+        if [ -r "$folder/PG_VERSION" ]; then
+          said+=(--postgres-data "$folder")
+        fi
+        ;;
+      kurrent)
+        kurrent_up
+        said+=(--kurrent "kurrentdb://127.0.0.1:${COMPARE_KURRENT_PORT:-2113}?tls=false" --kurrent-data "$work/stores/kurrent")
+        ;;
+      esac
+      for measure in read commits erase; do
+        echo "== round $round: $measure of $system" >&2
+        "$tool" run "$system" "$measure" "${said[@]}" >>"$file"
+      done
+      case $system in
+      postgres) PGOPTIONS=--client-min-messages=warning psql -q -d postgres -c 'drop database if exists skelpy_stores with (force)' ;;
+      kurrent) down stores kurrent ;;
+      esac
+      rm -rf "$work/stores/$system"
+    done
+  done
+  "$tool" table "$file"
+}
+
 case ${1:-} in
 build) build ;;
 check) check ;;
 load) load ;;
 table) table ;;
+stores) stores ;;
 all)
   build
   check
@@ -269,7 +368,7 @@ all)
   table
   ;;
 *)
-  sed -n '2,21p' "$0" | sed 's/^# \{0,1\}//'
+  sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
   exit 2
   ;;
 esac

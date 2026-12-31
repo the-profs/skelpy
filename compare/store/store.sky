@@ -1,0 +1,54 @@
+// What the comparison of the stores writes (docs/compare.md, "The stores side by side"): the readings of weather
+// stations, which are nobody's, and notes, which are their writer's.
+record Reading {
+  id: Id
+  station: Int
+  kind: Text
+  value: Int
+  remark: Text
+}
+
+record Note {
+  id: Id
+  owner: Id
+  personal text of owner: Text
+}
+
+shared readings = []
+shared notes = []
+
+effect read_station(station: Int, kind: Text, value: Int, remark: Text) {
+  allow anyone
+  let id = Id.new()
+  readings[id] <- Reading { id: id, station: station, kind: kind, value: value, remark: remark }
+}
+
+effect write(personal text of caller: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, text: text }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+
+test "a reading is kept as it was sent" {
+  read_station(7, "wind", 31, "gusts from the north")
+  read_station(7, "rain", 4, "a shower before noon")
+  expect readings.length() == 2
+  expect readings.count(|one| one.station == 7 and one.kind == "wind" and one.value == 31) == 1
+}
+
+test "a note is its writer's, and goes with them" {
+  session ink
+  session quill
+  write("the first line of a poem") as ink
+  write("a list of three errands") as ink
+  write("the last move of a game") as quill
+  expect notes.count(|note| note.owner == ink) == 2
+  forget_me() as ink
+  expect forgotten ink
+  expect notes.count(|note| note.owner == quill) == 1
+}

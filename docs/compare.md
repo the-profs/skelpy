@@ -1,6 +1,6 @@
 # The comparison
 
-Status: step E4 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026, on main and not released yet. The code is in [`compare/`](../compare), and [how to run it again](#how-to-run-it-again) gives the numbers of another machine.
+Status: steps E4 and E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026, on main and not released yet. E4 is the programs side by side; of E5, [the stores side by side](#the-stores-side-by-side) is measured, and the screens beside React, Vue, and Svelte are not yet. The code is in [`compare/`](../compare), and [how to run it again](#how-to-run-it-again) gives the numbers of another machine.
 
 The three programs of [`projects/`](../projects) are written three more times, each on a stack people build such programs on today, and the same load is played against the four through their windows. It answers what a program in Skelpy costs beside the same program built by hand: in visits answered, in time, in processor, in memory, and in lines.
 
@@ -188,10 +188,92 @@ The load was a kind of use no bench of Skelpy had: many people at once, each for
 - **A built server worked its page out for every window that opened**: read its stylesheets, wrote the page, and hashed it. It does so once.
 - **`projects/teams` made two members of one person** added by two members at once, as [the checks](#the-same-behaviour) say.
 
+## The stores side by side
+
+The first part of step E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026 on [the same machine](#the-machine). The tables above are of whole servers. These are of one piece, the log of Skelpy, which is to be taken alone as Skelpy Store ([a piece at a time](design/pieces.md)), beside three stores that applications keep their data in today. The tool is `skelpy-stores`, in [`compare/store/`](../compare/store).
+
+### The stores
+
+| Store | How it is asked | Measured with |
+| --- | --- | --- |
+| Skelpy | In the process of the tool, through a world on the disk as a server holds one: a program of two records, [`store.sky`](../compare/store/store.sky), whose effects write, and the commits of a turn written together with one wait for the disk. | This repository, at the commit of the results |
+| SQLite | In the process of the tool, with its log beside it and every commit waited for, `journal_mode = wal` and `synchronous = full`, and statements prepared once. | rusqlite 0.44.0 with the SQLite 3.55.0 it carries |
+| PostgreSQL | Over its socket, on the same machine, as Ubuntu 24.04 installs it, `synchronous_commit` and `fsync` on, with statements prepared once. | PostgreSQL 16.16, `postgres` 0.19.15 |
+| KurrentDB, which was EventStoreDB | Over gRPC, on the same machine, one node without TLS, with its own client for Rust. | KurrentDB 26.2.3, `kurrentdb` 1.2.0 |
+
+All four are held to one promise: what a store answered is on the disk.
+
+- **Two are in the process and two behind a socket.** It is how each is used, and it is much of what parts them: what is asked of PostgreSQL or of KurrentDB crosses a socket and comes back, whatever the store then does.
+- **What is written is the same for all**: the reading of a weather station, with its station, its kind, its value, and a remark of sixteen words, about 190 bytes as JSON; and, for the erasure, the notes of ten people.
+- **Skelpy does more at each commit**, which the others are not asked for. It runs an effect of a program and checks who may call it; it keeps who called and with what beside what the call wrote, so its log says why a value is what it is; it seals what is a person's with a key of that person; and it holds the state that the events make, ready to be read. A row of SQLite or of PostgreSQL is the row alone, and an event of KurrentDB the event alone.
+- **The client of KurrentDB for Rust is measured with one line added.** As crates.io publishes it, 1.2.0 does not turn Nagle's algorithm off on its connection, so an append that is alone waits 40 ms for the acknowledgement of the one before: 21 appends a second, of a node that answers 1,300. `compare/run.sh` takes the client as it is published, checks its sum, and adds the line that sets `TCP_NODELAY`, as the gRPC libraries of other languages do. Without it KurrentDB would be measured by a defect of one client.
+- **A node of KurrentDB asks a service of its maker for its licence when it starts**, and sends it a fingerprint of the machine. Its telemetry is turned off for the runs.
+
+### What each is asked
+
+- **Commits made durable in a second**, counted for five seconds after two of warming: by one writer that waits for each, and by sixteen at once. At once is what each store does with writers that wait together. Skelpy writes the commits of a turn of sixteen calls with one wait for the disk, as its server does. SQLite, which has one writer, makes the sixteen inserts one transaction, as the `axum` ports above do. PostgreSQL is given sixteen connections that each commit a row, and groups their commits itself. KurrentDB is given sixteen appends at a time, each to the stream of its station.
+- **One event read by its number**, in a log of a million that is made first: 20,000 numbers taken at random, the same for all, read one at a time, each twice, and the second read counted. The cache of pages of this machine is small and differs from run to run, so a first read measures the machine, and the second the store, with what it reads in memory. In Skelpy it is the read a server makes to answer again a call it has answered, when the event is no longer in its memory; in SQLite and PostgreSQL a `select` by the primary key; in KurrentDB one event of a stream, read at its position.
+- **A person erased.** Ten people write 1,000, 10,000, or 100,000 notes each, and one of them is erased: `forget caller` in Skelpy; a `delete` of their rows in SQLite, with `secure_delete` on, and in PostgreSQL; their stream deleted for good, with a tombstone, in KurrentDB. Then each is asked for what takes the bytes away, where it has such a thing: SQLite for a checkpoint that truncates its log, PostgreSQL for a `vacuum` of the table and a `checkpoint`, KurrentDB for a scavenge. Before, after the erasure, and after that, every file of the store is read whole for a text that each note of that person holds and nothing else on the disk does, a new one at each run: the tables say how many files hold it. A log of Skelpy is also opened again, and gives back every note of the others and none of the person's.
+
+Each is run three times, each time from nothing, and a number below is the middle of its three.
+
+### What was found
+
+Commits made durable in a second:
+
+| Writers | Skelpy | SQLite | PostgreSQL | KurrentDB |
+| --- | ---: | ---: | ---: | ---: |
+| One, which waits for each | 10,400 | 13,046 | 6,991 | 1,329 |
+| Sixteen at once | 42,491 | 143,004 | 29,573 | 10,262 |
+
+One event read by its number, in a log of a million:
+
+| | Skelpy | SQLite | PostgreSQL | KurrentDB |
+| --- | ---: | ---: | ---: | ---: |
+| Half of the reads, in microseconds | 4.98 | 2.28 | 47.9 | 475 |
+| 99 in 100, in microseconds | 21.1 | 7.25 | 98.2 | 1,009 |
+| Megabytes on the disk | 970 | 125 | 187 | 594 |
+
+Of Skelpy's megabytes 575 are its events, 64 what finds them, and the rest two checkpoints of the state. Those of SQLite are its file, those of PostgreSQL the table and its index without its log, and those of KurrentDB its folder, whose files it makes 256 MB at a time.
+
+A person erased, in milliseconds, by how many notes they wrote, and after the `+` what then takes the bytes away:
+
+| Notes | Skelpy | SQLite | PostgreSQL | KurrentDB |
+| --- | ---: | ---: | ---: | ---: |
+| 1,000 | 12.7 | 2.72 + 3.61 | 3.77 + 8.61 | 15.4 + 4,967 |
+| 10,000 | 93.4 | 32.3 + 4.58 | 24.7 + 36.8 | 3.35 + 1,949 |
+| 100,000 | 730 | 293 + 38.2 | 291 + 385 | 2.63 + 16,139 |
+
+The files of the store that hold a note of the person: before, after the erasure, and after what takes the bytes away:
+
+| Notes | Skelpy | SQLite | PostgreSQL | KurrentDB |
+| --- | --- | --- | --- | --- |
+| 1,000 | 0, 0, 0 | 1, 1, 0 | 2, 2, 2 | 1, 1, 0 |
+| 10,000 | 0, 0, 0 | 2, 1, 0 | 3, 4, 4 | 1, 1, 0 |
+| 100,000 | 0, 0, 0 | 2, 1, 0 | 17, 20, 19 | 1, 1, 0 |
+
+### What these numbers say
+
+- **Skelpy writes and reads sooner than the two stores behind a socket.** It makes 1.5 times the commits of PostgreSQL with one writer and 1.4 times with sixteen, and 7.8 and 4.1 times those of KurrentDB. It reads an event in a tenth of the time PostgreSQL takes, and in a hundredth of KurrentDB's.
+- **SQLite in the process is ahead of Skelpy in all that was timed.** Skelpy makes 0.80 of its commits with one writer and 0.30 with sixteen, and reads an event in 2.2 times its time. With sixteen that wait, both share one wait for the disk, about 0.08 ms here, and what is left is the work for each commit: about 2 µs for an insert of SQLite, and about 18 µs for a call of Skelpy, which runs an effect, checks it, and keeps the call with what it wrote.
+- **Skelpy takes the most room.** A million readings are 970 MB, where SQLite holds them in 125, PostgreSQL in 187, and KurrentDB in 594. An event of Skelpy is about 575 bytes where its JSON is 190: it holds the call, with the name of each argument, and what the call wrote, the row with the name of each field; and a server keeps two checkpoints of its state beside the events.
+- **Only Skelpy has nothing of a person in its files, before the erasure and after it, and nothing left to do.** What is a person's is sealed with their key when it is written, and erasing them deletes the key. It answers later than a `delete` does, since it also takes each value of the person out of the state it holds in memory, 7 to 9 µs for each: 12.7 ms for 1,000 notes and 730 ms for 100,000.
+- **The other three answer sooner and are not done.** SQLite holds the notes in its log until a checkpoint, a few milliseconds more. KurrentDB answers in 3 to 15 ms and holds every note until a scavenge, which took 2 to 16 seconds on a database that held nothing else. PostgreSQL, after its `vacuum` and its `checkpoint`, still held notes of the person in 2 to 19 files: in segments of its write-ahead log, which it keeps and uses again, and in the pages of the table, in the room a `vacuum` frees and does not clear. Looked at by hand with 1,000 notes, one segment of the log held 1,991 copies of the text and the file of the table 103. What takes them out of PostgreSQL is writing the table again and waiting for its log to be written over; it was not asked for either.
+- **Any of the three can be made to do what Skelpy does**, by an application that seals each person's values with a key of their own, in every place a value goes, and deletes the key. None does it unless it is written, and it was not written here.
+
+### What it changed in Skelpy
+
+Each was found by the tool and fixed before the numbers above were taken ([changelog](../CHANGELOG.md)):
+
+- **An event read by its number read the index of its segment whole**, 16 bytes for each event of the segment, at every read: 420 µs in a log of a million, and 5 µs now, by the one entry of the index that says where the event is.
+- **A forget looked for each row of the person among those it had already found**, so its time grew with the square of what the person wrote: 3.2 seconds for 100,000 notes, and 0.73 now. A person in many rows of a list is taken out of them in one pass over the list, and out of the places of their values in one pass too.
+
+What it found and did not change, the bytes of an event, the work of a commit, and a forget that costs each value of the person, is what the stage is looked at again for before it ends ([limits](limits.md#the-store-beside-others)).
+
 ## How to run it again
 
 ```sh
 compare/run.sh all
 ```
 
-builds the four stacks of the three programs, checks each, loads each, and writes the tables. It needs `cargo`, `node` with `npm`, `mix`, `python3`, and `psql` with a PostgreSQL it may make databases in, told as `psql` is told (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`). `compare/run.sh` alone says the rest: one program or one stack, how many visitors, how long. What a load measured is a line of JSON in `compare/results/<program>.jsonl`, with every step, the counts, and whether the run kept its promises; the lines of the tables above are in the repository.
+builds the four stacks of the three programs, checks each, loads each, and writes the tables; `compare/run.sh stores` measures the stores and writes theirs, into `compare/store/results.jsonl`, with KurrentDB among them when `KURRENTDB` says where its `kurrentd` is, and the files of PostgreSQL counted when who runs it may read the folder of its data. It needs `cargo`, `node` with `npm`, `mix`, `python3`, `curl`, and `psql` with a PostgreSQL it may make databases in, told as `psql` is told (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`). `compare/run.sh` alone says the rest: one program or one stack, how many visitors, how long. What a load measured is a line of JSON in `compare/results/<program>.jsonl`, with every step, the counts, and whether the run kept its promises; the lines of the tables above are in the repository.

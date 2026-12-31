@@ -1,6 +1,6 @@
 # A foundation of its own
 
-Status: built in part; stages A and B of its roadmap are built, the workspace, the conformance suite, the specifications, and the port, whose switch made the Rust build `skelpy` on 17 December 2026, released as 0.6.0; the stages after it are designed. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
+Status: built in part; stages A to D of its roadmap are built, and E but for its last step: the workspace, the conformance suite, the specifications, and the port, whose switch made the Rust build `skelpy` on 17 December 2026, released as 0.6.0, then the rules made flexible, the language, and the runtime made fast, on `main`; the stages after are designed. For the [roadmap](../roadmap.md)'s phase 7, built in the order of the [foundation roadmap](../foundation-roadmap.md). The choices below were made with the owner on 15 December 2026, who left the details of the language and of the machine to this design:
 
 - Skelpy is written in Rust, on a runtime of its own, and runs on no other language's runtime. It is meant to be as fast as any stack that does what it does, measured, and to run wherever Rust runs.
 - A program is reached by any client, an application on a phone or a computer, a terminal, another system, a device, and not only by a browser. It stays the same kind of program.
@@ -117,6 +117,10 @@ A window today is a browser's tab, and what it is sent is how to draw the screen
 
 The rules do not move: the server sends each client only what the views let through, checks everything a client sends (rule 12), and decides (rule 9). A client the person holds can be changed by them, whatever it is written in, which is why it is never trusted.
 
+## A piece at a time
+
+Each part above is also taken alone, into a stack that is not Skelpy's: the screens as Skelpy Front, the server as Skelpy Back, the log as Skelpy Store, the clients as Skelpy Native, and all of them together as Skelpy One. Who takes one says the data and the rules in a Skelpy file and goes on writing in their own language, through what `skelpy client` writes for it; a server is reached over HTTP as well as by a window's socket; a screen is an element of any page; and the runtime is loaded as a library. The owner asked for it on 31 December 2026, and its design is [a piece at a time](pieces.md).
+
 ## Identity
 
 Today a window is known by a token in a cookie. The log keeps its hash with the account it opens, format 2. An account is a person, an `Id`, and devices join it by a one-time code. The operator is known by the token in the lock of the log, or by a key in `sky.operator.json`. A gate is known by a shared key that signs its message, and a node of a cluster by the key of the cluster.
@@ -131,11 +135,11 @@ From the first release of the new base:
 
 Who the callers are is the program's, and what proves it is the deployment's. A system that calls is declared in the program, `system billing`, and is a caller as `operator` is, `allow caller == billing`; it holds no personal value, and `forget` does not apply to it. Its credentials, a key, a certificate's subject, are given where the deployment keeps its keys, beside `sky.operator.json`. A person's account may hold credentials other than a browser's, a token for a terminal or a certificate on a device, each one of their devices. `skelpy map` and the security report say how each caller can prove who it is.
 
-Signing in with another provider, OpenID Connect, and passkeys are not in the first release; the layer is made so each is one more authenticator, and they come as their own milestones.
+A token of the provider an application already signs its people in with, OpenID Connect or a JWT with its keys, is one more authenticator, and comes with step F3: a piece taken into an application takes its sign-in as it is ([a piece at a time](pieces.md)). Passkeys, and signing in to Skelpy's own account with another provider, are not in the first release; the layer is made so each is one more authenticator, and they come as their own milestones.
 
 ## How it is built
 
-A rewrite is the riskiest change a project makes: what works today can stop working without anyone seeing. So the work is a port held by a measure, and the behaviour stays what it is until the switch; what is new comes after it, each piece as a step of its own. A conformance suite that does not import the code is written first, and the TypeScript build passes it; the port follows it, part by part, in the structure above; the switch comes when the Rust build passes the whole suite, opens every log, and is not slower on any benchmark; then the rules made flexible, the language, the runtime made fast, identity, any client, Rust beneath Skelpy, the tools, and machine code. The steps, what each ports or adds, and when each is done are in the [foundation roadmap](../foundation-roadmap.md).
+A rewrite is the riskiest change a project makes: what works today can stop working without anyone seeing. So the work is a port held by a measure, and the behaviour stays what it is until the switch; what is new comes after it, each piece as a step of its own. A conformance suite that does not import the code is written first, and the TypeScript build passes it; the port follows it, part by part, in the structure above; the switch comes when the Rust build passes the whole suite, opens every log, and is not slower on any benchmark; then the rules made flexible, the language, the runtime made fast, identity, any client, each piece taken alone, the tools, and Rust and machine code beneath Skelpy. The steps, what each ports or adds, and when each is done are in the [foundation roadmap](../foundation-roadmap.md).
 
 The structure is the new one from the first line of Rust: the parts above, the core without I/O, time and randomness through the runtime. Only the behaviour waits for the switch, so the suite can say that nothing changed before anything does. New features stop while the port runs: one made in TypeScript would be made twice. Roadmap 6.4, offline windows, comes with the client library.
 

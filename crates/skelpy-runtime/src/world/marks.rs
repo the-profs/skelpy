@@ -118,6 +118,9 @@ impl Going {
 // The most places of a person that are freed where they are let go of: more are freed with the rest.
 const FEW: usize = 32;
 
+// A person at one place in this many of the log, or more, is taken out of its list by making it again (`Marks::forget`).
+const MANY_OF: usize = 48;
+
 /// The most people a server looks at, each one, when the archive takes events; and how many of the places the archive
 /// took are gone through at the end of a turn otherwise, beside as many as the turn added (`Marks::let_go_of_some`).
 /// A thousand of either take a quarter of a millisecond.
@@ -239,6 +242,14 @@ impl Marks {
         let Some((person, places)) = self.by_person.remove_entry(person) else { return };
         // The log's own list holds none of the places the archive took.
         let held = places.events.partition_point(|(event, _)| *event <= taken);
+        // A person at a good part of the places of the log: its list is made again once without theirs, which costs
+        // each place there is a look, where theirs taken out one at a time cost each a path of the list copied.
+        if (places.events.len() - held).saturating_mul(MANY_OF) >= self.log.0.len() {
+            let others =
+                self.log.0.iter().filter(|((_, whose, _), ())| !Arc::ptr_eq(whose, &person) && **whose != *person);
+            self.log = LogMarks(Tree::from_sorted(others.map(|(place, ())| (place.clone(), ()))));
+            return;
+        }
         for (seq, rows) in places.events.into_iter().skip(held) {
             self.log.0 = self.log.0.remove(&(seq, person.clone(), rows));
         }
@@ -515,6 +526,40 @@ mod tests {
         // An event added after is added to what is left.
         marks.add_event(&mut forgotten, &event(82, of(ANNA, Value::Int(1))));
         assert_eq!((events(&marks), counted(&marks)), (vec![82], vec![1, 1]));
+    }
+
+    // A person forgotten is at no place of the log, and everybody else is where they were: whether the person was at a
+    // good part of its places, which are then listed again without theirs, or at a few, which are taken out one at
+    // a time; and with places the archive took, which the log's list holds no more.
+    #[test]
+    fn a_person_forgotten_is_at_no_place_of_the_log_whether_they_were_at_many_or_at_a_few() {
+        for (theirs, others, taken) in [(80, 3, 0), (2, 400, 0), (1, 0, 0), (80, 80, 30), (2, 400, 300)] {
+            let (mut marks, mut forgotten) = (Marks::default(), Forgotten::default());
+            let mut expected: Vec<String> = Vec::new();
+            for seq in 1..=i64::from(theirs.max(others)) {
+                // An event of each, and one of both, whose place of the other stays.
+                let both = Value::List(vec![of(ANNA, Value::Int(seq)), of(BRUNO, Value::Int(seq))].into());
+                let args = match (seq <= i64::from(theirs), seq <= i64::from(others)) {
+                    (true, true) => both,
+                    (true, false) => of(ANNA, Value::Int(seq)),
+                    _ => of(BRUNO, Value::Int(seq)),
+                };
+                marks.add_event(&mut forgotten, &event(seq, args));
+            }
+            drop(marks.drop_log_up_to(taken, true));
+            let before = said(&marks.log(), 0);
+            if let Some((_, places)) = before.iter().find(|(person, _)| *person == key(BRUNO)) {
+                expected.clone_from(places);
+            }
+            marks.forget(&key(ANNA));
+            let left: Said = if expected.is_empty() { Vec::new() } else { vec![(key(BRUNO), expected.clone())] };
+            assert_eq!(said(&marks.log(), 0), left, "{theirs} places of the person among {others}, {taken} taken");
+            assert!(!marks.holds(&key(ANNA)) && places(&marks, ANNA).1.is_empty());
+            assert_eq!(places(&marks, BRUNO).1.len(), expected.len());
+            // An event of theirs added after is the only place they are at.
+            marks.add_event(&mut forgotten, &event(1000, of(ANNA, Value::Int(0))));
+            assert_eq!(places(&marks, ANNA).1, [1000]);
+        }
     }
 
     #[test]

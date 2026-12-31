@@ -337,6 +337,78 @@ fn a_call_sent_again_after_a_restart_is_answered_and_says_nothing_of_a_person_fo
     let _ = std::fs::remove_dir_all(base);
 }
 
+const LOGBOOK: &str = "record Entry {
+  id: Id
+  keeper: Id
+  personal text of keeper: Text
+}
+
+shared entries = []
+
+effect enter(personal text of caller: Text) {
+  allow anyone
+  let id = Id.new()
+  entries[id] <- Entry { id: id, keeper: caller, text: text }
+}
+
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+";
+
+// A person is cleared from each row that holds a value of theirs and from each event that wrote one, and nobody else
+// is: whether their rows are a good part of a list, which is then read whole, or a few of it, which are found one
+// after another, and whether their places are a good part of those in the log or a few. A row of theirs that is the
+// only one, and one among hundreds of another's, are cleared alike, and the world that opens the log again holds what
+// the one that forgot does.
+#[test]
+fn a_person_in_many_rows_or_in_a_few_is_cleared_from_each_and_nobody_else_is() {
+    for (theirs, others) in [(60usize, 60usize), (3, 400), (1, 0), (200, 3), (1, 70)] {
+        let base = folder(&format!("many-{theirs}-{others}"));
+        let path = base.join("app.log");
+        let prog = compiled(LOGBOOK);
+        // Each is the same person to the world that opens the log again.
+        let open = || {
+            let mut world = World::open(&prog, &path, Ids::Seeded(5)).expect("it opens");
+            world.logs.echo = false;
+            world.session("ada", Some(person("ada")));
+            world.session("ben", Some(person("ben")));
+            world
+        };
+        let mut world = open();
+        for n in 0..theirs.max(others) {
+            if n < theirs {
+                assert!(world.call("enter", "ada", vec![Value::text(format!("a tide of ada {n}"))], None).ok());
+            }
+            if n < others {
+                assert!(world.call("enter", "ben", vec![Value::text(format!("a tide of ben {n}"))], None).ok());
+            }
+        }
+        assert_eq!((saying(&world, "of ada"), saying(&world, "of ben")), (theirs, others));
+        assert!(world.call("forget_me", "ada", Vec::new(), None).ok());
+        let held = |world: &World| {
+            let entries = world.read("entries").expect("the entries").items();
+            let forgotten = entries.iter().filter(|entry| entry.field("text") == Some(&Value::Forgotten)).count();
+            let kept = entries
+                .iter()
+                .filter(|entry| entry.field("text").is_some_and(|text| text.reveal().show().contains("of ben")));
+            (entries.len(), forgotten, kept.count(), saying(world, "of ada"), saying(world, "of ben"))
+        };
+        let expected = (theirs + others, theirs, others, 0, others);
+        assert_eq!(held(&world), expected, "{theirs} rows of the person among {others}");
+        drop(world);
+        assert!(!on_disk(&path, "of ada") && !on_disk(&path, "of ben"), "what is a person's is sealed");
+        let mut again = open();
+        assert_eq!(held(&again), expected, "{theirs} rows of the person among {others}, read again");
+        // The one who is left is forgotten in their turn, where they were the many or the few.
+        assert!(again.call("forget_me", "ben", Vec::new(), None).ok());
+        assert_eq!(held(&again), (theirs + others, theirs + others, 0, 0, 0));
+        drop(again);
+        let _ = std::fs::remove_dir_all(base);
+    }
+}
+
 const KEPT: &str = "record Note {
   id: Id
   personal text of id: Text keep 1.day

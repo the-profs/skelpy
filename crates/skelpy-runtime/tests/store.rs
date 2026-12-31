@@ -347,6 +347,31 @@ fn an_index_that_is_not_there_or_out_of_date_is_made_again_from_its_segment() {
     assert_eq!(store.event(41).expect("a read"), None);
 }
 
+// One event of a full segment is found by two entries of its index, the first and its own, where no event was removed
+// before it: the rest of the index is not read, so what an event costs does not grow with its segment. Here the rest
+// says nothing right, and the index is not made again, as it would be had an entry read not been the event's.
+#[test]
+fn an_event_of_a_full_segment_is_found_by_its_own_entry_of_the_index() {
+    let dir = scratch("own-entry").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(300);
+    store.append(&events(1, 30)).expect("an append");
+    store.append(&events(31, 40)).expect("an append");
+    store.sync().expect("a sync");
+    let first = dir.join("segments").join(format!("{:016}.idx", 1));
+    let held = fs::read(&first).expect("the index of the first segment");
+    assert_eq!(held.len(), 30 * 16);
+    for seq in [1u8, 2, 17, 30] {
+        let mut only = vec![0xFF; held.len()];
+        only[..16].copy_from_slice(&held[..16]);
+        let own = (usize::from(seq) - 1) * 16;
+        only[own..own + 16].copy_from_slice(&held[own..own + 16]);
+        fs::write(&first, &only).expect("an index of two entries");
+        let text = "x".repeat(usize::from(seq) * 3);
+        assert_eq!(store.event(u64::from(seq)).expect("a read"), Some(event(i64::from(seq), &text)));
+        assert_eq!(fs::read(&first).expect("the index"), only, "the index of event {seq} was made again");
+    }
+}
+
 #[test]
 fn a_copy_opens_as_the_store() {
     let base = scratch("copy");

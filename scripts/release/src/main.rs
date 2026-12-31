@@ -32,7 +32,7 @@ use tungstenite::client::IntoClientRequest as _;
 use tungstenite::{Message, WebSocket};
 
 /// The folders of programs whose tests a release runs; `conformance/cases` holds programs that are wrong on purpose.
-const PROGRAMS: [&str; 3] = ["examples", "projects", "measure"];
+const PROGRAMS: [&str; 4] = ["examples", "projects", "measure", "compare"];
 
 /// The systems a release publishes the command and the stock server for.
 const SYSTEMS: [&str; 5] = ["linux-x64", "linux-arm64", "windows-x64", "darwin-x64", "darwin-arm64"];

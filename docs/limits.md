@@ -53,6 +53,15 @@ Measured by [the comparison](compare.md), step E4, on a built server of the prog
 - The file of keys grows by a slot for each new person, so its `fdatasync` writes the file's length too: 0.17 ms where the log's takes 0.11 ms.
 - A `forget` changes the disk 19 times: about 2.5 ms alone and 6 to 17 ms on a server that is asked much, where clearing a row's columns in a database takes under a millisecond.
 
+## The store beside others
+
+Measured by [the stores side by side](compare.md#the-stores-side-by-side), the first part of step E5, with the log of Skelpy in the process of the tool beside SQLite, PostgreSQL, and KurrentDB, on the same machine. Each is looked at again before stage E ends.
+
+- An event takes about 575 bytes of the log where what it says is about 190 as JSON. It holds the call, with the name of each argument, who called, and when, and what the call wrote, each row whole with the name of each field. A million such events are 575 MB, and 970 MB with what finds them and the two checkpoints of the state that a server keeps, where SQLite holds the same in 125 MB and PostgreSQL in 187 MB.
+- A call that writes a row costs its thread about 18 µs besides the wait for the disk, where an insert of SQLite in the process costs about 2 µs: with sixteen calls that share one wait, 42,000 commits a second where SQLite makes 143,000.
+- An event read by its number takes about 5 µs when what it reads is in memory, where SQLite reads a row by its key in 2.3 µs: the read opens the file of its segment and of its index each time.
+- A `forget` costs each value of the person that the state holds, 7 to 9 µs for each, on the thread of the state, which answers nothing else meanwhile: 13 ms for a person of 1,000 notes, 93 ms for one of 10,000, and 730 ms for one of 100,000. The keys are deleted whatever the person wrote; what takes the time is taking the values out of the rows in memory.
+
 ## Reading the log
 
 - A log is read in one pass, with each collection followed by id. `skelpy dev --at` reads the state at an instant the same way.

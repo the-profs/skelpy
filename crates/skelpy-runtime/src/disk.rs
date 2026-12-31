@@ -147,6 +147,25 @@ pub fn write(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
+/// Bytes read from a place of a file, as many as were asked for. Where the system reads at a place, the file stays
+/// where it stood, and one handle serves readers at once; elsewhere it is moved there, so the handle is the reader's own.
+///
+/// # Errors
+/// What the disk said, or that the file ends before them.
+pub fn read_at(file: &File, at: u64, bytes: &mut [u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::FileExt::read_exact_at(file, bytes, at)
+    }
+    #[cfg(not(unix))]
+    {
+        use std::io::Read as _;
+        let mut file = file;
+        file.seek(SeekFrom::Start(at))?;
+        file.read_exact(bytes)
+    }
+}
+
 /// Bytes that lie in one sector of a file written over it, which a disk writes whole or not at all.
 ///
 /// # Errors

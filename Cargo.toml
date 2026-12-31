@@ -56,7 +56,7 @@ tokio-tungstenite = { version = "0.30", default-features = false, features = ["h
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 
 [workspace.lints.rust]
-# Code that the compiler cannot check is kept out; the one crate that will need it, the C interface (step H3),
+# Code that the compiler cannot check is kept out; the one crate that will need it, the C interface (step H2),
 # says so where it does.
 unsafe_code = "forbid"
 missing_docs = "warn"

@@ -335,6 +335,21 @@ Screens
 | **One file to ship** | `skelpy build` writes a standalone server for Windows, Linux, and macOS, which needs nothing else installed. |
 | **AI agents** | `skelpy mcp` gives an agent the documentation and `check`, `test`, and `map`, reads a running server, and changes it once a person says yes. `skelpy agents` writes `.mcp.json`, a section of `AGENTS.md`, and an Agent Skill into a project. |
 
+## A piece at a time
+
+Skelpy comes apart. A program with its screens, its server, and its log in one file is **Skelpy One**, and it is what is built today. Each of its four pieces is also meant to be taken alone, into a stack that is not Skelpy's, by people who go on writing in their own language:
+
+| Piece | What it is | In the place of |
+| --- | --- | --- |
+| **Skelpy Front** | The screens: a `.skyview`, checked against the kinds of what it shows, and live | React, Vue, Svelte |
+| **Skelpy Back** | The server: the effects, who may call them, and data that stays live | Express, Phoenix, axum, and what is written around them |
+| **Skelpy Store** | The log: every change an event, replayed, gone back to, and a person erased from every copy | PostgreSQL, SQLite, KurrentDB, as where an application keeps its data |
+| **Skelpy Native** | The clients: an application on a phone, a computer, a terminal, or a device | The layer of data each application writes by hand |
+
+The language is what the four are written in, and the checks of a person's data and the tools for agents come with each. Today Skelpy Back already works beside PostgreSQL, MySQL, and SQLite, is called by another system through a `gate`, and calls one as a service; the rest of what lets a piece be taken alone, an interface over HTTP, a package of TypeScript written from the program, a screen as an element of any page, the store as a library, is designed and not built. [The foundation roadmap](docs/foundation-roadmap.md#the-pieces) says which step makes each piece whole, and [a piece at a time](docs/design/pieces.md) the form of the code.
+
+Each piece is measured beside what it replaces, and every number is published, the ones Skelpy loses too: the server beside Node.js, Phoenix, and axum, and the store beside PostgreSQL, SQLite, and KurrentDB, in [the comparison](docs/compare.md).
+
 ## Get started
 
 Install `skelpy`, one file that is the whole command, from the [latest release](https://github.com/the-profs/skelpy/releases/latest), checked against the sums the release publishes:
@@ -422,7 +437,8 @@ Skelpy is at its best where several windows look at data that changes: a board, 
 | [Roadmap](docs/roadmap.md) | What comes next, phase by phase |
 | [Research](docs/research.md) | What would make Skelpy worth choosing, with sources |
 | [Measure](docs/measure.md) | How well an AI model writes Skelpy compared with TypeScript |
-| [The comparison](docs/compare.md) | The programs of `projects/` beside the same programs on Node.js, Phoenix, and axum, under one load |
+| [The comparison](docs/compare.md) | The programs of `projects/` beside the same programs on Node.js, Phoenix, and axum, under one load, and the store beside PostgreSQL, SQLite, and KurrentDB |
+| [A piece at a time](docs/design/pieces.md) | Skelpy Front, Back, Store, and Native, each taken alone into a stack that is not Skelpy's |
 
 ## Contributing
 

@@ -1,0 +1,30 @@
+# The stores side by side, for the comparison of docs/compare.md: the log of Skelpy beside PostgreSQL, SQLite, and
+# KurrentDB, each asked the same three things. It is a program of its own, and no part of the workspace of Skelpy,
+# so the clients of the other stores are built only by who runs it.
+[package]
+name = "skelpy-stores"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+skelpy-core = { path = "../../crates/skelpy-core" }
+skelpy-runtime = { path = "../../crates/skelpy-runtime" }
+rusqlite = { version = "0.44.0", features = ["bundled"] }
+postgres = "0.19.15"
+kurrentdb = "=1.2.0"
+tokio = { version = "1.55", features = ["rt-multi-thread", "time"] }
+serde_json = "1"
+
+# The client of KurrentDB with one line more, which `compare/run.sh stores` writes into this folder from the crate as
+# it was published: as published it leaves on what holds a small packet back until the one before it is answered
+# (Nagle's algorithm), and a request made alone then waits 40 milliseconds for nothing, 21 commits a second where
+# the node gives a thousand. The clients of KurrentDB in other languages turn it off, and so does that line.
+[patch.crates-io]
+kurrentdb = { path = "kurrentdb-1.2.0" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+[workspace]

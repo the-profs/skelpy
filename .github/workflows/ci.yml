@@ -32,7 +32,7 @@ jobs:
       # The folders that hold programs; conformance/cases holds programs that are wrong on purpose.
       - name: Program tests
         shell: bash
-        run: for folder in examples projects measure; do target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }} test $folder || exit 1; done
+        run: for folder in examples projects measure compare; do target/release/skelpy${{ runner.os == 'Windows' && '.exe' || '' }} test $folder || exit 1; done
 
   # The crates of Skelpy (docs/foundation-roadmap.md), built by the Rust that rust-toolchain.toml names, installed by
   # rustup, which every runner has.
@@ -161,9 +161,9 @@ jobs:
       - name: Build the command
         run: cargo build --locked --release -p skelpy
       - name: Each test of each program, 500 seeds
-        run: for folder in examples projects measure; do target/release/skelpy test $folder --simulate --runs 500 || exit 1; done
+        run: for folder in examples projects measure compare; do target/release/skelpy test $folder --simulate --runs 500 || exit 1; done
       - name: Each test of each program on three nodes, 300 seeds
-        run: for folder in examples projects measure; do target/release/skelpy test $folder --simulate --nodes 3 --runs 300 || exit 1; done
+        run: for folder in examples projects measure compare; do target/release/skelpy test $folder --simulate --nodes 3 --runs 300 || exit 1; done
       - name: The security report of each project has all it asks for
         run: for project in projects/*/; do target/release/skelpy security "$project" --check --runs 200 || exit 1; done
 

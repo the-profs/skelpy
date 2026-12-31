@@ -15,6 +15,7 @@ use skelpy_core::log::frame::{
     skim_frame,
 };
 use skelpy_core::value::{Value, hex};
+use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -886,25 +887,28 @@ impl Store {
         {
             return self.archived_event(archive, seq);
         }
-        let count = self.segments.len();
-        for at in (0..count).rev() {
-            let segment = &self.segments[at];
-            let last = at + 1 == count;
-            let index = if last { self.index.clone() } else { self.index_of(segment)? };
-            // The events of a segment come after those of the segments before it: the first that begins at or before
-            // the event is the one that holds it, if any does.
-            if index.first().is_none_or(|(first, _)| *first > seq) {
-                continue;
-            }
-            if let Some(value) = self.at_index(segment, &index, seq)? {
+        // The events of a segment come after those of the segments before it: the first that begins at or before the
+        // event is the one that holds it, if any does.
+        let (last, full) = self.segments.split_last().expect("a segment");
+        if self.index.first().is_some_and(|(first, _)| *first <= seq) {
+            if let Some(value) = self.at_index(last, &self.index, seq)? {
                 return Ok(Some(value));
             }
-            if last {
-                return if index.last().is_some_and(|(held, _)| *held >= seq) {
-                    damage(format!("the event {seq} is not where its index says"))
-                } else {
-                    Ok(None)
-                };
+            return if self.index.last().is_some_and(|(held, _)| *held >= seq) {
+                damage(format!("the event {seq} is not where its index says"))
+            } else {
+                Ok(None)
+            };
+        }
+        for segment in full.iter().rev() {
+            match self.place_of(segment, seq)? {
+                Place::Before => continue,
+                Place::At(place) => {
+                    if let Some(value) = self.frame_of(segment, place, seq)? {
+                        return Ok(Some(value));
+                    }
+                }
+                Place::Absent => {}
             }
             let index = self.make_index(segment)?;
             return self.at_index(segment, &index, seq);
@@ -919,11 +923,8 @@ impl Store {
         let Some(one) = archive.holding(seq)? else { return Ok(None) };
         let Some(path) = &one.path else { return Ok(None) };
         let segment = Segment { first: one.first, path: path.clone(), len: one.bytes };
-        let index = self.index_of(&segment)?;
-        let Ok(found) = index.binary_search_by_key(&seq, |(seq, _)| *seq) else { return Ok(None) };
-        if let Some(value) =
-            frame_at(&segment.path, index[found].1, self.salt.as_deref())?.filter(|value| seq_of(value) == Some(seq))
-        {
+        let Place::At(place) = self.place_of(&segment, seq)? else { return Ok(None) };
+        if let Some(value) = self.frame_of(&segment, place, seq)? {
             return Ok(Some(value));
         }
         let index = self.make_index(&segment)?;
@@ -956,7 +957,28 @@ impl Store {
     // The event of a number at the place an index says, when it is there.
     fn at_index(&self, segment: &Segment, index: &[(u64, u64)], seq: u64) -> Result<Option<Value>, Trouble> {
         let Ok(found) = index.binary_search_by_key(&seq, |(seq, _)| *seq) else { return Ok(None) };
-        Ok(frame_at(&segment.path, index[found].1, self.salt.as_deref())?.filter(|value| seq_of(value) == Some(seq)))
+        self.frame_of(segment, index[found].1, seq)
+    }
+
+    // The event at a place of a segment, when the frame there is the one of that event.
+    fn frame_of(&self, segment: &Segment, place: u64, seq: u64) -> Result<Option<Value>, Trouble> {
+        let frame = frame_in(&File::open(&segment.path)?, place, self.salt.as_deref())?;
+        Ok(frame.filter(|value| seq_of(value) == Some(seq)))
+    }
+
+    // Where the index of a full segment says an event is, read at the place of the event in it and not whole: the
+    // index of 64 MiB of events is megabytes, and one event is asked for. An index that is not there, or is not one,
+    // is made again from its segment.
+    fn place_of(&self, segment: &Segment, seq: u64) -> Result<Place, Trouble> {
+        self.settle(Some(segment.first));
+        match place_in(&segment.path.with_extension("idx"), seq) {
+            Ok(place) => Ok(place),
+            Err(Trouble::Io(err)) if err.kind() == io::ErrorKind::NotFound => {
+                Ok(place_among(&self.make_index(segment)?, seq))
+            }
+            Err(Trouble::Damage(_)) => Ok(place_among(&self.make_index(segment)?, seq)),
+            Err(other) => Err(other),
+        }
     }
 
     // The index of a full segment, or the one made from it when it has none.
@@ -1080,7 +1102,7 @@ impl Store {
                 .collect();
             seqs.sort_unstable();
             seqs.dedup();
-            Some((seqs, index.clone()))
+            Some((seqs, Cow::Borrowed(index.as_slice())))
         } else if self.segments.last().is_some_and(|held| held.first == segment.first) {
             None
         } else {
@@ -1090,7 +1112,7 @@ impl Store {
                     let mut seqs = finder.seqs(hashes)?;
                     seqs.retain(|seq| *seq <= until);
                     let index = if seqs.is_empty() { Vec::new() } else { self.index_of(segment)? };
-                    Some((seqs, index))
+                    Some((seqs, Cow::Owned(index)))
                 }
                 None => None,
             }
@@ -1139,7 +1161,7 @@ impl Store {
                             _ => None,
                         }
                     }
-                    None => frame_in(&mut file, index[at].1, self.salt.as_deref())?,
+                    None => frame_in(&file, index[at].1, self.salt.as_deref())?,
                 };
                 if let Some(value) = value.filter(|value| seq_of(value) == Some(seq)) {
                     out.push(value);
@@ -1149,7 +1171,7 @@ impl Store {
                 if made {
                     return damage(format!("the event {seq} is not where its index says"));
                 }
-                index = self.make_index(segment)?;
+                index = Cow::Owned(self.make_index(segment)?);
                 made = true;
             }
         }
@@ -1888,29 +1910,96 @@ pub(super) fn write_root(dir: &Path, root: &Value) -> io::Result<()> {
     replace_file(&dir.join("root"), &bytes)
 }
 
-// The frame at a place of a segment, read alone: its length, then its bytes and its sum; none when it is not one.
-fn frame_at(path: &Path, place: u64, salt: Option<&[u8]>) -> Result<Option<Value>, Trouble> {
-    frame_in(&mut File::open(path)?, place, salt)
-}
-
-// The frame at a place of a segment's file that is open.
-fn frame_in(file: &mut File, place: u64, salt: Option<&[u8]>) -> Result<Option<Value>, Trouble> {
-    use std::io::Read as _;
-    file.seek(SeekFrom::Start(place))?;
+// The frame at a place of a segment's file that is open, read alone: its length, then its bytes and its sum; none when
+// it is not one, or the file ends before it does.
+fn frame_in(file: &File, place: u64, salt: Option<&[u8]>) -> Result<Option<Value>, Trouble> {
+    // Whether the file held the bytes asked for: one that ends before them holds no frame there.
+    let read = |at: u64, bytes: &mut [u8]| match disk::read_at(file, at, bytes) {
+        Ok(()) => Ok(true),
+        Err(err) if err.kind() == io::ErrorKind::UnexpectedEof => Ok(false),
+        Err(err) => Err(err),
+    };
     let mut length = [0u8; 4];
-    if file.read_exact(&mut length).is_err() {
+    if !read(place, &mut length)? {
         return Ok(None);
     }
     let size = frame_length(&length, 0).unwrap_or(0);
+    // A place that is not a frame's may say any length, and room is not made for one its file does not hold.
+    if size > LONG_FRAME && place + 8 + size as u64 > file.metadata()?.len() {
+        return Ok(None);
+    }
     let mut bytes = vec![0u8; 8 + size];
     bytes[..4].copy_from_slice(&length);
-    if file.read_exact(&mut bytes[4..]).is_err() {
+    if !read(place + 4, &mut bytes[4..])? {
         return Ok(None);
     }
     Ok(match read_frame(&bytes, 0, salt) {
         Found::Frame(value, _) => Some(value),
         _ => None,
     })
+}
+
+// A frame longer than this is held to the length of its file before it is read.
+const LONG_FRAME: usize = 64 << 10;
+
+// Where an index says an event is.
+#[derive(Debug, PartialEq, Eq)]
+enum Place {
+    // In a segment before: every event of the index comes after it, or it holds none.
+    Before,
+    // At this place of the segment.
+    At(u64),
+    // Nowhere, though it is not before the first: the event was removed from the segment, or comes after its last.
+    Absent,
+}
+
+// Where an index that was read whole says an event is.
+fn place_among(index: &[(u64, u64)], seq: u64) -> Place {
+    match index.binary_search_by_key(&seq, |(held, _)| *held) {
+        Ok(found) => Place::At(index[found].1),
+        Err(0) => Place::Before,
+        Err(_) => Place::Absent,
+    }
+}
+
+// Where the file of an index says an event is, by the few of its entries that tell: the first, the one as many after
+// it as the event is after the first event, which is the event's wherever none was removed before it, and otherwise
+// those a search between the two looks at.
+fn place_in(path: &Path, seq: u64) -> Result<Place, Trouble> {
+    let file = File::open(path)?;
+    let length = file.metadata()?.len();
+    if length % 16 != 0 {
+        return damage(format!("{} is not an index", path.display()));
+    }
+    let entry = |at: u64| -> io::Result<(u64, u64)> {
+        let mut pair = [0u8; 16];
+        disk::read_at(&file, at * 16, &mut pair)?;
+        Ok((u64_at(&pair, 0), u64_at(&pair, 8)))
+    };
+    if length == 0 {
+        return Ok(Place::Before);
+    }
+    let (first, place) = entry(0)?;
+    if seq <= first {
+        return Ok(if seq == first { Place::At(place) } else { Place::Before });
+    }
+    let mut high = (seq - first).min(length / 16 - 1);
+    let (held, place) = entry(high)?;
+    if held <= seq {
+        return Ok(if held == seq { Place::At(place) } else { Place::Absent });
+    }
+    // Events were removed before it: it is after the first entry and before this one, if it is there.
+    let mut low = 1;
+    while low < high {
+        let middle = low + (high - low) / 2;
+        let (held, place) = entry(middle)?;
+        match held.cmp(&seq) {
+            std::cmp::Ordering::Equal => return Ok(Place::At(place)),
+            std::cmp::Ordering::Less => low = middle + 1,
+            std::cmp::Ordering::Greater => high = middle,
+        }
+    }
+    Ok(Place::Absent)
 }
 
 // The index of a segment, made from its frames.
@@ -2109,7 +2198,7 @@ fn tail_frames(bytes: &[u8], from: usize) -> usize {
 
 #[cfg(test)]
 mod tests {
-    use super::{Beside, Reading, Store, Trouble, damage, looked_again};
+    use super::{Beside, Place, Reading, Store, Trouble, damage, index_bytes, looked_again, place_among, place_in};
     use skelpy_core::log::event::record;
     use skelpy_core::value::Value;
     use std::sync::Arc;
@@ -2154,6 +2243,39 @@ mod tests {
             Err(std::io::Error::other("the disk refuses").into())
         });
         assert!(matches!(refused, Err(Trouble::Io(_))) && reads == 1);
+    }
+
+    // The index of a segment read at the place of an event says what it says read whole, of every event from before
+    // its first to after its last, whichever events were removed from the segment; one that holds nothing says every
+    // event is before it, and one that is not an index is said.
+    #[test]
+    fn an_index_read_at_the_place_of_an_event_says_what_it_says_read_whole() {
+        type Kept = fn(u64) -> bool;
+        let dir = scratch("place");
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let path = dir.join("0000000000000100.idx");
+        let kept: [(&str, Kept); 7] = [
+            ("each", |_| true),
+            ("every other", |seq| seq % 2 == 0),
+            ("none of the first", |seq| seq >= 230),
+            ("none of the last", |seq| seq < 170),
+            ("the first and the last", |seq| seq == 100 || seq == 399),
+            ("one", |seq| seq == 250),
+            ("runs", |seq| seq % 50 < 9 || seq % 7 == 3),
+        ];
+        for (which, keeps) in kept {
+            let index: Vec<(u64, u64)> = (100..400).filter(|seq| keeps(*seq)).map(|seq| (seq, seq * 7)).collect();
+            std::fs::write(&path, index_bytes(&index)).expect("an index");
+            for seq in 95..405 {
+                assert_eq!(place_in(&path, seq).expect("it reads"), place_among(&index, seq), "{which}: event {seq}");
+            }
+        }
+        std::fs::write(&path, []).expect("an index of nothing");
+        assert_eq!(place_in(&path, 100).expect("it reads"), Place::Before);
+        std::fs::write(&path, [0u8; 40]).expect("what is not an index");
+        assert!(matches!(place_in(&path, 100), Err(Trouble::Damage(_))));
+        std::fs::remove_file(&path).expect("a removal");
+        assert!(matches!(place_in(&path, 100), Err(Trouble::Io(_))));
     }
 
     // The thread that writes what is beside a segment that became full is said to be of that segment, the last full

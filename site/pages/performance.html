@@ -75,14 +75,15 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
         <h2 class="rise__l">Then we turned the engines up.</h2>
-        <p class="lead rise__b">A stage of the roadmap is called "A fast runtime". Its four steps are built, and it ended with a public comparison. Machine code is the step still to come.</p>
+        <p class="lead rise__b">A stage of the roadmap is called "A fast runtime". Four of its steps are built, and the fourth was a public comparison. The fifth puts each module beside what it replaces: the store is measured, the screens are next. Machine code comes after.</p>
       </div>
       <ol class="steps steps--next">
         <li data-lit><i class="node"></i><h3>Persistent collections {{state:e1}}</h3><span class="tag">E1</span><p>A write makes a new version that shares what did not change, so a call that changes one row copies one row. Adding a row to 100,000 took 15 ms. It takes 0.006 ms.</p></li>
         <li data-lit><i class="node"></i><h3>A thread for each core {{state:e2}}</h3><span class="tag">E2</span><p>Domains placed on cores as on nodes, with nothing locked between them. Calls that compute before they write: 12,900 a second on one core, 23,900 on four.</p></li>
         <li data-lit><i class="node"></i><h3>A disk that never stops the server {{state:e3}}</h3><span class="tag">E3</span><p>Measured first: <code>io_uring</code> is not faster for a log, so it is not built. Built: a log that opens in a fifth less time; checkpoints written while calls go on, so the longest stop went from 248 ms to 10 ms; and commits written over room made ahead of them, so a turn waits a third less for its disk.</p></li>
         <li data-lit><i class="node"></i><h3>The comparison {{state:e4}}</h3><span class="tag">E4</span><p>Three programs written again on three other stacks, and one load for all four. The load found what no bench had: a forget that wrote the log again, messages that each waited for the disk, walks that read every row. All fixed before the numbers below were taken.</p></li>
-        <li data-lit><i class="node"></i><h3>Machine code {{state:machine}}</h3><span class="tag">J1</span><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></li>
+        <li data-lit><i class="node"></i><h3>Each module beside its own kind {{state:e5}}</h3><span class="tag">E5</span><p>Skelpy Store beside SQLite, PostgreSQL, and KurrentDB is measured. It found a read that took the whole index of its segment, 420 µs where it now takes 5, and a forget that slowed with the square of what a person wrote. The screens beside React, Vue, and Svelte are next.</p></li>
+        <li data-lit><i class="node"></i><h3>Machine code {{state:machine}}</h3><span class="tag">J3</span><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></li>
       </ol>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
@@ -99,6 +100,22 @@
       </div>
       <div class="ind">
         {{races}}
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="stores">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">One store. Three databases. The same promise to the disk.</h2>
+        <p class="lead rise__b">Skelpy Store beside SQLite, PostgreSQL, and KurrentDB: the same events written, the same event read, the same person erased, and no answer counted before it is on the disk. Skelpy writes and reads ahead of the two that sit behind a socket. SQLite inside the process is ahead of it in both, and keeps a million events in an eighth of the room. And only Skelpy has nothing of an erased person in its files, with nothing left to clean.</p>
+      </div>
+      <div class="ind">
+        {{stores}}
       </div>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>

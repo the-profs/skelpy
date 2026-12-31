@@ -347,32 +347,35 @@ impl World {
 /// cleared.
 fn redact_rows(list: &List, places: &[String], id: &Value) -> Value {
     let whole = || redact(Value::List(list.clone()), id);
+    // A person in a good part of the rows of a list: each row is looked at once, which costs less than finding
+    // theirs one after another does.
+    if places.len().saturating_mul(MANY_OF) >= list.len() {
+        return whole();
+    }
     let mut hits: Vec<skelpy_core::value::list::Slot> = Vec::new();
     for place in places {
         let parts: Vec<&str> = place.split(':').collect();
         let mut found = false;
         for n in 1..=parts.len() {
             let prefix = parts[..n].join(":");
-            for slot in rows_named(list, &prefix) {
-                found = true;
-                if !hits.contains(&slot) {
-                    hits.push(slot);
-                }
-            }
+            let named = rows_named(list, &prefix);
+            found |= !named.is_empty();
+            hits.extend(named);
         }
         if !found {
             return whole();
         }
     }
-    let mut next = list.clone();
-    for slot in hits {
-        if let Some(row) = next.row(slot) {
-            let cleared = redact(row.clone(), id);
-            next = next.set(slot, cleared);
-        }
-    }
-    Value::List(next)
+    // Each row once, however many places name it: a person may hold as many rows as a list has.
+    hits.sort_unstable();
+    hits.dedup();
+    let cleared = hits.into_iter().filter_map(|slot| Some((slot, redact(list.row(slot)?.clone(), id)))).collect();
+    Value::List(list.set_each(cleared))
 }
+
+// A person whose places in a list are one in this many of its rows, or more, is cleared from it by reading each row
+// (`redact_rows`): finding a row by its name costs what reading some sixty does.
+const MANY_OF: usize = 64;
 
 /// The rows whose `id` is written as a place says: an identity by its hex, found through the list's index, and any
 /// other key by how it is shown.

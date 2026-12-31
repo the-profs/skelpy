@@ -256,6 +256,17 @@ fn field_key(row: &Value, field: &str) -> Option<RowKey> {
     }
 }
 
+// An index of the keys of a list after a change: a row's key taken away, and one put in.
+fn carried_keys(index: &Index, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Index {
+    let (gone, came) = (gone.and_then(RowKey::of_row), came.and_then(RowKey::of_row));
+    // A row written again under the key it had, as most writes are, leaves the index as it was.
+    if gone.is_some() && gone == came {
+        return index.clone();
+    }
+    let left = gone.map_or_else(|| index.clone(), |key| index.remove(&(key, number)));
+    came.map_or_else(|| left.clone(), |key| left.insert((key, number), ()))
+}
+
 /// A list of values.
 #[derive(Clone, Debug)]
 pub struct List(Arc<Inner>);
@@ -759,16 +770,9 @@ impl List {
         self.0.rows.nth(at).map(|(number, _)| Slot(*number))
     }
 
-    // The index after a change, when this list has one: a row's key taken away, and one put in.
+    // The index after a change, when this list has one.
     fn carried(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Index> {
-        let index = self.0.index.get()?;
-        let (gone, came) = (gone.and_then(RowKey::of_row), came.and_then(RowKey::of_row));
-        // A row written again under the key it had, as most writes are, leaves the index as it was.
-        if gone.is_some() && gone == came {
-            return Some(index.clone());
-        }
-        let left = gone.map_or_else(|| index.clone(), |key| index.remove(&(key, number)));
-        Some(came.map_or_else(|| left.clone(), |key| left.insert((key, number), ())))
+        Some(carried_keys(self.0.index.get()?, number, gone, came))
     }
 
     // The number of a row put after the last: none when the numbers above it are used up, as they are for a list
@@ -828,27 +832,40 @@ impl List {
         self.with_row(slot.0, self.row(slot), None)
     }
 
-    /// This list with the rows at some places replaced, each in its slot; none when a place is not one of the list.
-    /// Where few rows change, or an index was made of the list, each does at the cost of its path, and the indexes are
-    /// carried to the one made: a list of the state is found in, and read in each order, as before. Where a good part
-    /// of the rows of a list no index was made of change, as when what a log holds of people is sealed or opened, a
-    /// node of the list is made again once however many of its rows change.
+    /// This list with the rows in some slots replaced, each in its place as `set` replaces one, a slot given twice
+    /// holding the value given last. The indexes are carried to the list made: a list of the state is found in, and
+    /// read in each order, as before. Where no index of a field or of an order was made of the list, the rows are put
+    /// in a copy of its own that shares with it what holds none of them, so a node of the list is made again once
+    /// however many of its rows change, as when what a log holds of people is sealed or opened, or a person is
+    /// forgotten; with one of those indexes each row costs its path, as it does replaced alone.
     #[must_use]
-    pub fn with_rows(&self, changed: Vec<(usize, Value)>) -> Option<List> {
-        if !self.0.plain() || changed.len() * 4 < self.len() {
-            let mut next = self.clone();
-            for (at, value) in changed {
-                let slot = next.slot_at(at)?;
-                next = next.set(slot, value);
-            }
-            return Some(next);
+    pub fn set_each(&self, changed: Vec<(Slot, Value)>) -> List {
+        let made = |lock: Option<bool>| lock.unwrap_or(false);
+        let by_field =
+            made(self.0.fields.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()));
+        let in_order =
+            made(self.0.orders.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()));
+        if by_field || in_order {
+            return changed.into_iter().fold(self.clone(), |list, (slot, value)| list.set(slot, value));
         }
         let mut rows = self.0.rows.clone();
-        for (at, value) in changed {
-            let number = *rows.nth(at)?.0;
-            rows.put(number, value);
+        let mut index = self.0.index.get().cloned();
+        for (slot, value) in changed {
+            if let Some(index) = &mut index {
+                *index = carried_keys(index, slot.0, rows.get(&slot.0), Some(&value));
+            }
+            rows.put(slot.0, value);
         }
-        Some(List::with_indexes(rows, None, None, None).walked_as(self))
+        List::with_indexes(rows, index, None, None).walked_as(self)
+    }
+
+    /// This list with the rows at some places replaced, as `set_each` replaces those in their slots; none when a place
+    /// is not one of the list.
+    #[must_use]
+    pub fn with_rows(&self, changed: Vec<(usize, Value)>) -> Option<List> {
+        let slots: Option<Vec<(Slot, Value)>> =
+            changed.into_iter().map(|(at, value)| Some((self.slot_at(at)?, value))).collect();
+        Some(self.set_each(slots?))
     }
 
     /// This list with the value at a place replaced, where it has one: one nothing else holds, and that no index was made
@@ -1214,21 +1231,25 @@ mod tests {
     // replaced in as it was, whether few of them change or most.
     #[test]
     fn rows_replaced_together_are_the_rows_replaced_one_by_one() {
-        // One no index was made of, as a list read from bytes is, and one asked for a row by its key, by a field, and
-        // in an order, which has an index of each.
-        let made = |indexed: bool| {
+        // One no index was made of, as a list read from bytes is; one asked for a row by its key alone, as most lists of
+        // a state are, which has the index of its keys; and one asked by a field and in an order too, which has an
+        // index of each.
+        let made = |(keyed, indexed): (bool, bool)| {
             let list: List = (0..500).map(|n| row(n, n % 7)).collect();
-            if indexed {
+            if keyed {
                 assert!(list.find(&Value::Int(3)).is_some() && list.find(&Value::Int(4)).is_some());
+            }
+            if indexed {
                 assert_eq!(list.found("n", &Value::Int(3)).rows.len(), 71);
                 assert_eq!(list.in_order("n", &[], false, 0, 2).len(), 2);
-                assert!(list.0.index.get().is_some() && list.0.fields.get().is_some() && list.0.orders.get().is_some());
             }
-            assert_eq!(list.0.plain(), !indexed);
+            assert_eq!(list.0.index.get().is_some(), keyed);
+            assert_eq!((list.0.fields.get().is_some(), list.0.orders.get().is_some()), (indexed, indexed));
             list
         };
-        for indexed in [false, true] {
-            let before = made(indexed).to_vec();
+        for kind in [(false, false), (true, false), (true, true)] {
+            let (keyed, indexed) = kind;
+            let before = made(kind).to_vec();
             // Every row, one in three, exactly a quarter of them, which are many, one fewer, which are few, and five.
             for places in [
                 (0..500).collect::<Vec<usize>>(),
@@ -1237,7 +1258,7 @@ mod tests {
                 (0..496).step_by(4).collect(),
                 (0..500).step_by(100).collect(),
             ] {
-                let list = made(indexed);
+                let list = made(kind);
                 let changed: Vec<(usize, Value)> =
                     places.iter().map(|at| (*at, row(i64::try_from(*at).expect("a number"), 9))).collect();
                 let mut one_by_one = list.clone();
@@ -1251,7 +1272,7 @@ mod tests {
                 assert_eq!(list.to_vec(), before);
                 assert_eq!(together.changes_from(&list, 500).map(|rows| rows.len()), Some(count));
                 // The indexes made of a list go on to the one made of it, however many of its rows change.
-                assert_eq!(together.0.index.get().is_some(), indexed);
+                assert_eq!(together.0.index.get().is_some(), keyed);
                 assert_eq!(together.0.fields.get().is_some(), indexed);
                 assert_eq!(together.0.orders.get().is_some(), indexed);
                 assert_eq!(together.found("n", &Value::Int(9)).rows.len(), count);
@@ -1262,13 +1283,16 @@ mod tests {
                     assert_eq!(together.find(&key), list.find(&key));
                 }
             }
-            let list = made(indexed);
-            // A place given twice holds the value given last, few or many the places.
+            let list = made(kind);
+            // A place given twice holds the value given last, few or many the places, and a row given another key is
+            // found by it, and no more by the one it had.
             for many in [2, 300] {
                 let twice: Vec<(usize, Value)> = (0..many).flat_map(|at| [(at, row(0, 1)), (at, row(0, 2))]).collect();
                 let together = list.with_rows(twice).expect("each place is one of the list");
                 assert!((0..many).all(|at| together.to_vec()[at] == row(0, 2)));
                 assert_eq!(together.to_vec()[many..], before[many..]);
+                assert_eq!(together.find_all(&Value::Int(0)).len(), many);
+                assert!(together.find(&Value::Int(1)).is_none() && together.find(&Value::Int(499)).is_some());
             }
             // A place that is none of the list gives no list, few or many the places, and leaves the list as it was.
             assert!(list.with_rows(vec![(500, row(500, 0))]).is_none());

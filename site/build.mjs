@@ -32,15 +32,16 @@ const pieces = {
   protocol: ['G1'], // the protocol of data
   clients: ['G2', 'G3'], // the client library, and the clients made from a program
   offline: ['G4'],
-  native: ['H1', 'H2'], // native functions and native systems
-  library: ['H3'], // the runtime as a library
-  devices: ['G2', 'G3', 'G4', 'H2', 'H3'], // every device that is not a browser: Skelpy Native
+  native: ['J1', 'J2'], // native functions and native systems
+  library: ['H2'], // the runtime as a library
+  devices: ['G2', 'G3', 'G4', 'H2', 'J2'], // every device that is not a browser: Skelpy Native
   tools: ['I1', 'I2'], // the language server, the formatter, and the debugger that replays
   e1: ['E1'], // the steps of the fast runtime
   e2: ['E2'],
   e3: ['E3'],
   e4: ['E4'],
-  machine: ['J1'],
+  e5: ['E5'], // each piece beside its own kind
+  machine: ['J3'],
 }
 
 // The version of the last release is written once, in Cargo.toml.
@@ -144,17 +145,26 @@ function matrix(piece) {
 // order they finished, and Skelpy's line is the blue one wherever it came.
 const raced = compare.raced
 const METHOD = `${DOCS}/compare.md`
+// One measure, drawn as the time each took: the lines in the order they finished, each filled in its true share of
+// the slowest, and Skelpy's the blue one wherever it came. One that never finished is a dashed line that says why.
+function drawn(what, runs, foot) {
+  const most = Math.max(...runs.map((run) => run.micros ?? 0))
+  const lines = [...runs]
+    .sort((a, b) => (a.micros ?? Infinity) - (b.micros ?? Infinity))
+    .map(({ name, micros, me, never }) => {
+      const share = micros == null ? 1 : micros / most
+      const kind = `${me ? ' bars__lane--me' : ''}${micros == null ? ' bars__lane--never' : ''}`
+      return `<div class="bars__lane${kind}" style="--w:${+(share * 100).toPrecision(3)}%;--k:${+share.toPrecision(2)}"><span>${escape(name)}</span><i></i><b>${micros == null ? escape(never) : time(micros)}</b></div>`
+    })
+    .join('')
+  return `<li data-lit><i class="node"></i><p class="bars__what">${escape(what)}</p>${lines}<p class="bars__x">${foot}</p></li>`
+}
+const counted = (n) => `<b data-count="${n}">${n.toLocaleString('en')}</b>`
 function lanes(programs) {
   return `<ol class="bars bars--race" aria-label="The time a thousand visits took on each stack, with ${raced.shown} visitors at once">${programs
     .map(({ what, at }) => {
-      const runs = at[raced.shown].map(([visits], place) => ({ name: raced.stacks[place], visits, me: place === 0 }))
-      const least = Math.min(...runs.map((run) => run.visits))
-      const lines = [...runs]
-        .sort((a, b) => b.visits - a.visits)
-        .map(({ name, visits, me }) => `<div class="bars__lane${me ? ' bars__lane--me' : ''}" style="--w:${+((least / visits) * 100).toPrecision(3)}%;--k:${+(least / visits).toPrecision(2)}"><span>${escape(name)}</span><i></i><b>${time(Math.round(1e9 / visits))}</b></div>`)
-        .join('')
-      const mine = runs[0].visits
-      return `<li data-lit><i class="node"></i><p class="bars__what">${escape(what)}</p>${lines}<p class="bars__x"><b data-count="${mine}">${mine.toLocaleString('en')}</b> visits a second</p></li>`
+      const runs = at[raced.shown].map(([visits], place) => ({ name: raced.stacks[place], micros: 1e9 / visits, me: place === 0 }))
+      return drawn(what, runs, `${counted(at[raced.shown][0][0])} visits a second`)
     })
     .join('')}</ol>`
 }
@@ -169,14 +179,61 @@ function racedTable() {
   return `<div class="scroll"><table class="table table--raced"><thead><tr><th scope="col">Visits a second</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`
 }
 
-// How fast a piece runs beside the others: the back end was raced, and its page draws one program of the three. The
-// others have not been, and their pages say so in words: what will be measured, against whom, and that no number is
-// drawn until one exists.
+// The stores side by side, the first part of step E5 (docs/compare.md): the log of Skelpy beside three stores, each
+// asked for the same commits, the same read, and the same person erased. A page draws three of its measures as the time
+// each took; a store that still holds an erased person after what it has to clean itself never finished that one.
+const stores = compare.stores
+const STORES = `${DOCS}/compare.md#the-stores-side-by-side`
+const ofStores = (values, one) => values.map((value, place) => ({ name: stores.names[place], me: place === 0, ...one(value) }))
+function storeLanes() {
+  const written = ofStores(stores.commits[1], (commits) => ({ micros: 1e6 / commits }))
+  const read = ofStores(stores.read.half, (micros) => ({ micros }))
+  const gone = ofStores(stores.erased[stores.shown], ([erase, clean, left]) => (left ? { never: 'not yet' } : { micros: (erase + (clean ?? 0)) * 1000 }))
+  return `<ol class="bars bars--race" aria-label="The time each store took: to make a commit durable, to read an event by its number, and to have nothing of an erased person in its files">${[
+    drawn('One commit, made durable on the disk', written, `${counted(stores.commits[1][0])} commits a second`),
+    drawn('One event read by its number, in a log of a million', read, `${counted(stores.read.second[0])} reads a second`),
+    drawn(`A person who wrote ${stores.shown} notes, gone from every file`, gone, `<b>0</b> files left to clean`),
+  ].join('')}</ol>`
+}
+// Every measure of the stores: under a person erased, what the store then needs to take the bytes away, and whether
+// that did it.
+function storesTable() {
+  const head = stores.names.map((name, place) => `<th scope="col"${place ? '' : ' class="me"'}>${escape(name)}</th>`).join('')
+  const row = (what, cells) => `<tr><th scope="row">${what}</th>${cells.map(([value, under], place) => `<td${place ? '' : ' class="me"'}><b>${value}</b>${under ? `<span>${under}</span>` : ''}</td>`).join('')}</tr>`
+  const plain = (values, unit) => values.map((value) => [`${value.toLocaleString('en')}${unit}`])
+  const erased = Object.entries(stores.erased).map(([notes, runs]) =>
+    row(
+      `A person of ${notes} notes erased`,
+      runs.map(([erase, clean, left]) => [time(erase * 1000), clean == null ? 'nothing to clean' : `+ ${time(clean * 1000)}, ${left ? `still in ${left} files` : 'then gone'}`]),
+    ),
+  )
+  const rows = [
+    row('Commits a second, one writer', plain(stores.commits[1], '')),
+    row('Commits a second, sixteen at once', plain(stores.commits[16], '')),
+    row('An event read by its number, half of the reads', plain(stores.read.half, ' µs')),
+    row('The same, 99 reads in 100', plain(stores.read.most, ' µs')),
+    row('A million events on the disk', plain(stores.megabytes, ' MB')),
+    ...erased,
+  ].join('')
+  return `<div class="scroll"><table class="table table--raced"><thead><tr><th scope="col">Middle of three runs</th>${head}</tr></thead><tbody>${rows}</tbody></table></div>`
+}
+const storesFine = `Each line fills in its true share of the slowest, the middle of three runs on ${stores.when}. Skelpy and SQLite run inside the process that asks them, PostgreSQL and KurrentDB behind a socket, as each is used. PostgreSQL deleted the rows; after its vacuum and its checkpoint its files still held the notes.`
+function storesRaced() {
+  return `${storeLanes()}<p class="fine">${storesFine} <a href="${STORES}">The method, and what each store was asked</a>.</p>${storesTable()}<p class="fine">Under a person erased, what the store then needs to take the bytes off its disk: a checkpoint of its log for SQLite, a vacuum and a checkpoint for PostgreSQL, a scavenge for KurrentDB, which was EventStoreDB. Skelpy seals what is a person's with their key and deletes the key.</p>`
+}
+
+// How fast a piece runs beside the others: the back end and the store were raced, and their pages draw it. The others
+// have not been, and their pages say so in words: what will be measured, against whom, and that no number is drawn
+// until one exists.
 const pieceNames = { language: 'The language', ...Object.fromEntries(modules.map(({ path, name }) => [path.slice(0, -1), `Skelpy ${name}`])) }
 const list = (names) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
+const ran = ['backend', 'database']
 function race(piece) {
   if (piece === 'backend') {
     return `<div class="ran"><h3>Raced, ${raced.when}</h3><p>The table above is about what comes in the box. This is how fast it runs: the same program written again by hand on each stack, the same checks passed by all four, and one load on one machine. Every number is published, the ones we lose too.</p>${lanes(raced.programs.slice(0, 1))}<p class="fine">The time a thousand visits took with ${raced.shown} guests at once, the middle of three runs. <a href="${BASE}performance/#race">All three programs →</a> <a href="${METHOD}">How it was measured →</a></p></div>`
+  }
+  if (piece === 'database') {
+    return `<div class="ran"><h3>Raced, ${stores.when}</h3><p>The table above is about what comes in the box. This is how fast it runs: the same events written, the same event read, and the same person erased, in each store, with every answer on the disk before it counts. Every number is published, the ones we lose too.</p>${storeLanes()}<p class="fine">${storesFine} <a href="${BASE}performance/#stores">Every number →</a> <a href="${STORES}">How it was measured →</a></p></div>`
   }
   const { with: others, race: measures } = compare.pieces[piece]
   return `<div class="soon"><p class="soon__state">Not measured yet</p><div><h3>Speed against ${escape(list(others))}</h3><p>The table above is about what comes in the box. How fast it runs beside the others is a race nobody has run, so there is no number to show you here, and we will not draw one we did not measure. When it is run, on one machine and under one load, this is what gets measured. Every number is published, the ones we lose too.</p><ul class="ticks">${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><p><a href="${BASE}performance/">What is measured today →</a></p></div></div>`
@@ -193,11 +250,11 @@ function record(part) {
   throw new Error(`no part ${part} of the record`)
 }
 function races() {
-  const rows = Object.entries(compare.pieces).filter(([piece]) => piece !== 'backend').map(([piece, { with: others, race: measures }]) => `<tr><th scope="row"><a href="${BASE}${piece}/">${pieceNames[piece]}</a></th><td>${escape(list(others))}</td><td><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul></td><td><span class="tag">Not run yet</span></td></tr>`).join('')
+  const rows = Object.entries(compare.pieces).filter(([piece]) => !ran.includes(piece)).map(([piece, { with: others, race: measures }]) => `<tr><th scope="row"><a href="${BASE}${piece}/">${pieceNames[piece]}</a></th><td>${escape(list(others))}</td><td><ul>${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul></td><td><span class="tag">Not run yet</span></td></tr>`).join('')
   return `${lanes(raced.programs)}<p class="fine">The time a thousand visits took with ${raced.shown} visitors at once, the middle of three runs on ${raced.when}. Each line fills in its true share of the slowest. One machine, four shared cores, the load running beside the servers. <a href="${METHOD}">The method, the machine, and what the other three do not do</a>.</p>${racedTable()}<p class="fine">Under each number, the processor one visit cost and the memory held when the run ended, PostgreSQL counted with the stacks that use it.</p><h3 class="races__rest">The races still to run</h3><div class="scroll"><table class="table"><thead><tr><th>Piece</th><th>Beside</th><th>What is measured</th><th>State</th></tr></thead><tbody>${rows}</tbody></table></div><p class="fine">Same machine, same load, the method and every number published, the ones we lose too. <a href="${BASE}roadmap/#stage-e">Stage E of the roadmap</a>.</p>`
 }
 
-const time = (micros) => (micros >= 1e6 ? `${+(micros / 1e6).toPrecision(3)} s` : micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
+const time = (micros) => (micros >= 1e6 ? `${+(micros / 1e6).toPrecision(3)} s` : micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${+micros.toPrecision(3)} µs`)
 
 // What Skelpy measured of itself, before a change and after it, as the changelog says it. Each pair is drawn to its
 // own scale: the long bar is the time before. A gap of twice or more is said in times, a smaller one in the part of
@@ -242,6 +299,7 @@ function fill(html) {
     .replace(/\{\{tally:(\w+)\}\}/g, (_, piece) => tally(piece))
     .replace(/\{\{record:(\w+)\}\}/g, (_, part) => record(part))
     .replace(/\{\{races\}\}/g, races)
+    .replace(/\{\{stores\}\}/g, storesRaced)
     .replace(/\{\{measured(?::([\d,-]+))?\}\}/g, (_, which) => measured(which))
     .replace(/\{\{modules(?::(\w+))?\}\}/g, (_, here) => stops(here))
     .replace(/\{\{(coming|state):(\w+)\}\}/g, (_, how, piece) => tag(piece, how))

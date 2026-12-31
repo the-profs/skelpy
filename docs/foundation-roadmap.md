@@ -56,18 +56,43 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 | E2 | A thread for each core | Done, 30 December 2026: what a call asks of other systems that do not read each other's answers goes to them at once ([asks that go together](design/outside.md#asks-that-go-together)), so six reads of a service that answers in 0.6 s take 0.61 s where they took 3.6 s; and `SKELPY_CORES=4` runs the domains of a server on four cores, each core a node of a cluster in one process, with a thread and a log of its own and nothing locked between two ([the cores of a server](design/domains.md#the-cores-of-a-server)): a call for another core is handed to its thread, what a core holds is given to the others with no bytes written, and the operator's commands take the logs of them all as one server's. Under 90 windows, on four cores shared with the program that makes the calls, a call that works something out before it writes is answered 12,900 times a second on one core and 23,900 on four, and one that makes a row 32,100 and 47,300; a call handed to another core pays for it, and each core still waits for its own disk, which is E3 |
 | E3 | The disk | Done, 31 December 2026 ([what the disk costs](design/disk.md)). Measured first: `io_uring` is not faster for a log, 0.38 ms a commit where `write` and `fdatasync` take 0.32 ms, and copying the bytes of values is 2% of opening one, so neither is built. Built: a log of 32,000 events opens in 38 ms where it took 47 ms, and in 85 ms where it took 139 ms when its rows hold people's values; and a server writes its checkpoints, what is beside a full segment, and what archiving reads on threads of their own, so the longest stop of the thread that runs the calls, with 100,000 rows, went from 248 ms to 10 ms; and where the people's values are in the log is kept in the order of its events, so with 450,000 events that each hold one that stop went from 384 to 578 ms to 17 to 31 ms; and what is large beside the log is written, taken away, and let go of a piece at a time, so of 10,000 turns those that end in more than 5 ms went from 6 to 19 to 0 to 7, and the worst end from 19 to 57 ms to 4 to 27 ms in most runs; and a server on Linux writes its commits over room made ahead of them, so a commit waits for its own bytes and not for what the file system writes of a file that became longer, and the end of a turn went from 0.42 to 0.52 ms to 0.29 to 0.35 ms at the median. Measured and not built: the wait for the disk taken off the thread that runs the calls, which would give about a quarter more calls a second to a server that only writes, and no call its answer sooner ([what still costs](design/disk.md#what-still-costs-the-worlds-thread)) |
 | E4 | The comparison | Done, 31 December 2026 ([the comparison](compare.md)): the three programs of `projects/` written also for Node.js with PostgreSQL, Phoenix with PostgreSQL, and axum with SQLite, each passing the same 34 checks and keeping the same promises, and one load played against the four with 1, 16, and 64 visitors. Skelpy answers 1.3 to 2.4 times the visits of Phoenix in every run, and as many as Node or up to 1.9 times as many, but for `courses` with one visitor, 0.83 of Node's; the port to axum with SQLite in its process answers 1.3 to 2.3 times the visits of Skelpy on a third of its memory or less. What the load found in Skelpy was fixed first: a forget that wrote the log again, messages that each waited for the disk, walks in effects that read every row, and a server's time running ahead of its clock |
+| E5 | The pieces, each beside its own kind | In progress. The store beside PostgreSQL, SQLite, and KurrentDB: done, 31 December 2026 ([the stores side by side](compare.md#the-stores-side-by-side)). The screens beside React, Vue, and Svelte: next |
 | F1 | Authenticators | Not started |
 | F2 | Systems as callers | Not started |
-| G1 | The protocol of data | Not started |
+| F3 | The sign-in an application already has | Not started |
+| G1 | The protocol of data, on a socket and over HTTP | Not started |
 | G2 | The client library | Not started |
 | G3 | Clients made from the program | Not started |
 | G4 | Offline (roadmap 6.4) | Not started |
-| H1 | Native functions | Not started |
-| H2 | Native systems | Not started |
-| H3 | The runtime as a library | Not started |
+| H1 | Screens in a page that is not Skelpy's | Not started |
+| H2 | The runtime as a library | Not started |
+| H3 | Data that is already there | Not started |
+| H4 | The pieces, each installed alone | Not started |
 | I1 | The language server and the formatter | Not started |
 | I2 | The debugger that replays | Not started |
-| J1 | Machine code | Not started |
+| J1 | Native functions | Not started |
+| J2 | Native systems | Not started |
+| J3 | Machine code | Not started |
+
+## The pieces
+
+Skelpy comes apart ([a piece at a time](design/pieces.md)). Four pieces are each used alone, in a stack that is not Skelpy's, by people who go on writing in their own language; the four together are **Skelpy One**, a program with its screens, its server, and its log in one file, which is what the stages up to E built.
+
+| Piece | In the place of | Alone today | Made whole by |
+| --- | --- | --- | --- |
+| **Skelpy Back**, the server: the effects, who may call them, and data that stays live | Express, Phoenix, axum, and what is written around them | Beside PostgreSQL, MySQL, and SQLite, which it reads and writes, called by another system through a gate and calling one as a service. A page reaches it only as a Skelpy screen | F1, F2, F3, G1, G3 |
+| **Skelpy Store**, the log: every change an event, replayed, gone back to, and a person erased from every copy by a key | PostgreSQL, SQLite, KurrentDB, as where an application keeps its data | Only under a program that is its own server | F2, G1, G3, H2, H3 |
+| **Skelpy Front**, the screens: a `.skyview`, checked against the kinds of what it shows, and live | React, Vue, Svelte | Only on a Skelpy server; a component written in JavaScript goes into one as a widget | G1, H1 |
+| **Skelpy Native**, the clients: an application on a phone, a computer, a terminal, or a device, with what it keeps while offline | The layer of data each application writes by hand | Not yet: the client library runs in a browser | G2, G3, G4 |
+
+The language is not a piece: it is what the four are written in. The checks of a person's data, `map`, `person`, `processing`, `security`, and `forget`, and the tools for agents, `skelpy mcp` and `skelpy agents`, are not pieces either: they come with each.
+
+- **Who takes a piece stays in their language.** The data and the rules are said once, in a small Skelpy file, and `skelpy client <language>` writes from it what their language calls, with its kinds; TypeScript first. No schema is written twice and no interface by hand (rule 20).
+- **Outside is worth what inside is.** What a piece does for a Skelpy program it does for an application that is not one, behind the same `allow`, through the same views, into the same log.
+- **Each is measured beside what it replaces** (E4, E5), and is said faster than nothing it was not measured beside.
+- **Each has an example that is not Skelpy's,** an application of a stack people have, which CI builds and runs. A step that makes a piece whole is done when its example passes.
+- **One repository, one version.** The bytes of a value, the protocols, and the log are what the pieces share, so a client and a server of one version always fit, and one suite holds them all. Each piece is installed alone, in the form its stack installs (H4); a registry that asks for a repository of its own is given a copy the release writes.
+- **Adoption comes first.** After identity, which an interface open to others waits for, come the steps that let a piece be taken alone, G and H, before the tools, native code, and machine code. The runtime as a library, the tools, and native code were in another order; none needed the one it followed.
 
 ## Stage A. The ground
 
@@ -172,29 +197,37 @@ Each change is declared where it applies, said by `skelpy map` and the security 
 
 **E4. The comparison.** The programs of `projects/` written also in Node with PostgreSQL, Elixir with Phoenix, and Rust with axum and SQLite; the same load against each, with the method and the results published. They are in [the comparison](compare.md), with what a port has to do by hand, what it does not do, where Skelpy is behind, and how to run it all again, `compare/run.sh all`.
 
+**E5. The pieces, each beside its own kind.** What E4 did for the server, done for the two pieces that are taken alone as it is: the store beside PostgreSQL, SQLite, and KurrentDB, each asked the same three things with the same promise about the disk, and the screens beside React, Vue, and Svelte, each drawing the same pages. The method and every number are published, those Skelpy loses too; what a measure finds slow in Skelpy is fixed, or is in the [limits](limits.md#the-store-beside-others) and looked at again before the stage ends. *Done when:* both are in [the comparison](compare.md), `compare/run.sh` runs each again from nothing, and the site shows a comparison for each piece, apart.
+
 ## Stage F. Identity
 
 **F1. Authenticators.** Sessions in a cookie or a header, tokens and signed keys for machines, client certificates; credentials kept by hash or fingerprint, taken away by an event.
 
-**F2. Systems as callers.** `system billing` in the program, its credentials in the deployment, `allow caller == billing`, and the map and the security report saying how each caller proves who it is. A system that signs its messages its own way is read here too: the headers it signs with, a code a program makes with a secret to send one, and a key that is written in base64, as Standard Webhooks writes its own.
+**F2. Systems as callers.** `system billing` in the program, its credentials in the deployment, `allow caller == billing`, and the map and the security report saying how each caller proves who it is. A system that signs its messages its own way is read here too: the headers it signs with, a code a program makes with a secret to send one, and a key that is written in base64, as Standard Webhooks writes its own. The server of an application is a system as well, and the one that knows who its people are: where the program says that it may, it calls for one of them, who is then the caller, so what is that person's stays theirs and `forget` reaches it, and the event keeps which system spoke for them. *Done when:* a system calls with a key and with a certificate in the cases of the suite; one that calls for a person is refused where the program does not say it may; and the map and the security report name each system, how it proves who it is, and whom it may speak for.
+
+**F3. The sign-in an application already has.** An application whose people sign in somewhere else does not make them sign in again. A token that its provider signed is a credential, checked with the keys the provider publishes, OpenID Connect or a JWT with its set of keys; the deployment says which issuer, which audience, and which claim names the person, who is the same `Id` at every call. Skelpy's own sign-in is not needed for it, and is not excluded by it. *Done when:* a page signed in with a provider that is not Skelpy's calls an effect as its person, in CI against a provider run for the test; a token of another issuer, one that expired, and one whose key was withdrawn are refused; and the security report says the issuer and the claim.
 
 ## Stage G. Any client
 
-**G1. The protocol of data.** Its first layer, for a client that draws in its own way, specified and versioned; a screen with no template.
+**G1. The protocol of data, on a socket and over HTTP.** Its first layer, for a client that draws in its own way, specified and versioned; a screen with no template. The same layer answers plain requests, as a gate answers a system today: an effect is called by a `POST` with a key of the caller's, so it runs once however often it is sent; what a flow gives is read by a `GET`, a window of its rows at a time; and what changes after is sent on the socket, or as server-sent events where a socket does not pass. Behind each are the same `allow` and the same view, since a request is a call as any other. The description of a program's requests, as OpenAPI, is made from the program, as `surface` is, so a language that has no client of Skelpy's calls a program with the tools it has. And the difference between two versions of a program's contract says which changes break a client made before: a field gone, a kind changed, an effect that takes something else. *Done when:* the specification says both transports and the suite holds their bytes; a program is called and read with `curl` alone, as a person, as a system, and as nobody; the description of every program of the cases is valid; and each kind of change that breaks a contract is said by the difference, in a case of its own.
 
 **G2. The client library.** `skelpy-client`, in Rust: the connection, the calls and their ids, the core for previews; with bindings for Swift and Kotlin, and WebAssembly for the browser, which then uses it too.
 
-**G3. Clients made from the program.** `skelpy client <language>`; a terminal client and a phone's application as the proof.
+**G3. Clients made from the program.** `skelpy client <language>` writes what a language calls a program by, with the kinds of its flows and its effects ([the form of it](design/pieces.md#the-form-of-the-code)). TypeScript is first, for a page and for a server: an effect is a function, awaited, whose arguments are checked as they are written; a flow is read once, or as its framework reads what changes, a hook in React, a ref in Vue, a store in Svelte; and a server calls as a system, for the person it says (F2). Then Swift and Kotlin, on the client library (G2). A client made before a change of the program is told at its next build what it calls that is no longer there, and a server tells one that connects. *Done when:* the example of Skelpy Back, a server of Skelpy that keeps its orders in PostgreSQL with a page in React, one in Vue, and one in Svelte, a terminal client, and a phone's application each build with what `skelpy client` wrote and pass their checks in CI; and a program changed under them fails the build of each with the line that no longer fits.
 
 **G4. Offline (roadmap 6.4).** A client keeps what its views gave it and the calls made while offline; the server runs each behind the same `allow`, and a refusal comes back as a refusal.
 
-## Stage H. Rust beneath Skelpy
+## Stage H. A piece at a time
 
-**H1. Native functions.** Pure functions in Rust, behind a fence of kinds, with crates as their packages.
+Each piece taken alone, into a stack that is not Skelpy's ([the pieces](#the-pieces)). Skelpy Back and Skelpy Native are whole with stage G; these steps make Skelpy Front and Skelpy Store whole, bring in the data an application already has, and give each piece the form its stack installs.
 
-**H2. Native systems.** Devices, ports, pins, files, and GPUs, declared with what they may do, asked from an effect, what they give kept in the event, and a stand-in in tests.
+**H1. Screens in a page that is not Skelpy's.** Skelpy Front alone: a screen built as a custom element, with its kinds, and put in a page of React, of Vue, of Svelte, or of plain HTML as any element is. What it shows comes from a Skelpy server, or from the page, which gives it what its contract names and is asked what it calls; the contract is a Skelpy file that says the kinds and the calls and holds no body, so the template is checked as any is ([screens in a page](design/pieces.md#skelpy-front-a-screen-in-any-page)). *Done when:* the example of Skelpy Front, a screen in a page of Vue on a server in TypeScript that keeps its data in MySQL, is built and run in CI in the three engines, given its data by the page and by a Skelpy server; and a template that reads what the contract does not say does not compile.
 
-**H3. The runtime as a library.** A Rust library with a C interface and a typed interface made from the program, on x86 and ARM and in WebAssembly.
+**H2. The runtime as a library.** A Rust library with a C interface and a typed interface made from the program, on x86 and ARM and in WebAssembly. It is how Skelpy Store is inside an application: a server in TypeScript loads it as a package of Node, the first language it is packaged for, and writes and reads through what `skelpy client` wrote (G3), with no process beside it; the same lines reach a store that runs beside the application instead, over G1 ([the store in an application](design/pieces.md#skelpy-store-inside-an-application-or-beside-it)). *Done when:* the example of Skelpy Store, a server in TypeScript with a page in Vue, keeps its data in a store inside it and in one beside it by the same lines, in CI on Linux and Windows; a program in C calls the library; and the store inside is measured beside SQLite in its process (E5).
+
+**H3. Data that is already there.** An application that takes a piece has data. The rows of a table of PostgreSQL, MySQL, or SQLite, or of a file of JSON lines, are brought into a collection by a command, each checked against its record as a row read from a database is, in commits that go on from where they stopped. A collection may instead follow a table that stays where it is, kept current from the changes its database publishes, PostgreSQL first, so a screen is live on what another application writes. And a collection is written out, as it is or as it was at an instant, as JSON lines or as the statements that fill a table: whoever takes a piece can leave it. *Done when:* a table of a million rows comes in and goes out the same on the three databases in CI; a row that does not fit is said with its place, and nothing of its commit is kept; a bringing-in stopped anywhere ends the same when it is run again; and a row changed in PostgreSQL reaches a window.
+
+**H4. The pieces, each installed alone.** Each piece is taken by itself in the form its stack installs: the server and the store as one file and as an image for containers; the command as a package of npm too, as a project in JavaScript installs its tools; the clients and the screens as packages of npm, and for a phone a package of Swift and one of Kotlin; the library as a crate, a header for C, and a package of Node. They are Skelpy Front, Skelpy Back, Skelpy Store, and Skelpy Native, and all of them together are Skelpy One. One release publishes them all, under one version, from this repository. *Done when:* each example of G3, H1, and H2 installs what it uses from what a release publishes, and nothing else, in CI; and a release holds each package to the checks it holds the binary to.
 
 ## Stage I. The tools of a language
 
@@ -202,6 +235,10 @@ Each change is declared where it applies, said by `skelpy map` and the security 
 
 **I2. The debugger that replays.** A program stepped through its log, forward and back, event by event.
 
-## Stage J. Machine code
+## Stage J. Rust beneath Skelpy
 
-**J1. Machine code.** Effects and pures compiled with Cranelift in the build of a server, held by the whole suite and measured by E4.
+**J1. Native functions.** Pure functions in Rust, behind a fence of kinds, with crates as their packages.
+
+**J2. Native systems.** Devices, ports, pins, files, and GPUs, declared with what they may do, asked from an effect, what they give kept in the event, and a stand-in in tests.
+
+**J3. Machine code.** Effects and pures compiled with Cranelift in the build of a server, held by the whole suite and measured by E4.

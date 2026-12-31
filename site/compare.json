@@ -36,7 +36,7 @@
       "race": ["Calls answered per second, the same program and the same load", "The slowest call in a hundred", "Memory with 10,000 windows open"]
     },
     "database": {
-      "with": ["PostgreSQL", "SQLite", "EventStoreDB"],
+      "with": ["PostgreSQL", "SQLite", "KurrentDB"],
       "rows": [
         ["Every change kept as an event you can replay", "yes", "add", "add", "yes"],
         ["One person erased from every copy and backup, by key", "yes", "add", "add", "add"],
@@ -44,6 +44,19 @@
         ["Who sees each field, checked by the compiler", "yes", "At run time", "no", "At run time"]
       ],
       "race": ["Commits made durable per second", "One event read by its number, in a log of a million", "A person erased, however long the history"]
+    }
+  },
+  "stores": {
+    "when": "31 December 2026",
+    "names": ["Skelpy", "SQLite", "PostgreSQL", "KurrentDB"],
+    "commits": { "1": [10400, 13046, 6991, 1329], "16": [42491, 143004, 29573, 10262] },
+    "read": { "half": [4.98, 2.28, 47.9, 475], "most": [21.1, 7.25, 98.2, 1009], "second": [168350, 392909, 18679, 1975] },
+    "megabytes": [970, 125, 187, 594],
+    "shown": "10,000",
+    "erased": {
+      "1,000": [[12.7, null, 0], [2.72, 3.61, 0], [3.77, 8.61, 2], [15.4, 4967, 0]],
+      "10,000": [[93.4, null, 0], [32.3, 4.58, 0], [24.7, 36.8, 4], [3.35, 1949, 0]],
+      "100,000": [[730, null, 0], [293, 38.2, 0], [291, 385, 19], [2.63, 16139, 0]]
     }
   },
   "raced": {
@@ -82,6 +95,8 @@
     { "what": "A turn of a server made durable on its disk, at the median", "before": 470, "now": 320 },
     { "what": "A person forgotten by a server that is asked much", "before": 63000, "now": 8600 },
     { "what": "A book lent, found among 100,000 loans", "before": 3900, "now": 15 },
-    { "what": "A message marked done, with 8,000 rows of people's values in the state", "before": 5500, "now": 10 }
+    { "what": "A message marked done, with 8,000 rows of people's values in the state", "before": 5500, "now": 10 },
+    { "what": "An event read by its number, in a log of a million", "before": 420, "now": 5 },
+    { "what": "A person who wrote 100,000 notes, forgotten", "before": 3200000, "now": 730000 }
   ]
 }

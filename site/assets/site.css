@@ -508,6 +508,7 @@ html.wired .bars li.is-on .bars__now i { transition: transform calc(2.4s * var(-
 html.wired .bars li.is-on .bars__lane i { transition: transform calc(2.4s * var(--k)) linear; }
 .bars__lane--me i { background: var(--blue); }
 .bars__lane--me span, .bars__lane--me b { color: var(--ink); font-weight: 600; }
+.bars__lane--never i { background: none; border: 1.5px dashed #8e9bb8; border-left: 0; }
 .bars--race .bars__x { grid-row: 2 / 6; }
 .bars--race + .fine { margin-bottom: 28px; }
 .table--raced td { white-space: nowrap; }
