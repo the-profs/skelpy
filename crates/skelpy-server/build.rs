@@ -1,11 +1,13 @@
 //! The browser's runtime a server serves (docs/foundation-roadmap.md, step B9): the window, `skelpy-web` compiled to
-//! WebAssembly, and the JavaScript of the page, `crates/skelpy-web/js/runtime.js`, which loads it at an address with
-//! the hash of its bytes, so a browser keeps it as long as they are the same. Each is compressed here once, with Brotli
-//! and with gzip, so a server sends it as small as a browser reads it and spends nothing on it as it serves. The time
-//! zones, which a window has only when its program reads one, are served beside them in the same way.
+//! WebAssembly, and the JavaScript of the page, `crates/skelpy-web/js/runtime.js`, which loads it. Each is at an
+//! address with the hash of its bytes, so a browser keeps it as long as they are the same, and the script, which names
+//! the module, changes its address when the module does. Each is compressed here once, with Brotli and with gzip, so a
+//! server sends it as small as a browser reads it and spends nothing on it as it serves. The time zones, which a window
+//! has only when its program reads one, are served beside them in the same way.
 //!
 //! The window is built by a cargo of its own, for `wasm32-unknown-unknown`, optimized whatever this build is, in a
-//! folder of the target of its own, so it never waits for the lock of the build that runs this.
+//! folder of the target of its own, so it never waits for the lock of the build that runs this. It is optimized for
+//! its size, since what a person waits for is its download (docs/compare.md, "The screens side by side").
 
 use sha2::Digest as _;
 use std::fmt::Write as _;
@@ -32,6 +34,7 @@ fn main() {
     let js = std::fs::read_to_string(root.join("crates/skelpy-web/js/runtime.js")).expect("the runtime's JavaScript");
     assert!(js.contains("__SKELPY_MODULE__"), "runtime.js says where its module is with __SKELPY_MODULE__");
     let js = js.replace("__SKELPY_MODULE__", &address);
+    println!("cargo::rustc-env=SKELPY_RUNTIME_SCRIPT=/runtime.{}.js", hash(js.as_bytes()));
     write_all(&out.join("runtime.wasm"), &module);
     write_all(&out.join("runtime.js"), js.as_bytes());
     write_all(&out.join("zones.txt"), &zones);
@@ -61,7 +64,11 @@ fn build_window(root: &Path, target: &Path) -> PathBuf {
         .env_remove("CARGO_BUILD_TARGET")
         .env_remove("CARGO_TARGET_DIR")
         // The names of its functions are of no use to a browser.
-        .env("CARGO_PROFILE_RELEASE_STRIP", "symbols");
+        .env("CARGO_PROFILE_RELEASE_STRIP", "symbols")
+        // As small as the compiler makes it, a fifth less to download than made for speed, 381 KB with Brotli where
+        // it was 488 KB, which a first visit on a phone's network sees as half a second. The work of a window for a
+        // change is a third to a half more, a millisecond of a list of a hundred rows, which no one sees.
+        .env("CARGO_PROFILE_RELEASE_OPT_LEVEL", "z");
     let status = command.status().unwrap_or_else(|err| panic!("cargo did not start: {err}"));
     assert!(
         status.success(),

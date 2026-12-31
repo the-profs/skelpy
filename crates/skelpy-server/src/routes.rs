@@ -236,13 +236,17 @@ async fn read_or_opened(shared: &Arc<Shared>, mut req: Request<Incoming>, peer: 
 // What is read: the runtime, a file a view imports, a stylesheet, a screen, and else the page.
 async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> Answer {
     if path == page::RUNTIME {
-        return runtime_answer(req, &page::RUNTIME_JS, "text/javascript", "no-store");
+        return runtime_answer(req, &page::RUNTIME_JS, "text/javascript");
     }
     if path == page::MODULE {
-        return runtime_answer(req, &page::RUNTIME_WASM, "application/wasm", "public, max-age=31536000, immutable");
+        return runtime_answer(req, &page::RUNTIME_WASM, "application/wasm");
     }
     if path == page::ZONES_AT {
-        return runtime_answer(req, &page::ZONES, "text/plain", "public, max-age=31536000, immutable");
+        return runtime_answer(req, &page::ZONES, "text/plain");
+    }
+    // The runtime of another build, which a page read before this one may still name: not the page, which is no script.
+    if path.starts_with("/runtime.") {
+        return text(StatusCode::NOT_FOUND, "not found");
     }
     // A file a view imports, at an address with the hash of its bytes: served while it still has them.
     if path.starts_with(&format!("{}/", page::ASSETS)) {
@@ -943,8 +947,9 @@ fn field<'j>(json: &'j Json, name: &str) -> Option<&'j Json> {
     }
 }
 
-// A file of the browser's runtime, compressed as the browser takes it: Brotli, gzip, or as it is.
-fn runtime_answer(req: &Request<Incoming>, file: &page::Runtime, kind: &'static str, cache: &'static str) -> Answer {
+// A file of the browser's runtime, compressed as the browser takes it: Brotli, gzip, or as it is. Its address holds
+// the hash of its bytes, so a browser keeps it and does not ask again.
+fn runtime_answer(req: &Request<Incoming>, file: &page::Runtime, kind: &'static str) -> Answer {
     let accepted = req.headers().get("accept-encoding").and_then(|value| value.to_str().ok()).unwrap_or("");
     let (bytes, encoding) = if page::takes(accepted, "br") {
         (file.brotli, Some("br"))
@@ -957,7 +962,7 @@ fn runtime_answer(req: &Request<Incoming>, file: &page::Runtime, kind: &'static 
         Response::new(Full::new(Bytes::from_static(bytes))),
         &[
             ("content-type", kind),
-            ("cache-control", cache),
+            ("cache-control", "public, max-age=31536000, immutable"),
             ("vary", "accept-encoding"),
             ("x-content-type-options", "nosniff"),
         ],

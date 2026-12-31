@@ -62,6 +62,19 @@ Measured by [the stores side by side](compare.md#the-stores-side-by-side), the f
 - An event read by its number takes about 5 µs when what it reads is in memory, where SQLite reads a row by its key in 2.3 µs: the read opens the file of its segment and of its index each time.
 - A `forget` costs each value of the person that the state holds, 7 to 9 µs for each, on the thread of the state, which answers nothing else meanwhile: 13 ms for a person of 1,000 notes, 93 ms for one of 10,000, and 730 ms for one of 100,000. The keys are deleted whatever the person wrote; what takes the time is taking the values out of the rows in memory.
 
+## The screens beside others
+
+Measured by [the screens side by side](compare.md#the-screens-side-by-side), the second part of step E5, with the pages of the programs of `projects/` beside the same pages written for React, Vue, and Svelte, in Chromium on the same machine. Each is looked at again before stage E ends.
+
+- The window is 381 KB on the network and 1.4 MB unpacked, the same for every program, where the script of the same page is 61 KB with React, 22 to 24 KB with Vue, and 17 to 18 KB with Svelte. It holds the evaluator of the whole language, which a view uses a part of: about three fifths of the module are the language's values and the code that runs it, and the rest what Rust's library adds for them and the window itself. On a network of 1.6 Mbit/s with a processor four times slower, the first screen is painted after 2.4 seconds where the three paint theirs after 0.64 to 0.85.
+- A screen is sent whole at every visit: its nodes and the pures it runs, 4.5 to 10.7 KB for the screens of `projects/`, in the first frame of the socket, as they are, where no browser keeps them. A person who comes again is sent 5.7 to 11.9 KB where a page of a framework is sent 0.5 to 0.8 KB.
+- A frame that says one row changed is 244 to 297 bytes, where the JSON a port sends for the same change is 115 to 120.
+- A window walks its whole screen at each change and sends the page what differs, so its work grows with the screen and not with the change: 3.3 to 3.6 ms of the main thread for one row of a list of a hundred, where the three spend 1.8 to 2.3 ms, and 0.95 ms on a screen of a few rows, where they spend 0.6 to 0.8.
+- A click that changes only the page takes 72 µs until the page has changed, where the three take 11 to 31.
+- A tab holds 20.5 to 22 MB more than a tab that shows nothing, where the three hold 13 to 14 MB.
+- The page and its stylesheet are sent as they are, 2.7 to 2.9 KB where the same compressed with Brotli are 1.3 KB. The window and its script are compressed.
+- Not measured: a phone itself, since the tools of Chromium slow neither the frames of a socket nor a module compiled away from the main thread; Firefox and Safari; a screen of thousands of rows; and what a person types.
+
 ## Reading the log
 
 - A log is read in one pass, with each collection followed by id. `skelpy dev --at` reads the state at an instant the same way.

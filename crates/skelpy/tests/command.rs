@@ -443,13 +443,19 @@ fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
     let data = dir.join("data");
     let (mut server, port, line) = started(&built, &data);
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connected");
-    write!(stream, "GET /runtime.js HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").expect("asked");
+    let script = skelpy_server::page::RUNTIME;
+    write!(stream, "GET {script} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").expect("asked");
     let mut answer = String::new();
     stream.read_to_string(&mut answer).expect("answered");
     let _ = server.kill();
     let _ = server.wait();
     assert!(line.starts_with("notes 0.1.0 on http://"), "{line}");
     assert!(answer.starts_with("HTTP/1.1 200"), "{}", &answer[..answer.len().min(200)]);
+    assert!(
+        answer.to_ascii_lowercase().contains("content-type: text/javascript"),
+        "{}",
+        &answer[..answer.len().min(400)]
+    );
     assert!(data.join("notes.sky.log").exists(), "the log is in the folder of its data");
     let _ = std::fs::remove_dir_all(&dir);
 }

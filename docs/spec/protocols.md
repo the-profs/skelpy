@@ -29,7 +29,7 @@ A server answers these paths itself; a screen's address starts with none of them
 | `/account` | The page of the person of a device, and `POST /account/link`, `/account/join`, `/account/devices`, and `/account/others` |
 | `/screens` | `GET /screens/<screen>.bin`: what a screen is, as a window draws it |
 | `/styles` | `GET /styles/<package>`: the stylesheet of a package the program uses |
-| `/runtime.js` | The runtime of a window |
+| `/runtime.<hash>.js`, `/runtime.<hash>.wasm` | The runtime of a window: the script of the page, and the window it loads |
 | `/app.css` | The program's stylesheet |
 | `/assets` | A file a view imports, at an address with the first 12 hex digits of the SHA-256 of its bytes |
 | `/gates` | `POST /gates/<gate>`: a message of another system |
@@ -49,21 +49,25 @@ its page would then be the server's own origin to a browser. A built server, and
 answers to any name.
 
 A page is never kept by a cache, never drawn in another site's frame, and never read as another kind than it says.
-`/runtime.js` loads the window, compiled to WebAssembly, from `/runtime.<hash>.wasm`, at an
-address with the first 12 hex digits of the SHA-256 of its bytes. Both are sent compressed as the request's
-`Accept-Encoding` takes, Brotli first, then gzip, compressed once as the server was built; `/runtime.js` is never kept
-by a cache, and the module is kept a year, since its address changes with its bytes.
+The page loads its script, `/runtime.<hash>.js`, which loads the window, compiled to WebAssembly, from
+`/runtime.<hash>.wasm`: each at an address with the first 12 hex digits of the SHA-256 of its bytes, and the script,
+which names the module, changes its address when the module does. Both are sent compressed as the request's
+`Accept-Encoding` takes, Brotli first, then gzip, compressed once as the server was built, and both are kept a year,
+since an address changes with its bytes: a visit after the first asks for the page alone. The page, which no cache
+keeps, is what names them: the script in its `<script>`, and the module in a `<link rel="preload">`, so a browser asks
+for the two at once and not for one after the other. An address under `/runtime.` that is neither is not found, as the
+runtime of another build is to a page read before this one.
 
 The module holds no time zones. A page whose program's window may read one, since a `Zoned` or a `Zone` is in a record, a shared
 value, or a parameter of an effect, or is worked out outside the effects, says where they are in the `data-zones` of the
-`<script>` of `/runtime.js`: `/zones.<hash>.txt`, with the first 12 hex digits of the SHA-256 of its bytes, a text of a
+`<script>` of the runtime: `/zones.<hash>.txt`, with the first 12 hex digits of the SHA-256 of its bytes, a text of a
 line for each zone, its name and when its offset changes from 1970 to 2100, compressed and kept as the module is. The
 runtime asks for it beside the module, and gives it to the window before the first frame is read. Any other page says no
 `data-zones`, and its window asks for none.
 
 ## A window
 
-A window is the page of the server, which loads `/runtime.js`, and its socket. The person of a window is the device's,
+A window is the page of the server, which loads its runtime, and its socket. The person of a window is the device's,
 by its cookie: `skelpy`, 32 small hex digits, 128 random bits, `HttpOnly`, `SameSite=Lax`, `Path=/`, and `Secure`
 when the request came over https, to the server or to a proxy it trusts, `SKELPY_TRUST_PROXY=1`, that says so in
 `x-forwarded-proto`. A page without the cookie is given one, and so is one whose cookie is anything else than 32 small

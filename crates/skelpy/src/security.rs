@@ -183,7 +183,7 @@ pub fn security_report(prog: &Program, product: Product, evidence: Option<&Evide
             "`{LIVE}`: the socket of a window, from a page of the same origin only; a frame of at most {}; at most {SOCKETS_PER_ADDRESS} sockets from an address and {SOCKETS_PER_PERSON} of a person, and {ADDRESS_QUOTA} new people from an address an hour. What a window may send, and what it receives, is the section on the screens.",
             bytes(MESSAGE_BYTES)
         ),
-        "The page of each screen, at its address, and what it loads: `/runtime.js`, `/app.css`, `/screens`, `/styles`, and `/assets`, the files the program imports, each at an address with the hash of its bytes, served with `nosniff` and a policy that runs nothing in them. A page and `/account` may not be drawn in another site's frame.".to_string(),
+        "The page of each screen, at its address, and what it loads: `/runtime.<hash>.js` and `/runtime.<hash>.wasm`, `/app.css`, `/screens`, `/styles`, and `/assets`, the files the program imports, each at an address with the hash of its bytes, served with `nosniff` and a policy that runs nothing in them. A page and `/account` may not be drawn in another site's frame.".to_string(),
         format!(
             "`{ACCOUNT}`: a person links a device with a code made on another, lists their devices, and signs one out; from a page of the same origin only, at most {} a request, and a code works once, for five minutes.",
             bytes(ACCOUNT_BYTES)

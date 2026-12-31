@@ -1,0 +1,3 @@
+/* What a page says to its person when a call is refused, over the page until it is pressed, as a Skelpy window's. */
+#says { position: fixed; inset: auto 1rem 1rem; z-index: 2147483646; box-sizing: border-box; width: fit-content; max-width: 40rem; margin: 0 auto; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #2b1111; color: #ffe9e4; font: 1rem/1.4 system-ui, sans-serif; cursor: pointer; }
+#says:empty { display: none; }

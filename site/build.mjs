@@ -147,14 +147,14 @@ const raced = compare.raced
 const METHOD = `${DOCS}/compare.md`
 // One measure, drawn as the time each took: the lines in the order they finished, each filled in its true share of
 // the slowest, and Skelpy's the blue one wherever it came. One that never finished is a dashed line that says why.
-function drawn(what, runs, foot) {
-  const most = Math.max(...runs.map((run) => run.micros ?? 0))
+function drawn(what, runs, foot, say = time) {
+  const most = Math.max(...runs.map((run) => run.amount ?? 0))
   const lines = [...runs]
-    .sort((a, b) => (a.micros ?? Infinity) - (b.micros ?? Infinity))
-    .map(({ name, micros, me, never }) => {
-      const share = micros == null ? 1 : micros / most
-      const kind = `${me ? ' bars__lane--me' : ''}${micros == null ? ' bars__lane--never' : ''}`
-      return `<div class="bars__lane${kind}" style="--w:${+(share * 100).toPrecision(3)}%;--k:${+share.toPrecision(2)}"><span>${escape(name)}</span><i></i><b>${micros == null ? escape(never) : time(micros)}</b></div>`
+    .sort((a, b) => (a.amount ?? Infinity) - (b.amount ?? Infinity))
+    .map(({ name, amount, me, never }) => {
+      const share = amount == null ? 1 : amount / most
+      const kind = `${me ? ' bars__lane--me' : ''}${amount == null ? ' bars__lane--never' : ''}`
+      return `<div class="bars__lane${kind}" style="--w:${+(share * 100).toPrecision(3)}%;--k:${+share.toPrecision(2)}"><span>${escape(name)}</span><i></i><b>${amount == null ? escape(never) : say(amount)}</b></div>`
     })
     .join('')
   return `<li data-lit><i class="node"></i><p class="bars__what">${escape(what)}</p>${lines}<p class="bars__x">${foot}</p></li>`
@@ -163,7 +163,7 @@ const counted = (n) => `<b data-count="${n}">${n.toLocaleString('en')}</b>`
 function lanes(programs) {
   return `<ol class="bars bars--race" aria-label="The time a thousand visits took on each stack, with ${raced.shown} visitors at once">${programs
     .map(({ what, at }) => {
-      const runs = at[raced.shown].map(([visits], place) => ({ name: raced.stacks[place], micros: 1e9 / visits, me: place === 0 }))
+      const runs = at[raced.shown].map(([visits], place) => ({ name: raced.stacks[place], amount: 1e9 / visits, me: place === 0 }))
       return drawn(what, runs, `${counted(at[raced.shown][0][0])} visits a second`)
     })
     .join('')}</ol>`
@@ -186,9 +186,9 @@ const stores = compare.stores
 const STORES = `${DOCS}/compare.md#the-stores-side-by-side`
 const ofStores = (values, one) => values.map((value, place) => ({ name: stores.names[place], me: place === 0, ...one(value) }))
 function storeLanes() {
-  const written = ofStores(stores.commits[1], (commits) => ({ micros: 1e6 / commits }))
-  const read = ofStores(stores.read.half, (micros) => ({ micros }))
-  const gone = ofStores(stores.erased[stores.shown], ([erase, clean, left]) => (left ? { never: 'not yet' } : { micros: (erase + (clean ?? 0)) * 1000 }))
+  const written = ofStores(stores.commits[1], (commits) => ({ amount: 1e6 / commits }))
+  const read = ofStores(stores.read.half, (micros) => ({ amount: micros }))
+  const gone = ofStores(stores.erased[stores.shown], ([erase, clean, left]) => (left ? { never: 'not yet' } : { amount: (erase + (clean ?? 0)) * 1000 }))
   return `<ol class="bars bars--race" aria-label="The time each store took: to make a commit durable, to read an event by its number, and to have nothing of an erased person in its files">${[
     drawn('One commit, made durable on the disk', written, `${counted(stores.commits[1][0])} commits a second`),
     drawn('One event read by its number, in a log of a million', read, `${counted(stores.read.second[0])} reads a second`),
@@ -222,18 +222,56 @@ function storesRaced() {
   return `${storeLanes()}<p class="fine">${storesFine} <a href="${STORES}">The method, and what each store was asked</a>.</p>${storesTable()}<p class="fine">Under a person erased, what the store then needs to take the bytes off its disk: a checkpoint of its log for SQLite, a vacuum and a checkpoint for PostgreSQL, a scavenge for KurrentDB, which was EventStoreDB. Skelpy seals what is a person's with their key and deletes the key.</p>`
 }
 
+// The screens side by side, the second part of step E5 (docs/compare.md): the pages of Skelpy beside the same pages
+// written for React, Vue, and Svelte, in one browser. The numbers are those `compare/pages/table.ts --json` writes,
+// each found by its key, and the lines each side wrote.
+const screens = compare.screens
+const SCREENS = `${DOCS}/compare.md#the-screens-side-by-side`
+const ofScreen = (program, key) => screens.programs.find((one) => one.program === program).rows.find((row) => row.key === key).values
+const sided = (values, times = 1) => values.map((value, place) => ({ name: screens.sides[place], amount: value * times, me: place === 0 }))
+const withUnit = (unit) => (amount) => `${amount.toLocaleString('en')} ${unit}`
+function screenLanes() {
+  const written = screens.sides.map((_, place) => Object.values(screens.lines).reduce((sum, lines) => sum + lines[place], 0))
+  const [reached, sent, worked] = [ofScreen('booking', 'change_0_last_ms'), ofScreen('teams', 'first_kb'), ofScreen('teams', 'change_1_thread_us')]
+  return `<ol class="bars bars--race" aria-label="Skelpy beside React, Vue, and Svelte: the lines written for three screens, the time from a click to every other window, what a first visit downloads, and the work of a window for one changed row">${[
+    drawn('The lines written for the screens of three programs, the socket with them', sided(written), `${counted(written[0])} lines, none for the socket`, withUnit('lines')),
+    drawn('From a click in one window to the last of seven others, painted', sided(reached, 1000), `<b>${reached[0]}</b> ms on bookings`),
+    drawn('Everything a first visit downloads', sided(sent), `<b>${sent[0]}</b> KB, the window in them`, withUnit('KB')),
+    drawn('One row changed in a list of a hundred: the main thread of a window that shows it', sided(worked), `<b>${+(worked[0] / 1000).toPrecision(3)}</b> ms of work`),
+  ].join('')}</ol>`
+}
+// Every measure of the screens, a table for each program, as the document says them.
+function screensTable() {
+  const head = screens.sides.map((name, place) => `<th scope="col"${place ? '' : ' class="me"'}>${escape(name)}</th>`).join('')
+  return screens.programs
+    .map(({ program, rows }) => {
+      const body = rows
+        .map(({ name, values }) => `<tr><th scope="row">${escape(name[0].toUpperCase() + name.slice(1))}</th>${values.map((value, place) => `<td${place ? '' : ' class="me"'}><b>${value == null ? '' : value.toLocaleString('en')}</b></td>`).join('')}</tr>`)
+        .join('')
+      return `<h3 class="races__rest">Every number of ${escape(program)}</h3><div class="scroll"><table class="table table--raced"><thead><tr><th scope="col">Middle of three runs</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`
+    })
+    .join('')
+}
+const screensFine = `Each line fills in its true share of the longest, the middle of three runs on ${screens.when} in ${screens.browser}. A page of a framework is served by the Node.js port with PostgreSQL and a page of Skelpy by Skelpy, so the time from a click to another window has each server in it.`
+function screensRaced() {
+  return `${screenLanes()}<p class="fine">${screensFine} <a href="${SCREENS}">The method, how each page is written, and what the three do not do</a>.</p>${screensTable()}<p class="fine">The time of a main thread is the browser's own count of it, with script, style, layout, and paint. The phone is a network of 1.6 Mbit/s and a processor four times slower, as Lighthouse tries a page.</p>`
+}
+
 // How fast a piece runs beside the others: the back end and the store were raced, and their pages draw it. The others
 // have not been, and their pages say so in words: what will be measured, against whom, and that no number is drawn
 // until one exists.
 const pieceNames = { language: 'The language', ...Object.fromEntries(modules.map(({ path, name }) => [path.slice(0, -1), `Skelpy ${name}`])) }
 const list = (names) => `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`
-const ran = ['backend', 'database']
+const ran = ['backend', 'database', 'frontend']
 function race(piece) {
   if (piece === 'backend') {
     return `<div class="ran"><h3>Raced, ${raced.when}</h3><p>The table above is about what comes in the box. This is how fast it runs: the same program written again by hand on each stack, the same checks passed by all four, and one load on one machine. Every number is published, the ones we lose too.</p>${lanes(raced.programs.slice(0, 1))}<p class="fine">The time a thousand visits took with ${raced.shown} guests at once, the middle of three runs. <a href="${BASE}performance/#race">All three programs →</a> <a href="${METHOD}">How it was measured →</a></p></div>`
   }
   if (piece === 'database') {
     return `<div class="ran"><h3>Raced, ${stores.when}</h3><p>The table above is about what comes in the box. This is how fast it runs: the same events written, the same event read, and the same person erased, in each store, with every answer on the disk before it counts. Every number is published, the ones we lose too.</p>${storeLanes()}<p class="fine">${storesFine} <a href="${BASE}performance/#stores">Every number →</a> <a href="${STORES}">How it was measured →</a></p></div>`
+  }
+  if (piece === 'frontend') {
+    return `<div class="ran"><h3>Raced, ${screens.when}</h3><p>The table above is about what comes in the box. This is how it runs: the same three screens written again for React, Vue, and Svelte, the same 36 actions checked on all four, and one browser. Every number is published, the ones we lose too.</p>${screenLanes()}<p class="fine">${screensFine} <a href="${BASE}performance/#screens">Every number →</a> <a href="${SCREENS}">How it was measured →</a></p></div>`
   }
   const { with: others, race: measures } = compare.pieces[piece]
   return `<div class="soon"><p class="soon__state">Not measured yet</p><div><h3>Speed against ${escape(list(others))}</h3><p>The table above is about what comes in the box. How fast it runs beside the others is a race nobody has run, so there is no number to show you here, and we will not draw one we did not measure. When it is run, on one machine and under one load, this is what gets measured. Every number is published, the ones we lose too.</p><ul class="ticks">${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><p><a href="${BASE}performance/">What is measured today →</a></p></div></div>`
@@ -300,6 +338,7 @@ function fill(html) {
     .replace(/\{\{record:(\w+)\}\}/g, (_, part) => record(part))
     .replace(/\{\{races\}\}/g, races)
     .replace(/\{\{stores\}\}/g, storesRaced)
+    .replace(/\{\{screens\}\}/g, screensRaced)
     .replace(/\{\{measured(?::([\d,-]+))?\}\}/g, (_, which) => measured(which))
     .replace(/\{\{modules(?::(\w+))?\}\}/g, (_, here) => stops(here))
     .replace(/\{\{(coming|state):(\w+)\}\}/g, (_, how, piece) => tag(piece, how))

@@ -1,0 +1,14 @@
+{
+  "name": "pages-vue",
+  "private": true,
+  "description": "The screens of projects/ in Vue, for the screens side by side of docs/compare.md",
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "dependencies": {
+    "vue": "3.5.48"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "6.1.2",
+    "vite": "8.4.6"
+  }
+}

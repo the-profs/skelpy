@@ -1,0 +1,12 @@
+{
+  "name": "pages-svelte",
+  "private": true,
+  "description": "The screens of projects/ in Svelte, for the screens side by side of docs/compare.md",
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "devDependencies": {
+    "@sveltejs/vite-plugin-svelte": "7.4.0",
+    "svelte": "5.64.0",
+    "vite": "8.4.6"
+  }
+}

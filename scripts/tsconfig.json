@@ -15,6 +15,6 @@
     "types": ["node"],
     "paths": { "playwright": ["./node_modules/playwright"], "typescript": ["./node_modules/typescript"] }
   },
-  "include": ["**/*.ts", "../measure/**/*.ts", "../projects/*/browser.ts"],
+  "include": ["**/*.ts", "../measure/**/*.ts", "../projects/*/browser.ts", "../compare/pages/*.ts"],
   "exclude": ["node_modules", "../measure/work", "../measure/reference"]
 }

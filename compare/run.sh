@@ -8,6 +8,7 @@
 #   compare/run.sh table                      the tables of what the loads measured
 #   compare/run.sh all                        build, check, load, table
 #   compare/run.sh stores                     the stores side by side: compare/store/results.jsonl, and its tables
+#   compare/run.sh pages [program]            the screens side by side: compare/pages/results.jsonl, and its tables
 #
 # A program is booking, teams, or courses, and a stack skelpy, node, phoenix, or axum; all of them when none is said.
 #
@@ -28,6 +29,13 @@
 # STORES_EVENTS how many events the log read holds (1000000) and STORES_READS how many of them are read (20000);
 # STORES_HISTORY how many notes the person erased wrote (1000,10000,100000); and COMPARE_ROUNDS how many times each
 # is run (3).
+#
+# The screens are Skelpy's and the same pages written for React, Vue, and Svelte, each served by the port for Node.js
+# (compare/pages/). They need cargo, node with npm, python3, the PostgreSQL above, and the Chromium of the Playwright
+# that scripts/ installs. PAGES_VISITS is how many times each visit is made (7), PAGES_PHONE how many on a phone's
+# network (3), PAGES_WINDOWS how many windows are open through the changes (8), PAGES_TRIPS how many changes of each
+# kind are timed and as many again counted for their work (20), after PAGES_WARM that are neither (5), and
+# COMPARE_ROUNDS how many times each side is measured (3), another side first in each round.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -46,7 +54,11 @@ stacks=${3:-skelpy node phoenix axum}
 port() {
   local program stack
   case $1 in booking) program=0 ;; teams) program=10 ;; courses) program=20 ;; *) echo "$1 is no program" >&2; exit 2 ;; esac
-  case $2 in skelpy) stack=1 ;; node) stack=2 ;; phoenix) stack=3 ;; axum) stack=4 ;; *) echo "$2 is no stack" >&2; exit 2 ;; esac
+  case $2 in
+  skelpy) stack=1 ;; node) stack=2 ;; phoenix) stack=3 ;; axum) stack=4 ;;
+  react) stack=5 ;; vue) stack=6 ;; svelte) stack=7 ;;
+  *) echo "$2 is no stack" >&2; exit 2 ;;
+  esac
   echo $((${COMPARE_PORT:-4400} + program + stack))
 }
 
@@ -55,14 +67,21 @@ module() {
   case $1 in booking) echo Booking ;; teams) echo Teams ;; courses) echo Courses ;; esac
 }
 
-build() {
-  (cd "$root" && cargo build --release --locked -p skelpy -p skelpy-compare)
+# The server of each program, built by the skelpy of this checkout.
+build_skelpy() {
   for program in $programs; do
     rm -rf "$work/skelpy/$program"
     mkdir -p "$work/skelpy"
     cp -R "$root/projects/$program" "$work/skelpy/$program"
     rm -rf "$work/skelpy/$program/dist"
     (cd "$work/skelpy/$program" && "$target/release/skelpy" build --host)
+  done
+}
+
+build() {
+  (cd "$root" && cargo build --release --locked -p skelpy -p skelpy-compare)
+  build_skelpy
+  for program in $programs; do
     (cd "$root/compare/$program/node" && npm ci --silent)
     (cd "$root/compare/$program/phoenix" && MIX_ENV=prod mix do deps.get --only prod + release --overwrite --quiet)
     (cd "$root/compare/$program/axum" && CARGO_TARGET_DIR="$target/compare-axum" cargo build --release --locked)
@@ -92,7 +111,7 @@ down() {
   fi
   rm -f "$file"
   case $2 in
-  node | phoenix)
+  node | phoenix | react | vue | svelte)
     PGOPTIONS=--client-min-messages=warning psql -q -d postgres \
       -c "drop database if exists $1_$2 with (force)" -c "drop database if exists $1_$2_registry with (force)" || true
     ;;
@@ -134,14 +153,18 @@ db.executescript(open(sys.argv[2]).read())' "$data/registry.db" "$root/projects/
       exec env "${said[@]}" ./"$program"-* >"$log" 2>&1
     ) &
     ;;
-  node)
-    fresh "${program}_node"
-    psql -q -d "${program}_node" -f "$root/compare/$program/node/schema.sql"
+  # The port for Node.js, alone or serving the pages written for a framework, the folder PAGES names.
+  node | react | vue | svelte)
+    fresh "${program}_$stack"
+    psql -q -d "${program}_$stack" -f "$root/compare/$program/node/schema.sql"
     if [ "$program" = courses ]; then
-      fresh courses_node_registry
-      psql -q -d courses_node_registry -f "$root/compare/courses/node/registry.sql"
+      fresh "courses_${stack}_registry"
+      psql -q -d "courses_${stack}_registry" -f "$root/compare/courses/node/registry.sql"
     fi
-    said=(DATABASE_URL="$postgres/${program}_node" REGISTRY_URL="$postgres/${program}_node_registry")
+    said=(DATABASE_URL="$postgres/${program}_$stack" REGISTRY_URL="$postgres/${program}_${stack}_registry")
+    if [ "$stack" != node ]; then
+      said+=(PAGES="$root/compare/pages/$stack/dist/$program")
+    fi
     (
       cd "$root/compare/$program/node"
       exec env "${said[@]}" OPERATOR_KEY="$key" PORT="$port" node server.mjs >"$log" 2>&1
@@ -355,12 +378,65 @@ stores() {
   "$tool" table "$file"
 }
 
+# A side of the screens, as compare/pages/sides.ts reads it: where its page is, and how its operator is reached.
+side() {
+  case $2 in
+  skelpy) echo "skelpy:$(port "$1" skelpy):$(ls "$work/skelpy/$1/dist/$1"-*):$work/data/$1-skelpy" ;;
+  *) echo "$2:$(port "$1" "$2"):$key" ;;
+  esac
+}
+
+pages() {
+  local file=$root/compare/pages/results.jsonl sides="skelpy react vue svelte" said failed=0 order
+  (cd "$root" && cargo build --release --locked -p skelpy)
+  build_skelpy
+  [ -d "$root/scripts/node_modules" ] || npm ci --silent --prefix "$root/scripts"
+  for program in $programs; do
+    (cd "$root/compare/$program/node" && npm ci --silent)
+  done
+  for framework in react vue svelte; do
+    (cd "$root/compare/pages/$framework" && npm ci --silent)
+    for program in $programs; do
+      (cd "$root/compare/pages/$framework" && PROGRAM=$program npx vite build --logLevel warn)
+    done
+  done
+  # The four sides of a program do the same things, and must show the same after each, before any is measured.
+  for program in $programs; do
+    said=()
+    for stack in $sides; do
+      up "$program" "$stack"
+      said+=("$(side "$program" "$stack")")
+    done
+    node "$root/compare/pages/check.ts" "$program" "${said[@]}" || failed=1
+    for stack in $sides; do
+      down "$program" "$stack"
+    done
+  done
+  [ $failed = 0 ] || return 1
+  : >"$file"
+  order=$sides
+  for round in $(seq "${COMPARE_ROUNDS:-3}"); do
+    for program in $programs; do
+      for stack in $order; do
+        up "$program" "$stack"
+        echo "== round $round: the screens of $program on $stack" >&2
+        node "$root/compare/pages/measure.ts" "$program" "$(side "$program" "$stack")" >>"$file"
+        down "$program" "$stack"
+      done
+    done
+    # Another side is measured first in each round, so what the machine does with time is not one side's.
+    order="${order#* } ${order%% *}"
+  done
+  node "$root/compare/pages/table.ts" "$file"
+}
+
 case ${1:-} in
 build) build ;;
 check) check ;;
 load) load ;;
 table) table ;;
 stores) stores ;;
+pages) pages ;;
 all)
   build
   check
@@ -368,7 +444,7 @@ all)
   table
   ;;
 *)
-  sed -n '2,30p' "$0" | sed 's/^# \{0,1\}//'
+  awk 'NR > 1 && /^set / { exit } NR > 1 { sub(/^# ?/, ""); print }' "$0"
   exit 2
   ;;
 esac

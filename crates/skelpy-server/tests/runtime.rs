@@ -51,14 +51,30 @@ fn the_runtime_is_sent_compressed_as_the_browser_takes_it() {
     let server = serve(vec![world], options, None).expect("it listens");
     let port = server.port;
 
-    let (head, script) = get(port, "/runtime.js", "identity");
+    // The page names the script and asks for the module beside it, each at an address with the hash of its bytes.
+    let (_, html) = get(port, "/", "identity");
+    let html = String::from_utf8(html).expect("text");
+    assert!(html.contains(&format!("<script src=\"{}\"></script>", page::RUNTIME)), "{html}");
+    assert!(html.contains(&format!("<link rel=\"preload\" href=\"{}\" as=\"fetch\"", page::MODULE)), "{html}");
+    let hashed = |address: &str, kind: &str| {
+        let hash = address.strip_prefix("/runtime.").and_then(|rest| rest.strip_suffix(kind)).unwrap_or("");
+        hash.len() == 12 && hash.bytes().all(|b| b.is_ascii_hexdigit())
+    };
+    assert!(hashed(page::RUNTIME, ".js"), "{}", page::RUNTIME);
+    assert!(hashed(page::MODULE, ".wasm"), "{}", page::MODULE);
+
+    let (head, script) = get(port, page::RUNTIME, "identity");
     assert!(head.starts_with("http/1.1 200"), "{head}");
     assert!(head.contains("content-type: text/javascript"), "{head}");
+    assert!(head.contains("cache-control: public, max-age=31536000, immutable"), "{head}");
     assert!(!head.contains("content-encoding"), "{head}");
     let script = String::from_utf8(script).expect("text");
     assert!(script.contains(page::MODULE), "the script loads the module at its address");
-    let hash = page::MODULE.strip_prefix("/runtime.").and_then(|rest| rest.strip_suffix(".wasm")).unwrap_or("");
-    assert!(hash.len() == 12 && hash.bytes().all(|b| b.is_ascii_hexdigit()), "{}", page::MODULE);
+    // The runtime of another build is not there, and is not answered with the page, which is no script.
+    let (head, _) = get(port, "/runtime.000000000000.js", "identity");
+    assert!(head.starts_with("http/1.1 404"), "{head}");
+    let (head, _) = get(port, "/runtime.js", "identity");
+    assert!(head.starts_with("http/1.1 404"), "{head}");
 
     let (head, module) = get(port, page::MODULE, "");
     assert!(head.contains("content-type: application/wasm"), "{head}");
@@ -75,13 +91,13 @@ fn the_runtime_is_sent_compressed_as_the_browser_takes_it() {
     assert_eq!(unpacked, module);
     assert!(packed.len() * 3 < module.len() * 2, "Brotli takes a third off at least");
 
-    let (head, packed) = get(port, "/runtime.js", "gzip;q=1, br;q=0");
+    let (head, packed) = get(port, page::RUNTIME, "gzip;q=1, br;q=0");
     assert!(head.contains("content-encoding: gzip"), "{head}");
     let mut unpacked = String::new();
     flate2::read::GzDecoder::new(packed.as_slice()).read_to_string(&mut unpacked).expect("gzip");
     assert_eq!(unpacked, script);
 
-    let (head, _) = get(port, "/runtime.js", "*;q=0");
+    let (head, _) = get(port, page::RUNTIME, "*;q=0");
     assert!(!head.contains("content-encoding"), "{head}");
     let _ = std::fs::remove_dir_all(&dir);
 }

@@ -181,7 +181,7 @@ fn a_server_goes_on_whatever_its_sockets_send() {
             let method = draw.pick(&["GET", "POST", "HEAD", "PUT", "DELETE", "OPTIONS", "BREW"]);
             let path = draw.pick(&[
                 "/", "/Home", "/Home/%ff%fe", "/account", "/operator", "/live", "/gate/x", "/cluster/call", "/.skelpy/x",
-                "/runtime.js", "//", "/%2e%2e/%2e%2e/etc/passwd", "/a?b=%zz&&", "/\u{7f}",
+                skelpy_server::page::RUNTIME, "//", "/%2e%2e/%2e%2e/etc/passwd", "/a?b=%zz&&", "/\u{7f}",
             ]);
             let length = draw.below(5000);
             let body: Vec<u8> = (0..length).map(|_| u8::try_from(draw.below(256)).expect("a byte")).collect();

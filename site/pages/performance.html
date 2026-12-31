@@ -82,7 +82,7 @@
         <li data-lit><i class="node"></i><h3>A thread for each core {{state:e2}}</h3><span class="tag">E2</span><p>Domains placed on cores as on nodes, with nothing locked between them. Calls that compute before they write: 12,900 a second on one core, 23,900 on four.</p></li>
         <li data-lit><i class="node"></i><h3>A disk that never stops the server {{state:e3}}</h3><span class="tag">E3</span><p>Measured first: <code>io_uring</code> is not faster for a log, so it is not built. Built: a log that opens in a fifth less time; checkpoints written while calls go on, so the longest stop went from 248 ms to 10 ms; and commits written over room made ahead of them, so a turn waits a third less for its disk.</p></li>
         <li data-lit><i class="node"></i><h3>The comparison {{state:e4}}</h3><span class="tag">E4</span><p>Three programs written again on three other stacks, and one load for all four. The load found what no bench had: a forget that wrote the log again, messages that each waited for the disk, walks that read every row. All fixed before the numbers below were taken.</p></li>
-        <li data-lit><i class="node"></i><h3>Each module beside its own kind {{state:e5}}</h3><span class="tag">E5</span><p>Skelpy Store beside SQLite, PostgreSQL, and KurrentDB is measured. It found a read that took the whole index of its segment, 420 µs where it now takes 5, and a forget that slowed with the square of what a person wrote. The screens beside React, Vue, and Svelte are next.</p></li>
+        <li data-lit><i class="node"></i><h3>Each module beside its own kind {{state:e5}}</h3><span class="tag">E5</span><p>Skelpy Store beside SQLite, PostgreSQL, and KurrentDB is measured. It found a read that took the whole index of its segment, 420 µs where it now takes 5, and a forget that slowed with the square of what a person wrote. Skelpy Front beside React, Vue, and Svelte is measured too. It found a script that every visit downloaded again, 13.6 KB where 1.2 comes now, and a window half a second late on a phone.</p></li>
         <li data-lit><i class="node"></i><h3>Machine code {{state:machine}}</h3><span class="tag">J3</span><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></li>
       </ol>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
@@ -116,6 +116,22 @@
       </div>
       <div class="ind">
         {{stores}}
+      </div>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
+    </div>
+  </div>
+</section>
+
+<section class="sec" id="screens">
+  <div class="wrap">
+    <div class="in">
+      <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
+      <div class="head head--split ind rise">
+        <h2 class="rise__l">One screen. Three frameworks. The same clicks.</h2>
+        <p class="lead rise__b">Skelpy Front beside React, Vue, and Svelte: the same three screens, the same 36 actions checked on all four, and one browser. A screen in Skelpy is the shortest to write, with nothing written for the socket, and a change reaches every other window as soon as with the three. But the window a first visit downloads is the heaviest of the four by far, and it works harder on every change. Those are the two numbers we are chasing.</p>
+      </div>
+      <div class="ind">
+        {{screens}}
       </div>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>

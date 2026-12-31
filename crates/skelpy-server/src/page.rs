@@ -16,8 +16,9 @@ pub const ACCOUNT: &str = "/account";
 pub const SCREENS: &str = "/screens";
 /// The stylesheet of a package.
 pub const STYLES: &str = "/styles";
-/// The runtime of a window.
-pub const RUNTIME: &str = "/runtime.js";
+/// The script of a page, which loads the window: at an address with the hash of its bytes, as [`MODULE`] is, kept
+/// by a browser as long as it is the same. The page, which no cache keeps, is what says where it is.
+pub const RUNTIME: &str = env!("SKELPY_RUNTIME_SCRIPT");
 /// The program's stylesheet.
 pub const SHEET: &str = "/app.css";
 /// A file a view imports.
@@ -161,7 +162,10 @@ pub fn page_html(prog: &Program, sheets: &[Sheet]) -> String {
     let title = title.replace('&', "&amp;").replace('<', "&lt;");
     let lang = prog.language.as_ref().map(|language| format!("<html lang=\"{language}\">")).unwrap_or_default();
     let zones = if prog.window_zones() { format!(" data-zones=\"{ZONES_AT}\"") } else { String::new() };
-    let mut preload = String::new();
+    // The window is asked for as the page is read, beside the script that loads it and not after it: the script finds
+    // it on its way, or there.
+    let mut preload =
+        format!("<link rel=\"preload\" href=\"{MODULE}\" as=\"fetch\" type=\"application/wasm\" crossorigin>");
     for href in fonts {
         let kind = asset_type(href).unwrap_or("font/woff2");
         let _ = write!(preload, "<link rel=\"preload\" href=\"{href}\" as=\"font\" type=\"{kind}\" crossorigin>");

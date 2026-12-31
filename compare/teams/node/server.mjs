@@ -7,6 +7,7 @@ import crypto from 'node:crypto'
 import http from 'node:http'
 import pg from 'pg'
 import { WebSocketServer } from 'ws'
+import { served } from '../../pages/serve.mjs'
 
 const port = Number(process.env.PORT ?? 4000)
 const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: Number(process.env.POOL ?? 16) })
@@ -271,9 +272,8 @@ async function personOf(cookie) {
   return made.rows[0]?.id ?? (await pool.query(known([device]))).rows[0].id
 }
 
-const server = http.createServer((request, response) => {
-  response.writeHead(404).end()
-})
+// What is not the socket is the page, when the port was given one to serve: the folder PAGES names.
+const server = http.createServer(served(process.env.PAGES))
 
 server.on('upgrade', async (request, socket, head) => {
   try {

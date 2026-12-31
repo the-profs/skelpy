@@ -284,10 +284,10 @@ pub fn run(args: &Parsed) -> End {
         }
     }
     let html = page::page_html(&prog, &[]);
-    // The browser's runtime, its module at the name of its address.
+    // The browser's runtime, its script and its module each at the name of its address.
     let module = page::MODULE.trim_start_matches('/');
     let mut files = vec![
-        ("runtime.js", page::RUNTIME_JS.plain),
+        (page::RUNTIME.trim_start_matches('/'), page::RUNTIME_JS.plain),
         (module, page::RUNTIME_WASM.plain),
         ("index.html", html.as_bytes()),
         ("app.sky", source.as_bytes()),
