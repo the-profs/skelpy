@@ -424,13 +424,15 @@ mod tests {
             let held = fs::read(&path).expect("the file reads");
             assert!(if stop <= whole + 1 { held == old } else { held == new }, "stopped at change {stop}");
         }
-        // A disk that is full takes no piece of it.
+        // A disk that is full takes a part of the first it is given, a piece where a file is written in pieces, and
+        // no more.
         let path = dir.join("no-room");
         refuse(Some(Refusal::Room));
         assert!(write_file(&path, &new).is_err());
         assert_eq!(steps(), 2);
         refuse(None);
-        assert!(fs::read(&path).expect("it reads").len() < PIECE);
+        let first = if IN_PIECES { PIECE } else { new.len() };
+        assert!(fs::read(&path).expect("it reads").len() < first);
         fs::remove_dir_all(&dir).expect("the folder goes");
     }
 
