@@ -56,6 +56,7 @@
     { "what": "Putting a row in the middle of a list of 100,000", "before": 15000, "now": 12 },
     { "what": "Six reads of a service that answers in 0.6 s", "before": 3600000, "now": 610000 },
     { "what": "The longest stop of a server for a checkpoint, with 100,000 rows or more", "before": 248000, "now": 10000 },
-    { "what": "The same stop, with the values of 200,000 people in the log", "before": 384000, "now": 31000 }
+    { "what": "The same stop, with the values of 200,000 people in the log", "before": 384000, "now": 31000 },
+    { "what": "A turn of a server made durable on its disk, at the median", "before": 470, "now": 320 }
   ]
 }

@@ -155,7 +155,8 @@ function races() {
 const time = (micros) => (micros >= 1e6 ? `${+(micros / 1e6).toPrecision(3)} s` : micros >= 1000 ? `${+(micros / 1000).toPrecision(3)} ms` : `${micros} µs`)
 
 // What Skelpy measured of itself, before a change and after it, as the changelog says it. Each pair is drawn to its
-// own scale: the long bar is the time before. A page asks for all of them, or for some by their place in the list,
+// own scale: the long bar is the time before. A gap of twice or more is said in times, a smaller one in the part of
+// the time it took away, since "1× faster" says nothing. A page asks for all of them, or for some by their place in the list,
 // `2`, `3-4`, or `6,4,8-9`, in the order it names them.
 function measured(which) {
   const all = compare.measured
@@ -167,8 +168,8 @@ function measured(which) {
   return `<ol class="bars" aria-label="Skelpy measured against itself, before and after a change">${places
     .map((place) => all[place - 1])
     .map(({ what, before, now, under }) => {
-      const times = Math.round(before / now)
-      return `<li data-lit style="--to:${+((now / before) * 100).toPrecision(2)}%;--k:${+(now / before).toPrecision(2)}"><i class="node"></i><p class="bars__what">${escape(what)}</p><div class="bars__was"><i></i><span>${time(before)} before</span></div><div class="bars__now"><i></i><span>${under ? 'under ' : ''}${time(now)} now</span></div><p class="bars__x">${under ? 'over ' : ''}<b data-count="${times}">${times.toLocaleString('en')}</b>× faster</p></li>`
+      const [gap, unit] = before / now >= 2 ? [Math.round(before / now), '× faster'] : [Math.round((1 - now / before) * 100), '% less time']
+      return `<li data-lit style="--to:${+((now / before) * 100).toPrecision(2)}%;--k:${+(now / before).toPrecision(2)}"><i class="node"></i><p class="bars__what">${escape(what)}</p><div class="bars__was"><i></i><span>${time(before)} before</span></div><div class="bars__now"><i></i><span>${under ? 'under ' : ''}${time(now)} now</span></div><p class="bars__x">${under ? 'over ' : ''}<b data-count="${gap}">${gap.toLocaleString('en')}</b>${unit}</p></li>`
     })
     .join('')}</ol>`
 }
