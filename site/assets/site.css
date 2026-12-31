@@ -489,6 +489,26 @@ html.wired .bars li.is-on .bars__now i { transition: transform calc(2.4s * var(-
 .bars__now span { color: var(--ink); font-weight: 600; }
 .bars__x { grid-column: 2; grid-row: 2 / 4; align-self: center; font: 600 1.0625rem/1 var(--body); color: var(--ink-2); white-space: nowrap; }
 .bars__x b { font: 800 clamp(2.2rem, 4vw, 3.4rem)/1 var(--display); letter-spacing: -.03em; color: var(--blue); font-variant-numeric: tabular-nums; }
+/* the race of the comparison: a lane for each stack, as long as its share of the slowest, Skelpy's the blue one */
+.bars__lane { grid-column: 1; display: grid; grid-template-columns: 13.5em minmax(0, 1fr) 4.6em; align-items: center; gap: 12px; min-height: 22px; font: 400 .8125rem/1 var(--mono); color: var(--ink-2); white-space: nowrap; }
+.bars__lane i { display: block; width: max(var(--w), 5px); height: 16px; border-radius: 0 4px 4px 0; background: #c3cee6; transform-origin: left; transition: transform .3s; }
+.bars__lane b { font-weight: 400; text-align: right; font-variant-numeric: tabular-nums; }
+html.wired .bars li.is-on .bars__lane i { transition: transform calc(2.4s * var(--k)) linear; }
+.bars__lane--me i { background: var(--blue); }
+.bars__lane--me span, .bars__lane--me b { color: var(--ink); font-weight: 600; }
+.bars--race .bars__x { grid-row: 2 / 6; }
+.bars--race + .fine { margin-bottom: 28px; }
+.table--raced td { white-space: nowrap; }
+.table--raced td b { display: block; color: var(--ink); font-variant-numeric: tabular-nums; }
+.table--raced td span { font: 400 .78rem/1.5 var(--mono); }
+.table--raced thead th.me { background: var(--blue); color: #fff; }
+.table--raced td.me { background: #eaf0fe; }
+.table--raced td.me b { color: var(--blue-ink); }
+.races__rest { margin: 44px 0 16px; }
+.ran { position: relative; z-index: 2; margin-top: 36px; }
+.ran h3 { margin-bottom: 8px; }
+.ran > p:not(.fine) { color: var(--ink-2); font-size: 1.0625rem; max-width: 46em; margin-bottom: 26px; }
+.ran .bars { margin-bottom: 14px; }
 html.wired .bars li:not(.is-on) i:not(.node) { transform: scaleX(0); }
 html.wired .bars li:not(.is-on) .node { background: var(--paper); }
 html.wired .bars li:not(.is-on) .bars__what { color: var(--ink-2); }
@@ -1208,6 +1228,9 @@ html.wired .steps--road li.done:not(.is-on) h4 { color: var(--ink-2); }
   .bars .node { left: 0; top: 14px; }
   .bars__what { padding-left: 24px; }
   .bars__x { grid-column: 1; grid-row: auto; padding-left: 24px; margin-top: 2px; }
+  .bars--race .bars__x { grid-row: auto; }
+  .bars__lane { grid-template-columns: minmax(0, 1fr) 4.6em; row-gap: 4px; }
+  .bars__lane span { grid-column: 1 / -1; padding-left: 24px; }
   .speed__foot { padding-left: 0; }
   .bus { height: auto; margin-bottom: 32px; }
   .bus__sockets { position: static; display: grid; gap: 12px; }

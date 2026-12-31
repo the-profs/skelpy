@@ -46,6 +46,28 @@
       "race": ["Commits made durable per second", "One event read by its number, in a log of a million", "A person erased, however long the history"]
     }
   },
+  "raced": {
+    "when": "31 December 2026",
+    "shown": "16",
+    "stacks": ["Skelpy", "Node.js + PostgreSQL", "Phoenix + PostgreSQL", "Rust, axum + SQLite"],
+    "programs": [
+      { "program": "booking", "what": "Evening bookings for a restaurant", "at": {
+        "1": [[549, 1.34, 149], [508, 1.68, 303], [276, 3.99, 324], [881, 0.93, 9]],
+        "16": [[2104, 0.66, 296], [1513, 1.32, 332], [1300, 2.53, 324], [4133, 0.44, 21]],
+        "64": [[2459, 0.66, 351], [1292, 1.48, 336], [1063, 3.19, 334], [4382, 0.46, 38]]
+      } },
+      { "program": "teams", "what": "Companies and their projects", "at": {
+        "1": [[603, 1.21, 106], [524, 1.52, 278], [249, 3.11, 321], [783, 0.90, 9]],
+        "16": [[1864, 0.70, 128], [1746, 1.17, 338], [1280, 2.45, 323], [3071, 0.63, 26]],
+        "64": [[2385, 0.64, 156], [1786, 1.22, 340], [1327, 2.53, 340], [3308, 0.65, 48]]
+      } },
+      { "program": "courses", "what": "A school, its courses and its registry", "at": {
+        "1": [[411, 1.78, 148], [494, 2.45, 322], [236, 6.07, 349], [717, 1.23, 14]],
+        "16": [[1190, 1.07, 249], [1320, 1.68, 358], [948, 3.51, 357], [2694, 0.69, 28]],
+        "64": [[1402, 1.09, 278], [1248, 1.73, 356], [842, 4.01, 366], [3170, 0.64, 48]]
+      } }
+    ]
+  },
   "measured": [
     { "what": "Adding a line to an order that holds 5,000", "before": 2000, "now": 7 },
     { "what": "A sum over the 1,000 rows of one order", "before": 137, "now": 6 },
@@ -57,6 +79,9 @@
     { "what": "Six reads of a service that answers in 0.6 s", "before": 3600000, "now": 610000 },
     { "what": "The longest stop of a server for a checkpoint, with 100,000 rows or more", "before": 248000, "now": 10000 },
     { "what": "The same stop, with the values of 200,000 people in the log", "before": 384000, "now": 31000 },
-    { "what": "A turn of a server made durable on its disk, at the median", "before": 470, "now": 320 }
+    { "what": "A turn of a server made durable on its disk, at the median", "before": 470, "now": 320 },
+    { "what": "A person forgotten by a server that is asked much", "before": 63000, "now": 8600 },
+    { "what": "A book lent, found among 100,000 loans", "before": 3900, "now": 15 },
+    { "what": "A message marked done, with 8,000 rows of people's values in the state", "before": 5500, "now": 10 }
   ]
 }

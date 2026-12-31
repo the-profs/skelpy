@@ -1,6 +1,6 @@
-<!--{"path":"performance/","crumb":"Speed","title":"Skelpy performance: benchmarks, comparisons and the race ahead","description":"How fast Skelpy is, measured in the open: real numbers from its runtime and store, how each piece compares with React, Node.js, Phoenix, Rust and PostgreSQL, and the benchmarks to come."}-->
+<!--{"path":"performance/","crumb":"Speed","title":"Skelpy performance: benchmarks and the race against Node.js, Phoenix and Rust","description":"How fast Skelpy is, measured in the open: real numbers from its runtime and store, and the same programs raced against Node.js, Phoenix and Rust under one load, every number published."}-->
 <!-- The idea of this page: the length of a line is time. The same work goes the long way, pale and slow, and the short
-     way; every race on the page runs in its true proportion, and what is not built yet is drawn pale. -->
+     way; every race on the page runs in its true proportion, and what is not built yet says so. -->
 <section class="hero hero--page">
   <div class="wrap">
     <div class="in hero__grid">
@@ -64,7 +64,7 @@
         <li data-lit><i class="node"></i><h3>Commits that share the disk</h3><p>The commits of one turn wait for the disk once, together, and every one of them is durable before its answer is sent.</p></li>
         <li data-lit><h3>Bounded by construction</h3><p>The steps of a call are counted and what one window may cost the server is bounded, so one greedy client cannot take the server from the rest.</p></li>
       </ol>
-      <i class="wa wa--l" data-wire="main" data-gate="stop" style="top:100%"></i>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
@@ -74,13 +74,14 @@
     <div class="in">
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
-        <h2 class="rise__l">And this is before we turn the engines up.</h2>
-        <p class="lead rise__b">The next stage of the roadmap is called "A fast runtime", and it ends with a public comparison. From here the line is pale: this stage is under way, not finished.</p>
+        <h2 class="rise__l">Then we turned the engines up.</h2>
+        <p class="lead rise__b">A stage of the roadmap is called "A fast runtime". Its four steps are built, and it ended with a public comparison. Machine code is the step still to come.</p>
       </div>
       <ol class="steps steps--next">
         <li data-lit><i class="node"></i><h3>Persistent collections {{state:e1}}</h3><span class="tag">E1</span><p>A write makes a new version that shares what did not change, so a call that changes one row copies one row. Adding a row to 100,000 took 15 ms. It takes 0.006 ms.</p></li>
         <li data-lit><i class="node"></i><h3>A thread for each core {{state:e2}}</h3><span class="tag">E2</span><p>Domains placed on cores as on nodes, with nothing locked between them. Calls that compute before they write: 12,900 a second on one core, 23,900 on four.</p></li>
         <li data-lit><i class="node"></i><h3>A disk that never stops the server {{state:e3}}</h3><span class="tag">E3</span><p>Measured first: <code>io_uring</code> is not faster for a log, so it is not built. Built: a log that opens in a fifth less time; checkpoints written while calls go on, so the longest stop went from 248 ms to 10 ms; and commits written over room made ahead of them, so a turn waits a third less for its disk.</p></li>
+        <li data-lit><i class="node"></i><h3>The comparison {{state:e4}}</h3><span class="tag">E4</span><p>Three programs written again on three other stacks, and one load for all four. The load found what no bench had: a forget that wrote the log again, messages that each waited for the disk, walks that read every row. All fixed before the numbers below were taken.</p></li>
         <li data-lit><i class="node"></i><h3>Machine code {{state:machine}}</h3><span class="tag">J1</span><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></li>
       </ol>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
@@ -94,12 +95,12 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
         <h2 class="rise__l">Same programs. Same load. Every number published.</h2>
-        <p class="lead rise__b">The programs of the repository written also for Node.js with PostgreSQL, Elixir with Phoenix, and Rust with axum and SQLite, under one load. Nobody has left the line yet. When they do, the numbers go in this table, and a chart is drawn from them.</p>
+        <p class="lead rise__b">Three programs of the repository, written again by hand for Node.js with PostgreSQL, Elixir with Phoenix, and Rust with axum and SQLite, then put under one load. Skelpy finishes ahead of Phoenix in every run and around Node: ahead on bookings, level on teams, a step behind on courses. Rust with SQLite inside the process wins every run. That is the number we are chasing.</p>
       </div>
       <div class="ind">
         {{races}}
       </div>
-      <i class="wa wa--l" data-wire="main" data-gate="end" style="top:100%"></i>
+      <i class="wa wa--l" data-wire="main" style="top:100%"></i>
     </div>
   </div>
 </section>
