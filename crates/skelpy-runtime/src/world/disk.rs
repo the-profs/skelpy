@@ -129,6 +129,13 @@ const CHECKPOINT_EVERY: usize = 1000;
 /// a world says otherwise: a window that comes back within them is sent what it missed, and not its screen whole.
 const KEPT_EVENTS: i64 = 10_000;
 
+// The store of a server's log: what is slow of it is done by threads of its own, and the room of its next segment is
+// kept made ahead (`World::log_off_world`).
+fn off_world(store: &mut Store) {
+    store.write_beside_off();
+    store.make_room_ahead();
+}
+
 // The bytes of the files under a folder.
 fn bytes_under(dir: &Path) -> u64 {
     std::fs::read_dir(dir).map_or(0, |entries| {
@@ -423,7 +430,7 @@ impl World {
         let mut kept = None;
         if let Some(disk) = &mut self.disk {
             if let Some(why) = disk.unlike.filter(|_| disk.last.0 > 0) {
-                before::keep(&disk.path).map_err(io_trouble(&disk.path))?;
+                before::keep(&disk.path, disk.store.written()).map_err(io_trouble(&disk.path))?;
                 kept = Some((why, before::before_of(&disk.path), disk.last.0));
             }
             disk.says = disk.program.clone();
@@ -513,7 +520,7 @@ impl World {
         let time = self.st.log[..durable].last().map_or_else(|| int_of(&opened.root, "time"), |event| event.time);
         let mut disk = Disk::new(&self.prog, path, lock, store, keys, durable, (last, time));
         if self.log_work == LogWork::OffWorld {
-            disk.store.write_beside_off();
+            off_world(&mut disk.store);
         }
         disk.read_root(&opened.root, false);
         disk.since = opened.frames.len();
@@ -615,11 +622,12 @@ impl World {
     /// archiving the segments before it reads of them; the world goes on meanwhile, however large its state is. The
     /// index and the finder of a segment that became full are written by a thread too, and the events a checkpoint
     /// lets go of are freed by one. Without this each is done when the commit that made it due returns, as a command
-    /// and a test expect it.
+    /// and a test expect it. And the room of the next segment is made ahead by a thread, so a commit waits for its
+    /// own bytes ("A commit that waits for its own bytes").
     pub fn log_off_world(&mut self) {
         self.log_work = LogWork::OffWorld;
         if let Some(disk) = &mut self.disk {
-            disk.store.write_beside_off();
+            off_world(&mut disk.store);
         }
     }
 

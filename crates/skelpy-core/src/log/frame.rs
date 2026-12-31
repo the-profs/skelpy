@@ -1,5 +1,7 @@
 //! The frames of a log (docs/spec/log.md, "A frame"): a value, its length before it, and its sum after it, the CRC-32
 //! of the log's salt, the length, and the value's bytes. What a log holds is told by its frames, whatever it is kept in.
+//! The highest bit of the length of a frame of a log says the frame is the first of a write, each frame before which
+//! was on the disk when it was written: what a write that a crash cut left is told by it from damage.
 
 use crate::value::Value;
 use crate::value::codec::decode;
@@ -11,6 +13,9 @@ pub const MAGIC_V2: [u8; 4] = *b"SKL2";
 
 // The first byte of a record's bytes: every frame holds one.
 const REC: u8 = 7;
+
+// The bit of a frame's length that says the frame is the first of a write.
+const FIRST: u32 = 1 << 31;
 
 /// The CRC-32 of zlib and PNG of the salt, when there is one, and then the bytes, with the processor's instructions for
 /// it where it has them.
@@ -36,15 +41,35 @@ pub fn frame(payload: &[u8], salt: Option<&[u8]>) -> Vec<u8> {
     out
 }
 
+/// Which frame is written, which says what its length is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Framed {
+    /// A value kept beside a log, as its root and a checkpoint are: the length is the whole `u32`.
+    Beside,
+    /// A frame of a log that is not the first of a write: the length is 31 bits.
+    Log,
+    /// The first frame of a write to a log, which the highest bit of its length says.
+    First,
+}
+
 /// A frame of a value, summed with the salt, written after what a buffer holds, its bytes made once and in place.
 ///
 /// # Errors
-/// When the value has no bytes, or more than 32 bits count; the buffer is then as it was.
-pub fn frame_into(value: &Value, salt: Option<&[u8]>, out: &mut Vec<u8>) -> Result<(), crate::value::codec::TooLong> {
+/// When the value has no bytes, or more than its length counts; the buffer is then as it was.
+pub fn frame_into(
+    value: &Value,
+    salt: Option<&[u8]>,
+    framed: Framed,
+    out: &mut Vec<u8>,
+) -> Result<(), crate::value::codec::TooLong> {
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
-    let written = crate::value::codec::encode_into(value, out)
-        .and_then(|()| u32::try_from(out.len() - start - 4).map_err(|_| crate::value::codec::TooLong));
+    let written = crate::value::codec::encode_into(value, out).and_then(|()| {
+        u32::try_from(out.len() - start - 4)
+            .ok()
+            .filter(|length| framed == Framed::Beside || length & FIRST == 0)
+            .ok_or(crate::value::codec::TooLong)
+    });
     let length = match written {
         Ok(length) => length,
         Err(err) => {
@@ -52,10 +77,29 @@ pub fn frame_into(value: &Value, salt: Option<&[u8]>, out: &mut Vec<u8>) -> Resu
             return Err(err);
         }
     };
-    out[start..start + 4].copy_from_slice(&length.to_le_bytes());
+    let said = if framed == Framed::First { length | FIRST } else { length };
+    out[start..start + 4].copy_from_slice(&said.to_le_bytes());
     let sum = crc32(&out[start..], salt);
     out.extend_from_slice(&sum.to_le_bytes());
     Ok(())
+}
+
+/// Whether the frame at a place of a log's bytes says it is the first of a write.
+#[must_use]
+pub fn begins_write(bytes: &[u8], at: usize) -> bool {
+    bytes.len().saturating_sub(at) >= 4 && u32_at(bytes, at) & FIRST != 0
+}
+
+/// How many bytes the value of the frame at a place of a log's bytes takes, as its length says it; none where there
+/// are too few bytes for a length.
+#[must_use]
+pub fn frame_length(bytes: &[u8], at: usize) -> Option<usize> {
+    (bytes.len().saturating_sub(at) >= 4).then(|| log_length(bytes, at))
+}
+
+// The length the frame of a log says at a place, without the bit that says it is the first of a write.
+fn log_length(bytes: &[u8], at: usize) -> usize {
+    (u32_at(bytes, at) & !FIRST) as usize
 }
 
 fn u32_at(bytes: &[u8], at: usize) -> u32 {
@@ -92,13 +136,14 @@ pub enum Found {
 pub fn read_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
     // Every frame holds a record, so a place whose first byte is not one is not a frame, and its sum is not worked out:
     // looking for the next frame after damage tries every byte, and must not sum the rest of the bytes at each.
-    if bytes.len().saturating_sub(at) < 8 || bytes.len() - at - 8 < u32_at(bytes, at) as usize {
+    if bytes.len().saturating_sub(at) < 8 || bytes.len() - at - 8 < log_length(bytes, at) {
         return Found::Short;
     }
-    if u32_at(bytes, at) == 0 || bytes[at + 4] != REC {
+    let length = log_length(bytes, at);
+    if length == 0 || bytes[at + 4] != REC {
         return Found::Not;
     }
-    match read_value_frame(bytes, at, salt) {
+    match value_frame(bytes, at, length, salt) {
         Found::Frame(value, next) if log_value(&value) => Found::Frame(value, next),
         Found::Frame(..) => Found::Not,
         other => other,
@@ -110,10 +155,10 @@ pub fn read_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
 /// is, so damage is found as `read_frame` finds it; what is passed over this way costs its sum and a walk, and no value.
 #[must_use]
 pub fn skim_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Skimmed {
-    if bytes.len().saturating_sub(at) < 8 || bytes.len() - at - 8 < u32_at(bytes, at) as usize {
+    if bytes.len().saturating_sub(at) < 8 || bytes.len() - at - 8 < log_length(bytes, at) {
         return Skimmed::Short;
     }
-    let length = u32_at(bytes, at) as usize;
+    let length = log_length(bytes, at);
     if length == 0 || bytes[at + 4] != REC {
         return Skimmed::Not;
     }
@@ -148,6 +193,11 @@ pub fn read_value_frame(bytes: &[u8], at: usize, salt: Option<&[u8]>) -> Found {
     if bytes.len() - at - 8 < length {
         return Found::Short;
     }
+    value_frame(bytes, at, length, salt)
+}
+
+// The frame at a place whose value takes this many bytes, all of which are there.
+fn value_frame(bytes: &[u8], at: usize, length: usize, salt: Option<&[u8]>) -> Found {
     let end = at + 4 + length;
     if crc32(&bytes[at..end], salt) != u32_at(bytes, end) {
         return Found::Not;
@@ -282,7 +332,10 @@ pub fn framed(bytes: &[u8]) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use super::{Found, crc32, frame, frame_into, read_frame};
+    use super::{
+        Found, Framed, Skimmed, begins_write, crc32, frame, frame_into, frame_length, read_frame, read_value_frame,
+        skim_frame,
+    };
     use crate::value::codec::encode;
     use crate::value::{Rec, Value};
 
@@ -293,8 +346,13 @@ mod tests {
         // A frame written in place is the frame of the value's bytes.
         let value = Value::Rec(Rec::sorted(vec![("seq".into(), Value::Int(4))]));
         let mut out = b"before".to_vec();
-        frame_into(&value, Some(b"salt"), &mut out).expect("a frame");
+        frame_into(&value, Some(b"salt"), Framed::Log, &mut out).expect("a frame");
         assert_eq!(out, [&b"before"[..], &frame(&encode(&value).expect("bytes"), Some(b"salt"))].concat());
+        // One kept beside a log is the same bytes, and is read with a length of all its bits.
+        let mut beside = Vec::new();
+        frame_into(&value, Some(b"salt"), Framed::Beside, &mut beside).expect("a frame");
+        assert_eq!(beside, out[6..]);
+        assert_eq!(read_value_frame(&beside, 0, Some(b"salt")), Found::Frame(value, beside.len()));
     }
 
     #[test]
@@ -304,5 +362,29 @@ mod tests {
         assert_eq!(read_frame(&bytes, 0, Some(b"salt")), Found::Frame(event, bytes.len()));
         assert_eq!(read_frame(&bytes, 0, None), Found::Not);
         assert_eq!(read_frame(&bytes[..bytes.len() - 1], 0, Some(b"salt")), Found::Short);
+    }
+
+    // The first frame of a write says so in its length, which its sum covers: it reads as the frame of the same value
+    // that is not the first, and with the bit put on or taken away it is no frame.
+    #[test]
+    fn the_first_frame_of_a_write_says_so_and_reads_as_any_other() {
+        let event = Value::Rec(Rec::sorted(vec![("name".into(), Value::text("bump")), ("seq".into(), Value::Int(1))]));
+        let salt = Some(&b"salt"[..]);
+        let (mut first, mut other) = (Vec::new(), Vec::new());
+        frame_into(&event, salt, Framed::First, &mut first).expect("a frame");
+        frame_into(&event, salt, Framed::Log, &mut other).expect("a frame");
+        assert!(begins_write(&first, 0) && !begins_write(&other, 0) && !begins_write(&first[..3], 0));
+        assert_eq!((first.len(), frame_length(&first, 0)), (other.len(), frame_length(&other, 0)));
+        assert_eq!(frame_length(&first, 0), Some(first.len() - 8));
+        for bytes in [&first, &other] {
+            assert_eq!(read_frame(bytes, 0, salt), Found::Frame(event.clone(), bytes.len()));
+            assert_eq!(skim_frame(bytes, 0, salt), Skimmed::Frame(Some(1), bytes.len()));
+        }
+        first[3] &= 0x7f;
+        other[3] |= 0x80;
+        for bytes in [&first, &other] {
+            assert_eq!(read_frame(bytes, 0, salt), Found::Not);
+            assert_eq!(skim_frame(bytes, 0, salt), Skimmed::Not);
+        }
     }
 }

@@ -20,11 +20,12 @@ pub fn before_of(log: &Path) -> PathBuf {
 
 /// The log kept as it is now, by the process that writes it, in place of what was kept before. A file that is never
 /// written again where it is, as every one is but the last segment and what the archive adds to, is given a second name,
-/// so a large log costs what its last segment does.
+/// so a large log costs what its last segment does: the frames of it, which take `written` bytes of its file, and
+/// not the room made ahead of them, nor that of the next segment.
 ///
 /// # Errors
 /// When the disk refuses: what was kept before is as it was, or gone.
-pub fn keep(log: &Path) -> io::Result<()> {
+pub fn keep(log: &Path, written: u64) -> io::Result<()> {
     let (kept, made) = (before_of(log), log.join("before.tmp"));
     disk::remove_all(&made)?;
     disk::make_dir(&made)?;
@@ -40,12 +41,19 @@ pub fn keep(log: &Path) -> io::Result<()> {
             std::fs::read_dir(&from)?.map(|entry| entry.map(|entry| entry.path())).collect::<io::Result<_>>()?;
         files.sort_unstable();
         let last = files.iter().rfind(|file| file.extension() == Some(OsStr::new("seg"))).cloned();
-        for file in files.iter().filter(|file| file.is_file()) {
+        // A file being written under the name it is made by is no part of a log, and may have its own name by the
+        // time it is read.
+        let made = |file: &&PathBuf| file.extension() != Some(OsStr::new("tmp"));
+        for file in files.iter().filter(|file| file.is_file()).filter(made) {
             let Some(name) = file.file_name() else { continue };
-            let written = part == "segments" && Some(file) == last.as_ref() || name == "chain" || name == "kept";
-            if written {
+            let numbered = name.to_str().is_some_and(|name| name.starts_with(|first: char| first.is_ascii_digit()));
+            if part == "segments" && Some(file) == last.as_ref() {
+                let held = std::fs::read(file)?;
+                let frames = usize::try_from(written).map_or(held.len(), |written| written.min(held.len()));
+                disk::write_file(&to.join(name), &held[..frames])?;
+            } else if name == "chain" || name == "kept" {
                 disk::write_file(&to.join(name), &std::fs::read(file)?)?;
-            } else {
+            } else if part != "segments" || numbered {
                 second(file, &to.join(name))?;
             }
         }

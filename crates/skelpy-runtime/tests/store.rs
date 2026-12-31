@@ -133,11 +133,14 @@ fn a_crash_at_any_byte_loses_the_commit_it_cut_and_nothing_before_it() {
     }
 }
 
+// A frame that does not read with a write after it is damage: the write after it began when every frame before it
+// was on the disk, so no crash cut the frame. The log is not opened, and nothing of it is cut away.
 #[test]
 fn damage_is_said_and_not_read_past() {
     let dir = scratch("damage").join("app.sky.log");
     let mut store = Store::create(&dir, &root()).expect("a store");
     store.append(&events(1, 5)).expect("an append");
+    store.append(&events(6, 6)).expect("an append");
     store.sync().expect("a sync");
     drop(store);
     let segment = dir.join("segments").join(format!("{:016}.seg", 1));
@@ -145,6 +148,63 @@ fn damage_is_said_and_not_read_past() {
     bytes[30] ^= 0xFF;
     fs::write(&segment, &bytes).expect("a write");
     assert!(matches!(Store::open(&dir, Reading::FromCheckpoint), Err(Trouble::Damage(_))));
+    assert_eq!(fs::read(&segment).expect("the segment"), bytes);
+}
+
+// A disk writes the parts of a write in any order, so what a crash left of the last write may be whole after a part
+// that is not: with any of the parts of the write missing, the log opens with the frames before the first one that
+// does not read, and with the write before it whole.
+#[test]
+fn a_crash_that_left_any_parts_of_the_last_write_loses_that_write_from_the_first_part_missing() {
+    const PART: usize = 64;
+    let base = scratch("parts");
+    let dir = base.join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store");
+    store.append(&events(1, 3)).expect("an append");
+    store.sync().expect("a sync");
+    let segment = dir.join("segments").join(format!("{:016}.seg", 1));
+    let whole = fs::read(&segment).expect("the segment").len();
+    store.append(&events(4, 9)).expect("an append");
+    store.sync().expect("a sync");
+    drop(store);
+    let full = fs::read(&segment).expect("the segment");
+    let parts = (full.len() - whole).div_ceil(PART);
+    assert!((3..12).contains(&parts), "the write is of a few parts: {parts}");
+    // Each set of parts that reached the disk but the set of all of them: the others are as the disk had them, zeros.
+    for reached in 0..(1u32 << parts) - 1 {
+        let mut left = full.clone();
+        for part in (0..parts).filter(|part| reached & (1 << part) == 0) {
+            let from = whole + part * PART;
+            left[from..(from + PART).min(full.len())].fill(0);
+        }
+        let copy = base.join(format!("left-{reached}"));
+        copy_tree(&dir, &copy);
+        fs::write(copy.join("segments").join(format!("{:016}.seg", 1)), &left).expect("a write");
+        let (_, opened) =
+            Store::open(&copy, Reading::FromCheckpoint).unwrap_or_else(|err| panic!("parts {reached:b}: {err}"));
+        // What is kept of the write is its frames before the first one that a missing part took bytes of.
+        let mut at = whole;
+        let kept = events(4, 9)
+            .iter()
+            .take_while(|value| {
+                let from = at;
+                at += 8 + encode(value).expect("bytes").len();
+                left[from..at] == full[from..at]
+            })
+            .count();
+        let read = 3 + kept;
+        assert_eq!(opened.frames, events(1, 9)[..read], "parts {reached:b}");
+        let (mut store, again) = Store::open(&copy, Reading::FromCheckpoint).expect("it opens again");
+        assert_eq!((again.cut, again.frames.len()), (None, read), "parts {reached:b}");
+        // The next write follows the frames kept.
+        let next = i64::try_from(read).expect("a count") + 1;
+        store.append(&events(next, next)).expect("an append");
+        store.sync().expect("a sync");
+        drop(store);
+        let (_, after) = Store::open(&copy, Reading::FromCheckpoint).expect("it opens after a write");
+        assert_eq!(after.frames, events(1, next), "parts {reached:b}");
+        fs::remove_dir_all(&copy).expect("a removal");
+    }
 }
 
 #[test]

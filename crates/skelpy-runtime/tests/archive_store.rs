@@ -6,7 +6,7 @@
 
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::record;
-use skelpy_core::log::frame::frame_into;
+use skelpy_core::log::frame::{Framed, frame_into};
 use skelpy_core::value::{Value, hex};
 use skelpy_runtime::log::archive::Archive;
 use skelpy_runtime::log::find;
@@ -292,7 +292,7 @@ fn long_store(path: &Path, count: u64) {
     let mut ckp = b"SKC1".to_vec();
     ckp.extend_from_slice(&count.to_le_bytes());
     ckp.extend_from_slice(&count.to_le_bytes());
-    frame_into(&record(vec![("time", Value::Int(1))]), None, &mut ckp).expect("framed");
+    frame_into(&record(vec![("time", Value::Int(1))]), None, Framed::Beside, &mut ckp).expect("framed");
     std::fs::write(path.join("checkpoints").join(format!("{count:016}.ckp")), &ckp).expect("the checkpoint");
 }
 
@@ -605,5 +605,73 @@ fn a_segment_written_again_after_it_was_made_ready_is_made_ready_again() {
         archives.push(held(&path.join("archive")));
     }
     assert!(archives[0] == archives[1], "a record made of a segment before it was written again is in the chain");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// What a thread writes beside a segment that became full is waited for by what reads or moves that segment, and by
+// nothing else of the store: the full segments are said, and another segment is moved into the archive, while it
+// writes. The thread is held here where it begins the index: a pipe is in the place of the file it writes it to,
+// which takes nothing until something reads it. A store that waited for the thread would wait until the watch below
+// let it go, and that is what the test would say. On Linux, where a pipe is never taken for a file made durable.
+#[cfg(target_os = "linux")]
+#[test]
+fn what_is_written_beside_a_full_segment_is_waited_for_only_by_what_reads_that_segment() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let base = folder("beside-held");
+    let path = base.join("app.sky.log");
+    let segments = path.join("segments");
+    let mut store = Store::create(&path, &root()).expect("created").with_segment_bytes(300);
+    store.write_beside_off();
+    // Events appended until the store holds this many segments: the last of them, which is the first of the newest.
+    let mut seq = 0;
+    let mut grow = |store: &mut Store, until: usize| {
+        while files(&segments, "seg").len() < until {
+            seq += 1;
+            store.append(&[called(seq)]).expect("appended");
+            store.sync().expect("synced");
+        }
+        seq
+    };
+    // Two segments, and a checkpoint of the first event of the second: the first segment is the archive's to take.
+    let in_second = grow(&mut store, 2);
+    let n = store.next() - 1;
+    let value = record(vec![("time", Value::Int(1000))]);
+    store.checkpoint(&Checkpoint { n, seq: in_second, value }).expect("a checkpoint");
+    let second = files(&segments, "seg")[1].clone();
+    let pipe = PathBuf::from(format!("{}.tmp", second.with_extension("idx").display()));
+    assert!(std::process::Command::new("mkfifo").arg(&pipe).status().expect("mkfifo runs").success());
+    // The second becomes full, and the thread that writes what is beside it is held at the pipe.
+    grow(&mut store, 3);
+    // The watch: a thread held longer than a store ever takes for what follows is let go, and that is known. It is
+    // let go too when the test ends before it says it is done, so the store is not left waiting for it.
+    let (done, wait) = std::sync::mpsc::channel::<()>();
+    let let_go = std::sync::Arc::new(AtomicBool::new(false));
+    let watch = std::thread::spawn({
+        let (pipe, let_go) = (pipe.clone(), std::sync::Arc::clone(&let_go));
+        move || {
+            if wait.recv_timeout(std::time::Duration::from_secs(10)).is_err() {
+                let_go.store(true, Ordering::SeqCst);
+                drop(std::fs::File::open(&pipe));
+            }
+        }
+    });
+    let full = store.full_segments().len();
+    let archived = store.archive_segments(None, Vec::new()).expect("archived");
+    let beside = second.with_extension("idx").exists();
+    done.send(()).expect("the watch waits");
+    watch.join().expect("the watch");
+    assert!(!let_go.load(Ordering::SeqCst), "the store waited for what a thread writes beside another segment");
+    assert_eq!((full, archived, beside), (2, true, false));
+    assert_eq!(files(&path.join("archive"), "seg").len(), 1);
+    // The pipe read lets the thread go: it gave the index to the pipe, which is no file to make durable, and wrote
+    // nothing more. What reads the second segment waits for the thread to be done, and makes from the segment the
+    // index that is not there.
+    let given = std::fs::read(&pipe).expect("the pipe");
+    assert!(!given.is_empty());
+    std::fs::remove_file(&pipe).expect("the pipe goes");
+    assert_eq!(store.event(in_second).expect("it reads").as_ref().map(seq_of), Some(in_second));
+    assert!(second.with_extension("idx").exists());
+    drop(store);
+    Store::open(&path, Reading::FromCheckpoint).expect("it opens");
     let _ = std::fs::remove_dir_all(&base);
 }

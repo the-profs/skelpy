@@ -7,6 +7,7 @@
 use skelpy_core::check::program::Program;
 use skelpy_core::value::Value;
 use skelpy_runtime::log::archive::{Archive, Record};
+use skelpy_runtime::log::room::MADE_AHEAD;
 use skelpy_runtime::log::store::{Reading, Store};
 use skelpy_runtime::world::{Ids, World};
 use std::path::{Path, PathBuf};
@@ -604,7 +605,18 @@ fn a_log_whose_slow_work_is_off_the_world_s_thread_is_the_log_of_a_world_that_wa
         a_day(&mut world);
         // What the world holds of the day while its threads may still write is what it holds once they are done.
         let live = (count(&world), shown(&world, "notes"), seqs(&world));
+        // A server's log keeps the room of its next segment made ahead, where room is made, and no other log does.
+        // A log closed and opened by the world that holds it is the log of a server as it was: the room, taken away
+        // meanwhile, is made again.
+        let names = ["ahead", "ahead.tmp"].map(|name| path.join("segments").join(name));
+        let lock = world.close_log().expect("the lock of the log");
+        assert_eq!(names.iter().any(|name| name.exists()), off && MADE_AHEAD, "off the world's thread: {off}");
+        for name in &names {
+            let _ = std::fs::remove_file(name);
+        }
+        world.reopen_log(&path, lock).expect("the log opens again");
         drop(world);
+        assert_eq!(names.iter().any(|name| name.exists()), off && MADE_AHEAD, "opened again, off: {off}");
         let again = World::open(&prog, &path, Ids::Seeded(5)).expect("the log opens");
         assert_eq!((count(&again), shown(&again, "notes"), seqs(&again)), live, "off the world's thread: {off}");
         drop(again);
@@ -702,7 +714,9 @@ fn a_forget_waits_for_the_checkpoint_a_thread_is_writing() {
 // left. A person forgotten in the turn after the archive took a segment is forgotten in both, whether their note is
 // one the archive took and the world went through, one it took and the world did not go through yet, or one it did
 // not take; a world that closes its log and opens it again with some left goes on as the other; and each log opens
-// as the world that wrote it.
+// as the world that wrote it. The first segment of a server's log gives way to one begun in room made ahead when it
+// holds a sixty-fourth of a segment (`Store::make_room_ahead`): the archive takes it with its few notes, which the
+// turn goes through whole, and the segments of many notes come after it.
 #[test]
 fn where_the_values_of_many_people_were_in_what_the_archive_took_is_let_go_of_over_the_turns_after() {
     let base = folder("off-world-marks");
@@ -711,6 +725,8 @@ fn where_the_values_of_many_people_were_in_what_the_archive_took_is_let_go_of_ov
     // What each world is at its end, and the turns after which a person was forgotten: those of the server's world,
     // which the world that waits is then given to follow.
     let (mut read, mut forgets): (Vec<_>, Vec<usize>) = (Vec::new(), Vec::new());
+    // How many notes the segments hold that the server's log began with and left short.
+    let mut short = 0;
     for off in [true, false] {
         let path = base.join(if off { "off.sky.log" } else { "waited.sky.log" });
         let mut world = served(&prog, &path, off);
@@ -718,7 +734,7 @@ fn where_the_values_of_many_people_were_in_what_the_archive_took_is_let_go_of_ov
         // in a segment once the archive took it.
         world.segment_bytes(300_000);
         world.keep_events(0);
-        let (mut archived, mut forgotten) = (0, Vec::new());
+        let (mut archived, mut many, mut forgotten) = (0, 0, Vec::new());
         for round in 0..people {
             let who = format!("caller-{round}");
             assert!(world.call("keep", &who, vec![Value::text(format!("a note of {who}").as_str())], None).ok());
@@ -727,23 +743,29 @@ fn where_the_values_of_many_people_were_in_what_the_archive_took_is_let_go_of_ov
             }
             turn(&mut world);
             let turn_at = round / 40;
-            let taken = records(&path).len();
-            let forget = if off { taken > archived } else { forgets.contains(&turn_at) };
+            let taken = records(&path);
+            let notes: u64 = taken[archived..].iter().map(|record| record.events).sum();
             // The turn in which the archive took a segment went through a thousand of its places and as many as
             // the turn added, which are fewer than the two of each of 720 notes: on a server some are left, and
-            // nothing else of this program is ever due.
+            // nothing else of this program is ever due. Of a segment left short, none are.
+            let took = 2 * notes > 1024 + 2 * 40;
+            let forget = if off { took } else { forgets.contains(&turn_at) };
             let left = world.next_due().is_some();
-            assert_eq!(left, off && taken > archived, "the archive took a segment: {}, off: {off}", taken > archived);
-            if left && archived > 0 {
+            assert_eq!(left, off && took, "the archive took {notes} notes, off: {off}");
+            if left && many > 0 {
                 let lock = world.close_log().expect("the lock of the log");
                 world.reopen_log(&path, lock).expect("the log opens again");
                 assert!(world.next_due().is_some(), "what is left to go through is left by a log closed and opened");
             }
-            archived = taken;
+            archived = taken.len();
+            many += usize::from(took);
+            if off && !took {
+                short += usize::try_from(notes).expect("a count");
+            }
             if forget {
                 // A segment holds the notes of 720 people: one near its start, one near its end, which is gone
                 // through last, and the last to keep a note, which is in no segment the archive took.
-                let segment = 720 * (forgotten.len() / 3);
+                let segment = short + 720 * (forgotten.len() / 3);
                 for who in [segment + 10, segment + 700, round] {
                     let who = format!("caller-{who}");
                     assert!(world.call("forget_me", &who, Vec::new(), None).ok(), "{who} is forgotten");

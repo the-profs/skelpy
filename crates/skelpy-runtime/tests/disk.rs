@@ -858,8 +858,7 @@ fn cut_last_frame(path: &std::path::Path) {
     let last = segments.last().expect("a segment");
     let bytes = std::fs::read(last).expect("the segment");
     let (mut at, mut start) = (12, 12);
-    while at + 4 <= bytes.len() {
-        let length = u32::from_le_bytes(bytes[at..at + 4].try_into().expect("four bytes")) as usize;
+    while let Some(length) = skelpy_core::log::frame::frame_length(&bytes, at) {
         start = at;
         at += 4 + length + 4;
     }

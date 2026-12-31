@@ -22,7 +22,7 @@ A log is frames, each a value, which is always a record:
 
 | Bytes | What |
 | --- | --- |
-| 4 | The length of the value's bytes, a `u32` |
+| 4 | The length of the value's bytes, a `u32`. In a frame of a log, its highest bit is not of the length, so a value there has fewer than 2 GiB of bytes: it is set in the first frame of each write to a segment of [the store](#the-store), and nowhere else |
 | the length | The bytes of the value, whose first byte is 7, a record |
 | 4 | The sum, a `u32`: the CRC-32 of the salt, then the length and the value's bytes, as they are written |
 
@@ -31,7 +31,8 @@ Numbers are little-endian. The CRC-32 is the one of zlib and PNG: polynomial `0x
 frame, is summed with no salt, and so is a checkpoint. Text a person typed can hold the bytes of a whole frame, but not
 one that sums right without the salt, which no window ever sees: a frame found inside a damaged one is never taken for
 the one that follows it. A frame whose first byte is not 7, whose value is not a record a log holds, or whose sum is
-wrong, is not a frame. A record the log makes, a frame and what it says of an event, has its fields in the order of
+wrong, is not a frame. The root of a store, a checkpoint, and the forgets begun are kept beside the frames of the
+segments, each a frame alone: their length is the whole `u32`. A record the log makes, a frame and what it says of an event, has its fields in the order of
 their names, compared by their characters; a value of the program is written as it is. A field is read by its name,
 wherever it is.
 
@@ -289,7 +290,8 @@ unless said otherwise.
 | File | Bytes |
 | --- | --- |
 | `root` | `SKR1`, `53 4B 52 31`, then the root, one frame summed with no salt. It is written whole to `root.tmp`, made durable, and renamed over `root` |
-| `segments/<n>.seg` | `SKS1`, `53 4B 53 31`, then `n`, a `u64`, the number of its first frame, counting the frames after the root from 1, then frames. `<n>` is `n` in 16 digits. Frames are appended to the last segment until it holds 64 MiB, and the next is begun; the frames of one segment continue the last of the one before it |
+| `segments/<n>.seg` | `SKS2`, `53 4B 53 32`, then `n`, a `u64`, the number of its first frame, counting the frames after the root from 1, then frames. `<n>` is `n` in 16 digits. Frames are appended to the last segment until it holds 64 MiB, and the next is begun; the frames of one segment continue the last of the one before it. The file of the last segment may be longer than its frames, zeros after them ([the room of a segment](#the-room-of-a-segment)); no other is. One that begins `SKS1`, `53 4B 53 31`, is of a build that set no bit in the first frame of a write: it is read, and no frame is appended to it |
+| `segments/ahead`, `segments/ahead.tmp` | The room of the next segment, which a server makes on Linux: zeros, as long as a full segment, under the second name while it is made. Neither is a segment, and neither is of a copy of the log |
 | `segments/<n>.idx` | Of each segment but the last: for each event it holds, in order, its `seq` and the place of its frame in the segment, two `u64`s |
 | `segments/<n>.find` | Of each segment but the last, its finder ([a finder](#a-finder)): what finds each event it holds without reading it |
 | `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. It is written whole to `<n>.ckp.tmp`, made durable, and renamed; what a stop left under that name is no checkpoint, and the next one written takes it away. The last two are kept, and none is needed: a folder that is not there holds none. One that is taken away may end early for whoever holds it open, and is then one that does not read |
@@ -300,15 +302,37 @@ unless said otherwise.
 | `restored/` | A copy put back in place of the log, whole, which a stop left there ([a copy put back](#a-copy-put-back)); not there in any other log |
 
 A commit appends its frames to the last segment in one write and makes it durable; the commits of one turn share it.
-Opening reads the root, the last checkpoint that reads, and the frames after it: a full segment whose frames all come
-before the checkpoint is not read. A frame of the last segment that is cut short, or does not read, with nothing that
-reads after it, is a write a crash cut, never answered: the segment is cut before it, and the server says so in its log,
-`log: trimmed 13 bytes, lost 1 event`. Any other frame that does not read is damage, and the log is not read: one that
-its length says is cut short, with a whole frame after it, is one whose length was changed.
+The first frame of a write has the highest bit of its length set, and a write is begun only once the one before it is
+durable: a frame with that bit says that every frame before it was on the disk when it was written. Opening reads the
+root, the last checkpoint that reads, and the frames after it: a full segment whose frames all come before the
+checkpoint is not read.
+
+Where a frame of the last segment does not read, and nothing but zeros follows to the end of the file, the frames end
+there: the zeros are the segment's room, however few are left of it. Otherwise what was written ends at the last byte
+of the file that is not zero, or at the end of the file when fewer than 8 zeros end it, which what a crash left of a
+frame may. When no frame after the one that does not read begins a write and reads, at any byte up to where what was
+written ends, it is a write a crash cut, never answered: the segment is cut before it, room and all, and the server
+says so in its log, `log: trimmed 13 bytes, lost 1 event`, the bytes being those that were written. A disk writes the
+parts of one write in any order, so the frames of that write that follow may be whole, and they are cut with it.
+When a frame that begins a write does read after it, the bytes that do not read were once on the disk: that is damage,
+and the log is not read. So is a frame that does not read in any segment but the last. In a segment that begins `SKS1`
+no frame says where a write begins, the bit, should one be set, says nothing, and no zeros follow the frames: there a
+frame that does not read is a write a crash cut only when no frame at all reads after it, and one that its length says
+is cut short, with a whole frame after it, is one whose length was changed.
+
+What only looks at a log, without its lock, may read the last segment while a server writes over its room, and find
+the first frames of a write not yet there and a later one whole. It reads the log again, twice, before it says
+damage; what opens a log to write holds its lock, and reads it once.
+
+What this cannot tell is damage to the last write alone, which reads as a write a crash cut, and a log whose last
+frames became zeros, which reads as a shorter one: the first was so before, and of the second a build before said that
+it trimmed them.
 
 A new store is made in its folder under its lock, its root written last, so a folder is a store from the moment it holds
 a `root`: one without it that holds nothing but what a stop left of a store begun is made again, and one that holds
-anything else is refused. A segment is begun whole beside its place, its magic and its number, and moved there. The build
+anything else is refused. A segment is begun whole beside its place, its magic and its number, and moved there, or in
+[the room made for it](#the-room-of-a-segment). When the disk refuses any step of that, what `segments/` holds is not
+known: the log takes no more until it is opened again, as after a write it refused. The build
 of 0.6.0 wrote both in place: a last segment of fewer than 12 bytes is one it had not begun, and the one before it is the
 last; a store with a root at event 0 and no segment is given its first.
 
@@ -328,12 +352,37 @@ It is made whole beside its place, to its name and `.copy`. A copy that is there
 or, when it holds an event the new one does not, is of another log, or does not read, to its name and `.replaced`, or
 `.replaced-2` and so on when that is there; the new one is renamed to its place, and `.old` is deleted.
 
+### The room of a segment
+
+A commit that makes its file longer waits for more than its own bytes
+([what the disk costs](../design/disk.md#a-commit-that-waits-for-its-own-bytes)), so a server, on Linux, writes its
+frames over bytes the disk already holds. A thread of its own makes `segments/ahead.tmp`, zeros, as long as a full
+segment, a megabyte at a time, each made durable before the next, and renames it `ahead` once it is whole. The next
+segment is begun in it: its magic and its number are written over the first 12 zeros and made durable, the file is
+renamed to the segment's name, and the folder is made durable. What follows the last frame of such a segment is the
+zeros not yet written over.
+
+Room is made once the segments of `segments/` take a sixty-fourth of a segment together, a megabyte, or frames before
+them were moved to the archive. The last segment and the room of the next then take two segments of disk, 128 MiB,
+however few frames the log holds. When the disk refuses to make it, what was written of it is taken away, the next segment is begun without
+it, and room is asked for again then. A last segment whose file ends where its frames do, as one a command wrote, is
+left for the next when room is ready, though it is not full, unless it holds frames that take less than a sixty-fourth
+of a segment. One that begins `SKS1` is left at the next write whatever it holds, with room ready or without. A segment
+left with room it did not use is cut to its frames before the next is begun, so only the last segment is longer than
+its frames. A `forget` that writes the last segment again writes it in the room, when room is ready, and the zeros not
+written over follow its frames; with no room ready, or when the segment begins `SKS1`, it is written as any other, and
+ends where its frames do. A file `ahead` that is
+not as long as a segment, or holds anything but zeros after its first 12 bytes, where a stop may have left the head of
+a segment, is taken away and made again; one beside a store that makes no room is left as it is. A copy of the log and
+[the log before a change](#the-log-before-a-change) hold the last segment up to its last frame, and neither `ahead`
+nor `ahead.tmp`.
+
 ### The log before a change
 
 A program whose root would say another `format`, other `records`, or other kinds of the names the log holds than the
 root there says writes frames that the program before does not read. Before the first of them, and before the root is
 written again, the folder `before` is made: `root`, and each file of `segments`, `checkpoints`, and `archive`, as they
-are. A file never written again where it is, every one but the last segment, `chain`, and `kept`, is a second name of
+are, the last segment up to its last frame. A file never written again where it is, every one but the last segment, `chain`, and `kept`, is a second name of
 the log's own where the system gives one, and a copy where it does not. It is made whole as `before.tmp`, made durable,
 and renamed over the `before` that was there. It holds no `keys`, no `forgets`, and no `lock`, so it is a copy as any
 other, which [a copy put back](#a-copy-put-back) takes. A log opened to be written thirty days after it was made

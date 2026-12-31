@@ -10,5 +10,6 @@ pub mod lock;
 pub mod lost;
 pub mod old;
 pub mod restore;
+pub mod room;
 pub mod store;
 pub mod takeover;

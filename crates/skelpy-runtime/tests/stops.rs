@@ -454,7 +454,7 @@ fn a_changed_length_of_a_frame_is_damage_and_deletes_nothing_after_it() {
     drop(world);
     let segment = log.join("segments").join(format!("{:016}.seg", 1));
     let bytes = fs::read(&segment).expect("the segment");
-    let second = 12 + 8 + u32::from_le_bytes([bytes[12], bytes[13], bytes[14], bytes[15]]) as usize;
+    let second = 12 + 8 + skelpy_core::log::frame::frame_length(&bytes, 12).expect("a frame");
     for bit in 0..32 {
         let mut changed = bytes.clone();
         changed[second + bit / 8] ^= 1 << (bit % 8);

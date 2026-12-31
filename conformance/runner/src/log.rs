@@ -114,10 +114,33 @@ fn frame(bytes: &[u8], salt: Option<&[u8; 16]>) -> Result<(Value, usize), Cut> {
     Ok((value, length))
 }
 
+// The bit of the length of a frame of a segment that says the frame is the first of a write.
+const FIRST: u32 = 1 << 31;
+
+// One frame of a segment at the start of the bytes, and whether it says it is the first of a write: the highest bit
+// of its length, which is no part of how long the value is. In a segment of a build before, whose writes do not say
+// where they begin, the bit says nothing.
+fn log_frame(bytes: &[u8], salt: &[u8; 16], marked: bool) -> Result<(Value, usize, bool), Cut> {
+    let Some(length) = bytes.get(..4) else { return Err(Cut::Short) };
+    let said = u32::from_le_bytes([length[0], length[1], length[2], length[3]]);
+    let first = marked && said & FIRST != 0;
+    let (value, length) = sized_frame(bytes, (said & !FIRST) as usize, Some(salt))?;
+    if !matches!(value, Value::Rec(None, _)) {
+        return Err(Cut::Wrong("its value is not a record".to_string()));
+    }
+    Ok((value, length, first))
+}
+
 // One frame whose value may be other than a record, as the forgets begun are a list.
 fn any_frame(bytes: &[u8], salt: Option<&[u8; 16]>) -> Result<(Value, usize), Cut> {
     let Some(length) = bytes.get(..4) else { return Err(Cut::Short) };
     let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize;
+    sized_frame(bytes, length, salt)
+}
+
+// The frame at the start of the bytes whose value takes this many of them: its sum is of the salt, when there is one,
+// and of the four bytes of the length as they are written and the value's.
+fn sized_frame(bytes: &[u8], length: usize, salt: Option<&[u8; 16]>) -> Result<(Value, usize), Cut> {
     let Some(body) = bytes.get(4..4 + length) else { return Err(Cut::Short) };
     let Some(sum) = bytes.get(4 + length..8 + length) else { return Err(Cut::Short) };
     let mut crc = Crc::new();
@@ -305,11 +328,13 @@ fn open(keys: &[&[u8; 32]], subject: &str, sealed: &[u8]) -> Option<Vec<u8>> {
 }
 
 // Each segment in the order of its first frame, each continuing the one before it, with its index when it is not the
-// last; and of the last, what a crash cut at its end.
+// last; and of the last, what a crash cut at its end. The room of the next segment, made ahead of it, holds no frame
+// and is passed over.
 fn segments(folder: &Path, salt: &[u8; 16], events: &mut Events, out: &mut String) -> Result<(), String> {
     let mut segments = Vec::new();
     for name in names(folder)? {
         match Path::new(&name).extension().and_then(|extension| extension.to_str()) {
+            _ if name == "ahead" || name == "ahead.tmp" => {}
             Some("seg") => segments.push(name),
             Some("idx") => {}
             Some("find") => finder(&folder.join(&name), &format!("segments/{name}"))?,
@@ -330,7 +355,9 @@ fn segments(folder: &Path, salt: &[u8; 16], events: &mut Events, out: &mut Strin
 }
 
 // The frames of one segment, which begins at the frame after the last read, each read and its line written; and the
-// events it holds, each its `seq`, the place of its frame, and its `time`. Only the last segment may be cut at its end.
+// events it holds, each its `seq`, the place of its frame, and its `time`. Only the last segment may be cut at its end,
+// and only the last, when its writes say where they begin, may be longer than its frames, by zeros: the room made for
+// them ahead.
 fn segment(
     name: &str,
     number: &str,
@@ -340,7 +367,8 @@ fn segment(
     last: bool,
     out: &mut String,
 ) -> Result<Vec<(u64, u64, i64)>, String> {
-    let body = framed(bytes, *b"SKS1", name)?;
+    let marked = bytes.starts_with(b"SKS2");
+    let body = framed(bytes, if marked { *b"SKS2" } else { *b"SKS1" }, name)?;
     let first = u64_at(body, 0).ok_or_else(|| format!("{name}: no number"))?;
     if number.len() != 16 || number.parse::<u64>() != Ok(first) {
         return Err(format!("{name}: its first frame is {first}"));
@@ -351,8 +379,8 @@ fn segment(
     let mut place = 12;
     let mut held = Vec::new();
     while place < bytes.len() {
-        match frame(&bytes[place..], Some(salt)) {
-            Ok((value, length)) => {
+        let why = match log_frame(&bytes[place..], salt, marked) {
+            Ok((value, length, _)) => {
                 let (line, seq) = events.line(&value)?;
                 out.push_str(&line);
                 out.push('\n');
@@ -360,14 +388,24 @@ fn segment(
                     held.push((seq, place as u64, events.time));
                 }
                 place += length;
+                continue;
             }
-            // A write a crash cut, never answered, at the end of the last segment: nothing reads after it.
-            Err(why) if last && !reads_after(&bytes[place..], salt) => {
-                let _ = writeln!(out, "cut {} bytes, {why}", bytes.len() - place);
-                break;
-            }
-            Err(why) => return Err(format!("{name}: frame {}: {why}", events.frames + 1)),
+            Err(why) => why,
+        };
+        // What was written ends where only zeros follow, the room made ahead of the frames: eight or more, or
+        // nothing but zeros, however few. Fewer after other bytes are of what a crash left of a frame.
+        let rest = &bytes[place..];
+        let zeros = rest.iter().rev().take_while(|byte| **byte == 0).count();
+        let written = if marked && (zeros >= 8 || zeros == rest.len()) { &rest[..rest.len() - zeros] } else { rest };
+        if last && written.is_empty() {
+            break;
         }
+        // A write a crash cut, never answered, at the end of the last segment: no write reads after it.
+        if !last || reads_after(rest, written.len(), salt, marked) {
+            return Err(format!("{name}: frame {}: {why}", events.frames + 1));
+        }
+        let _ = writeln!(out, "cut {} bytes, {why}", written.len());
+        break;
     }
     Ok(held)
 }
@@ -695,9 +733,14 @@ fn unhex(text: &str) -> Option<[u8; 32]> {
     Some(bytes)
 }
 
-// Whether a frame reads anywhere after the first byte: then what does not read before it is damage, not a cut.
-fn reads_after(bytes: &[u8], salt: &[u8; 16]) -> bool {
-    (1..bytes.len()).any(|at| frame(&bytes[at..], Some(salt)).is_ok())
+// Whether a write reads that begins after the first byte and where what was written ends: then what does not read
+// before it is damage, not a cut. Where the writes say where they begin, a write is a frame that says it is the first
+// of one: the frames of the write that was cut may read after the one that does not, a disk writing the parts of a
+// write in any order. In a segment of a build before, it is any frame. A frame may end in zeros, which are counted
+// with those after it: it is read from all the bytes there are.
+fn reads_after(bytes: &[u8], written: usize, salt: &[u8; 16], marked: bool) -> bool {
+    (1..written.saturating_sub(7))
+        .any(|at| log_frame(&bytes[at..], salt, marked).is_ok_and(|(.., first)| first || !marked))
 }
 
 // The checkpoints of a folder, each of a frame and an event the log has, its value a checkpoint of that event; each
@@ -1064,6 +1107,86 @@ mod tests {
                 "#5 {seq: 5, time: 50}"
             ]
         );
+        std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    // A frame of an event as `framed_text` makes it, which says it is the first of a write.
+    fn first_frame(seq: i64, time: i64) -> Vec<u8> {
+        let value = value::bytes_of(&format!("{{seq: {seq}, time: {time}}}")).unwrap();
+        let mut bytes = (u32::try_from(value.len()).unwrap() | FIRST).to_le_bytes().to_vec();
+        bytes.extend_from_slice(&value);
+        let mut crc = Crc::new();
+        crc.add(&SALT);
+        crc.add(&bytes);
+        bytes.extend_from_slice(&crc.end().to_le_bytes());
+        bytes
+    }
+
+    // The last segment of a store whose writes say where they begin: a write of event 4, and one of events 5 and 6.
+    // It reads the same with the room made ahead after its frames; what a crash left of its last write is cut from
+    // the first frame that does not read, though the frame after it reads; and a frame that does not read before a
+    // later write is damage.
+    #[test]
+    fn a_segment_whose_writes_say_where_they_begin_is_read_by_them() {
+        let folder = store("writes");
+        let path = folder.join("segments/0000000000000004.seg");
+        let (four, five) = (first_frame(4, 40), first_frame(5, 50));
+        let six = framed_text("{seq: 6, time: 60}", Some(&SALT));
+        let head = [b"SKS2".as_slice(), &4u64.to_le_bytes()].concat();
+        let whole = [head.as_slice(), &four, &five, &six].concat();
+        let lines = |read: &str| read.lines().skip(7).map(str::to_string).collect::<Vec<_>>();
+        std::fs::write(&path, &whole).unwrap();
+        let read_whole = read(&folder).unwrap();
+        assert_eq!(lines(&read_whole), ["#4 {seq: 4, time: 40}", "#5 {seq: 5, time: 50}", "#6 {seq: 6, time: 60}"]);
+        // The room made ahead, however little is left of it, and the room of the next segment beside it, change
+        // nothing of what is read.
+        std::fs::write(folder.join("segments/ahead"), [0; 64]).unwrap();
+        std::fs::write(folder.join("segments/ahead.tmp"), [0; 8]).unwrap();
+        for room in [5, 4096] {
+            std::fs::write(&path, [whole.as_slice(), &vec![0; room]].concat()).unwrap();
+            assert_eq!(read(&folder).unwrap(), read_whole, "{room}");
+        }
+        // The first part of the last write never reached the disk, and the frame after it did.
+        let gone = [head.as_slice(), &four, &vec![0; five.len()], &six, &[0; 4096]].concat();
+        std::fs::write(&path, &gone).unwrap();
+        let cut = format!("cut {} bytes, its sum is wrong", five.len() + six.len());
+        assert_eq!(lines(&read(&folder).unwrap()), ["#4 {seq: 4, time: 40}".to_string(), cut]);
+        // A frame of the write before it that does not read was not cut by a crash: the last write began after it.
+        let mut damaged = whole.clone();
+        damaged[head.len() + 6] ^= 1;
+        std::fs::write(&path, &damaged).unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "0000000000000004.seg: frame 4: its sum is wrong");
+        // The bit is of the frame's sum: put on a frame that is not the first of a write, the frame does not read.
+        let mut put = whole.clone();
+        put[head.len() + four.len() + five.len() + 3] |= 0x80;
+        std::fs::write(&path, &put).unwrap();
+        assert_eq!(lines(&read(&folder).unwrap())[2], format!("cut {} bytes, its sum is wrong", six.len()));
+        // A later write whose sum ends in a zero, with room after it, is found all the same: the zero is counted with
+        // those of the room, and the frame is read from all the bytes there are.
+        let ends_in_zero = (0..100_000).map(|time| first_frame(5, time)).find(|frame| frame.ends_with(&[0])).unwrap();
+        let mut damaged = [head.as_slice(), &four, &ends_in_zero, &[0; 4096]].concat();
+        damaged[head.len() + 6] ^= 1;
+        std::fs::write(&path, &damaged).unwrap();
+        assert_eq!(read(&folder).unwrap_err(), "0000000000000004.seg: frame 4: its sum is wrong");
+        // In a segment of a build before, the bit says nothing, and is no part of the length there either.
+        let before = [b"SKS1".as_slice(), &4u64.to_le_bytes(), &four].concat();
+        std::fs::write(&path, &before).unwrap();
+        assert_eq!(lines(&read(&folder).unwrap()), ["#4 {seq: 4, time: 40}"]);
+        // What a crash left of a frame may end in zeros, fewer than a frame takes: they are of what is cut.
+        std::fs::write(&path, [whole.as_slice(), &[9, 9, 0, 0]].concat()).unwrap();
+        assert!(lines(&read(&folder).unwrap())[3].starts_with("cut 4 bytes, "));
+        // And zeros after the frames of a segment of a build before are no room: what a crash left of a write.
+        let plain = framed_text("{seq: 4, time: 40}", Some(&SALT));
+        std::fs::write(&path, [b"SKS1".as_slice(), &4u64.to_le_bytes(), &plain, &[0; 16]].concat()).unwrap();
+        let read_before = lines(&read(&folder).unwrap());
+        assert_eq!(read_before[0], "#4 {seq: 4, time: 40}");
+        assert!(read_before[1].starts_with("cut 16 bytes, "), "{read_before:?}");
+        // Only the last segment has room: zeros after the frames of one that another follows are no frames.
+        std::fs::write(&path, [whole.as_slice(), &[0; 64]].concat()).unwrap();
+        let next = [b"SKS2".as_slice(), &7u64.to_le_bytes()].concat();
+        std::fs::write(folder.join("segments/0000000000000007.seg"), next).unwrap();
+        let told = read(&folder).unwrap_err();
+        assert!(told.starts_with("0000000000000004.seg: frame 7: "), "{told}");
         std::fs::remove_dir_all(folder).unwrap();
     }
 

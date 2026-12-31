@@ -9,11 +9,11 @@
 //! the log as evidence reads the chain whole and checks every link.
 
 use super::keys::{person_of, subjects_of};
-use super::store::{SEGMENT, Trouble};
+use super::store::{Trouble, is_segment};
 use crate::disk::{self, sync_dir};
 use skelpy_core::hash::Sha256;
 use skelpy_core::log::event::{ARCHIVE_FORMAT, LOG_FORMAT, int_of};
-use skelpy_core::log::frame::{Found, Skimmed, frame_into, frame_kind, read_frame, skim_frame};
+use skelpy_core::log::frame::{Found, Framed, Skimmed, frame_into, frame_kind, read_frame, skim_frame};
 use skelpy_core::value::{Value, hex};
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, File, OpenOptions};
@@ -1391,7 +1391,7 @@ impl Archive {
             return Ok(());
         }
         let mut bytes = Vec::new();
-        frame_into(&note_value(first, settled), None, &mut bytes)
+        frame_into(&note_value(first, settled), None, Framed::Log, &mut bytes)
             .map_err(|_| Trouble::Damage("a note of the archive too long to write".into()))?;
         let mut file = OpenOptions::new().append(true).open(self.dir.join("kept"))?;
         disk::write(&mut file, &bytes)?;
@@ -1406,7 +1406,7 @@ impl Archive {
         let mut firsts: Vec<&u64> = retained.settled.keys().collect();
         firsts.sort_unstable();
         for first in firsts {
-            frame_into(&note_value(*first, &retained.settled[first]), None, &mut bytes)
+            frame_into(&note_value(*first, &retained.settled[first]), None, Framed::Log, &mut bytes)
                 .map_err(|_| Trouble::Damage("a note of the archive too long to write".into()))?;
         }
         replace_in_archive(&self.dir, &self.dir.join("kept"), &bytes)?;
@@ -1590,11 +1590,6 @@ pub(crate) fn check_file(dir: &Path, one: &Archived, read: Option<&[u8]>) -> Res
         return damage(format!("{} is not the segment the archive sealed", path.display()));
     }
     Ok(())
-}
-
-// Whether bytes begin as the segment of a first frame begins.
-fn is_segment(bytes: &[u8], first: u64) -> bool {
-    bytes.len() >= 12 && bytes.starts_with(&SEGMENT) && u64_at(bytes, 4) == first
 }
 
 // The index of a segment's bytes: each event's number and the place of its frame, two `u64`s each.
