@@ -2,8 +2,9 @@
 //! drawn from a snapshot, a patch that changes one row drawn, and a key typed in an input whose value a condition of
 //! each row reads. Each is the median of many, the window's work alone, as the page is asked to change, and the least of
 //! a few rounds in which the two sizes take turns, so a machine that slows down for a while does not tell as a cost.
-//! `cargo bench -p skelpy-web --bench window` prints each, and fails when 100 rows cost more than their bound times 10,
-//! which is how a cost that grows where it should not shows up.
+//! `cargo bench -p skelpy-web --bench window` prints each, and fails when 100 rows cost more than their bound times 10
+//! rows, which is how a cost that grows where it should not shows up. A row that did not change is not drawn again, so
+//! the patch of one row has the tightest bound: the other rows are only seen to be the rows they were.
 
 use skelpy_core::value::{Value, codec};
 use skelpy_runtime::world::{Ids, World};
@@ -169,14 +170,16 @@ fn main() {
         (small.least(few), large.least(many))
     });
     let mut failed = false;
-    for (name, small, large) in [
-        ("first drawn", small.first, large.first),
-        ("a patch of one row", small.patch, large.patch),
-        ("a key typed", small.typed, large.typed),
+    // Where every row is drawn, as a view first drawn is, and as each row is again when what it reads of the window
+    // changed, 10 times the rows may cost up to 15 times as much. Where one row changed, the others are not drawn, and
+    // 10 times the rows may cost up to 5 times as much.
+    for (name, small, large, bound) in [
+        ("first drawn", small.first, large.first, 15.0),
+        ("a patch of one row", small.patch, large.patch, 5.0),
+        ("a key typed", small.typed, large.typed, 15.0),
     ] {
-        // Every row is looked at once, as a view is drawn whole: 10 times the rows may cost up to 15 times as much.
         let ratio = large.as_secs_f64() / small.as_secs_f64();
-        let ok = ratio <= 15.0;
+        let ok = ratio <= bound;
         failed |= !ok;
         println!(
             "{name:<20} 10 rows {:>9.1} µs   100 rows {:>9.1} µs   ×{ratio:.1}{}",

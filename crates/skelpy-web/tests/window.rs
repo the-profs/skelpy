@@ -41,6 +41,8 @@ struct Page {
     says: String,
     paint: bool,
     logs: Vec<String>,
+    // The attributes the window set or took away, in order, each with its element.
+    said: Vec<(u32, String)>,
 }
 
 impl Page {
@@ -61,6 +63,7 @@ impl Page {
                 }
                 Op::Data(id, text) => self.nodes.get_mut(&id).expect("a text").text = Some(text),
                 Op::SetAttr(id, name, value) => {
+                    self.said.push((id, name.clone()));
                     let attrs = &mut self.nodes.get_mut(&id).expect("an element").attrs;
                     match attrs.iter_mut().find(|(held, _)| *held == name) {
                         Some(slot) => slot.1 = value,
@@ -68,6 +71,7 @@ impl Page {
                     }
                 }
                 Op::RemoveAttr(id, name) => {
+                    self.said.push((id, name.clone()));
                     self.nodes.get_mut(&id).expect("an element").attrs.retain(|(held, _)| *held != name);
                 }
                 Op::Children(parent, ids) => {
@@ -118,6 +122,29 @@ impl Page {
         node.children.iter().find_map(|child| self.find_in(*child, tag))
     }
 
+    // Every element of a tag, in the order of the document.
+    fn all(&self, tag: &str) -> Vec<u32> {
+        let mut found = Vec::new();
+        let mut stack = vec![0];
+        while let Some(id) = stack.pop() {
+            if self.nodes[&id].tag == tag && id != 0 {
+                found.push(id);
+            }
+            stack.extend(self.nodes[&id].children.iter().rev());
+        }
+        found
+    }
+
+    // All the page holds, node by node: what a paint that changes nothing leaves as it is.
+    fn state(&self) -> String {
+        let mut ids: Vec<&u32> = self.nodes.keys().collect();
+        ids.sort();
+        ids.into_iter().fold(String::new(), |mut out, id| {
+            let _ = writeln!(out, "{id}: {:?}", self.nodes[id]);
+            out
+        })
+    }
+
     // Every node the page holds is in its tree once, and nothing else is.
     fn whole(&self) {
         let mut seen = std::collections::HashSet::new();
@@ -136,13 +163,17 @@ struct Browser {
     window: Window,
     page: Page,
     session: String,
+    // Whether each time the window settles the page is compared with what a paint that draws every row again makes
+    // of it. That paint also says anew what each node was drawn from, so a test of that alone does without it.
+    proving: bool,
 }
 
 impl Browser {
     fn open(prog: Arc<Program>) -> Browser {
         let mut world = World::new(prog, Ids::Seeded(5));
         world.logs.echo = false;
-        let mut browser = Browser { world, window: Window::new(&[], "seed"), page: Page::new(), session: "w".into() };
+        let mut browser =
+            Browser { world, window: Window::new(&[], "seed"), page: Page::new(), session: "w".into(), proving: true };
         browser.world.session("w", None);
         browser.window.opened("/", &[], &["en".into()]);
         browser.settle();
@@ -164,11 +195,14 @@ impl Browser {
             self.page.apply(&bytes);
             if std::mem::take(&mut self.page.paint) {
                 self.window.paint();
+                self.page.apply(&self.window.take_ops());
+                self.prove();
                 continue;
             }
             let sent = std::mem::take(&mut self.page.sent);
             if sent.is_empty() {
                 self.page.whole();
+                self.prove();
                 return;
             }
             for message in sent {
@@ -176,6 +210,22 @@ impl Browser {
             }
         }
         panic!("the window settles");
+    }
+
+    // A row a paint took as it stood is the row a paint would draw: one that draws every row again changes nothing
+    // of the page.
+    fn prove(&mut self) {
+        if !self.proving {
+            return;
+        }
+        let (before, sent, paint) = (self.page.state(), self.page.sent.len(), self.page.paint);
+        let remembered = self.window.remembered();
+        self.window.paint_whole();
+        self.page.apply(&self.window.take_ops());
+        assert_eq!(self.page.state(), before, "a paint that takes no row as it stood changes nothing");
+        assert!(self.page.sent.len() == sent && self.page.paint == paint, "and asks for nothing");
+        // Nor what the paint after goes by, so a paint after one that took rows as they stood is as right as it.
+        assert_eq!(self.window.remembered(), remembered, "what a paint remembers is what a whole paint does");
     }
 
     fn serve(&mut self, message: &Value) {
@@ -1023,4 +1073,503 @@ export effect open(chosen: Option[Id], draft: Draft) locks people {
     browser.typed(age, "");
     assert_eq!(browser.page.nodes[&age].invalid, "");
     assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
+}
+
+// A list of things, each with a number it is sorted by and a label, which the rows of the tests below are drawn from.
+const SHELF: &str = "record Item {
+  id: Id
+  n: Int
+  label: Text
+}
+view Line(Item) {
+  allow anyone
+  id
+  n
+  label
+}
+shared items: List[Item] = []
+export flow all(items) as Line limit 50 sort n
+export effect add(n: Int, label: Text) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, n: n, label: label }
+}
+export effect rename(id: Id, label: Text) {
+  allow anyone
+  if label == \"no\" { reject \"not that\" }
+  if items[id] is some(item) {
+    items[id] <- Item { id: id, n: item.n, label: label }
+  }
+}
+export effect place(id: Id, n: Int) {
+  allow anyone
+  if items[id] is some(item) {
+    items[id] <- Item { id: id, n: n, label: item.label }
+  }
+}
+export effect take(id: Id) {
+  allow anyone
+  drop items[id]
+}
+";
+
+impl Browser {
+    // What the operator's call of an effect changed, sent to the window.
+    fn does(&mut self, effect: &str, args: Vec<Value>) {
+        assert!(self.world.call(effect, "w", args, None).ok(), "{effect}");
+        let patch = self.world.snapshot("w", false).expect("a patch");
+        self.receive(&patch);
+    }
+
+    // The id of the item of a number.
+    fn item(&self, n: i64) -> Value {
+        let Some(Value::List(items)) = self.world.read("items") else { panic!("items") };
+        let item = items.iter().find(|item| item.field("n") == Some(&Value::Int(n))).expect("the item");
+        item.field("id").cloned().expect("its id")
+    }
+
+    // Makes the list hold these items, each a number and a label, and sends the window all that changed at once. An
+    // item that is there with its label and its number is not written, so its row is the row it was; one whose number
+    // is another is placed anew; one that is not there is added; and the rest are taken.
+    fn arrange(&mut self, rows: &[(i64, &str)]) {
+        let Some(Value::List(items)) = self.world.read("items") else { panic!("items") };
+        let of = |item: &Value, field: &str| item.field(field).cloned().expect("a field");
+        let mut held: Vec<(Value, Value, Value)> =
+            items.iter().map(|item| (of(item, "id"), of(item, "n"), of(item, "label"))).collect();
+        let mut calls = Vec::new();
+        for (n, label) in rows {
+            let (n, label) = (Value::Int(*n), Value::text(*label));
+            let found = held.iter().position(|(_, was, text)| *was == n && *text == label);
+            match found.or_else(|| held.iter().position(|(_, _, text)| *text == label)) {
+                Some(at) => {
+                    let (id, was, _) = held.remove(at);
+                    if was != n {
+                        calls.push(("place", vec![id, n]));
+                    }
+                }
+                None => calls.push(("add", vec![n, label])),
+            }
+        }
+        calls.extend(held.into_iter().map(|(id, ..)| ("take", vec![id])));
+        if calls.is_empty() {
+            return;
+        }
+        for (effect, args) in calls {
+            assert!(self.world.call(effect, "w", args, None).ok(), "{effect}");
+        }
+        let patch = self.world.snapshot("w", false).expect("a patch");
+        self.receive(&patch);
+    }
+}
+
+// A row that was drawn is not drawn again while nothing it was drawn from changed. What it was drawn from is more than
+// its row: a local, an own value, whether a call is on its way, why one was refused, whether the server is there. The
+// page is compared, after every paint, with what a paint that draws every row makes of it (`Browser::prove`), so a row
+// left as it stood when one of these changed would be found here.
+#[test]
+fn a_row_is_drawn_again_when_what_it_read_of_the_window_changes() {
+    let page = "<skelpy setup screen home>
+  import app { all, rename }
+  local picked = 0
+  own loud = false
+</skelpy>
+
+<template>
+  <main>
+    <ul>
+      <li s-for=\"r in all key r.id\" :class='if r.n == picked { \"on\" } else { \"off\" }' :aria-busy=\"pending rename(r.id)\" :data-away=\"offline\">
+        <b>{if loud { r.label.upper() } else { r.label }}</b>
+        <i s-if=\"refusal rename(r.id) is some(why)\">{why}</i>
+        <button type=\"button\" @click=\"picked = r.n\">pick</button>
+        <button type=\"button\" @click='rename(r.id, \"no\")'>no</button>
+        <button type=\"button\" @click=\"rename(r.id, r.label)\">same</button>
+      </li>
+    </ul>
+    <ol>
+      <li s-for=\"r in all key r.id\"><i s-if=\"refusal rename(r.id) is some(why)\">{why}</i></li>
+    </ol>
+    <button type=\"button\" @click=\"loud = not loud\">loud</button>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("reads", &[("app.sky", SHELF), ("Page.skyview", page)]));
+    for (n, label) in [(1, "ash"), (2, "oak"), (3, "elm")] {
+        browser.does("add", vec![Value::Int(n), Value::text(label)]);
+    }
+    let html = browser.html();
+    assert_eq!(html.matches("class=\"off\"").count(), 3, "{html}");
+    let buttons = browser.page.all("button");
+    // A local every row reads.
+    browser.fire(buttons[3], "click");
+    let html = browser.html();
+    assert_eq!(html.matches("class=\"on\"").count(), 1, "{html}");
+    assert!(html.contains("class=\"on\" aria-busy=\"false\"><b>oak</b>"), "{html}");
+    // An own value of the screen.
+    browser.fire(buttons[9], "click");
+    let html = browser.html();
+    assert!(html.contains("<b>ASH</b>") && html.contains("<b>ELM</b>"), "{html}");
+    // A call that is refused: the row says why, and no other does; and so does a row that reads only why.
+    browser.fire(buttons[1], "click");
+    let html = browser.html();
+    assert_eq!(html.matches("<i>not that</i>").count(), 2, "{html}");
+    assert!(html.contains("<b>ASH</b><i>not that</i>"), "{html}");
+    assert!(html.contains("<ol><li><i>not that</i></li><li></li><li></li></ol>"), "{html}");
+    // A call on its way: its row is the row it was, and says that it waits, in a paint that is compared too. The call
+    // is made again, so it is refused no more.
+    browser.fire(buttons[2], "click");
+    let html = browser.html();
+    assert_eq!(html.matches("aria-busy=\"false\"").count(), 3, "{html}");
+    assert!(!html.contains("not that"), "{html}");
+    // The server is lost.
+    assert!(!html.contains("data-away"), "{html}");
+    browser.window.closed();
+    browser.settle();
+    let html = browser.html();
+    assert_eq!(html.matches("data-away").count(), 3, "{html}");
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
+}
+
+// The rows of a `for` inside a row hold the names of the row around them for what their events do. When that row is
+// another, they are drawn again, though each is the row it was: a click then says the name as it is now.
+#[test]
+fn a_row_inside_another_is_drawn_again_when_the_row_around_it_changes() {
+    let app = "record Shelf {
+  id: Id
+  name: Text
+}
+view Named(Shelf) {
+  allow anyone
+  id
+  name
+}
+record Item {
+  id: Id
+  n: Int
+}
+view Line(Item) {
+  allow anyone
+  id
+  n
+}
+shared shelves: List[Shelf] = []
+shared items: List[Item] = []
+export shared last = \"\"
+export shared number = 0
+export flow named(shelves) as Named limit 10 sort name
+export flow all(items) as Line limit 10 sort n
+export effect shelf(name: Text) {
+  allow anyone
+  let id = Id.new()
+  shelves[id] <- Shelf { id: id, name: name }
+}
+export effect call(id: Id, name: Text) {
+  allow anyone
+  shelves[id] <- Shelf { id: id, name: name }
+}
+export effect add(n: Int) {
+  allow anyone
+  let id = Id.new()
+  items[id] <- Item { id: id, n: n }
+}
+export effect pick(name: Text, n: Int) {
+  allow anyone
+  last <- name
+  number <- n
+}
+";
+    let page = "<skelpy setup screen home>
+  import app { named, all, pick }
+</skelpy>
+
+<template>
+  <main>
+    <section s-for=\"s in named key s.id\">
+      <h2>{s.name}</h2>
+      <button s-for=\"i in all key i.id\" type=\"button\" @click=\"pick(s.name, i.n)\">{i.n}</button>
+    </section>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("inside", &[("app.sky", app), ("Page.skyview", page)]));
+    // What a whole paint would say anew is what this test is about, so the page is not compared with one.
+    browser.proving = false;
+    browser.does("shelf", vec![Value::text("ash")]);
+    browser.does("shelf", vec![Value::text("birch")]);
+    browser.does("add", vec![Value::Int(1)]);
+    browser.does("add", vec![Value::Int(2)]);
+    let html = browser.html();
+    assert!(
+        html.contains("<h2>ash</h2><button type=\"button\">1</button><button type=\"button\">2</button>"),
+        "{html}"
+    );
+    let buttons = browser.page.all("button");
+    assert_eq!(buttons.len(), 4);
+    browser.fire(buttons[1], "click");
+    assert_eq!(browser.world.read("last"), Some(&Value::text("ash")));
+    assert_eq!(browser.world.read("number"), Some(&Value::Int(2)));
+    // The first shelf is called another name, and so comes after the other: its buttons are the buttons they were.
+    let Some(Value::List(shelves)) = browser.world.read("shelves") else { panic!("shelves") };
+    let ash = shelves.iter().find(|shelf| shelf.field("name") == Some(&Value::text("ash"))).expect("the shelf");
+    browser.does("call", vec![ash.field("id").cloned().unwrap(), Value::text("cedar")]);
+    let html = browser.html();
+    let (birch, cedar) = (html.find("<h2>birch</h2>").expect("birch"), html.find("<h2>cedar</h2>").expect("cedar"));
+    assert!(birch < cedar, "{html}");
+    let after = browser.page.all("button");
+    assert_eq!(after[2..], buttons[..2], "the buttons of the shelf moved with it");
+    browser.fire(after[2], "click");
+    assert_eq!(browser.world.read("last"), Some(&Value::text("cedar")));
+    assert_eq!(browser.world.read("number"), Some(&Value::Int(1)));
+    browser.page.whole();
+}
+
+// A person ticks a box whose tick the template says, and the call that the tick makes is refused: the template says
+// again whether the box is ticked, though its row is the row it was. And a control bound to a value is told what it
+// shows at every paint, also in a row that did not change.
+#[test]
+fn a_control_in_a_row_that_stands_is_still_told_what_it_holds() {
+    let page = "<skelpy setup screen home>
+  import app { all, rename }
+  import ui.Note
+  local turns = 0
+</skelpy>
+
+<template>
+  <main>
+    <ul>
+      <li s-for=\"r in all key r.id\"><input type=\"checkbox\" :checked=\"r.n > 1\" @change='rename(r.id, \"no\")' /> {r.label}</li>
+    </ul>
+    <ol>
+      <li s-for=\"r in all key r.id\"><Note /></li>
+    </ol>
+    <button type=\"button\" @click=\"turns = turns + 1\">turn</button>
+  </main>
+</template>
+";
+    let note = "<skelpy setup>\n  own text = \"x\"\n</skelpy>\n\n<template>\n  <input aria-label=\"note\" s-model=\"text\" />\n</template>\n";
+    let files = [("app.sky", SHELF), ("Page.skyview", page), ("ui/Note.skyview", note)];
+    let mut browser = Browser::open(written("controls", &files));
+    browser.proving = false;
+    browser.does("add", vec![Value::Int(1), Value::text("ash")]);
+    browser.does("add", vec![Value::Int(2), Value::text("oak")]);
+    let inputs = browser.page.all("input");
+    assert_eq!(inputs.len(), 4);
+    // The box of the first row is ticked by a person, which the page tells the window, and the call is refused.
+    browser.page.said.clear();
+    browser.window.model(inputs[0], "");
+    browser.window.fire(inputs[0], "change");
+    browser.settle();
+    assert!(browser.page.said.contains(&(inputs[0], "checked".to_string())), "{:?}", browser.page.said);
+    assert!(!browser.page.said.iter().any(|(id, _)| *id == inputs[1]), "the other box was not touched");
+    // What a bound control shows is said at every paint, as before the rows stood.
+    assert_eq!(browser.page.nodes[&inputs[2]].value, "x");
+    browser.page.nodes.get_mut(&inputs[2]).unwrap().value = "junk".into();
+    let button = browser.page.find("button");
+    browser.fire(button, "click");
+    assert_eq!(browser.page.nodes[&inputs[2]].value, "x");
+    // And so it is when its row, the row it was, is found by its key after another moved before it.
+    browser.page.nodes.get_mut(&inputs[2]).unwrap().value = "junk".into();
+    let oak = browser.item(2);
+    browser.does("place", vec![oak, Value::Int(0)]);
+    assert_eq!(browser.page.all("input")[3], inputs[2], "the row moved with its control");
+    assert_eq!(browser.page.nodes[&inputs[2]].value, "x");
+}
+
+// A row whose expression is mistaken says so at every paint, as long as it is on the screen.
+#[test]
+fn a_mistake_of_a_row_is_said_at_every_paint() {
+    let page = "<skelpy setup screen home>
+  import app { all }
+  local turns = 0
+</skelpy>
+
+<template>
+  <main>
+    <p s-for=\"r in all key r.id\">{10 / r.n}</p>
+    <button type=\"button\" @click=\"turns = turns + 1\">turn</button>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("mistakes", &[("app.sky", SHELF), ("Page.skyview", page)]));
+    browser.proving = false;
+    browser.does("add", vec![Value::Int(0), Value::text("none")]);
+    browser.does("add", vec![Value::Int(5), Value::text("five")]);
+    assert!(browser.html().contains("<p>2</p>"), "{}", browser.html());
+    assert!(!browser.page.logs.is_empty(), "the mistake is said");
+    browser.page.logs.clear();
+    let button = browser.page.find("button");
+    browser.fire(button, "click");
+    assert_eq!(browser.page.logs.len(), 1, "and said again by the paint after: {:?}", browser.page.logs);
+}
+
+// Rows found by their keys, as they come, go, move, and share a key; and by their places, without keys. Each step is
+// one patch, so one paint sees all that changed: a row that is the row it was stands where it is found, and the others
+// are drawn from what their keys held.
+#[test]
+fn rows_come_go_and_move_by_their_keys() {
+    let page = "<skelpy setup screen home>
+  import app { all }
+</skelpy>
+
+<template>
+  <main>
+    <ul><li s-for=\"r in all key r.label\">{r.label}</li></ul>
+    <ol><li s-for=\"r in all\">{r.label}</li></ol>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("keys", &[("app.sky", SHELF), ("Page.skyview", page)]));
+    let drawn = |browser: &Browser, rows: &[(i64, &str)]| {
+        let rows = rows.iter().fold(String::new(), |rows, (_, label)| rows + "<li>" + label + "</li>");
+        assert_eq!(browser.html(), format!("<div><main><ul>{rows}</ul><ol>{rows}</ol></main></div>"));
+    };
+    let at = |browser: &Browser, place: usize| browser.page.all("li")[place];
+    let start = [(10, "a"), (20, "b"), (30, "c")];
+    browser.arrange(&start);
+    drawn(&browser, &start);
+    // The element of the row of `b`, with a key: the same wherever the row stands, while there is one.
+    let b = at(&browser, 1);
+    for (rows, place) in [
+        // One row moves to the front, and the two others are the rows they were, each a place later.
+        (&[(5, "c"), (10, "a"), (20, "b")][..], 2),
+        // One goes and one comes whose key another has.
+        (&[(10, "a"), (15, "a"), (20, "b")], 2),
+        (&[(10, "a"), (20, "b")], 1),
+        (&[(20, "b"), (25, "a"), (26, "a")], 0),
+        // More come before a row that stands than a paint looks ahead for.
+        (&[(1, "i"), (2, "h"), (3, "g"), (4, "f"), (5, "e"), (6, "d"), (20, "b"), (25, "a")], 6),
+        // And more go.
+        (&[(20, "b")], 0),
+        (&[(10, "z"), (20, "b"), (30, "d")], 1),
+        // Two change places around one that stands.
+        (&[(10, "d"), (20, "b"), (30, "z")], 1),
+    ] {
+        browser.arrange(rows);
+        drawn(&browser, rows);
+        assert_eq!(at(&browser, place), b, "the row of b in {rows:?}");
+    }
+    browser.arrange(&[]);
+    drawn(&browser, &[]);
+    browser.arrange(&[(20, "b")]);
+    drawn(&browser, &[(20, "b")]);
+    assert_ne!(at(&browser, 0), b, "a row that went and came is another");
+}
+
+// What an instance kept goes with its row: a row of the same key that comes later starts again, in the same place of
+// the same element. Two rows of one key are two rows, and each keeps its own, whichever came first and whichever goes.
+// A row whose key says another thing is another row. And what an instance under an `s-if` kept goes when the `s-if`
+// is no more.
+#[test]
+fn what_a_row_kept_goes_with_it() {
+    let page = "<skelpy setup screen home>
+  import app { all }
+  import ui.Toggle
+  local shown = true
+  local round = 0
+</skelpy>
+
+<template>
+  <main>
+    <Toggle s-for='r in all key \"{r.label}{round}\"' :of=\"r.label\" />
+    <Toggle s-if=\"shown\" :of='\"last\"' />
+    <a href=\"/\" @click=\"shown = not shown\">show</a>
+    <a href=\"/\" @click=\"round = round + 1\">round</a>
+  </main>
+</template>
+";
+    let toggle = "<skelpy setup>\n  props(of: Text)\n  own open = false\n</skelpy>\n\n<template>\n  <button type=\"button\" :data-open=\"open\" @click=\"open = not open\">{of}</button>\n</template>\n";
+    let files = [("app.sky", SHELF), ("Page.skyview", page), ("ui/Toggle.skyview", toggle)];
+    let mut browser = Browser::open(written("kept", &files));
+    // Each toggle in order, and whether it is open: one that is has a `+` before what it says.
+    let toggles = |browser: &Browser| {
+        let buttons = browser.page.all("button");
+        let said = buttons.iter().map(|id| {
+            let node = &browser.page.nodes[id];
+            let open = node.attrs.iter().any(|(name, _)| name == "data-open");
+            format!(
+                "{}{}",
+                if open { "+" } else { "" },
+                browser.page.html(*id).split(['>', '<']).nth(2).unwrap_or_default()
+            )
+        });
+        said.collect::<Vec<_>>().join(" ")
+    };
+    browser.arrange(&[(1, "ash"), (2, "oak")]);
+    let buttons = browser.page.all("button");
+    browser.fire(buttons[0], "click");
+    assert_eq!(toggles(&browser), "+ash oak last");
+    // Another row changes, and the one that is open stays open.
+    let oak = browser.item(2);
+    browser.does("rename", vec![oak, Value::text("yew")]);
+    assert_eq!(toggles(&browser), "+ash yew last");
+    // The open row goes, and one of its key comes: it is closed.
+    browser.arrange(&[(2, "yew")]);
+    assert_eq!(toggles(&browser), "yew last");
+    browser.arrange(&[(1, "ash"), (2, "yew")]);
+    assert_eq!(toggles(&browser), "ash yew last");
+    // Two rows of one key: the second is opened, and the first is not.
+    browser.arrange(&[(1, "ash"), (2, "yew"), (3, "yew")]);
+    let buttons = browser.page.all("button");
+    browser.fire(buttons[2], "click");
+    assert_eq!(toggles(&browser), "ash yew +yew last");
+    // The first of the two goes: the second is the row it was, open, though no row before it has its key now.
+    browser.arrange(&[(1, "ash"), (3, "yew")]);
+    assert_eq!(toggles(&browser), "ash +yew last");
+    assert_eq!(browser.page.all("button")[1], buttons[2], "in the element it had");
+    // A row comes after a row of its key that stands, in a paint that looks for keys since another came first: it is
+    // another row, closed.
+    browser.fire(buttons[0], "click");
+    browser.arrange(&[(0, "fir"), (1, "ash"), (2, "ash"), (3, "yew")]);
+    assert_eq!(toggles(&browser), "fir +ash ash +yew last");
+    // The instance of the `s-if` is opened, goes, and comes closed.
+    let last = *browser.page.all("button").last().expect("the last toggle");
+    browser.fire(last, "click");
+    assert_eq!(toggles(&browser), "fir +ash ash +yew +last");
+    let links = browser.page.all("a");
+    browser.fire(links[0], "click");
+    assert_eq!(toggles(&browser), "fir +ash ash +yew");
+    browser.fire(links[0], "click");
+    assert_eq!(toggles(&browser), "fir +ash ash +yew last");
+    // The key of each row says another thing, so each is another row, and starts as one does.
+    browser.fire(links[1], "click");
+    assert_eq!(toggles(&browser), "fir ash ash yew last");
+    assert!(!browser.page.all("button").contains(&buttons[0]));
+}
+
+// A row reads what the rows inside it read, also when they are not drawn again with it: when that changes, it is drawn
+// again, or they could not be.
+#[test]
+fn a_row_reads_what_the_rows_inside_it_read() {
+    let page = "<skelpy setup screen home>
+  import app { all }
+  local outer = 0
+  local inner = 0
+</skelpy>
+
+<template>
+  <main>
+    <section s-for=\"s in all key s.id\" :data-outer=\"outer\">
+      <b s-for=\"r in all key r.id\">{r.label}{inner}</b>
+    </section>
+    <button type=\"button\" @click=\"outer = outer + 1\">outer</button>
+    <button type=\"button\" @click=\"inner = inner + 1\">inner</button>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("nested", &[("app.sky", SHELF), ("Page.skyview", page)]));
+    browser.arrange(&[(1, "ash"), (2, "oak")]);
+    // Every paint is of the rows the paint before it left, with none drawn whole between them.
+    browser.proving = false;
+    let buttons = browser.page.all("button");
+    // The rows around are drawn again, and those inside them stand.
+    browser.fire(buttons[0], "click");
+    assert_eq!(browser.html().matches("data-outer=\"1\"").count(), 2, "{}", browser.html());
+    // What those inside read changes: the first time each is in a row that was drawn while it stood, which read what
+    // it read all the same; the second time in one that was drawn with it.
+    for turn in 1..=2 {
+        browser.fire(buttons[1], "click");
+        let html = browser.html();
+        assert_eq!(html.matches(&format!("<b>ash{turn}</b><b>oak{turn}</b>")).count(), 2, "{html}");
+    }
+    browser.proving = true;
+    browser.prove();
 }

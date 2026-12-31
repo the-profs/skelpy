@@ -2,10 +2,11 @@
 //! from, and what the window set of it; so a paint sends the page only what differs, and an event on an element is read
 //! with what the element was drawn from.
 
-use skelpy_client::holes::Binding;
-use skelpy_core::map::Map;
+use skelpy_client::holes::{Binding, Read};
+use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
 use skelpy_core::wire::model_written;
+use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -20,13 +21,92 @@ pub enum Kind {
     Widget,
 }
 
+/// What is drawn in one place, the children of an element or one row of a `for`: its nodes with their keys, in the
+/// order they were drawn, the rows of each `for` written there, and the places of the instances that keep own values
+/// there. A paint finds in it what stands, and lets go of the rest: a node it found is taken with its key, so the nodes
+/// that still have one are those it did not find.
+#[derive(Debug, Default)]
+pub struct Held {
+    pub nodes: Vec<(String, u32)>,
+    pub fors: Vec<Rows>,
+    pub places: Vec<Arc<str>>,
+}
+
+impl Held {
+    /// The node of a key, taken with its key. A paint draws the nodes of a place in the order the paint before did,
+    /// but for what an `if` shows no more or shows anew, so the node is looked for at `next`, the place after the last
+    /// one found, and only then among them all.
+    pub fn node_at(&mut self, key: &str, next: &mut usize) -> Option<(String, u32)> {
+        let at = match self.nodes.get(*next) {
+            Some((held, _)) if held == key => *next,
+            _ => self.nodes.iter().position(|(held, _)| held == key)?,
+        };
+        *next = at + 1;
+        let (held, id) = &mut self.nodes[at];
+        Some((std::mem::take(held), *id))
+    }
+
+    /// The rows of the `for` written at a key, taken.
+    pub fn rows_at(&mut self, key: &str) -> Option<Rows> {
+        let at = self.fors.iter().position(|rows| rows.at == key)?;
+        Some(self.fors.swap_remove(at))
+    }
+
+    /// What it remembers, written in one order whatever order it was drawn in (`Window::remembered`).
+    pub fn write(&self, out: &mut String) {
+        let mut nodes: Vec<&(String, u32)> = self.nodes.iter().collect();
+        nodes.sort_unstable();
+        let mut fors: Vec<&Rows> = self.fors.iter().collect();
+        fors.sort_unstable_by(|one, other| one.at.cmp(&other.at));
+        let _ = write!(out, "{{nodes {nodes:?} places {:?}", self.places);
+        for rows in fors {
+            let _ = write!(out, " for {:?} [", rows.at);
+            for drawn in rows.drawn.iter().flatten() {
+                let _ = write!(out, "({:?} {} {:?} {:?} ", drawn.key, drawn.said, drawn.ids, drawn.read);
+                drawn.held.write(out);
+                out.push(')');
+            }
+            out.push(']');
+        }
+        out.push('}');
+    }
+}
+
+/// The rows of a `for` as they were last drawn.
+#[derive(Debug, Default)]
+pub struct Rows {
+    /// Where the `for` is written among what is drawn in its place: its key there.
+    pub at: String,
+    /// What it was drawn from, the node of the screen, and the names it was drawn inside.
+    pub spec: Value,
+    pub inside: Vec<Binding>,
+    /// Its rows, in order: each is there between two paints, and taken while one draws.
+    pub drawn: Vec<Option<Box<Drawn>>>,
+}
+
+/// A row of a `for` as it was last drawn.
+#[derive(Debug, Default)]
+pub struct Drawn {
+    /// The row it was drawn from.
+    pub row: Value,
+    /// The key it was drawn by, of a `for` whose rows have one, and how much of it the key of the `for` said of the
+    /// row: what comes after tells it from the rows before it that said the same.
+    pub key: Rc<str>,
+    pub said: usize,
+    /// What drawing it read beside its row and the names around its `for`; nothing of a row that is drawn at every
+    /// paint, since it holds a control bound to a value, or said a mistake.
+    pub read: Option<Vec<Read>>,
+    /// What is drawn in it.
+    pub held: Held,
+    /// Its nodes among the children of the element its `for` is in, in order.
+    pub ids: Vec<u32>,
+}
+
 /// A node of the page.
 #[derive(Debug)]
 pub struct Node {
     pub kind: Kind,
     pub parent: u32,
-    /// The paint that last placed it.
-    pub painted: u64,
     /// What it was drawn from: the node of the screen.
     pub spec: Value,
     /// The attributes the template set, each its name and what it holds.
@@ -35,8 +115,8 @@ pub struct Node {
     pub data: String,
     /// The names it was drawn inside, for its actions, shared with the nodes drawn inside the same.
     pub captured: Rc<[Binding]>,
-    /// Its children by their keys, and in order.
-    pub held: Map<String, u32>,
+    /// What is drawn in it, and its children in order.
+    pub held: Held,
     pub children: Vec<u32>,
     /// What an input bound to a value holds is not of its kind.
     pub invalid: bool,
@@ -45,8 +125,6 @@ pub struct Node {
     /// The value an input bound to a value was given by what the person typed in it, as a text: while the value is that
     /// one the input shows what was typed, `05` and not `5`, and once the program changes it, the value.
     pub given: Option<String>,
-    /// A person changed the control since the template last said what it holds.
-    pub touched: bool,
     /// The flow whose window the element is, by the name the window holds its rows by.
     pub flow: String,
     /// A form whose call is on its way.
@@ -61,17 +139,15 @@ impl Node {
         Node {
             kind,
             parent,
-            painted: 0,
             spec: Value::None,
             attrs: Vec::new(),
             data: String::new(),
             captured: Rc::from(Vec::new()),
-            held: Map::default(),
+            held: Held::default(),
             children: Vec::new(),
             invalid: false,
             typed: None,
             given: None,
-            touched: false,
             flow: String::new(),
             out: false,
             props: String::new(),
@@ -93,8 +169,8 @@ impl Node {
 pub struct Page {
     pub nodes: Map<u32, Node>,
     next: u32,
-    /// How many paints there were: a node this one did not place is taken away.
-    pub paint: u64,
+    /// The controls a person changed since the template last said what they hold.
+    pub touched: Set<u32>,
     /// How many inputs were typed into, for the names of their calls.
     pub inputs: u32,
 }
@@ -103,7 +179,7 @@ impl Default for Page {
     fn default() -> Page {
         let mut nodes = Map::default();
         nodes.insert(0, Node::new(Kind::Element { tag: "div".into(), svg: false }, 0));
-        Page { nodes, next: 1, paint: 0, inputs: 0 }
+        Page { nodes, next: 1, touched: Set::default(), inputs: 0 }
     }
 }
 
@@ -153,15 +229,15 @@ impl Page {
         let attr = |node: &Node, name: &str| {
             node.attrs.iter().find(|(held, _)| **held == *name).map(|(_, value)| value.clone())
         };
-        let Some(node) = self.nodes.get_mut(&id) else { return };
-        node.touched = true;
+        let Some(node) = self.nodes.get(&id) else { return };
+        self.touched.insert(id);
         if attr(node, "type").as_deref() != Some("radio") {
             return;
         }
         let name = attr(node, "name");
-        for other in self.nodes.values_mut() {
+        for (at, other) in &self.nodes {
             if attr(other, "type").as_deref() == Some("radio") && attr(other, "name") == name {
-                other.touched = true;
+                self.touched.insert(*at);
             }
         }
     }
@@ -223,16 +299,5 @@ impl Page {
     #[must_use]
     pub fn wrong_in(&self, form: u32) -> Option<u32> {
         self.under(form).into_iter().find(|id| self.nodes.get(id).is_some_and(|node| node.invalid))
-    }
-
-    /// The nodes this paint did not place, taken away.
-    pub fn sweep(&mut self) -> Vec<u32> {
-        let paint = self.paint;
-        let gone: Vec<u32> =
-            self.nodes.iter().filter(|(id, node)| **id != 0 && node.painted != paint).map(|(id, _)| *id).collect();
-        for id in &gone {
-            self.nodes.remove(id);
-        }
-        gone
     }
 }

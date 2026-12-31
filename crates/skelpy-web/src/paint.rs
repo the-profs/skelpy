@@ -7,11 +7,15 @@
 //! A paint that changes nothing makes nothing: the key of each node is written in one buffer and its node found by it,
 //! the attributes and texts are written in another and compared with what the page holds, and the names a node was
 //! drawn inside are shared by every node drawn inside them.
+//!
+//! A paint costs what changed, and not what the screen holds: a row of a `for` is not drawn again while it is the row
+//! it was drawn from, inside the same names, and nothing it read of the window changed (`Read`); and what goes is what
+//! a place held that the paint did not find there, so no paint looks at every node to tell.
 
 use crate::ops;
-use crate::page::Kind;
+use crate::page::{Drawn, Held, Kind};
 use crate::window::Window;
-use skelpy_client::holes::Binding;
+use skelpy_client::holes::{Binding, Read, Scope};
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
@@ -104,43 +108,187 @@ fn written<'v>(node: &'v Value, name: &str) -> Option<&'v Value> {
     list_of(node, "attrs").into_iter().flat_map(List::iter).find(|attr| text_of(attr, "name") == name)
 }
 
-/// Where a paint is within the children of one element: what they were, by their keys, what they are now, and the key
-/// of the node it is at, written as the walk goes down and taken back as it comes up.
 /// What paints let go of, for the next to take.
 #[derive(Default)]
 pub struct Spare {
-    maps: Vec<Map<String, u32>>,
+    helds: Vec<Held>,
     orders: Vec<Vec<u32>>,
     keys: Vec<String>,
+    rows: Vec<Vec<Option<Box<Drawn>>>>,
 }
 
+// Where a paint is within what is drawn in one place, the children of an element or a row of a `for`: what the place
+// held, what it holds now, the children of the element in order, and the key of the node the paint is at, written as
+// the walk goes down and taken back as it comes up. The key is the node's among the children of the element; what a
+// row holds is found by what comes after the key of the row, from `base`. `next` is where the next node is looked for
+// among those the place held (`Held::node_at`).
 struct Placing {
-    before: Map<String, u32>,
-    now: Map<String, u32>,
+    before: Held,
+    now: Held,
     order: Vec<u32>,
     svg: bool,
     parent: u32,
     key: String,
+    base: usize,
+    next: usize,
+}
+
+impl Placing {
+    // The key of the node the paint is at, in the place it is drawn in.
+    fn at(&self) -> &str {
+        &self.key[self.base..]
+    }
+
+    // A node placed by this paint, at its key.
+    fn placed(&mut self, key: String, id: u32) {
+        self.now.nodes.push((key, id));
+        self.order.push(id);
+    }
+}
+
+// How many rows after the one a row would be a `for` with keys looks at for it, so a few rows that went cost nothing.
+const AHEAD: usize = 4;
+
+// The rows of a `for` as a paint goes through them: those drawn before, each taken when a row of this paint is found to
+// be it, and those of this paint.
+struct Each<'n> {
+    item: Arc<str>,
+    key: Option<&'n Value>,
+    children: &'n List,
+    // Whether what was drawn stands: it was drawn from the same `for`, inside the same names.
+    stands: bool,
+    was: Vec<Option<Box<Drawn>>>,
+    now: Vec<Option<Box<Drawn>>>,
+    // Where the row drawn before is that the next row is, when no row came or went.
+    next: usize,
+    // From the first row whose key no row at its place had, one that came or moved. Until then each row keeps the key
+    // of the row it takes the place of, which no other has, and no key is looked for.
+    keys: Option<Keys>,
+    // How long the key of the `for` is, after which each row writes its own.
+    mark: usize,
+}
+
+// The keys of a `for` as a paint looks for them: those the rows of this paint took, and where the row drawn before by
+// each key is.
+struct Keys {
+    used: Set<Rc<str>>,
+    places: Map<Rc<str>, usize>,
+}
+
+impl Each<'_> {
+    // Where the row drawn from this very row is. A row of a `for` without keys is its place in the list. One of a
+    // `for` with keys is looked for where the next row is when none came or went, and a few after, when some went.
+    fn same(&mut self, index: usize, row: &Value) -> Option<usize> {
+        let is = |drawn: &Option<Box<Drawn>>| drawn.as_ref().is_some_and(|drawn| drawn.row.same(row));
+        if self.key.is_none() {
+            return self.was.get(index).is_some_and(is).then_some(index);
+        }
+        while self.was.get(self.next).is_some_and(Option::is_none) {
+            self.next += 1;
+        }
+        (self.next..self.was.len()).take(AHEAD).find(|at| is(&self.was[*at]))
+    }
+
+    // The row drawn before at a place, taken to be a row of this paint by the key it had. No row of this paint took
+    // that key before it: one that is given a key takes with it the row that had it.
+    fn take(&mut self, at: usize) -> Option<Box<Drawn>> {
+        let drawn = self.was[at].take()?;
+        if let Some(keys) = &mut self.keys {
+            keys.used.insert(drawn.key.clone());
+        }
+        if self.key.is_some() {
+            self.next = at + 1;
+        }
+        Some(drawn)
+    }
+
+    // The key of a row whose key expression said `key`, how much of it that is, and the row drawn before by it, taken.
+    // The row at `hint` is it when its expression said that key: a row that changed where it stands keeps its key, also
+    // one that tells it from a row that said the same, and no key is looked for.
+    fn by_key(&mut self, mut key: String, hint: usize) -> (Rc<str>, usize, Option<Box<Drawn>>) {
+        if let Some(Some(drawn)) = self.was.get(hint)
+            && drawn.key[..drawn.said] == *key
+        {
+            return (drawn.key.clone(), drawn.said, self.take(hint));
+        }
+        let keys = self.keys.get_or_insert_with(|| {
+            let places = self.was.iter().enumerate().filter_map(|(at, drawn)| Some((drawn.as_ref()?.key.clone(), at)));
+            Keys { used: self.now.iter().flatten().map(|drawn| drawn.key.clone()).collect(), places: places.collect() }
+        });
+        let said = key.len();
+        // Two rows of one key are two rows.
+        while keys.used.contains(key.as_str()) {
+            key.push('\'');
+        }
+        let key: Rc<str> = key.into();
+        keys.used.insert(key.clone());
+        let drawn = keys.places.remove(&key).and_then(|at| self.was[at].take().inspect(|_| self.next = at + 1));
+        (key, said, drawn)
+    }
+}
+
+// Whether the names a `for` is drawn inside are those it was drawn inside before: each the same value, or the own value
+// of the same instance, which is read where the instance keeps it. The nodes of its rows hold these names for what
+// their events do, so a row stands only inside the same.
+fn inside(was: &[Binding], is: &[Binding]) -> bool {
+    was.len() == is.len()
+        && was.iter().zip(is).all(|(was, is)| {
+            was.name == is.name && was.own == is.own && (is.own.is_some() || was.value.same(&is.value))
+        })
 }
 
 impl Window {
     /// The screen drawn now: the view whole, sending the page only what differs.
     pub fn paint(&mut self) {
-        self.page.paint += 1;
         self.left = READ_STEPS;
-        let mut drawn = Set::default();
-        let ui = self.session.ui.clone();
-        if let Value::List(nodes) = &ui {
-            self.place(0, nodes, &mut drawn);
+        self.restless = false;
+        // A row that holds a control a person changed since the template last said what it holds is drawn again, so
+        // the template says it: the controls changed, and the elements each is in.
+        self.stirred.clear();
+        for id in &self.page.touched {
+            let mut at = *id;
+            while at != 0 && self.stirred.insert(at) {
+                at = self.page.nodes.get(&at).map_or(0, |node| node.parent);
+            }
         }
-        // An instance not drawn is gone: when it appears again, its own values start again.
-        self.owns.retain(|at, _| drawn.contains(at));
-        for id in self.page.sweep() {
+        let nodes = match &self.session.ui {
+            Value::List(nodes) => nodes.clone(),
+            _ => List::default(),
+        };
+        self.place(0, &nodes);
+        // The page lets go of what went once every element holds the children it has now.
+        let mut gone = std::mem::take(&mut self.gone);
+        for id in gone.drain(..) {
             self.ops.node(ops::RELEASE, id, &[]);
         }
+        self.gone = gone;
         let note = self.note();
         let arrived = std::mem::take(&mut self.session.arrived);
         self.ops.painted(self.session.told.slow, arrived, self.session.told.audits, &note);
+    }
+
+    /// The screen drawn with every row of every `for` drawn again, as if none had been drawn before. A paint that takes
+    /// a row as it stood leaves the page as this one would, which is how the tests tell that it does.
+    pub fn paint_whole(&mut self) {
+        self.whole = true;
+        self.paint();
+        self.whole = false;
+    }
+
+    /// What the window remembers of what it drew, which the paint after goes by: the nodes of each place, and each row
+    /// with its key, its nodes, and what it read. A paint that takes a row as it stood leaves this, too, as the paint
+    /// that draws every row leaves it, so the paints after one are right when one is; the tests compare the two.
+    #[must_use]
+    pub fn remembered(&self) -> String {
+        let mut ids: Vec<&u32> = self.page.nodes.keys().collect();
+        ids.sort_unstable();
+        let mut out = String::new();
+        for id in ids {
+            let _ = write!(out, "{id} ");
+            self.page.nodes[id].held.write(&mut out);
+            out.push('\n');
+        }
+        out
     }
 
     /// The last paint took more than a frame, which the note says from then on.
@@ -180,22 +328,18 @@ impl Window {
 
     // A name of the window, a local, a flow, or one the nodes are drawn inside, as it is now.
     fn lookup(&self, name: &str) -> Option<&Value> {
-        for binding in self.bound.iter().rev() {
-            if *binding.name == *name {
-                return Some(binding.own.as_ref().and_then(|own| self.owns.get(own)).unwrap_or(&binding.value));
-            }
-        }
-        self.session.env.get(name)
+        Scope { env: &self.session.env, bound: &self.bound, owns: &self.owns, reads: &self.reads }.find(name)
     }
 
     // Runs `paint` with names bound, as the children of a `for` row or of an `if` that found a row see them.
-    fn within(&mut self, bindings: impl IntoIterator<Item = Binding>, paint: impl FnOnce(&mut Window)) {
+    fn within<T>(&mut self, bindings: impl IntoIterator<Item = Binding>, paint: impl FnOnce(&mut Window) -> T) -> T {
         let depth = self.bound.len();
         let outer = self.shared.take();
         self.bound.extend(bindings);
-        paint(self);
+        let painted = paint(self);
         self.bound.truncate(depth);
         self.shared = outer;
+        painted
     }
 
     // The names nodes are drawn inside now, shared by all of them.
@@ -204,7 +348,7 @@ impl Window {
     }
 
     // The children of `parent`, made to be the nodes of `nodes`, in order.
-    fn place(&mut self, parent: u32, nodes: &List, drawn: &mut Set<Arc<str>>) {
+    fn place(&mut self, parent: u32, nodes: &List) {
         let Some(node) = self.page.nodes.get_mut(&parent) else { return };
         let before = std::mem::take(&mut node.held);
         // The elements inside an `<svg>` are of SVG, but inside its `<foreignObject>`.
@@ -216,17 +360,18 @@ impl Window {
         // asks for no memory.
         let mut placing = Placing {
             before,
-            now: self.spare.maps.pop().unwrap_or_default(),
+            now: self.spare.helds.pop().unwrap_or_default(),
             order: self.spare.orders.pop().unwrap_or_default(),
             svg,
             parent,
             key: self.spare.keys.pop().unwrap_or_default(),
+            base: 0,
+            next: 0,
         };
-        self.gather(nodes, &mut placing, drawn);
-        let Placing { mut before, now, order, mut key, .. } = placing;
-        before.clear();
+        self.gather(nodes, &mut placing);
+        let Placing { before, now, order, mut key, .. } = placing;
+        self.settle(before, &now);
         key.clear();
-        self.spare.maps.push(before);
         self.spare.keys.push(key);
         // The page is told the children of an element only when they are not those it holds, in their order.
         if let Some(node) = self.page.nodes.get_mut(&parent) {
@@ -241,23 +386,56 @@ impl Window {
         }
     }
 
-    // The node of the key `placing` is at, when it held one of `kind` the paint before: its key is taken with it.
-    fn claim(&mut self, placing: &mut Placing, kind: impl Fn(&Kind) -> bool) -> Option<(String, u32)> {
-        let (key, id) = placing.before.remove_entry(placing.key.as_str())?;
-        self.page.nodes.get(&id).is_some_and(|node| kind(&node.kind)).then_some((key, id))
+    // What a place held and holds no more goes: the nodes no one took, the rows of each `for` that was not walked, and
+    // what the instances that were not drawn kept, so one that appears again starts again.
+    fn settle(&mut self, mut before: Held, now: &Held) {
+        if before.places == now.places {
+            before.places.clear();
+        } else {
+            before.places.retain(|at| !now.places.contains(at));
+        }
+        self.let_go(&mut before);
+        self.spare.helds.push(before);
     }
 
-    // A node placed by this paint, at its key.
-    fn placed(&mut self, placing: &mut Placing, key: String, id: u32) {
-        if let Some(node) = self.page.nodes.get_mut(&id) {
-            node.painted = self.page.paint;
+    // All that is drawn in a place goes: of its nodes, those a paint did not take, which have their keys.
+    fn let_go(&mut self, held: &mut Held) {
+        for at in held.places.drain(..) {
+            self.owns.remove(&at);
         }
-        placing.now.insert(key, id);
-        placing.order.push(id);
+        for (key, id) in held.nodes.drain(..) {
+            if !key.is_empty() {
+                self.release(id);
+            }
+        }
+        for rows in held.fors.drain(..) {
+            for mut drawn in rows.drawn.into_iter().flatten() {
+                self.let_go(&mut drawn.held);
+            }
+        }
+    }
+
+    // A node goes, with all that is drawn in it.
+    fn release(&mut self, id: u32) {
+        let Some(mut node) = self.page.nodes.remove(&id) else { return };
+        self.gone.push(id);
+        self.page.touched.remove(&id);
+        self.let_go(&mut node.held);
+    }
+
+    // The node of the key `placing` is at, when it held one of `kind` the paint before: its key is taken with it.
+    fn claim(&mut self, placing: &mut Placing, kind: impl Fn(&Kind) -> bool) -> Option<(String, u32)> {
+        let (key, id) = placing.before.node_at(&placing.key[placing.base..], &mut placing.next)?;
+        if self.page.nodes.get(&id).is_some_and(|node| kind(&node.kind)) {
+            return Some((key, id));
+        }
+        // What stood there is of another kind, and goes.
+        self.release(id);
+        None
     }
 
     // The nodes `nodes` draw under one parent: an `if`, a `for`, and an instance draw their nodes in its place.
-    fn gather(&mut self, nodes: &List, placing: &mut Placing, drawn: &mut Set<Arc<str>>) {
+    fn gather(&mut self, nodes: &List, placing: &mut Placing) {
         for (index, node) in nodes.iter().enumerate() {
             let mark = placing.key.len();
             let _ = write!(placing.key, "/{index}");
@@ -267,10 +445,10 @@ impl Window {
                     placing.key.push_str(text_of(node, "tag"));
                     let (key, id) = match self.claim(placing, |kind| matches!(kind, Kind::Element { .. })) {
                         Some(held) => held,
-                        None => (placing.key.clone(), self.make(node, placing.svg, placing.parent)),
+                        None => (placing.at().to_string(), self.make(node, placing.svg, placing.parent)),
                     };
-                    self.placed(placing, key, id);
-                    self.fill(id, node, drawn);
+                    placing.placed(key, id);
+                    self.fill(id, node);
                 }
                 "text" => {
                     placing.key.push('#');
@@ -279,9 +457,9 @@ impl Window {
                     } else {
                         let id = self.page.add(Kind::Text, placing.parent);
                         self.ops.node(ops::TEXT, id, &[]);
-                        (placing.key.clone(), id)
+                        (placing.at().to_string(), id)
                     };
-                    self.placed(placing, key, id);
+                    placing.placed(key, id);
                     let mut text = std::mem::take(&mut self.scratch);
                     text.clear();
                     if let Some(parts) = list_of(node, "parts") {
@@ -299,17 +477,17 @@ impl Window {
                     let (then, chosen, bindings) = self.branch(node);
                     placing.key.push_str(if then { "?t" } else { "?e" });
                     if let Some(Value::List(nodes)) = &chosen {
-                        self.within(bindings, |window| window.gather(nodes, placing, drawn));
+                        self.within(bindings, |window| window.gather(nodes, placing));
                     }
                 }
-                "for" => self.rows(node, placing, drawn),
+                "for" => self.rows(node, placing),
                 "given" => {
                     if let Some(owns) = list_of(node, "owns") {
                         let owns: Vec<&Value> = owns.iter().collect();
-                        self.instance(node, &owns, placing, drawn);
+                        self.instance(node, &owns, placing);
                     }
                 }
-                "widget" => self.widget(node, placing, drawn),
+                "widget" => self.widget(node, placing),
                 _ => {}
             }
             placing.key.truncate(mark);
@@ -317,17 +495,17 @@ impl Window {
     }
 
     // A widget runs in a frame of its own, found again by its place, with the props this paint gives it.
-    fn widget(&mut self, node: &Value, placing: &mut Placing, drawn: &mut Set<Arc<str>>) {
+    fn widget(&mut self, node: &Value, placing: &mut Placing) {
         placing.key.push_str("<widget");
         let (key, id) = if let Some(held) = self.claim(placing, |kind| *kind == Kind::Widget) {
             held
         } else {
             let id = self.page.add(Kind::Widget, placing.parent);
             self.ops.node(ops::WIDGET, id, &[text_of(node, "name"), text_of(node, "address")]);
-            (placing.key.clone(), id)
+            (placing.at().to_string(), id)
         };
-        self.placed(placing, key, id);
-        self.fill(id, node, drawn);
+        placing.placed(key, id);
+        self.fill(id, node);
         let mut props = Vec::new();
         for prop in list_of(node, "props").into_iter().flatten() {
             let value = prop.field("expr").map_or(Value::None, |expr| self.value(expr));
@@ -352,7 +530,9 @@ impl Window {
         let (matched, bindings) = if text_of(cond, "k") == "forgotten"
             && subject.is_some_and(|subject| text_of(subject, "k") == "name" && text_of(subject, "n") == "caller")
         {
-            (self.session.told.forgotten, Vec::new())
+            let forgotten = self.session.told.forgotten;
+            self.reads.add(|| Read::Forgotten(forgotten));
+            (forgotten, Vec::new())
         } else {
             let (value, binds) = self.bound_value(cond);
             let bindings = binds.into_iter().map(|(name, value)| Binding { name: name.into(), value, own: None });
@@ -374,8 +554,9 @@ impl Window {
         }
     }
 
-    // One copy of the children for each row, found again by its key.
-    fn rows(&mut self, node: &Value, placing: &mut Placing, drawn: &mut Set<Arc<str>>) {
+    // One copy of the children for each row, found again by its key. A row is not drawn again while it is the row it
+    // was drawn from, inside the same names, and nothing it read of the window changed: its nodes stand as they stood.
+    fn rows(&mut self, node: &Value, placing: &mut Placing) {
         let list = match node.field("source") {
             Some(source) if !matches!(source, Value::None) => Some(self.value(source)),
             _ => {
@@ -384,51 +565,133 @@ impl Window {
             }
         };
         let Some(Value::List(rows)) = list else { return };
-        let item = arc_of(node, "item");
-        let key_expr = node.field("key").filter(|expr| !matches!(expr, Value::None));
         let Some(children) = list_of(node, "children") else { return };
-        let mut used: Set<String> = Set::default();
-        let mark = placing.key.len();
+        let mut held = placing.before.rows_at(&placing.key[placing.base..]).unwrap_or_default();
+        // What was drawn stands for the same `for` inside the same names. Of another, each row is drawn again, in the
+        // nodes the row of its key had.
+        let stands = !self.whole && held.spec.same(node) && inside(&held.inside, &self.bound);
+        if !stands {
+            held.at.clear();
+            held.at.push_str(placing.at());
+            held.spec = node.clone();
+            held.inside.clone_from(&self.bound);
+        }
+        let mut each = Each {
+            item: arc_of(node, "item"),
+            key: node.field("key").filter(|expr| !matches!(expr, Value::None)),
+            children,
+            stands,
+            was: std::mem::take(&mut held.drawn),
+            now: self.spare.rows.pop().unwrap_or_default(),
+            next: 0,
+            keys: None,
+            mark: placing.key.len(),
+        };
         for (index, row) in rows.iter().enumerate() {
-            let binding = Binding { name: item.clone(), value: row.clone(), own: None };
-            self.within([binding], |window| {
-                let mut row_key = match key_expr {
-                    Some(expr) => window.value(expr).show(),
-                    None => index.to_string(),
-                };
-                // Two rows of one key are two rows.
-                while used.contains(&row_key) {
-                    row_key.push('\'');
+            self.row(&mut each, index, row, placing);
+        }
+        // The rows that are no more go, with their nodes and what their instances kept.
+        for mut gone in each.was.drain(..).flatten() {
+            self.let_go(&mut gone.held);
+        }
+        self.spare.rows.push(each.was);
+        held.drawn = each.now;
+        placing.now.fors.push(held);
+    }
+
+    // A row of a `for`: as it was drawn, when that stands, or drawn now.
+    fn row(&mut self, each: &mut Each, index: usize, row: &Value, placing: &mut Placing) {
+        let found = each.same(index, row);
+        if let Some(at) = found
+            && each.was[at].as_deref().is_some_and(|drawn| self.stands(each, drawn))
+            && let Some(drawn) = each.take(at)
+        {
+            return self.stood(each, drawn, placing);
+        }
+        let hint = found.unwrap_or(each.next);
+        let binding = Binding { name: each.item.clone(), value: row.clone(), own: None };
+        self.within([binding], |window| {
+            let around = window.reads.begin();
+            let said = window.said.len();
+            let restless = std::mem::replace(&mut window.restless, false);
+            let mut drawn = if let Some(expr) = each.key {
+                let (key, of, drawn) = each.by_key(window.value(expr).show(), hint);
+                let mut drawn = drawn.unwrap_or_default();
+                (drawn.key, drawn.said) = (key, of);
+                // A row that moved among the others is found by its key, and stands as one that did not.
+                if drawn.row.same(row) && window.stands(each, &drawn) {
+                    window.reads.end(around, &mut Vec::new());
+                    window.restless = restless;
+                    return window.stood(each, drawn, placing);
                 }
                 placing.key.push('@');
-                placing.key.push_str(&row_key);
-                used.insert(row_key);
-                window.gather(children, placing, drawn);
-                placing.key.truncate(mark);
-            });
-        }
+                placing.key.push_str(&drawn.key);
+                drawn
+            } else {
+                let _ = write!(placing.key, "@{index}");
+                each.was.get_mut(index).and_then(Option::take).unwrap_or_default()
+            };
+            // The row's own nodes, rows and instances are found in what it held, and put in what it holds now.
+            let before = std::mem::replace(&mut placing.before, std::mem::take(&mut drawn.held));
+            let now = std::mem::replace(&mut placing.now, window.spare.helds.pop().unwrap_or_default());
+            let base = std::mem::replace(&mut placing.base, placing.key.len());
+            let next = std::mem::replace(&mut placing.next, 0);
+            let from = placing.order.len();
+            window.gather(each.children, placing);
+            placing.key.truncate(each.mark);
+            (placing.base, placing.next) = (base, next);
+            let gone = std::mem::replace(&mut placing.before, before);
+            drawn.held = std::mem::replace(&mut placing.now, now);
+            window.settle(gone, &drawn.held);
+            drawn.ids.clear();
+            drawn.ids.extend_from_slice(&placing.order[from..]);
+            drawn.row = row.clone();
+            let mut read = drawn.read.take().unwrap_or_default();
+            window.reads.end(around, &mut read);
+            // A row that holds a control bound to a value, which is told what it shows at every paint, or that said a
+            // mistake, which is said at every paint, is drawn at every paint; and so is the row it is in.
+            let again = window.restless || window.said.len() != said;
+            drawn.read = (!again).then_some(read);
+            window.restless = restless || again;
+            each.now.push(Some(drawn));
+        });
+    }
+
+    // Whether a row drawn before stands: its `for` does, nothing it read of the window changed, and no person changed
+    // a control in it since the template last said what the control holds.
+    fn stands(&self, each: &Each, drawn: &Drawn) -> bool {
+        each.stands
+            && drawn.read.as_ref().is_some_and(|read| read.iter().all(|read| read.stands(&self.session, &self.owns)))
+            && (self.stirred.is_empty() || !drawn.ids.iter().any(|id| self.stirred.contains(id)))
+    }
+
+    // A row that stands: its nodes are the children they were, and what it read, the row it is in read.
+    fn stood(&mut self, each: &mut Each, drawn: Box<Drawn>, placing: &mut Placing) {
+        placing.order.extend_from_slice(&drawn.ids);
+        self.reads.with(drawn.read.as_deref().unwrap_or_default());
+        each.now.push(Some(drawn));
     }
 
     // A component's instance, or a screen, with own values: each is found by the place of the instance, the element it
     // is drawn in and its key there, and starts at its value the first time the instance is drawn.
-    fn instance(&mut self, node: &Value, owns: &[&Value], placing: &mut Placing, drawn: &mut Set<Arc<str>>) {
+    fn instance(&mut self, node: &Value, owns: &[&Value], placing: &mut Placing) {
         let Some((own, rest)) = owns.split_first() else {
             placing.key.push('$');
             if let Some(children) = list_of(node, "children") {
-                self.gather(children, placing, drawn);
+                self.gather(children, placing);
             }
             return;
         };
         let name = arc_of(own, "name");
         let at: Arc<str> = format!("{}{}${name}", placing.parent, placing.key).into();
-        drawn.insert(at.clone());
+        placing.now.places.push(at.clone());
         if !self.owns.contains_key(&at) {
             let init = own.field("init").map_or(Value::None, |init| self.value(init));
             self.owns.insert(at.clone(), init);
         }
         let value = self.owns.get(&at).cloned().unwrap_or(Value::None);
         self.within([Binding { name, value, own: Some(at) }], |window| {
-            window.instance(node, rest, placing, drawn);
+            window.instance(node, rest, placing);
         });
     }
 
@@ -456,17 +719,14 @@ impl Window {
         id
     }
 
-    fn fill(&mut self, id: u32, node: &Value, drawn: &mut Set<Arc<str>>) {
+    fn fill(&mut self, id: u32, node: &Value) {
         let captured = self.captured_now();
         if let Some(held) = self.page.nodes.get_mut(&id) {
             held.spec = node.clone();
             held.captured = captured;
         }
         // What the person did to a control is taken back once no call of theirs is on its way, unless the data says so too.
-        let again = self.page.nodes.get(&id).is_some_and(|held| held.touched) && !self.session.calling();
-        if again && let Some(held) = self.page.nodes.get_mut(&id) {
-            held.touched = false;
-        }
+        let again = !self.page.touched.is_empty() && !self.session.calling() && self.page.touched.remove(&id);
         self.attributes(id, node, again);
         let live = match node.field("live") {
             Some(Value::Int(ms)) => *ms,
@@ -488,9 +748,9 @@ impl Window {
             }
         }
         if let Some(children) = list_of(node, "children") {
-            self.place(id, children, drawn);
+            self.place(id, children);
         } else if self.page.nodes.get(&id).is_some_and(|held| !held.children.is_empty()) {
-            self.place(id, &List::default(), drawn);
+            self.place(id, &List::default());
         }
         self.control(id, node);
     }
@@ -513,6 +773,7 @@ impl Window {
         } else {
             bound = false;
         }
+        self.restless |= bound;
         if bound
             && let Some(held) = self.page.nodes.get_mut(&id)
             && held.given.as_ref() != Some(&text)

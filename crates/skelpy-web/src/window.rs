@@ -5,10 +5,10 @@
 use crate::ops::{self, Ops};
 use crate::page::Page;
 use crate::paint::Spare;
-use skelpy_client::holes::{Binding, Holes, Known, Scope};
+use skelpy_client::holes::{Binding, Holes, Known, Reads, Scope};
 use skelpy_client::session::{Happened, Session};
 use skelpy_core::bounds::READ_STEPS;
-use skelpy_core::map::Map;
+use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -32,6 +32,16 @@ pub struct Window {
     /// Where a text is written before it is compared with what the page holds.
     pub(crate) scratch: String,
     pub(crate) spare: Spare,
+    /// What the rows being drawn read of the window, by which each is known to stand at the paints after.
+    pub(crate) reads: Reads,
+    /// The controls a person changed since the template last said what they hold, with the elements each is in.
+    pub(crate) stirred: Set<u32>,
+    /// What is being drawn holds a control bound to a value, so the row it is in is drawn at every paint.
+    pub(crate) restless: bool,
+    /// The paint takes no row as it was drawn before.
+    pub(crate) whole: bool,
+    /// The nodes that went, which the page lets go of at the end of the paint.
+    pub(crate) gone: Vec<u32>,
 }
 
 impl Window {
@@ -52,6 +62,11 @@ impl Window {
             left: READ_STEPS,
             scratch: String::new(),
             spare: Spare::default(),
+            reads: Reads::default(),
+            stirred: Set::default(),
+            restless: false,
+            whole: false,
+            gone: Vec::new(),
         }
     }
 
@@ -176,8 +191,9 @@ impl Window {
             caller: session.env.get("caller"),
             offline: session.offline,
             left: &mut self.left,
+            reads: &self.reads,
         };
-        let scope = Scope { env: &session.env, bound: &self.bound, owns: &self.owns };
+        let scope = Scope { env: &session.env, bound: &self.bound, owns: &self.owns, reads: &self.reads };
         self.holes.value(expr, &scope, &mut known, &mut self.said)
     }
 
@@ -190,8 +206,9 @@ impl Window {
             caller: session.env.get("caller"),
             offline: session.offline,
             left: &mut self.left,
+            reads: &self.reads,
         };
-        let scope = Scope { env: &session.env, bound: &self.bound, owns: &self.owns };
+        let scope = Scope { env: &session.env, bound: &self.bound, owns: &self.owns, reads: &self.reads };
         self.holes.bound(expr, &scope, &mut known, &mut self.said)
     }
 

@@ -241,6 +241,27 @@ A screen or a component written with them does not compile, and says so (`skelpy
 
 Everything that is a value, a rule, or a wire: what a window is sent and when, a flow's window as it moves, a form's inputs cleared on commit, the checks of an input, the screen's address and `go` and `back`, a preview computed on the device, the size of each patch that `--slow` shows. The runtime builds the page from the template, keeps it current with the same patches as today, and touches only the elements and attributes that hold a hole.
 
+## What a paint draws
+
+A window holds the page as it drew it, and a paint tells the page what differs. What a paint works out is, in turn, what may differ: a row of an `s-for` that stands is not drawn again, so a change costs what it changes and not what the screen holds.
+
+A row stands when all of these hold:
+
+- It is the same row: the very value the window held at the paint before. A patch that changes one row of a flow leaves the others as they were.
+- Its `s-for` is the one it was drawn from, inside the same names. The rows of an `s-for` inside a row are drawn again when the row around them is another, since what their events do reads it.
+- Nothing it read of the window changed: a `local`, an `own` value, a name the server sent, whether a call it asks about is on its way, why one was refused, whether the server is there, whether its caller was forgotten. A row says what it reads as it is drawn, and what the rows inside it read, it reads too, also when they stood while it was drawn.
+- No person changed a control in it since the template last said what the control holds. A box that a person ticks, whose call is then refused, is told again what it holds.
+
+A row that holds a control bound to a value is drawn at every paint, since the control is told what it shows at every paint, and so is a row that said a mistake, which is said at every paint.
+
+A row with a key is the row that had that key at the paint before, wherever it stands now: it keeps its elements, and its instances keep their `own` values. While the rows come in the order they had, no key is worked out or looked for: a row that is the same value is found where the next row was, or a few places after when some went. From the first row that came or moved, the rows are found by their keys. Two rows of one key are two rows, the second told from the first by its place after it, and each keeps what is its own when the other goes. A row whose key says another thing is another row, and starts as one does. A row without a key is its place in the list.
+
+What is drawn in one place, the children of an element or one row, is kept with that place: its nodes in the order they were drawn, the rows of each `s-for`, and the places of the instances that keep `own` values. A paint finds each node where the paint before left it, so no key is hashed, and what it does not find again goes with all that it held.
+
+Measured by `cargo bench -p skelpy-web --bench window`, the window's work alone, on a screen whose rows each hold three elements: a patch that changes one row of a hundred is drawn in 12 µs, where it took 163 µs when every row was drawn, and one of ten in 5 µs, where it took 19. A key typed in an input that every row reads draws every row, 155 µs for a hundred, and a screen of a hundred rows is first drawn in 270 µs, both what they cost before. CI runs the bench, which fails when the patch of one row of a hundred costs more than five times that of one of ten. What a window remembers of each row to do this is 5 KB more of the window on the network, 387 KB where it was 381.
+
+A paint that takes rows as they stood must leave what the paint that draws every row leaves. The tests of the window hold each paint to that (`crates/skelpy-web/tests/window.rs`): after every paint of every test, the window draws every row again, and neither the page nor what the window remembers for the paint after may differ. Since the paint after goes by what is remembered, one paint that is right makes the next one right.
+
 ## How it is built
 
 1. A `.skyview` is read as its two blocks: the setup by the parser of today, and the template into the tree a screen already has, with one new node, an element with its tag, its attributes, its bound attributes, its events, its directives, and its children; and `own`, `props`, and `params`. A component or a screen is named by its file, and found by its import, or in its folder.
