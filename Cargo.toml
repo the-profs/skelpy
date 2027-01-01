@@ -2,7 +2,7 @@
 # docs/foundation-roadmap.md; since its switch (step B12) it is `skelpy`.
 [workspace]
 resolver = "3"
-members = ["crates/*", "conformance/runner", "conformance/grammar", "measure/checks", "scripts/release", "compare/load"]
+members = ["crates/*", "conformance/runner", "conformance/grammar", "conformance/compiled", "measure/checks", "scripts/release", "compare/load"]
 
 [workspace.package]
 # The version of the last release; it moves only with a release's tag.
@@ -25,6 +25,7 @@ url = "2"
 # SQLite, its source compiled into the binary, so a server needs nothing installed.
 rusqlite = { version = "0.44.0", default-features = false, features = ["bundled", "cache", "column_decltype", "hooks"] }
 skelpy-core = { path = "crates/skelpy-core" }
+skelpy-front = { path = "crates/skelpy-front" }
 skelpy-runtime = { path = "crates/skelpy-runtime" }
 skelpy-server = { path = "crates/skelpy-server" }
 skelpy-client = { path = "crates/skelpy-client" }

@@ -1,0 +1,18 @@
+[package]
+name = "skelpy-compiled"
+description = "Holds the compiled code of Skelpy Front to the evaluator: the pures of the suite's programs as JavaScript, with the calls and what the evaluator gives of each."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+skelpy-core.workspace = true
+skelpy-front.workspace = true
+skelpy-runtime.workspace = true
+
+[lints]
+workspace = true

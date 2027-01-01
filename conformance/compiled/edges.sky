@@ -1,0 +1,119 @@
+// Each operation compiled code computes itself (crates/skelpy-front/js/values.js), as a pure, so that skelpy-compiled
+// calls it on the values where JavaScript and the evaluator could part (src/edges.rs): whole numbers around 2^53, a
+// division of each sign and by zero, texts whose order in UTF-16 is not their order in UTF-8, what was forgotten.
+// The suite's record calls each of its pures on zero, on the ends of 64 bits and at random, which reaches few of
+// these. An operation that is added to the list is added here.
+
+record Crate { label: Text, weight: Int, fragile: Bool, note: Option[Text] }
+enum Light { Red, Amber, Green }
+record Parcel {
+  id: Id
+  sender: Id
+  personal address of sender: Text
+  personal floor of sender: Option[Int]
+  weight: Int
+}
+
+shared limit: Int = 40
+shared motto: Text = "slow and steady"
+shared open: Bool = true
+shared spare: Option[Int] = some(3)
+shared lamp: Light = Amber
+
+pure add(a: Int, b: Int) -> Int { a + b }
+pure sub(a: Int, b: Int) -> Int { a - b }
+pure mul(a: Int, b: Int) -> Int { a * b }
+pure div(a: Int, b: Int) -> Int { a / b }
+pure rem(a: Int, b: Int) -> Int { a % b }
+pure neg(a: Int) -> Int { -a }
+pure less(a: Int, b: Int) -> Bool { a < b }
+pure most(a: Int, b: Int) -> Bool { a <= b }
+pure more(a: Int, b: Int) -> Bool { a > b }
+pure least(a: Int, b: Int) -> Bool { a >= b }
+pure same(a: Int, b: Int) -> Bool { a == b }
+pure other(a: Int, b: Int) -> Bool { a != b }
+pure mixed(a: Int, b: Int) -> Int { (a + b) * (a - b) / 3 % 7 }
+pure guarded(a: Int, b: Int) -> Bool { b != 0 and a / b > 1 }
+pure unguarded(a: Int, b: Int) -> Bool { b == 0 or a % b == 0 }
+pure chosen(a: Bool, n: Int, m: Int) -> Int { if a { n * 2 } else { m - 1 } }
+pure written() -> Int { 9007199254740991 - 1 }
+pure apart(a: Int, b: Int) -> Int { sub(a, b) + chosen(a > b, b, a) }
+
+pure text_less(a: Text, b: Text) -> Bool { a < b }
+pure text_most(a: Text, b: Text) -> Bool { a <= b }
+pure text_more(a: Text, b: Text) -> Bool { a > b }
+pure text_least(a: Text, b: Text) -> Bool { a >= b }
+pure text_same(a: Text, b: Text) -> Bool { a == b }
+pure text_other(a: Text, b: Text) -> Bool { a != b }
+pure joined(a: Text, b: Text) -> Text { a + b }
+pure said(a: Text, n: Int) -> Text { "{a} has {n}, and {n * 2}" }
+pure shown(n: Int, b: Bool) -> Text { "{n} {b} {-n}" }
+pure quoted(a: Text) -> Text { "\"{a}\"" }
+pure twice(a: Text) -> Text { "{a}{a}" }
+
+pure escaped(a: Text) -> Text { "back\\slash\n{a}\ttab \"q\" </script> \u{2028}" }
+// A text put after itself seventeen times: of one of seventy characters of three bytes it is longer than a text may
+// be, in fewer units of UTF-16 than its steps stop.
+pure twofold(a: Text) -> Text { a + a }
+pure huge(a: Text) -> Bool { twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(twofold(a))))))))))))))))) == "" }
+
+pure both(a: Bool, b: Bool) -> Bool { a and b }
+pure either(a: Bool, b: Bool) -> Bool { a or b }
+pure no(a: Bool) -> Bool { not a }
+pure bool_same(a: Bool, b: Bool) -> Bool { a == b }
+pure bool_other(a: Bool, b: Bool) -> Bool { a != b }
+
+pure maybe(a: Int) -> Option[Int] { if a > 0 { some(a) } else { none } }
+pure there(a: Int) -> Int { if maybe(a) is some(n) { n + 1 } else { -1 } }
+pure missing(a: Option[Int]) -> Bool { a is none }
+pure present(a: Option[Int]) -> Bool { a is some(_) }
+pure held(a: Option[Int], b: Int) -> Int { if a is some(n) { n + b } else { b } }
+pure held_text(a: Option[Text]) -> Text { if a is some(t) { "has {t}" } else { "has nothing" } }
+pure two(a: Option[Int], b: Option[Int]) -> Int { if a is some(x) and b is some(y) { x + y } else { 0 } }
+pure last_held(a: Option[Int], b: Option[Int]) -> Int { if a is some(x) and b is some(x) { x } else { 0 } }
+pure something(a: Option[Text]) -> Bool { a is some }
+
+pure sound(a: Int) -> Result[Int, Text] { if a >= 0 { ok(a) } else { err("below zero") } }
+pure well(a: Int) -> Int { if sound(a) is ok(n) { n } else { 0 } }
+pure wrong(a: Int) -> Text { if sound(a) is err(why) { why } else { "" } }
+
+pure pair(a: Int, b: Int) -> (Int, Int) { (a, b) }
+pure first(a: Int, b: Int) -> Int { (a, b).0 }
+pure second(a: Int, b: Text) -> Text { (a + 1, b).1 }
+pure place_of(p: (Int, Text)) -> Int { p.0 }
+pure three(a: Int, b: Text, c: Bool) -> List[Text] { ["{a}", b, "{c}"] }
+pure upto(a: Int, b: Int) -> List[Int] { (a % 40..b % 40) }
+
+pure label_of(c: Crate) -> Text { c.label }
+pure heavy(c: Crate) -> Bool { c.weight > limit and not c.fragile }
+pure tagged(c: Crate) -> Text { if c.note is some(t) { "{c.label}: {t}" } else { c.label } }
+pure heavier(a: Crate, b: Crate) -> Bool { a.weight > b.weight }
+
+pure address_of(p: Parcel) -> Text { p.address }
+pure label(p: Parcel) -> Text { "to {p.address}, {p.weight} kg" }
+pure on_floor(p: Parcel) -> Int { if p.floor is some(n) { n } else { 0 } }
+pure same_sender(a: Parcel, b: Parcel) -> Bool { a.sender == b.sender }
+pure ticket(p: Parcel) -> Text { "parcel {p.id} of {p.sender}" }
+pure stamp(i: Id, n: Int) -> Text { "{i}#{n}" }
+
+pure over(a: Int) -> Bool { a > limit }
+pure saying(a: Text) -> Text { "{motto}, {a}" }
+pure if_open(a: Int) -> Int { if open { a } else { 0 } }
+pure with_spare(a: Int) -> Int { if spare is some(n) { a + n } else { a } }
+
+pure go(l: Light) -> Bool { l == Green }
+pure wait(l: Light) -> Bool { l != Green and l != lamp }
+pure colour(l: Light) -> Text { "{l}" }
+pure is_red(l: Light) -> Bool { l is Red }
+pure maybe_red(l: Option[Light]) -> Bool { l is Red }
+pure halt() -> Light { Red }
+
+// What compiled code leaves to the evaluator, each named `engine_`: skelpy-compiled says one that is compiled, as it
+// says one of the others that is not.
+pure engine_past(a: Int) -> Int { a + 9007199254740993 }
+pure engine_float(a: Float) -> Float { a * 2.0 }
+pure engine_decimal(a: Decimal) -> Decimal { a + a }
+pure engine_money(a: Money[eur]) -> Money[eur] { a + a }
+pure engine_itself(a: Int) -> Int { if a <= 0 { 0 } else { engine_itself(a - 1) } }
+pure engine_through(a: Int) -> Int { engine_past(a) - 1 }
+pure engine_bits(a: Int) -> Int { ~a }

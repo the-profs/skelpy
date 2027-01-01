@@ -182,6 +182,27 @@ forms and formats: the first build's tests read them with a reader of their own,
 sums, the root, the events, the tables, the checkpoint, and the keys that open a person's values; the flows read them
 with the build, and `spec/logs.jsonl` records what each reads as.
 
+## The compiled code
+
+`compiled/` holds [the compiled code of Skelpy Front](../docs/design/compiled.md#the-expressions) to the evaluator.
+`skelpy-compiled` (`compiled/src/`) compiles the pures of the programs of `spec/eval.jsonl`, of `compiled/edges.sky`,
+and of programs it makes at random from a seed (`compiled/src/random.rs`), asks the evaluator what each call gives as
+it runs, and writes a folder: the modules, what they compute with, `same.js`, which makes the calls, and the calls.
+`scripts/compiled.ts` runs it, makes the calls in Node and in a browser, and in between makes each mistake of
+`compiled/mistakes.js` in a copy, which a call must say:
+
+```sh
+cargo build --release -p skelpy-compiled
+node scripts/compiled.ts
+```
+
+A call gives the bytes the evaluator gives, having counted no fewer steps, or is left to the evaluator; anything else
+fails. An operation added to the list of what is compiled is added to `compiled/edges.sky` as a pure, with the values
+where JavaScript and the evaluator could part in `compiled/src/edges.rs` when they are not there yet, and with a
+mistake in `compiled/mistakes.js` for each rule it keeps. A pure of `edges.sky` whose name starts with `engine_` is one
+the compiler must refuse, and every other one must be compiled: the tool fails otherwise. `skelpy-compiled <folder>
+conformance <seed>...` makes its programs at random from other seeds, each in hexadecimal.
+
 ## Harvested cases
 
 `cases/harvest/` was made, not written: each program the tests of the TypeScript build loaded, with every file the

@@ -1,0 +1,44 @@
+//! JavaScript, as the compiler writes it.
+
+use std::fmt::Write;
+
+/// A text as JavaScript writes one, between double quotes.
+pub(crate) fn text(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('"');
+    for letter in text.chars() {
+        match letter {
+            '"' => out.push_str("\\\""),
+            '\\' => out.push_str("\\\\"),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            // What ends a line of a script, or may not stand in one as it is, and what a page could read as the end
+            // of its script.
+            '<' | '\u{2028}' | '\u{2029}' => {
+                let _ = write!(out, "\\u{:04x}", u32::from(letter));
+            }
+            control if u32::from(control) < 0x20 => {
+                let _ = write!(out, "\\u{:04x}", u32::from(control));
+            }
+            other => out.push(other),
+        }
+    }
+    out.push('"');
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::text;
+
+    #[test]
+    fn a_text_is_written_so_that_javascript_reads_the_same_text() {
+        assert_eq!(text("tea"), "\"tea\"");
+        assert_eq!(text("a \"b\" \\ c"), "\"a \\\"b\\\" \\\\ c\"");
+        assert_eq!(text("line\nnext\ttab\r"), "\"line\\nnext\\ttab\\r\"");
+        assert_eq!(text("</script>"), "\"\\u003c/script>\"");
+        assert_eq!(text("\u{2028}\u{2029}\u{1}"), "\"\\u2028\\u2029\\u0001\"");
+        assert_eq!(text("è 茶 🍵"), "\"è 茶 🍵\"");
+    }
+}

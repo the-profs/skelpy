@@ -371,7 +371,8 @@ jobs:
       # The server serves the browser's window of its own, compiled to WebAssembly as the server is built.
       - name: Install the Rust of rust-toolchain.toml
         run: rustup toolchain install
+      # One of the scripts holds compiled code to the evaluator (conformance/compiled), with the tool that compiles it.
       - name: Every browser script
         run: |
-          cargo build --locked --release -p skelpy
+          cargo build --locked --release -p skelpy -p skelpy-compiled
           node scripts/browsers.ts

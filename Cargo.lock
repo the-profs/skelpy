@@ -1324,6 +1324,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "skelpy-compiled"
+version = "0.6.0"
+dependencies = [
+ "serde_json",
+ "skelpy-core",
+ "skelpy-front",
+ "skelpy-runtime",
+]
+
+[[package]]
 name = "skelpy-conformance"
 version = "0.6.0"
 dependencies = [
@@ -1349,6 +1359,13 @@ dependencies = [
  "skelpy-grammar",
  "triomphe",
  "unicode-normalization",
+]
+
+[[package]]
+name = "skelpy-front"
+version = "0.6.0"
+dependencies = [
+ "skelpy-core",
 ]
 
 [[package]]

@@ -1,6 +1,6 @@
 # Screens compiled to JavaScript
 
-Status: designed, 1 January 2027, step E6 of the [foundation roadmap](../foundation-roadmap.md). The owner chose this way after a research and a prototype that was measured and thrown away. It is built in parts, each weighed and timed before the next begins; [the parts](#the-parts) says which are done, and this page is changed where a part finds better.
+Status: built in part, step E6 of the [foundation roadmap](../foundation-roadmap.md), designed on 1 January 2027. The owner chose this way after a research and a prototype that was measured and thrown away. It is built in parts, each weighed and timed before the next begins; [the parts](#the-parts) says which are done, and this page is changed where a part finds better.
 
 ## The problem
 
@@ -27,7 +27,23 @@ Two things now compute the expressions of a screen, the compiled code and the en
 - **The list is closed.** An operation is compiled only when JavaScript gives, for every value of the kinds it reads, the value the engine gives. The compiler knows the kind of every expression, since the checker worked it out (`Program::types`), so a sum of two `Int` is compiled and a sum of two `Decimal` is not. What is not on the list is the engine's, and `skelpy build` says which screen and which expression.
 - **A value that leaves the list is the engine's too.** A whole number is a number of JavaScript while it stays within 2^53, which holds every count and every price a page shows. One that would pass it, a text near the longest a text may be, a range of more than a million: the compiled code stops and gives the expression to the engine. A slow right answer is given, and never a wrong one.
 - **The same tests hold both.** Every compiled operation is called with the record of the conformance suite, with calls made for its edges, where JavaScript and the engine could part (2^53, a division of each sign, the zero with a sign, texts whose order in UTF-16 is not their order in UTF-8), and with expressions made at random, and must give the bytes the evaluator gives. CI does it in Chromium, Firefox, and WebKit.
-- **A mistake made on purpose is caught.** The prototype's calls for the edges caught seven of seven. Each rule of the list keeps a mistake the tests are shown to fail by.
+- **A mistake made on purpose is caught.** Each rule of what compiled code computes with keeps a mistake, which the check makes in a copy and must see said by a call ([the expressions](#the-expressions)).
+
+## The expressions
+
+The first part is on `main`: the compiler of an expression, what the compiled code computes with, and the proof that holds both to the evaluator. No page uses it yet; the screens are the next part.
+
+**The compiler** is `crates/skelpy-front`. It reads the program the checker made and depends on `skelpy-core` alone. Given a pure it writes a function of JavaScript, or refuses with the reason, so a build knows which expressions are the evaluator's before any page runs. The kinds the checker found say what is compiled at all. What the compiled code computes with (`crates/skelpy-front/js/values.js`) is on its guard as well: each operation reads the values it is sure of and leaves the expression to the evaluator at any other, a value that was forgotten where a number was asked, a number past 2^53, a text near the longest a text may be.
+
+**The list today.** Whole numbers, their five operations and their order; texts, joined, ordered, and with holes; true and false, `and`, `or`, `not`, and `if`; `is none`, `is some`, `is ok`, and `is err` with the name each binds, and a tag asked by its name; `some`, `ok`, `err`, a list and a tuple written out, a place of a tuple, a field of a record, a person's field, a range, a name the program shares, and a call of a pure that is compiled. A method, lines, a `match`, a record written out, a number that is no `Int`, and a pure that takes kinds or reaches itself are the evaluator's for now. The list grows by one operation at a time, each read against the evaluator first.
+
+**Steps.** What is worked out at one time may take ten million steps, and the evaluator stops what takes more ([steps](../reference.md#steps)). Compiled code counts no fewer: four for each node of a function as it is entered, more than the evaluator counts of it whichever way it goes, and what each operation reads. So what would stop in the evaluator is never answered by compiled code. It is given to the evaluator, which says so.
+
+**The proof** is `conformance/compiled` and `scripts/compiled.ts` ([the compiled code](../../conformance/README.md#the-compiled-code)). The tool compiles the pures of three sets of programs: those of the suite's record, `edges.sky`, where each operation of the list is a pure, and programs made at random from a seed. It asks the evaluator for each call as it runs, with the arguments of the record and with those made for the edges: whole numbers around 2^53 and around its root, a division of each sign and by zero, texts whose order in UTF-16 is not their order in UTF-8, texts of thousands of units, records with a person's fields, forgotten ones among them, and for every parameter what was forgotten, what is sealed, none, and a value of another kind. The script makes the same calls in Node and in a browser. A call gives the bytes the evaluator gives, having counted no fewer steps, or it is left to the evaluator. Anything else fails the check, and CI runs it in Chromium, Firefox, and WebKit.
+
+On 1 January 2027 that is 528 pures compiled, 203 of the 498 of the suite's record, 75 of the edges, and 250 at random, and 71,699 calls, of which JavaScript answers 40,141 and none is apart. Forty more programs at random, 320,912 calls, had none apart either.
+
+**Mistakes made on purpose.** `conformance/compiled/mistakes.js` keeps one for each rule of what compiled code computes with that a call can tell, 38 of them: a division rounded down, what was forgotten read as not none, two texts compared with no steps counted. The script makes each in a copy and fails unless a call says it, so a rule whose calls are lost is found by the check and not by a page. Writing them found a call that was missing: no pure showed an identity in a text. A mistake gives another value, a value where the evaluator stops, or fewer steps; code that only leaves more to the evaluator is slower and right, and no call can tell it. The compiler's own mistakes were made by hand on the same day, 26 of them, `and` written as `or`, a place of a tuple off by one, a number past 2^53 written into the module, and each was said by a call or by the tool, which fails when a pure of `edges.sky` named `engine_` is compiled or any other of them is not.
 
 ## What a compiled screen is
 
@@ -83,7 +99,7 @@ It is held to three things that are not numbers as well: the 36 things `compare/
 
 Each part ends on `main` with its tests, its weight, and its times.
 
-1. **The expressions.** The compiler of an expression and what it computes with, held to the evaluator by the record, by the edges, and by expressions at random, in the three browsers.
+1. **The expressions.** The compiler of an expression and what it computes with, held to the evaluator by the record, by the edges, and by expressions at random, in the three browsers. Its first base is on `main` ([the expressions](#the-expressions)), and the list grows from there.
 2. **The screens.** The compiler of a template, the common piece, and `skelpy build` writing the modules; each screen of the repository compiled, and drawn beside the window of today.
 3. **The connection.** The protocol of a window in JavaScript, and a server that serves the compiled page of its program.
 4. **The reserve.** The evaluator as a module of its own, and an expression given to it.
