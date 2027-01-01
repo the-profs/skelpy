@@ -19,6 +19,8 @@ shared motto: Text = "slow and steady"
 shared open: Bool = true
 shared spare: Option[Int] = some(3)
 shared lamp: Light = Amber
+// Two pairs that a key written without where each of its parts ends, or in any order, would take for others.
+shared pairs: Set[(Text, Text)] = Set.of([("a,tb", "c"), ("1", "2")])
 
 pure add(a: Int, b: Int) -> Int { a + b }
 pure sub(a: Int, b: Int) -> Int { a - b }
@@ -108,6 +110,58 @@ pure is_red(l: Light) -> Bool { l is Red }
 pure maybe_red(l: Option[Light]) -> Bool { l is Red }
 pure halt() -> Light { Red }
 
+// A text in another, how many of something there are, and what a map or a set has.
+pure within(a: Text, b: Text) -> Bool { a.contains(b) }
+pure marked(a: Text) -> Bool { a.contains("a") or a.contains("😀") }
+pure letters(a: Text) -> Int { a.length() }
+pure many(a: List[Int]) -> Int { a.length() }
+pure crowd(a: Set[Text]) -> Int { a.length() }
+pure priced(a: Map[Text, Int]) -> Int { a.length() }
+pure holds(a: Set[Int], n: Int) -> Bool { a.has(n) }
+pure named(a: Set[Text], t: Text) -> Bool { a.has(t) }
+pure lit(a: Set[(Int, Int)], x: Int, y: Int) -> Bool { a.has((x, y)) }
+pure placed(a: Set[(Int, Text)], at: (Int, Text)) -> Bool { a.has(at) }
+pure nested(a: Set[((Int, Bool), Text)], at: ((Int, Bool), Text)) -> Bool { a.has(at) }
+pure costs(a: Map[Text, Int], t: Text) -> Bool { a.has(t) }
+pure counted(a: Map[Int, Text], n: Int) -> Bool { a.has(n) }
+pure known(a: Set[Id], i: Id) -> Bool { a.has(i) }
+pure shines(a: Set[Light], l: Light) -> Bool { a.has(l) }
+pure switched(a: Set[Bool], b: Bool) -> Bool { a.has(b) }
+pure whole_pair() -> Bool { pairs.has(("a,tb", "c")) }
+pure split_pair() -> Bool { pairs.has(("a", "b,tc")) }
+pure turned_pair() -> Bool { pairs.has(("2", "1")) }
+pure address_has(p: Parcel, t: Text) -> Bool { p.address.contains(t) }
+pure address_long(p: Parcel) -> Int { p.address.length() }
+
+// What a function gives of each value of a list, and of each number of a range.
+pure doubled(a: List[Int]) -> List[Int] { a.map(|n| n * 2) }
+pure halved(a: List[Int]) -> List[Int] { a.map(|n| n / 2) }
+pure evens(a: List[Int]) -> List[Bool] { a.map(|n| n % 2 == 0) }
+pure weights(a: List[Crate]) -> List[Int] { a.map(|c| c.weight) }
+pure notes(a: List[Crate]) -> List[Option[Text]] { a.map(|c| c.note) }
+pure addresses(a: List[Parcel]) -> List[Text] { a.map(|p| p.address) }
+pure firsts(a: List[(Int, Text)]) -> List[Int] { a.map(|duo| duo.0) }
+pure shown_each(a: List[Light]) -> List[Text] { a.map(|l| "{l}") }
+// The evaluator makes one loop of a `map` and of what is asked after it, and compiled code a list at each.
+pure long_each(a: List[Text]) -> List[Int] { a.map(|t| t.length()).map(|n| n + 1) }
+pure halves(a: List[Int]) -> Int { a.map(|n| n / 2).length() }
+pure thirds(n: Int) -> Int { (0..n % 50).map(|at| at / 3).map(|at| at * at).length() }
+// A function of many operations, whose turns the evaluator counts more steps for than for those of a small one. Its
+// texts are short, so that the steps are those of the operations and not of what they write.
+pure busy(n: Int) -> List[Int] {
+  (0..n % 50).map(|at| {
+    "{at}".length() + "{at}-".length() + "+{at}".length() + "{at}".length() + "{at}.".length() + "<{at}".length()
+  })
+}
+pure board(n: Int) -> List[(Int, Int)] { (0..n % 50).map(|at| (at % 3, at / 3)) }
+pure between(a: Int, b: Int) -> List[Int] { (a % 40..b % 40).map(|n| n + a) }
+pure swapped(a: List[(Int, Text)]) -> List[(Text, Int)] { a.map(|(n, t)| (t, n)) }
+pure ended(a: List[Text], end: Text) -> List[Text] { a.map(|t| "{t}{end}") }
+pure grid(n: Int) -> List[List[Int]] { (0..n % 9).map(|y| (0..n % 9).map(|x| x + y * n)) }
+pure lengths(a: List[Text]) -> List[Int] { a.map(|t| t.length()) }
+pure or_zero(a: List[Option[Int]]) -> List[Int] { a.map(|n| if n is some(m) { m } else { 0 }) }
+pure lit_row(a: Set[(Int, Int)], y: Int) -> List[Bool] { (0..12).map(|x| a.has((x, y))) }
+
 // What compiled code leaves to the evaluator, each named `engine_`: skelpy-compiled says one that is compiled, as it
 // says one of the others that is not.
 pure engine_past(a: Int) -> Int { a + 9007199254740993 }
@@ -117,3 +171,8 @@ pure engine_money(a: Money[eur]) -> Money[eur] { a + a }
 pure engine_itself(a: Int) -> Int { if a <= 0 { 0 } else { engine_itself(a - 1) } }
 pure engine_through(a: Int) -> Int { engine_past(a) - 1 }
 pure engine_bits(a: Int) -> Int { ~a }
+pure engine_chain(a: List[Int]) -> List[Int] { a.filter(|n| n > 0).map(|n| n * 2) }
+pure engine_count(a: List[Int]) -> Int { a.count(|n| n > 0) }
+pure engine_found(a: List[Int], n: Int) -> Bool { a.has(n) }
+pure engine_keys(a: Set[Float], f: Float) -> Bool { a.has(f) }
+pure engine_pattern(a: Text) -> Bool { a.contains(r"\d") }

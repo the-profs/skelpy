@@ -10,10 +10,11 @@
 //! a value that was forgotten, a number past 2^53, stops there.
 
 use crate::js;
+use skelpy_core::check::each::{Asked, Each, asked, written};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::types::{Ty, TyKind};
 use skelpy_core::check::walk::tuple_place;
-use skelpy_core::syntax::ast::{Base, Expr, ExprKind, Part, Pattern, Unop};
+use skelpy_core::syntax::ast::{Base, Expr, ExprKind, Lambda, Part, Pattern, Unop};
 use skelpy_core::value::number::Number;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt::Write;
@@ -46,6 +47,8 @@ struct Body {
     declared: Vec<String>,
     // How many expressions it is made of, which its steps are counted from.
     nodes: u64,
+    // How many functions written inside it were given a variable.
+    given: usize,
 }
 
 impl Body {
@@ -53,6 +56,12 @@ impl Body {
         let name = format!("x{}", self.declared.len());
         self.declared.push(name.clone());
         name
+    }
+
+    // A variable for what a function written inside the function is given, which that one declares.
+    fn fresh_given(&mut self) -> String {
+        self.given += 1;
+        format!("g{}", self.given - 1)
     }
 }
 
@@ -249,8 +258,54 @@ impl<'p> Compiler<'p> {
             ExprKind::Range { from, to } if self.is(from, int) && self.is(to, int) => {
                 Ok(format!("{}({}, {})", self.value("range"), self.ex(from, body)?, self.ex(to, body)?))
             }
+            ExprKind::Method { .. } => self.method(e, body),
             other => no(format!("an expression that is {}", form(other))),
         }
+    }
+
+    // A method, of those on the list. What the evaluator makes of one turns on its name, and on the value it is asked
+    // of as it runs (`eval::build`, `Builder::method`): each is compiled for the kinds the checker found, and what
+    // runs asks the value again.
+    fn method(&mut self, e: &Expr, body: &mut Body) -> Made {
+        let ExprKind::Method { recv, name, args, .. } = &e.kind else { unreachable!("a method") };
+        // What is asked of each value of a list. The evaluator makes one loop of all that is asked one after the other
+        // (`eval::build::chain`), and compiled code makes each list: the same values, and more steps counted.
+        if let Some(Asked { what, list, by, .. }) = asked(e) {
+            return match (what, by.and_then(written)) {
+                (Each::Map, Some(by)) => self.mapped(list, by, body),
+                _ => no(format!("{name} of each value of a list")),
+            };
+        }
+        let with = match (name.as_str(), args.as_slice()) {
+            ("contains", [part]) if self.is(recv, text) && self.is(part, text) => "contains",
+            ("length", []) if self.is(recv, counted) => "length",
+            ("has", [_]) if self.is(recv, |kind| keyed(kind, key_of)) => "has",
+            _ => return no(format!("the method {name} of this kind")),
+        };
+        let of = self.ex(recv, body)?;
+        let args = self.all(args, body)?;
+        Ok(format!("{}({of}{}{args})", self.value(with), if args.is_empty() { "" } else { ", " }))
+    }
+
+    // `list.map(|value| made)`: a list of what the function gives of each value of a list, or of each whole number of
+    // a range, which is a name in the function like another, the text of its shape when it has one
+    // (`syntax::parser`, `unpack`).
+    fn mapped(&mut self, list: &Expr, by: &Lambda, body: &mut Body) -> Made {
+        let [given] = by.params.as_slice() else { return no("a map by a function of more than one value") };
+        let (with, over) = match &list.kind {
+            ExprKind::Range { from, to } if self.is(from, int) && self.is(to, int) => {
+                body.nodes += 1;
+                ("mapUpTo", format!("{}, {}", self.ex(from, body)?, self.ex(to, body)?))
+            }
+            _ if self.is(list, |kind| matches!(kind, TyKind::List(_))) => ("map", self.ex(list, body)?),
+            _ => return no("a map of what is no list"),
+        };
+        let (value, before, names) = (body.fresh_given(), body.nodes, body.scope.len());
+        body.scope.push((given.name.clone(), value.clone()));
+        let made = self.ex(&by.body, body);
+        body.scope.truncate(names);
+        let steps = STEPS_OF_ONE * (body.nodes - before) + STEPS_OF_ONE;
+        Ok(format!("{}({over}, {steps}, ({value}) => {})", self.value(with), made?))
     }
 
     // A name: the one bound around the expression, the tag it names when it is written as one, which no other name
@@ -392,6 +447,27 @@ fn id(kind: &TyKind) -> bool {
 
 fn tag(kind: &TyKind) -> bool {
     matches!(kind, TyKind::Tag(Some(_)))
+}
+
+// A kind whose values `length` counts.
+fn counted(kind: &TyKind) -> bool {
+    matches!(kind, TyKind::Text | TyKind::List(_) | TyKind::Map(..) | TyKind::Set(_))
+}
+
+// A map or a set, with keys of a kind that is asked.
+fn keyed(kind: &TyKind, asked: fn(&TyKind) -> bool) -> bool {
+    match kind {
+        TyKind::Map(key, _) | TyKind::Set(key) => asked(&key.kind),
+        _ => false,
+    }
+}
+
+// A kind whose values compiled code finds among the keys of a map or a set (`keyOf`, in `values.js`).
+fn key_of(kind: &TyKind) -> bool {
+    match kind {
+        TyKind::Tuple(parts) => parts.iter().all(|part| key_of(&part.kind)),
+        kind => int(kind) || text(kind) || bool(kind) || id(kind) || tag(kind),
+    }
 }
 
 // A kind a hole of a text shows as the evaluator does (`shown`, in `values.js`). The checker takes no hole of an

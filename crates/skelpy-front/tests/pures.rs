@@ -90,8 +90,63 @@ fn what_is_off_the_list_is_the_evaluator_s_and_says_why() {
         why("pure down(a: Int) -> Int { if a <= 0 { 0 } else { down(a - 1) } }\n", "down"),
         "the pure down, which reaches itself"
     );
-    // A form that is not compiled yet.
-    assert_eq!(why("pure long(a: Text) -> Int { a.length() }\n", "long"), "an expression that is a method");
+    // A form that is not compiled yet, and a method that is not on the list, or is of a kind it is not compiled for.
+    assert_eq!(why("pure one(a: Int) -> Int { let b = a\n b }\n", "one"), "an expression that is lines");
+    assert_eq!(why("pure bare(a: Text) -> Text { a.trim() }\n", "bare"), "the method trim of this kind");
+    assert_eq!(why("pure held(a: List[Int], n: Int) -> Bool { a.has(n) }\n", "held"), "the method has of this kind");
+    assert_eq!(why("pure held(a: Set[Float], n: Float) -> Bool { a.has(n) }\n", "held"), "the method has of this kind");
+    // What is asked of each value of a list is the evaluator's but for a `map`, and so is what comes after it.
+    assert_eq!(
+        why("pure above(a: List[Int]) -> List[Int] { a.filter(|n| n > 0) }\n", "above"),
+        "filter of each value of a list"
+    );
+    assert_eq!(
+        why("pure above(a: List[Int]) -> List[Int] { a.filter(|n| n > 0).map(|n| n * 2) }\n", "above"),
+        "filter of each value of a list"
+    );
+}
+
+#[test]
+fn a_method_on_the_list_is_the_operation_that_asks_the_value_again() {
+    let made = compiled(
+        "pure at(a: Text) -> Bool { a.contains(\"@\") }\n\
+         pure long(a: Text, all: Set[Int]) -> Int { a.length() + all.length() }\n\
+         pure lit(all: Set[(Int, Int)], x: Int, y: Int) -> Bool { all.has((x, y)) }\n",
+    );
+    assert!(made.module.contains("return contains(a0, \"@\") }"), "{}", made.module);
+    assert!(made.module.contains("return add(length(a0), length(a1)) }"), "{}", made.module);
+    assert!(made.module.contains("return has(a0, new Tuple([a1, a2])) }"), "{}", made.module);
+}
+
+#[test]
+fn a_map_is_a_loop_that_counts_the_steps_of_its_function_at_each_turn() {
+    // Seven expressions in the function, four steps for each and four more; the name of a shape is the value whole, and
+    // the names in it its places.
+    let made = compiled(
+        "pure cells(side: Int) -> List[(Int, Int)] { (0..side * side).map(|n| (n % side, n / side)) }\n\
+         pure ends(pairs: List[(Int, Text)]) -> List[Text] { pairs.map(|(n, t)| t) }\n\
+         pure rows(side: Int) -> List[List[Int]] { (0..side).map(|y| (0..side).map(|x| x + y)) }\n",
+    );
+    assert!(
+        made.module.contains(
+            "function p0(e, a0) { cost(56); return mapUpTo(0, mul(a0, a0), 32, (g0) => new Tuple([rem(g0, a0), div(g0, a0)])) }"
+        ),
+        "{}",
+        made.module
+    );
+    assert!(made.module.contains("return map(a0, 12, (g0) => place(g0, 1)) }"), "{}", made.module);
+    assert!(
+        made.module.contains("return mapUpTo(0, a0, 32, (g0) => mapUpTo(0, a0, 16, (g1) => add(g1, g0))) }"),
+        "{}",
+        made.module
+    );
+    // The evaluator makes one loop of a `map` and what is asked after it, and compiled code a list at each.
+    let made = compiled("pure many(a: List[Int]) -> Int { a.map(|n| n + 1).map(|n| n * 2).length() }\n");
+    assert!(
+        made.module.contains("return length(map(map(a0, 16, (g0) => add(g0, 1)), 16, (g1) => mul(g1, 2))) }"),
+        "{}",
+        made.module
+    );
 }
 
 #[test]

@@ -8,6 +8,7 @@
 
 use skelpy_core::check::program::Program;
 use skelpy_core::syntax::ast::{Enum, Record, SType, TUPLE};
+use skelpy_core::value::key::{Key, map_of, set_of};
 use skelpy_core::value::{Currency, Held, Personal, Rec, Value};
 use std::sync::Arc;
 
@@ -142,6 +143,16 @@ fn few(all: &[Value], most: usize) -> Vec<Value> {
     (0..most).map(|at| all[at * (all.len() - 1) / (most - 1)].clone()).collect()
 }
 
+// Some of many values, as those a list, a set, or a map holds: none, one, a few, and many, from different places among
+// them. None of no values.
+fn several<T: Clone>(all: &[T]) -> Vec<Vec<T>> {
+    if all.is_empty() {
+        return Vec::new();
+    }
+    let cycle = |n: usize, from: usize| (0..n).map(|at| all[(from + at * 7) % all.len()].clone()).collect();
+    vec![cycle(0, 0), cycle(1, 0), cycle(1, all.len() - 1), cycle(2, 1), cycle(3, 2), cycle(17, 3), cycle(70, 0)]
+}
+
 /// The values of a kind a pure is called with, none for a kind that is not made here.
 pub(crate) fn values(prog: &Program, ty: &SType, depth: usize) -> Vec<Value> {
     if depth > 3 {
@@ -171,23 +182,31 @@ pub(crate) fn values(prog: &Program, ty: &SType, depth: usize) -> Vec<Value> {
             made.extend(few(&held, 12).into_iter().map(|value| Value::Some(Arc::new(value))));
             return made;
         }
+        // And, among the values of one, what a program is given in the place of any: what is done with each value of
+        // a list is done with these.
         "List" => {
             let held = of(0);
+            let mut lists = several(&held);
+            if let (Some(first), Some(last)) = (held.first(), held.last()) {
+                lists.push(vec![first.clone(), Value::Forgotten, last.clone()]);
+                lists.push(vec![personal(first.clone()), Value::None, Value::Sealed, first.clone()]);
+            }
+            return lists.into_iter().map(|items| Value::List(items.into())).collect();
+        }
+        // Some of the values of the kind of its keys are in each, and the others are not.
+        "Set" => {
+            let keys: Vec<Key> = of(0).into_iter().filter_map(Key::of).collect();
+            return several(&keys).into_iter().map(|keys| Value::Set(set_of(keys))).collect();
+        }
+        "Map" => {
+            let (keys, held): (Vec<Key>, _) = (of(0).into_iter().filter_map(Key::of).collect(), of(1));
             if held.is_empty() {
                 return Vec::new();
             }
-            let cycle = |n: usize, from: usize| -> Value {
-                Value::List((0..n).map(|at| held[(from + at * 7) % held.len()].clone()).collect::<Vec<_>>().into())
+            let entries = |keys: Vec<Key>| {
+                keys.into_iter().enumerate().map(|(at, key)| (key, held[at * 5 % held.len()].clone())).collect()
             };
-            return vec![
-                cycle(0, 0),
-                cycle(1, 0),
-                cycle(1, held.len() - 1),
-                cycle(2, 1),
-                cycle(3, 2),
-                cycle(17, 3),
-                cycle(70, 0),
-            ];
+            return several(&keys).into_iter().map(|keys| Value::Map(map_of(entries(keys)))).collect();
         }
         TUPLE => {
             let held: Vec<Vec<Value>> = (0..ty.args.len()).map(of).collect();

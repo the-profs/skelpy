@@ -39,7 +39,7 @@ export const mistakes = [
     to: 'made(String(a) + String(b))',
   },
   { what: 'a text longer than a text may be', from: 'text.length <= LONGEST ?', to: 'true ?' },
-  { what: 'a range that holds its end', from: 'n < to; n++', to: 'n <= to; n++' },
+  { what: 'a range that holds its end', from: 'n < to; n++) out.push(n)', to: 'n <= to; n++) out.push(n)' },
   {
     what: 'a condition of any value',
     from: "(v === true ? true : v === false ? false : bail('a condition that is no Bool'))",
@@ -137,4 +137,80 @@ export const mistakes = [
     to: 'return true',
   },
   { what: 'a range counts no steps', from: '  cost(out.length)\n', to: '' },
+  {
+    what: 'a text looked for in the one it is asked of, the other way round',
+    from: 'return whole && part && a.includes(b)',
+    to: 'return whole && part && b.includes(a)',
+  },
+  {
+    what: 'what was forgotten has every text in it',
+    from: 'return whole && part && a.includes(b)',
+    to: 'return !(whole && part) || a.includes(b)',
+  },
+  { what: 'a text read for another counts no steps', from: '  cost(v.length >> 4)\n  return true', to: '  return true' },
+  { what: 'the length of a text in units of UTF-16', from: 'return v.length - pairs', to: 'return v.length' },
+  {
+    what: 'a whole number and the text of its digits are one key',
+    from: 'return `t${v.length}:${v}`',
+    to: 'return `i${v}`',
+  },
+  {
+    what: 'a key that is a text does not say where it ends',
+    from: 'return `t${v.length}:${v}`',
+    to: 'return `t${v}`',
+  },
+  { what: 'true and false are one key', from: "return v ? 'y' : 'n'", to: "return 'y'" },
+  { what: 'every identity is one key', from: 'return `#${v.hex}`', to: "return '#'" },
+  { what: 'every tag is one key', from: 'return `@${v.name.length}:${v.name}`', to: "return '@'" },
+  {
+    what: 'a tuple is the same key with its parts in another order',
+    from: 'v.values.map(keyOf).join()',
+    to: 'v.values.map(keyOf).sort().join()',
+  },
+  {
+    what: 'a map is asked for a value as for a key',
+    from: 'keyOf(entry[0])',
+    to: 'keyOf(entry[entry.length - 1])',
+  },
+  {
+    what: 'what was forgotten is in every set',
+    from: 'return key !== FORGOTTEN && keysOf(held).has(keyOf(key))',
+    to: 'return key === FORGOTTEN || keysOf(held).has(keyOf(key))',
+  },
+  {
+    what: 'a key looked for counts no steps',
+    from: '  cost((32 - Math.clz32(held.entries.length)) * (1 + weight(key)))\n',
+    to: '',
+  },
+  {
+    what: 'a key looked for among many counts as among two',
+    from: 'cost((32 - Math.clz32(held.entries.length)) * (1 + weight(key)))',
+    to: 'cost(1 + weight(key))',
+  },
+  {
+    what: 'a tuple looked for counts as the texts it holds',
+    from: 'sum + 1 + weight(part)',
+    to: 'sum + weight(part)',
+  },
+  {
+    what: 'a long text looked for counts as a short one',
+    from: "if (typeof v === 'string') return v.length >> 4\n  return v instanceof Tuple",
+    to: 'return v instanceof Tuple',
+  },
+  {
+    what: 'a turn of a map over a list counts no steps',
+    from: '    cost(per)\n    out.push(by(item))',
+    to: '    out.push(by(item))',
+  },
+  {
+    what: 'a turn of a map over a range counts no steps',
+    from: '    cost(per)\n    out.push(by(n))',
+    to: '    out.push(by(n))',
+  },
+  { what: 'a map gives its values from the last', from: 'out.push(by(item))', to: 'out.unshift(by(item))' },
+  {
+    what: 'a range that is mapped has its end in it',
+    from: 'for (let n = from; n < to; n++) {\n    cost(per)',
+    to: 'for (let n = from; n <= to; n++) {\n    cost(per)',
+  },
 ]

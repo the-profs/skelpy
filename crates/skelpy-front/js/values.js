@@ -2,7 +2,7 @@
 // evaluator gives (crates/skelpy-core/src/eval/). Each reads the kinds it is sure of and nothing else. Given any
 // other value, or a number that leaves the whole numbers JavaScript holds exactly, it does not guess: it stops with
 // `Engine`, and the expression is the evaluator's to work out. A wrong answer is never given: a slow right one is.
-import { FORGOTTEN, Held, Id, Personal, SEALED, Some, Tag, Tuple, isRec } from './kinds.js'
+import { Entries, FORGOTTEN, Held, Id, Personal, SEALED, Some, Tag, Tuple, isRec } from './kinds.js'
 
 export class Engine extends Error {
   constructor(why) {
@@ -72,6 +72,29 @@ export const range = (from, to) => {
   return out
 }
 
+// What a function gives of each value of a list, in a list (eval/build/chain.rs, a `map` that nothing follows). Each
+// turn counts the steps of the function, the first too, which the evaluator counts with what is around the loop.
+export const map = (list, per, by) => {
+  if (!Array.isArray(list)) return bail('a map of what is no list')
+  const out = []
+  for (const item of list) {
+    cost(per)
+    out.push(by(item))
+  }
+  return out
+}
+// The same of the whole numbers from one to another, of which the evaluator makes no list either (Rows::Numbers): as
+// many as the steps let be.
+export const mapUpTo = (from, to, per, by) => {
+  if (!int(from) || !int(to)) return bail('a range of these kinds')
+  const out = []
+  for (let n = from; n < to; n++) {
+    cost(per)
+    out.push(by(n))
+  }
+  return out
+}
+
 // True and false, and nothing else: a value that was forgotten is neither, and the evaluator says what it is then.
 export const B = (v) => (v === true ? true : v === false ? false : bail('a condition that is no Bool'))
 export const not = (v) => !B(v)
@@ -137,6 +160,82 @@ export const field = (v, name) => {
 export const fieldOr = (v, name, blank) => {
   const held = field(v, name)
   return held === FORGOTTEN ? blank : held
+}
+
+// A text as `contains` reads it (Op::Contains), whole, for its steps: one that was forgotten is read as no text.
+const read = (v) => {
+  if (v === FORGOTTEN) return false
+  if (typeof v !== 'string') return bail('contains of these kinds')
+  cost(v.length >> 4)
+  return true
+}
+// Whether a text has another in it. A text that was forgotten has none, and is in none. The units of UTF-16 of one
+// are among those of the other where its characters are among the other's, since no text holds half of a pair.
+export const contains = (a, b) => {
+  const [whole, part] = [read(a), read(b)]
+  return whole && part && a.includes(b)
+}
+
+// How many characters a text has, which are not its units of UTF-16: a pair of them is one. How many values a list
+// has, and a map or a set (Lib::Length). The evaluator reads it where it is kept, at no step. A method of the library
+// is asked of a person's value as of the value it is, and so are these.
+export const length = (v) => {
+  if (v instanceof Personal) v = v.value
+  if (Array.isArray(v)) return v.length
+  if (v instanceof Entries) return v.entries.length
+  if (typeof v !== 'string') return bail('the length of this kind')
+  let pairs = 0
+  for (let at = 0; at < v.length; at++) if ((v.charCodeAt(at) & 0xfc00) === 0xdc00) pairs++
+  return v.length - pairs
+}
+
+// The key a value is in a map or a set (value/key.rs), as a text: two values give the same one when they are one
+// key, and no others do, since each part says its kind and where it ends. A key is of the kinds here, or the
+// evaluator's: a number that is no Int, an amount, a day, a tag that holds values.
+const keyOf = (v) => {
+  switch (typeof v) {
+    case 'number':
+    case 'bigint':
+      return `i${v}`
+    case 'string':
+      return `t${v.length}:${v}`
+    case 'boolean':
+      return v ? 'y' : 'n'
+  }
+  if (v instanceof Id) return `#${v.hex}`
+  if (v instanceof Tag) return `@${v.name.length}:${v.name}`
+  if (v instanceof Tuple) return `(${v.values.map(keyOf).join()})`
+  return bail('a key of this kind')
+}
+// The keys of a map or a set, made once for as long as it is held; none of one with a key that is the evaluator's.
+const keys = new WeakMap()
+const keysOf = (held) => {
+  let known = keys.get(held)
+  if (known === undefined) {
+    try {
+      known = new Set(held.entries.map((entry) => keyOf(entry[0])))
+    } catch (stop) {
+      if (!(stop instanceof Engine)) throw stop
+      known = null
+    }
+    keys.set(held, known)
+  }
+  return known ?? bail('a map or a set with a key of this kind')
+}
+// What of a key is read each time it is compared with another (library.rs, `whole`): a text by its length, a tuple
+// by its parts.
+const weight = (v) => {
+  if (typeof v === 'string') return v.length >> 4
+  return v instanceof Tuple ? v.values.reduce((sum, part) => sum + 1 + weight(part), 0) : 0
+}
+// Whether a map has a key, or a set a value (Ask::Has): the evaluator halves what it looks among until one is left,
+// and counts the key at each (`sought`). What was forgotten is no key, and nothing is found at it.
+export const has = (held, key) => {
+  if (held instanceof Personal) held = held.value
+  if (key instanceof Personal) key = key.value
+  if (!(held instanceof Entries)) return bail('has of this kind')
+  cost((32 - Math.clz32(held.entries.length)) * (1 + weight(key)))
+  return key !== FORGOTTEN && keysOf(held).has(keyOf(key))
 }
 
 // The name of a tag as a text shows it: a tag of a module, `orders.Paid`, is shown as its own name.
