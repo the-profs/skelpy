@@ -27,6 +27,8 @@ pub const VALUES: &str = include_str!("../js/values.js");
 pub const CODEC: &str = include_str!("../js/codec.js");
 /// What a compiled screen is drawn with, and the window that holds it (`js/front.js`).
 pub const FRONT: &str = include_str!("../js/front.js");
+/// A window's session with a Skelpy server, the protocol of a window in JavaScript (`js/session.js`).
+pub const SESSION: &str = include_str!("../js/session.js");
 
 /// A pure compiled to a function of JavaScript.
 #[derive(Clone, Debug, PartialEq, Eq)]

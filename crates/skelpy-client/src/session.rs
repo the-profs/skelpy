@@ -321,11 +321,15 @@ impl Session {
         self.own.get(name).or_else(|| self.env.get(name))
     }
 
-    // What the window holds that its screen does not start with, for a new connection or the page loaded next.
+    // What the window holds that its screen does not start with, for a new connection or the page loaded next: what
+    // the page before this one had set, but of a name the window set since, what it holds.
     fn kept_value(&self) -> Value {
         let mut size = 0;
-        let held = self.changed.iter().filter_map(|name| Some((name.as_str(), self.held(name)?)));
-        let kept = self.before.iter().map(|(name, value)| (name.as_str(), value)).chain(held).filter(|(_, value)| {
+        let held: Vec<(&str, &Value)> =
+            self.changed.iter().filter_map(|name| Some((name.as_str(), self.held(name)?))).collect();
+        let before = self.before.iter().map(|(name, value)| (name.as_str(), value));
+        let before = before.filter(|(name, _)| !held.iter().any(|(set, _)| set == name));
+        let kept = before.chain(held.iter().copied()).filter(|(_, value)| {
             size += codec::size_within(value, KEPT_MOST).unwrap_or(KEPT_MOST);
             size <= KEPT_MOST
         });
@@ -1002,6 +1006,20 @@ mod tests {
         session.opened("/", &[], &[]);
         let kept = sent(&mut session)[0].field("kept").cloned();
         assert_eq!(kept.and_then(|kept| kept.field("note").cloned()), Some(Value::text("ciao")));
+    }
+
+    // A window that set a value the page before it had set said both to a new connection, under the one name.
+    #[test]
+    fn what_a_window_set_takes_the_place_of_what_the_page_before_it_had_set() {
+        let before = record(vec![("note", Value::text("before")), ("q", Value::text("old"))]);
+        let mut session = Session::new(&codec::encode(&before).unwrap(), "s");
+        session.assign("note", Value::text("since"));
+        session.opened("/", &[], &[]);
+        let said: Vec<Value> = session.take_sent().iter().map(|bytes| codec::decode(bytes).unwrap()).collect();
+        let hello = said.iter().find(|said| said.field("k") == Some(&Value::text("hello"))).unwrap();
+        let Some(Value::Rec(kept)) = hello.field("kept") else { panic!("a hello says what the window holds") };
+        let kept: Vec<(String, Value)> = kept.iter().map(|(name, value)| (name.to_string(), value.clone())).collect();
+        assert_eq!(kept, [("note".to_string(), Value::text("since")), ("q".to_string(), Value::text("old"))]);
     }
 
     // The values the window set twice were told apart by what they were, and one answer to all of them was taken for the

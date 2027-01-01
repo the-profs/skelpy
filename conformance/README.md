@@ -233,6 +233,51 @@ pressed or a text typed: it is done in both pages, which must be the same again.
 The screens the compiler does not take yet are named in the script, with the programs they are of: it fails when the
 compiler leaves another, or takes one of them, until the list is changed with it.
 
+## The compiled session
+
+`scripts/sessions.ts` holds [the session of a compiled page](../docs/design/compiled.md#the-session)
+(`crates/skelpy-front/js/session.js`) to the client's (`crates/skelpy-client/src/session.rs`), in Node and in a
+browser:
+
+```sh
+cargo build --release -p skelpy-compiled
+BROWSER=chromium node scripts/sessions.ts
+```
+
+`skelpy-compiled sessions <folder> <repository> <seed>` (`compiled/src/sessions.rs`) has the client's session do things
+and be sent messages, and writes each step with what the session wrote and held after it: the bytes it sent, what it
+said happened, one number of all the values it holds, where the window of each flow is, which calls wait, and whether
+it is off its network. `compiled/sessions.js` does each step again with the session of a compiled page, which is to
+write the same bytes and hold the same after every one. What is done again is of four kinds:
+
+- **Windows no server is part of**, made from the seed and the same each time: a screen of the tool's own, things its
+  person does, and between them each kind of message a server may send, said of what the window holds at that moment
+  (`Doing::scene`): the answer of a call it made, a patch that answers what it set, the rows of the flow it moved, its
+  screen whole when it asked for it and when it did not, a presence it holds, a message of no kind, a message cut
+  short, a value as long as a window may set. Some start with what the page before them had set.
+- **Windows of ten programs** of `examples/` and `projects/`, three of each on a server of the tool's own, doing things
+  drawn with the seed; and each of them four times otherwise, its messages dropped, said twice, cut short, and said
+  late, its connection lost and opened again, its tab hidden. What a server answers is not the same each time, so these
+  find a difference and are not what a mistake is told by.
+- **Deltas**, each with the rows, the map, or the set it leaves the client: the delta a server says of one list made of
+  another, that delta of other rows, and deltas no server says, of keys that are not held, of places past the rows, of
+  lists long enough to be taken row by row.
+- **Pairs of values**, with whether the two are the same value to the client, and **lengths of texts**, with whether a
+  window may keep a text that long.
+
+Between Node and the browser the script makes each mistake of `compiled/session-mistakes.js` in a copy of the session,
+and a window no server is part of, a delta, a pair, or a length must say it. Each is made in a process of its own
+(`compiled/session-mistaken.js`): a mistake can leave a session going round for ever, or holding more with each round,
+and that process is ended and the mistake said, where the script itself could not say anything.
+
+A rule added to the session is added to `Doing::scene` as a message that comes to it, with a mistake in
+`compiled/session-mistakes.js` for it. `SKELPY_SEED`, eight digits of hexadecimal, makes the windows of another seed.
+
+One thing is not held. A message whose bytes are no value is refused by the client, and the session of a page is held
+to that only where the message is cut short: its reader checks that it reads nothing outside the message, and not that
+a server wrote each value in its one form, the names of a record in their order. Each such check is bytes every page
+would download to refuse what the server that served the page never sends.
+
 ## Harvested cases
 
 `cases/harvest/` was made, not written: each program the tests of the TypeScript build loaded, with every file the

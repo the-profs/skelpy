@@ -322,8 +322,10 @@ fn each_check_in_a_browser_runs_in_ci_in_each_engine() {
     assert!(read("scripts/browsers.ts").contains("browserChecks(root)"));
     assert!(ci.contains("node scripts/browsers.ts"));
     assert!(ci.contains("engine: [chromium, firefox, webkit]"));
-    // One of them calls compiled code beside the evaluator, with a tool of the workspace that is built before it.
+    // Two of them hold compiled code to the evaluator and the session of a compiled page to the client's, with a tool
+    // of the workspace that is built before them.
     assert!(read("scripts/compiled.ts").contains("skelpy-compiled"));
+    assert!(read("scripts/sessions.ts").contains("skelpy-compiled"));
     assert!(ci.contains("cargo build --locked --release -p skelpy -p skelpy-compiled"));
 }
 

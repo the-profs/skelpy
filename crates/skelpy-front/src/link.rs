@@ -509,7 +509,13 @@ mod tests {
     // The form the linker reads the sources in: it is what lets it join them by their words alone.
     #[test]
     fn the_sources_are_written_as_the_linker_reads_them() {
-        let modules = [("kinds.js", KINDS), ("values.js", VALUES), ("front.js", FRONT)];
+        let modules = [
+            ("kinds.js", KINDS),
+            ("values.js", VALUES),
+            ("front.js", FRONT),
+            ("codec.js", crate::CODEC),
+            ("session.js", crate::SESSION),
+        ];
         let mut tops: BTreeMap<&str, &str> = BTreeMap::new();
         for (file, source) in modules {
             for item in items(source) {

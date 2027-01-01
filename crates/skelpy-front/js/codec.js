@@ -34,7 +34,7 @@ export const unhex = (text) => {
   return out
 }
 const SAFE = BigInt(Number.MAX_SAFE_INTEGER)
-const int = (big) => (big <= SAFE && big >= -SAFE ? Number(big) : big)
+const exact = (big) => (big <= SAFE && big >= -SAFE ? Number(big) : big)
 
 // The scalar kinds that are carried as their bytes: how many bytes follow the kind byte, or a function that says.
 const carried = {
@@ -61,7 +61,7 @@ export function decode(bytes) {
   const i64 = () => {
     const n = view.getBigInt64(at, true)
     at += 8
-    return int(n)
+    return exact(n)
   }
   const text = () => {
     const size = u32()
@@ -161,9 +161,9 @@ export function decode(bytes) {
       }
     }
   }
-  const read = value()
+  const got = value()
   if (at !== bytes.length) throw new Error('bytes after the value')
-  return read
+  return got
 }
 
 export function encode(value) {
@@ -191,7 +191,7 @@ export function encode(value) {
     view.setBigInt64(at, BigInt(n), true)
     at += 8
   }
-  const put = (bytes) => {
+  const carry = (bytes) => {
     room(bytes.length)
     out.set(bytes, at)
     at += bytes.length
@@ -199,7 +199,7 @@ export function encode(value) {
   const text = (s) => {
     const bytes = toUtf8.encode(s)
     u32(bytes.length)
-    put(bytes)
+    carry(bytes)
   }
   const fields = (rec) => {
     const names = Object.keys(rec)
@@ -230,7 +230,7 @@ export function encode(value) {
     }
     if (v instanceof Id) {
       byte(4)
-      return put(unhex(v.hex))
+      return carry(unhex(v.hex))
     }
     if (v instanceof Money) {
       byte(5)
@@ -271,7 +271,7 @@ export function encode(value) {
     }
     if (v instanceof Raw) {
       byte(v.kind)
-      return put(v.bytes)
+      return carry(v.bytes)
     }
     // Nothing else is a value: what JavaScript gives where a value is missing, or an object of its own.
     if (!isRec(v)) throw new Error('no value has these bytes')

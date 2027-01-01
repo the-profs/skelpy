@@ -3,6 +3,7 @@
 //!
 //!   skelpy-compiled <folder> [conformance]
 //!   skelpy-compiled screens <file.sky> <folder> <runtime>
+//!   skelpy-compiled sessions <folder> [repository [seed]]
 //!
 //! It writes into the folder the pures of each program of the conformance suite's record of the evaluator
 //! (`conformance/spec/eval.jsonl`) as a module of JavaScript, what they compute with, and `calls.json`: each call of
@@ -14,6 +15,7 @@
 use serde_json::{Value as Json, json};
 mod edges;
 mod random;
+mod sessions;
 
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::code::Code;
@@ -263,9 +265,31 @@ fn screens(file: &Path, out: &Path, runtime: &str) -> Result<(), String> {
     Ok(())
 }
 
+// The windows of the programs of a repository and what the client's session did of each, written to the folder with
+// the session of a compiled page and what does them again with it (`sessions.js`).
+fn sessions(out: &Path, root: &Path, seed: u32) -> Result<(), String> {
+    let write = |name: &str, text: &str| {
+        let path = out.join(name);
+        std::fs::create_dir_all(path.parent().expect("a folder"))
+            .map_err(|err| format!("{}: {err}", path.display()))?;
+        std::fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))
+    };
+    write("runtime/kinds.js", skelpy_front::KINDS)?;
+    write("runtime/codec.js", skelpy_front::CODEC)?;
+    write("runtime/session.js", skelpy_front::SESSION)?;
+    write("sessions.js", include_str!("../sessions.js"))?;
+    let scratch = out.join("servers");
+    let (said, windows, steps) = sessions::sessions(root, &scratch, seed)?;
+    // The logs of the servers are not what is read: what their windows were sent is.
+    let _ = std::fs::remove_dir_all(&scratch);
+    write("sessions.json", &serde_json::to_string(&said).map_err(|err| err.to_string())?)?;
+    println!("{windows} windows, {steps} steps of them");
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
-    let usage = "usage: skelpy-compiled <folder> [conformance [seed...]]\n       skelpy-compiled screens <file.sky> <folder> <runtime>";
+    let usage = "usage: skelpy-compiled <folder> [conformance [seed...]]\n       skelpy-compiled screens <file.sky> <folder> <runtime>\n       skelpy-compiled sessions <folder> [repository [seed]]";
     let Some(out) = args.next() else {
         eprintln!("{usage}");
         return ExitCode::from(2);
@@ -276,6 +300,24 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         };
         return match screens(Path::new(&file), Path::new(&out), &runtime) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(said) => {
+                eprintln!("{said}");
+                ExitCode::FAILURE
+            }
+        };
+    }
+    if out == "sessions" {
+        let Some(out) = args.next() else {
+            eprintln!("{usage}");
+            return ExitCode::from(2);
+        };
+        let root = args.next().map_or_else(|| PathBuf::from("."), PathBuf::from);
+        let Ok(seed) = args.next().map_or(Ok(SEED), |seed| u32::from_str_radix(&seed, 16)) else {
+            eprintln!("a seed is a number of 32 bits in hexadecimal");
+            return ExitCode::from(2);
+        };
+        return match sessions(Path::new(&out), &root, seed) {
             Ok(()) => ExitCode::SUCCESS,
             Err(said) => {
                 eprintln!("{said}");

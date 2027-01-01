@@ -1328,10 +1328,15 @@ dependencies = [
 name = "skelpy-compiled"
 version = "0.6.0"
 dependencies = [
+ "futures-util",
  "serde_json",
+ "skelpy-client",
  "skelpy-core",
  "skelpy-front",
  "skelpy-runtime",
+ "skelpy-server",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

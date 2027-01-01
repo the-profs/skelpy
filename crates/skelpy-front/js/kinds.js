@@ -6,8 +6,8 @@
 
 export const TYPE = Symbol('type')
 export class Id {
-  constructor(hex) {
-    this.hex = hex
+  constructor(digits) {
+    this.hex = digits
   }
 }
 export class Money {
