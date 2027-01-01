@@ -389,13 +389,10 @@ jobs:
           cargo build --locked --release -p skelpy -p skelpy-compiled
           node scripts/browsers.ts
       # What a person does in a compiled screen that asks a server, held with Skelpy Front alone: the screens `skelpy
-      # build` compiled, drawn on the page of the ports for Node.js, must show what the page of Svelte shows on the
-      # same server after each of the 36 things the people of the three programs do (compare/pages/check.ts). The page
-      # of Svelte was held to Skelpy's window when the screens were measured, and is again by `compare/run.sh same`
-      # with every side; here it stands for the window, which puts the focus of an arrival by a frame of the display
-      # (docs/issues.md, I-74), so a check of the focus would fail in a run now and then.
+      # build` compiled, drawn on the page of the ports for Node.js, must show what Skelpy's window shows on a Skelpy
+      # server after each of the 36 things the people of the three programs do (compare/pages/check.ts).
       - name: The compiled screens alone, with real clicks
         env:
-          PAGES_SIDES: svelte front
+          PAGES_SIDES: skelpy front
           PGPASSWORD: skelpy
         run: compare/run.sh same

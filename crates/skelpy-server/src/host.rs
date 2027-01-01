@@ -172,6 +172,9 @@ pub(crate) struct Host {
     merging: bool,
     turn_from: Option<i64>,
     after: Vec<(Line, Out)>,
+    /// The windows a call of the turn moved to another screen: each is sent that screen whole at the end of the turn,
+    /// with all the turn changed, and nothing of it before.
+    moved: Vec<Arc<str>>,
     /// On a node hosted beside others, how far it was when it last gave them what it holds; and whether the turn took
     /// what another gave, which the windows are told of at its end.
     given_at: Option<UpTo>,
@@ -326,6 +329,7 @@ pub(crate) fn start(
         took: false,
         turn_from: None,
         after: Vec::new(),
+        moved: Vec::new(),
         cluster,
         forwarding: Map::default(),
         room: None,
@@ -342,8 +346,10 @@ pub(crate) fn start(
 }
 
 // Turn after turn: what fell due on the clock, then the jobs that wait, in the order they came, until none does or the
-// turn has run as long as one does; and then its end. So neither the clock nor a window that sends without end holds up
-// the answers of the others, nor what the turn made for them.
+// turn has run as long as one does; then what those made fall due at once, as the `after 0.ms` of a call, which is of
+// the turn that asked for it; and then its end. So neither the clock nor a window that sends without end holds up the
+// answers of the others, nor what the turn made for them, and a window is told what a call and what it had the clock
+// do changed together.
 fn run(mut host: Host, queue: &Receiver<Job>) {
     loop {
         let (first, due) = match host.due_in() {
@@ -364,9 +370,13 @@ fn run(mut host: Host, queue: &Receiver<Job>) {
             host.tick();
         }
         let mut next = first;
+        let ran = next.is_some();
         while let Some(job) = next {
             host.run(job);
             next = if host.turn_over(began) { None } else { queue.try_recv().ok() };
+        }
+        if ran && host.due_in() == Some(0) && !host.turn_over(began) {
+            host.tick();
         }
         host.settle();
     }
@@ -411,6 +421,7 @@ impl Host {
             self.out.clear();
             self.after.clear();
             self.replies.clear();
+            self.moved.clear();
             if !self.read_again() {
                 self.close_all(1011, "the log could not be written");
                 for (to, out) in self.out.drain(..) {
@@ -437,6 +448,7 @@ impl Host {
         if let Some(from) = committed {
             self.world.changed_since(from);
         }
+        self.arrive();
         if committed.is_some() || std::mem::take(&mut self.took) {
             self.broadcast(None);
         }
@@ -1135,16 +1147,17 @@ impl Host {
         self.send(name, &answer);
     }
 
-    // A call's answer, after what it committed went to the windows, and after the window that made it is sent where it
-    // went.
+    // A call's answer, after what it committed went to the windows. A window the call moved is sent where it went at
+    // the end of the turn, whole and once, with what the call had the clock do at once, and its answer after that.
     fn finish(&mut self, name: &Arc<str>, id: &str, outcome: &Outcome, before: i64) -> Result<(), Thrown> {
+        let moved = self.windows.get(name).is_some_and(|window| window.at.0 != self.world.place_of(name));
+        if moved && !self.moved.contains(name) {
+            self.moved.push(name.clone());
+        }
         if self.world.seq() != before {
             self.committed();
         }
-        if self.windows.get(name).is_some_and(|window| window.at.0 != self.world.place_of(name)) {
-            let snapshot = self.world.snapshot(name, true)?;
-            self.send(name, &snapshot);
-        } else if self.world.has_own(name) && !(self.merging && self.turn_from != Some(self.world.seq())) {
+        if !moved && self.world.has_own(name) && !(self.merging && self.turn_from != Some(self.world.seq())) {
             // What the call set of the window alone, when no commit of the turn is still to tell it.
             let patch = self.world.own_patch(name)?;
             self.send(name, &patch);
@@ -1159,8 +1172,9 @@ impl Host {
         };
         let k = Value::text(if outcome.ok() && why.is_none() { "ok" } else { "fail" });
         let answer = record([("k", k), ("id", Value::text(id))].into_iter().chain(why).collect());
-        // When the turn's commits go as one patch at its end, the window is told of its call after it.
-        let telling = self.merging.then_some(self.out.len());
+        // When the turn's commits go as one patch at its end, the window is told of its call after it, as one that was
+        // moved is after its screen.
+        let telling = (self.merging || moved).then_some(self.out.len());
         self.send(name, &answer);
         self.flush_tells();
         if let Some(at) = telling {
@@ -1296,9 +1310,23 @@ impl Host {
         }
     }
 
-    /// What changed, sent to each window that is awake and was not told of it yet, or only to those on a screen.
+    // The windows the calls of the turn moved, each sent the screen it is at, whole: once, at the end of the turn, so with
+    // all the turn changed. One that was sent a screen since, as it asked for one itself, is where it is.
+    fn arrive(&mut self) {
+        for name in std::mem::take(&mut self.moved) {
+            if self.windows.get(&name).is_some_and(|window| window.at.0 != self.world.place_of(&name)) {
+                match self.world.snapshot(&name, true) {
+                    Ok(snapshot) => self.send(&name, &snapshot),
+                    Err(thrown) => self.thrown(&thrown),
+                }
+            }
+        }
+    }
+
+    /// What changed, sent to each window that is awake and was not told of it yet, or only to those on a screen. One a
+    /// call of the turn moved is told nothing until the end of the turn, when it is sent its screen.
     pub(crate) fn broadcast(&mut self, only: Option<&str>) {
-        let Host { world, windows, order, opts, out, made, .. } = self;
+        let Host { world, windows, order, opts, out, made, moved, .. } = self;
         let slow = opts.slow;
         let mut too_large = Vec::new();
         world.fanout(|world| {
@@ -1306,6 +1334,7 @@ impl Host {
                 if !world.is_awake(name)
                     || only.is_some_and(|screen| !world.is_on(name, screen))
                     || !world.has_untold(name)
+                    || moved.contains(name)
                 {
                     continue;
                 }

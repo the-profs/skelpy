@@ -82,10 +82,16 @@ and a frame of text is not read. A record's `k` says what it is.
 
 A server runs what its windows, its operator, its gates, its nodes, and its clock ask one after another, in the order
 it came, in turns. A turn runs what fell due on the clock and then what waits, until nothing does, or for four times as
-long as the last turn waited for the disk, 10 ms at least and 100 ms at most, or until it made 16 MiB for the windows.
+long as the last turn waited for the disk, 10 ms at least and 100 ms at most, or until it made 16 MiB for the windows;
+and then, once, what that made fall due at once, as the `after 0.ms` of a call, which is of the turn that asked for it.
 At its end, what it committed is written with one wait for the disk, and only then are the windows sent what changed and
 each call its answer. So a window that sends without end holds up another for a turn and for what it sent before it, and
 no longer.
+
+A window a call moved to another screen, `tell go`, is sent that screen at the end of the turn: whole and once, with
+all the turn changed, what the call had the clock do at once in it, and the call's answer after it. So a window that
+comes to a screen holds all of it when it draws it, and puts its focus by what is there. Only a turn that ended before
+the clock ran, as one that had run its 100 ms, sends what the clock wrote in a `patch` after.
 
 - **What is read of a window** is bounded: its next frame is read once those before it leave room, a sixteenth of 2 MiB
   each at least and their size when it is more, so 16 small frames wait to be run at once. The room of a call that

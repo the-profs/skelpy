@@ -1,7 +1,8 @@
 //! What a call tells the window that made it, `tell go Detail(id)` and `search = ""`: the window is told once the call
 //! commits, of what it wrote, wherever and whenever the call ran: at once, once the service it asks answered, or on the
 //! node of its domain. A call that refuses tells it nothing; a window whose person may not open the screen is told so;
-//! and its browser goes to a screen once, and back from it.
+//! and its browser goes to a screen once, and back from it. The screen a call sends it to is sent at the end of the
+//! call's turn, with what the call had the clock do at once.
 
 mod common;
 #[path = "../../../conformance/runner/src/port.rs"]
@@ -183,6 +184,79 @@ fn a_window_is_told_what_its_call_says_on_the_node_of_its_domain() {
     let node = |own: &str| started(viewed(&folder("tells"), &source, &VIEWS), own, (a, b), &Over::Clear, false);
     let ports = [node("a"), node("b")];
     tells(ports[usize::from(holder == "a")], None);
+}
+
+// A call that has the clock write at once, and sends its window to the screen that shows what the clock wrote.
+const LATER: &str = "export shared stamped = 0
+
+effect stamp() {
+  allow caller == clock
+  stamped <- stamped + 1
+}
+
+effect visit() {
+  allow anyone
+  after 0.ms stamp()
+  tell go Stamp()
+}
+";
+const STAMP: &str = "<skelpy setup screen>
+  import app { stamped }
+</skelpy>
+
+<template>
+  <h1>{stamped}</h1>
+</template>
+";
+const LATER_VIEWS: [(&str, &str); 2] = [("Home", HOME), ("Stamp", STAMP)];
+
+// What a window is sent of its `visit` and in the time a turn takes after the answer: each frame by its kind, a
+// screen and a patch with what they say `stamped` is.
+fn visited(port: u16) -> Vec<String> {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    runtime.block_on(async {
+        let mut window = Window::open(port, None, None).await;
+        let call = vec![
+            ("k", Value::text("call")),
+            ("name", Value::text("visit")),
+            ("args", Value::List(Vec::new().into())),
+            ("id", Value::text("visit-1")),
+        ];
+        window.send(record(call)).await;
+        let (mut answered, mut out) = (false, Vec::new());
+        loop {
+            let wait = Duration::from_millis(if answered { 250 } else { 20_000 });
+            let Ok(frame) = tokio::time::timeout(wait, window.next()).await else { return out };
+            let frame = frame.expect("a frame");
+            let kind = frame.field("k").map(Value::show).unwrap_or_default();
+            answered |= kind == "ok";
+            let values = frame.field("changed").or_else(|| frame.field("env"));
+            out.push(match values.and_then(|values| values.field("stamped")) {
+                Some(stamped) => format!("{kind} {}", stamped.show()),
+                None => kind,
+            });
+        }
+    })
+}
+
+// The screen was sent as the call ended, before the clock wrote, and what the clock wrote came in a frame after it: a
+// window drew a screen that lacked it, and put its focus there.
+#[test]
+fn a_window_a_call_moves_is_sent_its_screen_once_with_what_the_call_had_the_clock_do() {
+    let (port, dir) = served(LATER, &LATER_VIEWS, Options::default());
+    assert_eq!(visited(port), ["snap 1", "ok"]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+#[test]
+fn a_window_a_call_moves_under_dev_is_sent_its_screen_once_with_what_the_call_had_the_clock_do() {
+    let mut world = World::new(viewed(&folder("tells-later"), LATER, &LATER_VIEWS), Ids::Random);
+    world.logs.echo = false;
+    world.dev = Dev { causes: true, ..Dev::default() };
+    world.start_clock(skelpy_runtime::world::serve::wall_clock);
+    let opts = Options { hostname: Some("127.0.0.1".into()), operator_token: "t".into(), ..Options::default() };
+    let server = serve(vec![world], opts, None).expect("it listens");
+    assert_eq!(visited(server.port), ["snap 1", "ok"]);
 }
 
 // Under `skelpy dev` each commit goes to the windows at once, and the screen is still sent once.
