@@ -26,8 +26,13 @@ prototypes/front-js/run.sh check      # the sides do the same 36 things and must
 prototypes/front-js/run.sh measure    # each side measured in Chromium (compare/pages/measure.ts), into results.jsonl
 prototypes/front-js/run.sh table      # the tables of results.jsonl
 node prototypes/front-js/tools/cover.mjs <built program> <its source folder>...   # what the compiler covers of a screen
-prototypes/front-js/conform.sh        # the expressions held to conformance/spec/eval.jsonl
+prototypes/front-js/conform.sh [chromium] [firefox] [webkit]   # the expressions held to what the evaluator gives
+prototypes/front-js/beside.sh         # two screens of examples/, compiled, beside the window of today
 ```
+
+`conform.sh` holds the compiled expressions to the evaluator twice: by the record of the conformance suite (`conformance/spec/eval.jsonl`), and by calls made for the edges. `tools/edges/edges.sky` is a program of each operation the prototype writes, `tools/edges.mjs` calls each on the values where JavaScript and the evaluator could part (whole numbers around 2^53, a division with each sign and by zero, texts whose order in UTF-16 is not their order in UTF-8, the keys of a set, a range that holds nothing), and `tools/pures` has the evaluator itself write what each call gives. The same calls are made in Node and in a page of each browser named (`tools/conform-run.js`).
+
+`BROWSER` names the browser of `run.sh check` and of `beside.sh`: `chromium`, `firefox`, or `webkit`. The workflow `.github/workflows/prototype-front-js.yml` runs the three of them in each browser, for the branch of the prototype alone.
 
 It needs what `compare/run.sh pages` needs. The sides are `skelpy` (the window of today), `react`, `vue`, `svelte`, `compiled` (the compiled screens alone, on the port), `together` (on the Skelpy server as it is), and `lean` (on a Skelpy server that sends a compiled page no nodes).
 
@@ -35,9 +40,9 @@ It needs what `compare/run.sh pages` needs. The sides are `skelpy` (the window o
 
 It is a prototype, and each of these is said where the code meets it, never passed over in silence:
 
-- The compiler writes what the screens of `projects/` use. What it does not write it counts (`tools/cover.mjs`): a tuple and its places, a set, the methods of a list and of a text but `count` and `length`, a `match`, a block, a function, an input bound to a number, an event with a condition, a window of the rows of a flow, a text of a language, a component that keeps values of its own, `<svg>`.
+- The compiler writes what the 14 screens of `projects/` and `examples/` use, but `preview`, which is the engine's by its nature. What it does not write it counts (`tools/cover.mjs`): a `match`, a block, a record written out, an index, the methods of a list and of a text but `count`, `length`, `map`, `has`, and `contains`, an input bound to a number, a window of the rows of a flow, a text of a language, a component that keeps values of its own, `<svg>`.
 - Where an expression needs the engine as the page runs, the prototype throws, and loads no engine: the engine as a reserve, fetched only by a screen that needs it, is the second level of the design and is not built here.
 - The values a screen starts with are read from the `local` lines of its file, where a build has them from the program.
 - The sentences Skelpy says of its own are in English only.
 - The window does not draw a dialog, keep the focus of a row that moves, say it is offline, or do what an effect tells it (`focus`, `scroll`, `download`), which the page of today does in 44 KB of script.
-- Only Chromium was at hand: the same screens in Firefox and in WebKit were not run.
+- A measure is of Chromium alone (`compare/pages/measure.ts`): what the compiled screens weigh and cost in Firefox and in WebKit was not measured, only that they show and compute the same there.

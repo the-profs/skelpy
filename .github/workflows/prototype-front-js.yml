@@ -6,7 +6,8 @@ name: prototype front-js
 on:
   push:
     branches: [claude/project-thread-1l397n]
-    paths: [prototypes/front-js/**, .github/workflows/prototype-front-js.yml]
+    # What is written of the prototype runs nothing.
+    paths: [prototypes/front-js/**, '!prototypes/front-js/**/*.md', .github/workflows/prototype-front-js.yml]
   workflow_dispatch:
 
 permissions:

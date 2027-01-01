@@ -1,8 +1,16 @@
 # What the prototype measured
 
-1 January 2027, on `main` at 665926c. One machine of four cores, Chromium 159, the middle value of three rounds, the
-sides measured one after the other in each round (`run.sh measure`), nothing else running. The programs are the three
-of `projects/`: booking, teams, courses. Firefox and WebKit are not on this machine, so nothing here was run in them.
+1 January 2027, on `main` at 665926c, in two steps.
+
+**The first step** measured what a compiled screen weighs and costs: one machine of four cores, Chromium 159, the
+middle value of three rounds, the sides measured one after the other in each round (`run.sh measure`), nothing else
+running. The programs are the three of `projects/`: booking, teams, courses.
+
+**The second step** closed what the first left open: how much of the screens the compiler writes, and whether what
+it writes computes what the engine computes, in each browser. It wrote the parts of the language the 14 screens use
+and the first step had not, made calls for the edges and had the evaluator itself answer them, and ran everything in
+Chromium, Firefox and WebKit, in a workflow of this branch
+([run 53079483907](https://github.com/the-profs/skelpy/actions/runs/53079483907)).
 
 The sides:
 
@@ -28,9 +36,9 @@ What would confirm the road and what would refute it was written before a line o
 | A change on a small screen, µs of the main thread | 670 at most | over today's | **428 to 456**: confirms | 464 to 478: confirms | 454 to 478: confirms |
 | A change in a hundred rows, µs of the main thread | 1,800 at most | over today's | **1,287 to 1,464**: confirms | 1,334 to 1,489: confirms | 1,313 to 1,444: confirms |
 | MB of memory more than a tab that shows nothing | 13 at most | over 20 | **11.7 to 12.6**: confirms | 14.9 to 15.1: neither | 13.0 to 13.5: neither, by half a MB |
-| The 36 things `compare/pages/check.ts` does | all the same | one differs | all the same | all the same | all the same |
-| Expressions of the 14 screens written as JavaScript | over 95% | under 80% | 90.3% (112 of 124): neither | the same | the same |
-| Pure calls of the conformance record that give other bytes | none, in three browsers | one the engine cannot take | none of 1,676, in V8 alone | the same | the same |
+| The 36 things `compare/pages/check.ts` does | all the same | one differs | all the same in Chromium and WebKit; in Firefox 35, and the one is the window of today's (below) | the same | not run in Firefox and WebKit |
+| Expressions of the 14 screens written as JavaScript | over 95% | under 80% | **99.2% (124 of 125)**: confirms | the same | the same |
+| Calls that give other bytes than the evaluator | none, in three browsers | one the engine cannot take | **none of 20,687, in Chromium, Firefox and WebKit**: confirms | the same | the same |
 
 In one sentence each:
 
@@ -41,11 +49,13 @@ In one sentence each:
   nodes and the pures of the screen again (4.5 to 10.7 KB), which a compiled screen holds already. Taken out (Lean), a
   first visit is 8.2 to 8.6 KB. The 2.2 KB more than alone is the connection: the deltas of a list, the addresses, the
   calls not answered yet.
-- **How much is written is not confirmed and not refuted** (90.3%, between 80% and 95%). Of the 12 expressions left,
-  eleven are parts of the language the prototype did not write (a tuple and its places, `map`, `has`, `contains`), and
-  one (`preview`) is for the engine by its nature.
-- **That the results are the same holds as far as it was tried**: 1,676 calls gave the bytes of the record, none gave
-  other bytes. It was tried in V8 alone, on the two fifths of the pures the prototype writes.
+- **How much is written confirms**: 124 of the 125 expressions of the 14 screens, and 10 screens whole. The one left
+  is `preview`, which runs an effect ahead of the server and is the engine's by its nature. A page that needs the
+  engine weighs what a page weighs today, about 400 KB, of which 392 KB is the engine.
+- **That the results are the same confirms, for what the prototype writes**: of 28,476 calls, 20,687 gave the bytes
+  the evaluator gives, 7,789 said they need the engine, none gave other bytes, and each browser ended each call as
+  the others did. Of the pures of the conformance suite, which use the whole language, the prototype writes 236 of
+  491: the rest are the engine's until they are written.
 
 ## What was learned
 
@@ -60,37 +70,55 @@ In one sentence each:
 3. **A field read shows a personal value.** The server sends a personal field as it is held, and the engine shows its
    value when the field is read (`crates/skelpy-core/src/eval/read.rs`). The first compiled screen did not, and one of
    the 36 things differed until it did. This is the kind of rule two executors can come apart on.
-4. **Where the focus goes at an arrival depends on a frame in the window of today.** The server answers a `go` with a
-   screen of no rows and then a patch with the row; the window of today draws at the next frame, so it has both. A
-   window that draws as the frame arrives focuses another element. The compiled screen waits for the frame as well.
+4. **Where the focus goes at an arrival depends on a frame in the window of today, and in Firefox it goes
+   elsewhere.** The server answers a `go` with a screen of no rows and then a patch with the row. The window of
+   today draws at the next frame: in Chromium and in WebKit it has both by then and the focus is on the heading, and
+   in Firefox it had drawn before the row came, and the focus was on `main` ("Ada makes Lanterns and is in it", of
+   teams). The compiled screens put it on the heading in the three browsers. It is the one thing of the 36 that
+   differed in any browser, and it is the window of today that leaves what Skelpy says it does
+   (`docs/compare.md`: the focus on the heading of a screen it comes to).
 5. **Memory follows what the page holds, not the engine alone**: 20 to 22.5 MB today, 11.7 to 12.6 MB compiled and
    alone, under each of the three others (12.9 to 13.6 MB). Together is 15 MB, and Lean is 13.0 to 13.5 MB: the
    difference is the nodes and pures the first frame carries, decoded and never read.
-6. **The conformance record does not reach every edge of the compiled part.** A `*` that gives a wrong product is
-   caught 357 times and a `<` that reads as `<=` four times, but a `*` that no longer stops past 2^53 is caught by no
-   case. Proof of "the same" needs cases made for the edges, beside the record.
+6. **The conformance record alone does not hold the compiled code, and calls made for its edges do.** The record
+   calls each pure on zero, on the ends of 64 bits, and at random, which is past 2^53 nearly always: a `*` that no
+   longer stops past 2^53 gave the bytes of the record in every call. The calls of `tools/edges.mjs` catch it 329
+   times, and six other mistakes made on purpose: a division that rounds down (255), a remainder with the sign of
+   the divisor (613), texts in another order (214), a range that keeps its end (489), a key read without its sign
+   (2), texts normalised before they are searched (2).
+7. **The rule of the same result held where it was pressed.** A text is ordered by its units of UTF-16 in the
+   engine as in JavaScript (`docs/spec/values.md`), a division is toward zero in both once it is written as what is
+   left over taken away, and JavaScript's zero with a sign, which a product gives, had to be made the zero. None of
+   the three was caught by the record, and each is a line of `runtime/values.js` now.
 
 ## What the prototype is not
 
 - It is not Front. The page script of today does what `runtime/` does not: a dialog, a focus kept through a paint, a
-  window off the network, a `tell`, a text in the language of the reader, an input that answers at each key, a window
-  of the rows of a flow. Each adds weight, and the numbers above are a floor. The estimate of the research (under 15
-  KB with all of it) is still an estimate.
-- The engine is not reached for what the compiler does not write: a screen that needs it does not build here. Six of
-  the 14 screens are so, five of them for parts of the language or of the page that were not written.
-- The compiler is 557 lines of JavaScript that read what `skelpy build` wrote. The starts of a screen's own values are
+  window off the network, a `tell`, a text in the language of the reader, an input that answers at each key, an
+  input bound to a number, a window of the rows of a flow. Each adds weight, and the numbers above are a floor. The
+  estimate of the research (under 15 KB with all of it) is still an estimate. Three of the 14 screens are not
+  compiled whole for two of these: an input bound to a number (bistro, rooms), and a window of the rows of a flow
+  with its `cancel` (notes).
+- The engine is not reached for what the compiler does not write: a screen that needs it does not build here, and a
+  call that asks for it as the page runs throws. None did in the 47 things done in a browser.
+- What a paint may cost (ten million steps), and a text near 16 MiB, are bounds of the engine the compiled code holds
+  only in part: it stops at a text past a third of the bound and at a range of more than a million, and counts no
+  steps.
+- The compiler is 573 lines of JavaScript that read what `skelpy build` wrote. The starts of a screen's own values are
   read from its source by a pattern, and a sentence is written in English alone.
 - Alone, the page needs what tells it the values: 134 lines here for the three programs (`hosts/port/`), beside the
   156 to 176 lines of socket a page of React, Vue or Svelte has in `compare/pages`.
-- What a paint may cost (ten million steps), and a text near 16 MiB, are bounds of the engine the compiled code holds
-  only in part: it stops at a text past a third of the bound, and counts no steps.
+- What the compiled screens weigh and cost was measured in Chromium alone. In Firefox and in WebKit they were held to
+  the window of today and to the evaluator, and not measured.
 - One visit of the Vue page never told its first paint in the second round (`measure.ts` waited two minutes). The
   side was measured again; the cause was not looked for.
 
 ## The numbers
 
-The middle value of three rounds. A time "until painted" falls on a frame of the browser, so differences under a
-frame say little; the work of the main thread is the steady measure.
+The middle value of three rounds, of the first step. The pages of the three programs were built again after the
+second step, and their scripts weigh what they did (3.88, 4.63 and 4.15 KB alone, before the headers of an answer).
+A time "until painted" falls on a frame of the browser, so differences under a frame say little; the work of the
+main thread is the steady measure.
 
 ### booking
 
@@ -176,8 +204,8 @@ frame say little; the work of the main thread is the steady measure.
 
 ## What the compiler writes of the 14 screens
 
-`tools/cover.mjs` on the three programs of `projects/` and the seven of `examples/`. A part of the page not drawn is a
-thing the runtime lacks, not an expression.
+`tools/cover.mjs` on the three programs of `projects/` and the seven of `examples/`, after the second step. A part of
+the page not drawn is a thing the runtime lacks, not an expression, and needs no engine.
 
 | Screen | Expressions | Written as JavaScript | Need the engine | Parts of the page not drawn | The screen whole |
 | --- | ---: | ---: | ---: | ---: | --- |
@@ -186,67 +214,78 @@ thing the runtime lacks, not an expression.
 | teams/Start | 8 | 8 | 0 | 0 | compiled |
 | courses/Home | 24 | 24 | 0 | 0 | compiled |
 | bistro/Home | 15 | 15 | 0 | 1 | needs the engine |
-| life/Board | 12 | 4 | 8 | 0 | needs the engine |
+| life/Board | 12 | 12 | 0 | 0 | compiled |
 | notes/Page | 7 | 7 | 0 | 2 | needs the engine |
 | register/Detail | 0 | 0 | 0 | 0 | compiled |
 | register/Page | 2 | 2 | 0 | 0 | compiled |
 | rooms/Desk | 0 | 0 | 0 | 0 | compiled |
 | rooms/Rooms | 13 | 13 | 0 | 1 | needs the engine |
 | rooms/Seats | 4 | 4 | 0 | 0 | compiled |
-| signup/Page | 6 | 3 | 3 | 1 | needs the engine |
+| signup/Page | 7 | 7 | 0 | 0 | compiled |
 | stock/Page | 5 | 4 | 1 | 0 | needs the engine |
-| all 14 | 124 | 112 (90.3%) | 12 | | 8 compiled |
+| all 14 | 125 | 124 (99.2%) | 1 | | 10 compiled |
 
 | What needs the engine | Times | Screens |
 | --- | ---: | --- |
-| a place of a tuple | 4 | life/Board |
 | an input bound to a value that is Int | 2 | bistro/Home, rooms/Rooms |
-| the method map | 2 | life/Board |
-| the method contains | 2 | signup/Page |
-| the method has | 1 | life/Board |
-| an expression that is tuple | 1 | life/Board |
 | a window of the rows of a flow | 1 | notes/Page |
 | the event cancel | 1 | notes/Page |
-| the pure has_at, which needs the engine | 1 | signup/Page |
-| an event with a condition | 1 | signup/Page |
 | an expression that is preview | 1 | stock/Page |
 
-## The pures beside the conformance record
+After the first step it was 112 of 124 (90.3%), and 8 screens whole: a tuple and its places, a range, a function
+given to `map`, `has` of a set, `contains` of a text, `/` and `%`, and an event with a condition were written since,
+each with its rule in `runtime/values.js`.
 
-`conform.sh`: the pures of each program of `conformance/cases` as a window is sent them, written as JavaScript, run in
-Node 22 (V8) on the arguments of `conformance/spec/eval.jsonl`, and their bytes held to the record.
+## A screen that needs the engine
+
+One expression of the 125 is the engine's: `preview after_buy()` of `examples/stock`, which runs an effect ahead of the
+server to show what it would give. The page of such a screen carries the engine as the page of today does. The
+files of a page, as Brotli sends them:
+
+| | Compiled | With the engine, as today |
+| --- | ---: | ---: |
+| `examples/life`: script, styles and page | 6.58 KB | 405.7 KB |
+| `examples/signup`: script, styles and page | 6.31 KB | 405.7 KB |
+| of them the engine (`runtime.wasm`) | 0 | 392.3 KB |
+
+So a screen that needs the engine is where every screen is today, and no worse: the second level of the design
+fetches the engine for that screen alone. Of these 14 screens it is one.
+
+## The compiled pures beside the evaluator
+
+`conform.sh`, in Node 22 (V8) here, and in a page of Chromium 153, Firefox 155 and WebKit 26.6 in the workflow.
+
+### By the record of the conformance suite
+
+The pures of each program of `conformance/cases` as a window is sent them, written as JavaScript, called on the
+arguments of `conformance/spec/eval.jsonl`, and their bytes held to the record.
 
 ```
-153 programs, 491 pures: 204 written as JavaScript, 287 need the engine
-4245 calls in the record, 1942 of pures written as JavaScript:
-  1676 gave the bytes of the record
-  266 said they need the engine as they ran, 119 of them where the evaluator stops
+153 programs, 491 pures: 236 written as JavaScript, 255 need the engine
+4245 calls in the record, 2262 of pures written as JavaScript:
+  1935 gave the bytes of the record
+  327 said they need the engine as they ran, 149 of them where the evaluator stops
   0 gave another value
   0 failed otherwise
 
 Why a pure needs the engine:
     52  an expression that is block
     33  an expression that is match
-    15  the operator /
+    18  an expression that is record
     14  the method sum
-    14  an expression that is record
     13  an expression that is index
     12  the method fold
-    11  a pure which needs the engine
      9  the method count
-     8  the method contains
-     8  the method map
+     7  a pure which calls itself
      7  a pure which the screen was not given
      7  the method mean
-     6  a pure which calls itself
+     6  the method filter
+     6  a pure which needs the engine
      4  the method max_by
-     4  the operator %
      4  an expression that is money
      4  the method parse
      4  the method first
-     3  the method filter
      3  the method default
-     3  an expression that is tuple
      3  the method trim
      3  an expression that is number
      3  the method sort_by
@@ -260,11 +299,13 @@ Why a pure needs the engine:
      2  the method join
      2  the method percent
      2  the method split
+     2  the method starts_with
      2  the method short
      2  the method min_by
      2  the method last
      1  the method year
      1  the method or_err
+     1  the method modulo
      1  the method upper
      1  the operator &
      1  the method rotate_left
@@ -276,11 +317,78 @@ Why a pure needs the engine:
      1  a value asked whether it is the tag Voucher
 
 Why a call the evaluator answers needs the engine as it runs:
+    33  + of these
     32  an order of these
-    32  + of these
     30  the name
+    23  / of these
     23  * of these
     21  - of this
      8  - of these
+     7  % of these
      1  == of these
 ```
+
+In a page of each browser:
+
+```
+chromium 153.0.8010.12: 236 pures written as JavaScript, 2262 calls: 1935 gave the bytes of the record, 327 said they need the engine (149 where the evaluator stops), 0 gave another value, 0 failed otherwise
+firefox 155.0: 236 pures written as JavaScript, 2262 calls: 1935 gave the bytes of the record, 327 said they need the engine (149 where the evaluator stops), 0 gave another value, 0 failed otherwise
+webkit 26.6: 236 pures written as JavaScript, 2262 calls: 1935 gave the bytes of the record, 327 said they need the engine (149 where the evaluator stops), 0 gave another value, 0 failed otherwise
+```
+
+### By the calls made for the edges
+
+`tools/edges/edges.sky` is 43 pures, one for each operation the prototype writes. `tools/edges.mjs` calls each on
+every pairing of 31 whole numbers (zero and near it, the ends of 32 bits, the roots of 2^53 and of 2^63, both sides
+of 2^53, the ends of 64 bits), of 24 texts (nothing, a letter of two bytes and the same in two characters, a
+character of two units of UTF-16 beside those just under it), and of true and false. The evaluator itself writes
+what each call gives (`tools/pures record`).
+
+```
+1 programs, 43 pures: 43 written as JavaScript, 0 need the engine
+26214 calls in the record, 26214 of pures written as JavaScript:
+  18752 gave the bytes of the record
+  7462 said they need the engine as they ran, 1497 of them where the evaluator stops
+  0 gave another value
+  0 failed otherwise
+
+Why a pure needs the engine:
+
+Why a call the evaluator answers needs the engine as it runs:
+  1361  an order of these
+  1044  == of these
+   822  % of these
+   553  - of these
+   483  * past
+   472  / of these
+   468  + of these
+   342  * of these
+   179  a range of these
+   117  - past
+   109  + past
+    15  - of this
+```
+
+In a page of each browser:
+
+```
+chromium 153.0.8010.12: 43 pures written as JavaScript, 26214 calls: 18752 gave the bytes of the record, 7462 said they need the engine (1497 where the evaluator stops), 0 gave another value, 0 failed otherwise
+firefox 155.0: 43 pures written as JavaScript, 26214 calls: 18752 gave the bytes of the record, 7462 said they need the engine (1497 where the evaluator stops), 0 gave another value, 0 failed otherwise
+webkit 26.6: 43 pures written as JavaScript, 26214 calls: 18752 gave the bytes of the record, 7462 said they need the engine (1497 where the evaluator stops), 0 gave another value, 0 failed otherwise
+```
+
+A call that asks for the engine where the evaluator answers is the rule at work: a whole number past 2^53, which
+JavaScript does not hold exactly, is never computed with here.
+
+## The compiled screens beside the window of today, in each browser
+
+`run.sh check` with the sides `skelpy compiled together` (the 36 things of `compare/pages/check.ts`), and
+`beside.sh` (two screens of `examples/` that use what the three programs do not, 11 things), in the workflow:
+
+| | Chromium 153 | Firefox 155 | WebKit 26.6 |
+| --- | --- | --- | --- |
+| booking, 10 things | the same | the same | the same |
+| teams, 15 things | the same | 14 the same; at one the window of today puts the focus on `main`, the compiled screens on the heading | the same |
+| courses, 11 things | the same | the same | the same |
+| life, 5 things | the same | the same | the same |
+| signup, 6 things | the same | the same | the same |
