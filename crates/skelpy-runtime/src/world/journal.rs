@@ -20,7 +20,7 @@ use skelpy_core::log::checkpoint::{CheckpointData, GATE_HOUR_MS};
 use skelpy_core::log::earlier::Earlier;
 use skelpy_core::log::entries::{apply_entries, is_entry_patch};
 use skelpy_core::log::event::{
-    CROSS, Event, LOG_FORMAT, carried_key, event_from, foreign_deliveries, forgotten_by, int_of, text_of, texts_of,
+    CROSS, Event, LOG_FORMAT, carried_key, event_from, foreign_deliveries, forgotten_by, int_of, text_of,
 };
 use skelpy_core::log::frame::{Damage, Scanned, frame_kind, framed, legacy_frames, scan_frames};
 use skelpy_core::log::items::{apply_items, is_item_patch};
@@ -32,13 +32,13 @@ use skelpy_core::log::rows::{RowFold, is_row_patch};
 use skelpy_core::log::sent::Sent;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::syntax::show::show_type;
-use skelpy_core::value::personal::{Marks, sealed};
+use skelpy_core::value::personal::{Forgotten, Marks, sealed};
 use skelpy_core::value::{Personal, Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 /// What a log says besides its events: where it stood when it was last written whole, the identity of each gate, and
-/// the people whose forget is done.
+/// whom it forgot.
 #[derive(Clone, Debug, Default)]
 pub struct Root {
     /// The number of its last event.
@@ -49,8 +49,8 @@ pub struct Root {
     pub next: i64,
     /// Each gate's identity, by its name.
     pub gates: Vec<(String, Value)>,
-    /// The people forgotten, by their hex.
-    pub forgotten: Vec<String>,
+    /// Whom the log forgot, by their hex.
+    pub forgotten: Forgotten,
     /// When a server first had each job of `every` that had not run yet, by the job's key; none in the root of a log
     /// written before events said which job of a period they ran.
     pub placed: Option<Vec<(String, i64)>>,
@@ -149,14 +149,12 @@ impl World {
     /// What this world's log says besides its events.
     #[must_use]
     pub fn root(&self) -> Root {
-        let mut forgotten: Vec<String> = self.st.forget_done.iter().cloned().collect();
-        forgotten.sort_unstable();
         Root {
             seq: self.st.seq,
             time: self.st.time,
             next: i64::from(self.next_id),
             gates: self.st.gates.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
-            forgotten,
+            forgotten: self.st.forget_done.clone(),
             placed: Some(self.placed.iter().map(|(key, at)| (key.clone(), *at)).collect()),
         }
     }
@@ -226,15 +224,18 @@ impl World {
         let outbox = start.map_or_else(Outbox::default, |start| Outbox::from(start.outbox.clone()));
         self.st.outbox = fold_crossings(&events, outbox, &mut self.sent, false);
         self.sent.pass(self.st.time);
-        self.st.forget_done = root
-            .forgotten
-            .iter()
-            .cloned()
-            .chain(start.map(|start| start.forget_done.clone()).unwrap_or_default())
-            .collect();
-        // Whom the events forgot, whether or not the stop of a process left the root to say it: what they gave since is
-        // found again below.
-        self.st.forget_done.extend(events.iter().flat_map(forgotten_by));
+        // Whom the log forgot, each by the event of their last forget: what the root and the checkpoint say, and
+        // each forget among the events, which is all that says it until the root is next written. What a person gave
+        // since is found again below.
+        self.st.forget_done = root.forgotten.clone();
+        if let Some(start) = start {
+            self.st.forget_done.add(&start.forgotten);
+        }
+        for event in &events {
+            for person in forgotten_by(event) {
+                self.st.forget_done.said(&person, event.seq, false);
+            }
+        }
         self.deliveries = foreign_deliveries(&events, start.map_or(&[], |start| &start.deliveries));
         if let Some(start) = start {
             for (key, sets) in start.released.iter() {
@@ -876,7 +877,7 @@ impl World {
         let shown = |err: &dyn std::fmt::Display| vec![format!("{}: {err}", path.display())];
         let (store, opened) = Store::open(path, Reading::Peek).map_err(|err| shown(&err))?;
         readable(&opened.root)?;
-        let (keys, _) = keys_beside(path, &opened).map_err(|err| shown(&err))?;
+        let (keys, ..) = keys_beside(path, &opened).map_err(|err| shown(&err))?;
         let removed_after = |seq: u64| store.archive().is_some_and(|archive| archive.removed_after(seq));
         let start = opened.checkpoint.as_ref().filter(|checkpoint| !removed_after(checkpoint.seq)).and_then(|one| {
             let value = open_value(&one.value, &keys, i64::try_from(one.seq).unwrap_or(i64::MAX)).ok()?;
@@ -906,7 +907,7 @@ impl World {
         let (store, opened) =
             crate::log::store::Store::open(path, crate::log::store::Reading::Look).map_err(|err| shown(&err))?;
         readable(&opened.root)?;
-        let (keys, held) = keys_beside(path, &opened).map_err(|err| shown(&err))?;
+        let (keys, held, forgot) = keys_beside(path, &opened).map_err(|err| shown(&err))?;
         let mut events = events_of(prog, &opened.frames, &keys)?;
         let mut world = World::new(prog.clone(), super::Ids::Random);
         world.delivery.auto = false;
@@ -914,9 +915,8 @@ impl World {
             SealedAway::All
         } else {
             let from = held.from(text_of(&opened.root, "salt")).unwrap_or(0);
-            let forgotten = texts_of(opened.root.field("forgotten"));
             let now = super::serve::wall_clock();
-            SealedAway::People(lost::without_key(&opened.frames, &keys, forgotten, from, now).len())
+            SealedAway::People(lost::without_key(&opened.frames, &keys, &forgot, from, now).len())
         };
         world.keys = keys.clone();
         let Some(archive) = store.archive().filter(|archive| archive.removed_any()) else {
@@ -1111,18 +1111,18 @@ pub(crate) fn readable(root: &Value) -> Result<(), Vec<String>> {
     Ok(())
 }
 
-// The keys beside a log, for what only looks at it, and the file they are in: without those the server that opens the
-// log next deletes, of the forgets begun that the log holds, and of people forgotten since a file put back was kept.
-fn keys_beside(path: &std::path::Path, opened: &crate::log::store::Opened) -> std::io::Result<(Keys, KeysHeld)> {
+// The keys beside a log, for what only looks at it, the file they are in, and whom the log says it forgot: the keys
+// without those the server that opens the log next deletes, which its forgets left.
+type Beside = (Keys, KeysHeld, Forgotten);
+
+fn keys_beside(path: &std::path::Path, opened: &crate::log::store::Opened) -> std::io::Result<Beside> {
     let held = KeysHeld::read(&path.join("keys"))?;
     let mut keys = held.keys().clone();
-    let last = opened.last_seq();
-    let begun = crate::log::keyfile::read_forgets(&path.join("forgets"))?;
-    keys.drop_people(&begun.into_iter().filter(|(_, seq)| *seq <= last).map(|(person, _)| person).collect::<Vec<_>>());
-    for subject in keys.from_before(&texts_of(opened.root.field("forgotten")), int_of(&opened.root, "seq")) {
+    let forgot = lost::forgot(&opened.root, opened.checkpoint.as_ref(), &opened.frames);
+    for subject in lost::left_by_forgets(&keys, &forgot, &opened.frames) {
         keys.drop_one(&subject);
     }
-    Ok((keys, held))
+    Ok((keys, held, forgot))
 }
 
 /// The events among the frames of a log, each person's value opened with its key, under the names the program gives now.
@@ -1142,7 +1142,8 @@ pub(crate) fn root_of(root: &Value) -> Root {
         Some(Value::Rec(gates)) => gates.iter().map(|(name, id)| (name.to_string(), id.clone())).collect(),
         _ => Vec::new(),
     };
-    let forgotten = texts_of(root.field("forgotten"));
+    let mut forgotten = Forgotten::default();
+    forgotten.said_in(root, int_of(root, "seq"));
     let placed = match root.field("every") {
         Some(Value::Rec(jobs)) => {
             let at = |at: &Value| if let Value::Int(at) = at { *at } else { 0 };

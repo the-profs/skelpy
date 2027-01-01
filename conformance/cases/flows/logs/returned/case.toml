@@ -1,0 +1,38 @@
+about = "a person forgotten who comes back: the root says the event of their forget, among the forgotten until a value of theirs is in the log again and among the returned after, so the key they are given since is theirs and opens what they gave since, and nothing from before"
+
+[[step]]
+run = ["check", "app.sky"]
+stdout = "app.sky: ok (0 screens, 2 effects)\n"
+
+[[step]]
+run = ["call", "app.sky", "join", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "poetry"]
+stdout = "ok\n"
+stderr = "skelpy: app.sky.log is new: this call is the first the program has\n"
+
+[[step]]
+run = ["forget", "app.sky", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+stdout = "forgotten\n"
+
+[[step]]
+log = "app.sky.log"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"personal shelf: Text\"], hash: \"\", name: \"Reader\", version: 1}], k: \"skelpy-log\", kinds: {readers: \"a9920e45a7c8595278996cb6100fb5cd\"}, next: 1, node: none, returned: [], salt: \"{{id}}\", sealed: true, seq: 0, time: 1700000000000}\n#1 {args: [forgotten, forgotten], caller: #01000000000000000000000000000000, name: \"join\", next: 1, seq: 1, time: {{int}}, writes: {readers: {from: [], k: \"rows\", rows: [{after: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: forgotten}, before: none, id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}]}}}\n#2 {args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], caller: #01000000000000000000000000000000, name: \"forget\", next: 1, schedule: [{args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], op: \"forgot\"}], seq: 2, time: {{int}}}\nkeys of the log, from event 0\n"
+
+[[step]]
+run = ["call", "app.sky", "join", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "maps"]
+stdout = "ok\n"
+
+[[step]]
+log = "app.sky.log"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", 2]], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"personal shelf: Text\"], hash: \"\", name: \"Reader\", version: 1}], k: \"skelpy-log\", kinds: {readers: \"a9920e45a7c8595278996cb6100fb5cd\"}, next: 1, node: none, returned: [], salt: \"{{id}}\", sealed: true, seq: 2, time: {{int}}}\n#1 {args: [forgotten, forgotten], caller: #01000000000000000000000000000000, name: \"join\", next: 1, seq: 1, time: {{int}}, writes: {readers: {from: [], k: \"rows\", rows: [{after: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: forgotten}, before: none, id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}]}}}\n#2 {args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], caller: #01000000000000000000000000000000, name: \"forget\", next: 1, schedule: [{args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], op: \"forgot\"}], seq: 2, time: {{int}}}\n#3 {args: [personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa), personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, \"maps\")], caller: #01000000000000000000000000000000, name: \"join\", next: 1, seq: 3, time: {{int}}, writes: {readers: {k: \"rows\", rows: [{after: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, \"maps\")}, before: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: forgotten}, id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}]}}}\nkeys of the log, from event 0\nkey aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+
+[[step]]
+run = ["call", "app.sky", "leave", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+stdout = "ok\n"
+
+[[step]]
+log = "app.sky.log"
+stdout = "root {accounts: {}, archive: none, events: [], every: {}, forgotten: [], format: 6, gates: {}, header: [{fields: [\"id: Id\", \"personal shelf: Text\"], hash: \"\", name: \"Reader\", version: 1}], k: \"skelpy-log\", kinds: {readers: \"a9920e45a7c8595278996cb6100fb5cd\"}, next: 1, node: none, returned: [[\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\", 2]], salt: \"{{id}}\", sealed: true, seq: 3, time: {{int}}}\n#1 {args: [forgotten, forgotten], caller: #01000000000000000000000000000000, name: \"join\", next: 1, seq: 1, time: {{int}}, writes: {readers: {from: [], k: \"rows\", rows: [{after: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: forgotten}, before: none, id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}]}}}\n#2 {args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], caller: #01000000000000000000000000000000, name: \"forget\", next: 1, schedule: [{args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], op: \"forgot\"}], seq: 2, time: {{int}}}\n#3 {args: [personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa), personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, \"maps\")], caller: #01000000000000000000000000000000, name: \"join\", next: 1, seq: 3, time: {{int}}, writes: {readers: {k: \"rows\", rows: [{after: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, \"maps\")}, before: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: forgotten}, id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}]}}}\n#4 {args: [#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa], caller: #01000000000000000000000000000000, name: \"leave\", next: 1, seq: 4, time: {{int}}, writes: {readers: {k: \"rows\", rows: [{after: none, before: Reader@1{id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, shelf: personal(#aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, \"maps\")}, id: #aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}]}}}\nkeys of the log, from event 0\nkey aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\n"
+
+[[step]]
+run = ["person", "app.sky", "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]
+stdout = "{\n  \"person\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"forgotten\": false,\n  \"erasing\": [],\n  \"values\": [],\n  \"waiting\": [],\n  \"history\": [\n    {\n      \"seq\": \"3\",\n      \"time\": \"{{time}}\",\n      \"where\": \"readers[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]\",\n      \"value\": {\n        \"id\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"shelf\": \"maps\"\n      }\n    },\n    {\n      \"seq\": \"3\",\n      \"time\": \"{{time}}\",\n      \"where\": \"what join was given\",\n      \"value\": [\n        \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n        \"maps\"\n      ]\n    }\n  ],\n  \"rows\": [],\n  \"calls\": []\n}\n"

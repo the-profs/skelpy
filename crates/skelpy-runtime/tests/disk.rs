@@ -25,7 +25,7 @@ fn summary(prog: &Program, world: &World) -> Vec<(String, String)> {
     }
     let root = world.root();
     out.push(("seq".into(), root.seq.to_string()));
-    out.push(("forgotten".into(), root.forgotten.join(",")));
+    out.push(("forgotten".into(), root.forgotten.names().join(",")));
     out.push(("waiting".into(), world.waiting().iter().map(Value::show).collect::<Vec<_>>().join(";")));
     out
 }
@@ -100,6 +100,24 @@ fn compiled(text: &str, dir: &std::path::Path) -> std::sync::Arc<Program> {
     )
 }
 
+// The key of a subject in the file of a store, as its bytes, and the event it says.
+fn key_of(path: &std::path::Path, subject: &str) -> Option<([u8; 32], i64)> {
+    let keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
+    let hex = keys.keys().get(subject)?;
+    let mut bytes = [0u8; 32];
+    for (at, byte) in bytes.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * at..2 * at + 2], 16).expect("hex");
+    }
+    Some((bytes, keys.keys().from(subject)))
+}
+
+// A key put in the file of a store, as a stop, or a copy of the file put back, leaves it there.
+fn put_key(path: &std::path::Path, subject: &str, key: &[u8; 32], from: i64) {
+    let mut keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
+    keys.insert(subject, key, from).expect("put back");
+    keys.sync().expect("on disk");
+}
+
 // The subjects of the keys a store holds.
 fn subjects(path: &std::path::Path) -> Vec<String> {
     let keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
@@ -123,6 +141,7 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
     assert!(world.call("keep", "bruno", vec![Value::text("bruno's note")], None).ok());
     // Each person has a key, and no frame holds their text as it is.
     assert_eq!(subjects(&path).len(), 2);
+    let (hers, made) = key_of(&path, &anna.key()).expect("anna's key");
     let segments = std::fs::read_dir(path.join("segments")).expect("segments");
     let bytes: Vec<u8> = segments.flatten().flat_map(|entry| std::fs::read(entry.path()).expect("a segment")).collect();
     assert!(!bytes.windows(11).any(|window| window == b"anna's note"), "a person's value is sealed");
@@ -136,17 +155,441 @@ fn a_person_s_value_is_sealed_in_the_store_and_a_forget_deletes_their_key_and_cl
     let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens again");
     assert_eq!(summary(&prog, &again), summary(&prog, &restarted));
     assert!(again.root().forgotten.contains(&anna.key()), "the root says anna was forgotten");
-    // A crash between the log and the keys: the forget is in the log, its people's keys are not yet deleted. Opening
-    // deletes them.
-    let mut keys = skelpy_runtime::log::keyfile::KeyFile::open(&path.join("keys")).expect("the keys");
-    keys.insert(&anna.key(), &[9u8; 32], 0).expect("put back");
-    keys.sync().expect("on disk");
-    drop(keys);
-    let seq = again.log().last().map_or(0, |event| event.seq);
-    skelpy_runtime::log::keyfile::write_forgets(&path.join("forgets"), &[(anna.key(), seq)]).expect("written");
+    // A stop between the log and the keys: the forget is in the log, and her key is not yet deleted. Opening deletes
+    // it before anything is opened with it, as the event of the forget says whose it is and nothing else does: the
+    // key as it was, one the event of the forget itself would have made, and one that does not say when it was made,
+    // as a build before format 6 left it. What was sealed with it reads to nobody, opened or only looked at.
+    let forgot = again.log().last().map_or(0, |event| event.seq);
     drop(again);
-    World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
-    assert!(!subjects(&path).contains(&anna.key()), "a forget the log holds deletes its people's keys when it opens");
+    let reads = |world: &World| format!("{:?}", world.history().expect("the history reads")).contains("anna's note");
+    // A build before this one kept the forgets it had begun in a file of their own, which nothing reads any more.
+    std::fs::write(path.join("forgets"), b"SKF1").expect("a file an earlier build left");
+    for from in [made, forgot, 0] {
+        put_key(&path, &anna.key(), &hers, from);
+        assert!(!reads(&World::reading(&prog, &path).expect("it reads")), "looked at, her key left there: {from}");
+        let opened = World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
+        assert!(!reads(&opened), "a forget the log holds is done when it opens: {from}");
+        assert!(!subjects(&path).contains(&anna.key()), "and its keys are deleted: {from}");
+    }
+    assert!(!path.join("forgets").exists(), "a forget writes its event and deletes its keys, and no file beside");
+    // A folder of that name is the log of a node named so, and stays.
+    std::fs::create_dir(path.join("forgets")).expect("a folder");
+    std::fs::write(path.join("forgets").join("root"), b"a node's").expect("a file");
+    drop(World::open(&prog, &path, Ids::Seeded(7)).expect("opens"));
+    assert_eq!(std::fs::read(path.join("forgets").join("root")).ok().as_deref(), Some(&b"a node's"[..]));
+    std::fs::remove_dir_all(path.join("forgets")).expect("taken away");
+    // She comes back, and is given a key of the event she comes back in: opening the log again leaves it be, with
+    // the key from before her forget put back beside it or not.
+    let mut again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
+    again.logs.echo = false;
+    assert!(again.call("keep", "anna", vec![Value::text("anna, back")], Some(anna.clone())).ok());
+    drop(again);
+    let (back, since) = key_of(&path, &anna.key()).expect("her key since she came back");
+    assert!(since > forgot && back != hers, "a key of her own, made after her forget");
+    // The log opened again finds her in its events, after her forget: her key is as it was written, whatever is
+    // committed next.
+    let mut again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
+    again.logs.echo = false;
+    assert!(again.call("keep", "bruno", vec![Value::text("bruno's next note")], None).ok());
+    drop(again);
+    let again = World::open(&prog, &path, Ids::Seeded(7)).expect("opens");
+    let history = format!("{:?}", again.history().expect("the history reads"));
+    assert!(history.contains("anna, back") && !history.contains("anna's note"), "{history}");
+    assert_eq!(key_of(&path, &anna.key()), Some((back, since)), "the key of one who came back stays");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A forget is an event of the log, and the root names the people forgotten when it is next written: as the first
+// checkpoint after it is there, and when the log is opened, whichever comes first. Until then the events after the
+// root say them, which is what opening the log reads.
+#[test]
+fn the_root_names_whom_the_log_forgot_once_a_checkpoint_is_there_or_the_log_is_opened() {
+    let base = std::env::temp_dir().join(format!("skelpy-root-names-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = notes();
+    let named = |path: &std::path::Path| {
+        let root = skelpy_runtime::log::store::read_root(path).expect("the root");
+        skelpy_runtime::log::lost::forgot(&root, None, &[]).names()
+    };
+    let mut world = World::open(&prog, &path, Ids::Seeded(17)).expect("made");
+    world.logs.echo = false;
+    let anna = world.session("anna", None);
+    assert!(world.call("keep", "anna", vec![Value::text("anna's note")], None).ok());
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
+    assert!(named(&path).is_empty(), "the forget wrote its event, and no root");
+    assert!(world.root().forgotten.contains(&anna.key()), "and the world knows whom it forgot");
+    // Opened again, the log says it in its root.
+    drop(world);
+    let mut world = World::open(&prog, &path, Ids::Seeded(17)).expect("opens");
+    world.logs.echo = false;
+    assert_eq!(named(&path), [anna.key()]);
+    // With the event of her forget, which is what tells a key from before it from one she is given after.
+    let root = skelpy_runtime::log::store::read_root(&path).expect("the root");
+    let forgot = world.log().last().map_or(0, |event| event.seq);
+    let said = Value::List(vec![Value::List(vec![Value::text(anna.key().as_str()), Value::Int(forgot)].into())].into());
+    assert_eq!(root.field("forgotten"), Some(&said));
+    // And a checkpoint has the root written with whoever was forgotten since.
+    world.checkpoint_every(1);
+    let bruno = world.session("bruno", None);
+    assert!(world.call("keep", "bruno", vec![Value::text("bruno's note")], None).ok());
+    assert!(world.call("forget_me", "bruno", Vec::new(), Some(bruno.clone())).ok());
+    let mut both = vec![anna.key(), bruno.key()];
+    both.sort();
+    for n in 0..200 {
+        if named(&path).len() == 2 {
+            break;
+        }
+        assert!(world.call("keep", "carla", vec![Value::text(format!("carla {n}").as_str())], None).ok());
+    }
+    assert_eq!(named(&path), both, "the root written with a checkpoint names them both");
+    // Once it names them, the checkpoints after it write no root: it is as it was, of the event it was written at.
+    let root_seq =
+        |path: &std::path::Path| skelpy_runtime::log::store::read_root(path).expect("the root").field("seq").cloned();
+    let checkpoint = |path: &std::path::Path| {
+        let peek = skelpy_runtime::log::store::Reading::Peek;
+        let (_, opened) = skelpy_runtime::log::store::Store::open(path, peek).expect("it reads");
+        opened.checkpoint.map_or(0, |checkpoint| checkpoint.seq)
+    };
+    let (written, first) = (root_seq(&path), checkpoint(&path));
+    let mut landed = 0;
+    for n in 0..400 {
+        if landed == 2 {
+            break;
+        }
+        let before = checkpoint(&path);
+        assert!(world.call("keep", "carla", vec![Value::text(format!("carla again {n}").as_str())], None).ok());
+        landed += usize::from(checkpoint(&path) > before);
+    }
+    assert!(checkpoint(&path) > first && landed == 2, "two checkpoints since");
+    assert_eq!(root_seq(&path), written);
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// Notes, and one posted by a message that is known by its person: the call that posts hashes what it was given with
+// the key of its caller, and then divides by nothing, so it commits nothing.
+const POSTED: &str = "record Note {
+  id: Id
+  personal body of id: Text
+}
+shared notes: List[Note] = []
+shared nothing = 0
+shared said = 0
+effect keep(personal body of caller: Text) {
+  allow anyone
+  notes[caller] <- Note { id: caller, body: body }
+}
+effect post(personal body of caller: Text) {
+  allow anyone
+  after 0.ms file(caller, body) key caller else nothing
+  nothing <- 1 / nothing
+}
+effect say(personal body of caller: Text) {
+  allow anyone
+  said <- said + 1
+}
+effect file(who: Id, personal body of who: Text) {
+  allow caller == clock
+  notes[who] <- Note { id: who, body: body }
+}
+effect forget_me() {
+  allow anyone
+  forget caller
+}
+";
+
+// A person forgotten has no key. A call of theirs that commits nothing still makes them one, to hash what it was
+// given, and the disk holds it from the next commit on. When they come back, that key seals what they give: it is of
+// the event they came back in, and not of the call that made it, which was before the log next said whom it had
+// forgotten, them among the others. Opening the log deletes the keys made by the event of such a list, as those a
+// forget left; it does not take this one for one of them, and what the person gave since reads.
+#[test]
+fn a_person_forgotten_who_comes_back_keeps_what_they_give_whatever_call_made_their_key() {
+    // She comes back with a value the state keeps, or with one that only her call was given, which its event holds.
+    for way in ["keep", "say"] {
+        let base = std::env::temp_dir().join(format!("skelpy-back-{way}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        std::fs::create_dir_all(&base).expect("a folder");
+        let path = base.join("app.sky.log");
+        let prog = compiled(POSTED, &std::env::temp_dir());
+        let mut world = World::open(&prog, &path, Ids::Seeded(11)).expect("made");
+        world.logs.echo = false;
+        world.checkpoint_every(1);
+        let anna = world.session("anna", None);
+        assert!(world.call("keep", "anna", vec![Value::text("a first note")], None).ok());
+        assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
+        assert!(!subjects(&path).contains(&anna.key()), "her key is deleted");
+        // The call that commits nothing, and the commit after it, with which the disk holds the key it made.
+        assert!(!world.call("post", "anna", vec![Value::text("never posted")], Some(anna.clone())).ok());
+        assert!(world.call("keep", "bruno", vec![Value::text("a note of bruno")], None).ok());
+        assert!(subjects(&path).contains(&anna.key()), "the key a call made is on the disk, whatever came of the call");
+        let made = world.log().last().map_or(0, |event| event.seq);
+        // Another is forgotten, and a checkpoint is written: the log says again whom it has forgotten, anna among
+        // them, by an event after the one her key was made for.
+        let carla = world.session("carla", None);
+        assert!(world.call("keep", "carla", vec![Value::text("a note of carla")], None).ok());
+        assert!(world.call("forget_me", "carla", Vec::new(), Some(carla)).ok());
+        let checkpoint = |path: &std::path::Path| {
+            let peek = skelpy_runtime::log::store::Reading::Peek;
+            let (_, opened) = skelpy_runtime::log::store::Store::open(path, peek).expect("it reads");
+            opened.checkpoint.map_or(0, |checkpoint| i64::try_from(checkpoint.seq).expect("a number"))
+        };
+        for n in 0..200 {
+            if checkpoint(&path) > made {
+                break;
+            }
+            assert!(world.call("keep", "bruno", vec![Value::text(format!("bruno {n}").as_str())], None).ok());
+        }
+        assert!(checkpoint(&path) > made, "a checkpoint of an event after the key was made");
+        // She comes back, and the log is opened again: what she gave is hers to read.
+        assert!(world.call(way, "anna", vec![Value::text("a note since")], Some(anna.clone())).ok());
+        let back = world.log().last().map_or(0, |event| event.seq);
+        let hers = |world: &World| {
+            let history = world.history().expect("the history reads");
+            let event = history.iter().find(|event| event.seq == back).expect("the event she came back in");
+            event_value(event).show().contains("a note since")
+        };
+        assert!(hers(&world), "{way}");
+        drop(world);
+        // The key is the one the call made, for the event it would have been: after her forget, whatever root or
+        // checkpoint was written between the two.
+        assert_eq!(key_of(&path, &anna.key()).map(|(_, from)| from), Some(made), "{way}: the key the call made");
+        assert!(checkpoint(&path) >= made && made < back, "{way}");
+        let again = World::open(&prog, &path, Ids::Seeded(11)).expect("opens again");
+        assert!(subjects(&path).contains(&anna.key()), "{way}: her key is not taken for one her forget left");
+        assert!(hers(&again), "{way}: what she gave since she came back reads after the log is opened again");
+        assert!(!again.root().forgotten.contains(&anna.key()), "{way}: she is no longer one whose forget is done");
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
+// A copy made before two people were forgotten, put back after: a forget is an event of the log and writes nothing
+// else, so the root of the log in place does not name them yet, and the events after it do. The copy gives back
+// nothing of either, whose keys went with their forgets, and the log it becomes says both forgotten by its last
+// event: what one of them gave as they came back was in events the copy is without. A key from before their forget,
+// brought beside it from a file kept then, is one the forget left; what they give from then on is theirs.
+#[test]
+fn a_copy_put_back_gives_back_no_one_the_log_forgot_since_whatever_its_root_names() {
+    let base = std::env::temp_dir().join(format!("skelpy-back-copy-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let (path, copy) = (base.join("app.sky.log"), base.join("copy.sky.log"));
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(13)).expect("made");
+    world.logs.echo = false;
+    let people: Vec<Value> = ["anna", "bruno", "carla"].iter().map(|name| world.session(name, None)).collect();
+    for name in ["anna", "bruno", "carla"] {
+        assert!(world.call("keep", name, vec![Value::text(format!("a note of {name}").as_str())], None).ok());
+    }
+    world.copy_log(copy.to_str().expect("a path")).expect("copied");
+    let last = world.log().last().map_or(0, |event| event.seq);
+    let before: Vec<([u8; 32], i64)> =
+        [0, 2].iter().map(|n| key_of(&path, &people[*n].key()).expect("a key")).collect();
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(people[0].clone())).ok());
+    assert!(world.call("forget_me", "carla", Vec::new(), Some(people[2].clone())).ok());
+    assert!(world.call("keep", "carla", vec![Value::text("carla, back")], Some(people[2].clone())).ok());
+    drop(world);
+    let root = skelpy_runtime::log::store::read_root(&path).expect("the root");
+    let named = root.field("forgotten").map_or(0, |people| people.items().len());
+    assert_eq!(named, 0, "a forget writes no root: the events say it until a checkpoint has the root written");
+    skelpy_runtime::log::restore::restore(&path, &copy, skelpy_runtime::log::restore::Keep::Lacked).expect("put back");
+    let again = World::open(&prog, &path, Ids::Seeded(13)).expect("the copy opens in its place");
+    let bodies: Vec<String> = people
+        .iter()
+        .map(|person| {
+            let notes = again.read("notes").expect("the notes").items();
+            let own = notes.iter().find(|note| note.field("id") == Some(person)).expect("a note");
+            own.field("body").map_or_else(String::new, |body| body.reveal().show())
+        })
+        .collect();
+    let forgotten = Value::Forgotten.show();
+    assert_eq!(bodies, [forgotten.clone(), Value::text("a note of bruno").show(), forgotten]);
+    let mut both = vec![people[0].key(), people[2].key()];
+    both.sort();
+    assert_eq!(again.root().forgotten.names(), both, "both are forgotten in the log the copy becomes");
+    let by = |n: usize| again.root().forgotten.last(&people[n].key());
+    assert_eq!((by(0), by(1), by(2)), (Some(last), None, Some(last)), "by its last event");
+    drop(again);
+    // The keys from before, put back beside it: each is deleted as the log is opened, looked at or written.
+    let reads = |world: &World| {
+        let notes = format!("{:?}", world.read("notes").map(Value::show));
+        notes.contains("a note of anna") || notes.contains("a note of carla")
+    };
+    for (n, (key, from)) in [0, 2].into_iter().zip(before) {
+        put_key(&path, &people[n].key(), &key, from);
+        assert!(!reads(&World::reading(&prog, &path).expect("it reads")), "looked at");
+        let opened = World::open(&prog, &path, Ids::Seeded(13)).expect("opens");
+        assert!(!reads(&opened) && !subjects(&path).contains(&people[n].key()), "a key from before is deleted");
+    }
+    // Carla comes back in the log the copy became: what she gives is hers, opened again or not.
+    let mut again = World::open(&prog, &path, Ids::Seeded(13)).expect("opens");
+    again.logs.echo = false;
+    assert!(again.call("keep", "carla", vec![Value::text("carla, here again")], Some(people[2].clone())).ok());
+    drop(again);
+    let again = World::open(&prog, &path, Ids::Seeded(13)).expect("opens");
+    assert!(format!("{:?}", again.read("notes").map(Value::show)).contains("carla, here again"));
+    assert_eq!(again.root().forgotten.names(), [people[0].key()], "and she is no longer one whose forget is done");
+    assert_eq!(again.root().forgotten.last(&people[2].key()), Some(last), "while the event of her forget is kept");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A copy made after a person was forgotten and came back says so itself. Put back, it says no more of them than it
+// did, so what they gave since their forget is still theirs and is read, and the key they came back with stays.
+#[test]
+fn a_copy_made_after_a_person_came_back_keeps_what_they_gave_since_when_it_is_put_back() {
+    use skelpy_runtime::log::restore::{Keep, restore};
+    let base = std::env::temp_dir().join(format!("skelpy-back-returned-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let (path, copy) = (base.join("app.sky.log"), base.join("copy.sky.log"));
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(17)).expect("made");
+    world.logs.echo = false;
+    let people: Vec<Value> = ["anna", "bruno"].iter().map(|name| world.session(name, None)).collect();
+    for name in ["anna", "bruno"] {
+        assert!(world.call("keep", name, vec![Value::text(format!("a note of {name}").as_str())], None).ok());
+    }
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(people[0].clone())).ok());
+    let forgot = world.log().last().map_or(0, |event| event.seq);
+    assert!(world.call("keep", "anna", vec![Value::text("anna, back")], Some(people[0].clone())).ok());
+    assert!(world.call("keep", "bruno", vec![Value::text("bruno, later")], None).ok());
+    world.copy_log(copy.to_str().expect("a path")).expect("copied");
+    assert!(world.call("keep", "bruno", vec![Value::text("bruno, after the copy")], None).ok());
+    drop(world);
+    restore(&path, &copy, Keep::Lacked).expect("put back");
+    let again = World::open(&prog, &path, Ids::Seeded(17)).expect("the copy opens in its place");
+    let notes = format!("{:?}", again.read("notes").map(Value::show));
+    assert!(notes.contains("anna, back") && notes.contains("bruno, later"), "{notes}");
+    assert!(again.root().forgotten.names().is_empty(), "nobody is forgotten in the log the copy becomes");
+    assert_eq!(again.root().forgotten.last(&people[0].key()), Some(forgot), "her forget is by its own event still");
+    assert!(subjects(&path).contains(&people[0].key()), "and the key she came back with is kept");
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A stop between the event of a forget and the deleting of its keys leaves the key beside the log. A copy put back
+// before the log is opened again finishes the forget first, as opening does: the key is gone once the copy is in
+// place, though the copy ends before the person came, and an opening would go by what the copy says alone.
+#[test]
+fn a_key_a_stop_left_of_a_forget_is_deleted_as_a_copy_is_put_back() {
+    use skelpy_runtime::log::restore::{Keep, restore};
+    let base = std::env::temp_dir().join(format!("skelpy-back-left-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let (path, copy) = (base.join("app.sky.log"), base.join("copy.sky.log"));
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(23)).expect("made");
+    world.logs.echo = false;
+    let _ = world.session("bruno", None);
+    assert!(world.call("keep", "bruno", vec![Value::text("a note of bruno")], None).ok());
+    world.copy_log(copy.to_str().expect("a path")).expect("copied");
+    let dario = world.session("dario", None);
+    assert!(world.call("keep", "dario", vec![Value::text("a note of dario")], None).ok());
+    let (key, from) = key_of(&path, &dario.key()).expect("a key");
+    assert!(world.call("forget_me", "dario", Vec::new(), Some(dario.clone())).ok());
+    drop(world);
+    assert!(!subjects(&path).contains(&dario.key()), "the forget deleted it");
+    put_key(&path, &dario.key(), &key, from);
+    restore(&path, &copy, Keep::Lacked).expect("put back");
+    assert!(!subjects(&path).contains(&dario.key()), "the key the stop left is deleted with the copy put back");
+    let again = World::open(&prog, &path, Ids::Seeded(23)).expect("the copy opens in its place");
+    assert!(format!("{:?}", again.read("notes").map(Value::show)).contains("a note of bruno"));
+    assert!(!subjects(&path).contains(&dario.key()));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// What a copy says it forgot is in the root it is given, by the event of the forget, whatever the log it takes the
+// place of says: here a log that an earlier copy was put back over, which knows that forget only by the earlier
+// copy's last event.
+#[test]
+fn a_copy_put_back_says_what_it_forgot_itself_by_the_event_of_its_forget() {
+    use skelpy_runtime::log::restore::{Keep, restore};
+    let base = std::env::temp_dir().join(format!("skelpy-back-own-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let (path, early, late) = (base.join("app.sky.log"), base.join("early.sky.log"), base.join("late.sky.log"));
+    let prog = notes();
+    let mut world = World::open(&prog, &path, Ids::Seeded(29)).expect("made");
+    world.logs.echo = false;
+    let people: Vec<Value> = ["anna", "bruno"].iter().map(|name| world.session(name, None)).collect();
+    for name in ["anna", "bruno"] {
+        assert!(world.call("keep", name, vec![Value::text(format!("a note of {name}").as_str())], None).ok());
+    }
+    world.copy_log(early.to_str().expect("a path")).expect("copied");
+    let first = world.log().last().map_or(0, |event| event.seq);
+    assert!(world.call("keep", "bruno", vec![Value::text("bruno, later")], None).ok());
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(people[0].clone())).ok());
+    let forgot = world.log().last().map_or(0, |event| event.seq);
+    assert!(world.call("keep", "bruno", vec![Value::text("bruno, last")], None).ok());
+    world.copy_log(late.to_str().expect("a path")).expect("copied");
+    drop(world);
+    let said = |by: i64| {
+        Value::List(vec![Value::List(vec![Value::text(people[0].key().as_str()), Value::Int(by)].into())].into())
+    };
+    let named = || skelpy_runtime::log::store::read_root(&path).and_then(|root| root.field("forgotten").cloned());
+    restore(&path, &early, Keep::Lacked).expect("put back");
+    assert!(first < forgot);
+    assert_eq!(named(), Some(said(first)), "the earlier copy ends before her forget, and says it by its last event");
+    restore(&path, &late, Keep::Lacked).expect("put back");
+    assert_eq!(named(), Some(said(forgot)), "the later one holds the forget, and says it by its event");
+    let again = World::open(&prog, &path, Ids::Seeded(29)).expect("the copy opens in its place");
+    assert_eq!(again.root().forgotten.last(&people[0].key()), Some(forgot));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
+// A person forgotten who came back, and whose rows the program then took away: nothing the log opens from names them,
+// but the log says for good the event of their last forget. A file of keys kept from before it, put back by hand,
+// brings the key that sealed what was forgotten: it is one the forget left, and is deleted as the log is opened.
+#[test]
+fn a_key_from_before_a_forget_opens_nothing_long_after_its_person_came_back() {
+    let base = std::env::temp_dir().join(format!("skelpy-old-key-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(POSTED, &std::env::temp_dir());
+    let mut world = World::open(&prog, &path, Ids::Seeded(19)).expect("made");
+    world.logs.echo = false;
+    world.checkpoint_every(1);
+    let anna = world.session("anna", None);
+    assert!(world.call("keep", "anna", vec![Value::text("the first note")], None).ok());
+    let (first, made) = key_of(&path, &anna.key()).expect("her key");
+    assert!(world.call("forget_me", "anna", Vec::new(), Some(anna.clone())).ok());
+    let forgot = world.log().last().map_or(0, |event| event.seq);
+    // She comes back with something only her call was given, so the state holds nothing of hers, and the log is
+    // written on until a checkpoint is of an event after it: neither the state nor the events after name her.
+    assert!(world.call("say", "anna", vec![Value::text("said since")], Some(anna.clone())).ok());
+    let back = world.log().last().map_or(0, |event| event.seq);
+    let checkpoint = |path: &std::path::Path| {
+        let peek = skelpy_runtime::log::store::Reading::Peek;
+        let (_, opened) = skelpy_runtime::log::store::Store::open(path, peek).expect("it reads");
+        opened.checkpoint.map_or(0, |checkpoint| i64::try_from(checkpoint.seq).expect("a number"))
+    };
+    for n in 0..200 {
+        if checkpoint(&path) > back {
+            break;
+        }
+        assert!(world.call("keep", "bruno", vec![Value::text(format!("bruno {n}").as_str())], None).ok());
+    }
+    assert!(checkpoint(&path) > back, "a checkpoint of an event after she came back");
+    drop(world);
+    let (since, _) = key_of(&path, &anna.key()).expect("the key she was given as she came back");
+    let again = World::open(&prog, &path, Ids::Seeded(19)).expect("opens");
+    assert!(!again.forgotten(&anna) && !again.root().forgotten.contains(&anna.key()), "she is not forgotten");
+    assert_eq!(again.root().forgotten.last(&anna.key()), Some(forgot), "and the event of her forget is kept");
+    drop(again);
+    // The file of keys as it was before her forget.
+    let told = |world: &World, what: &str| format!("{:?}", world.history().expect("the history reads")).contains(what);
+    put_key(&path, &anna.key(), &first, made);
+    assert!(!told(&World::reading(&prog, &path).expect("it reads"), "the first note"), "looked at");
+    let again = World::open(&prog, &path, Ids::Seeded(19)).expect("opens");
+    assert!(!told(&again, "the first note"), "what was forgotten stays so");
+    assert!(!subjects(&path).contains(&anna.key()), "and the key from before is deleted");
+    drop(again);
+    // The key she holds since is none her forget left.
+    put_key(&path, &anna.key(), &since, back);
+    let again = World::open(&prog, &path, Ids::Seeded(19)).expect("opens");
+    assert!(told(&again, "said since") && !told(&again, "the first note"));
+    assert_eq!(key_of(&path, &anna.key()), Some((since, back)));
     let _ = std::fs::remove_dir_all(&base);
 }
 

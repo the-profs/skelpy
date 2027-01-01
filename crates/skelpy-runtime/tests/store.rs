@@ -645,13 +645,25 @@ fn a_taking_over_that_stopped_after_the_old_log_was_set_aside_is_finished() {
 
 // A log of format 3 in the file, with a value of each person as it is: what a copy of the first build was.
 fn copy_of_format_3(path: &Path, people: &[[u8; 16]]) {
-    let root = rec(vec![
+    copy_that_forgot(path, people, &[]);
+}
+
+// A copy in the file form of the first build, each person with an event that holds a value of theirs, whose root
+// names some of them forgotten.
+fn copy_that_forgot(path: &Path, people: &[[u8; 16]], forgot: &[[u8; 16]]) {
+    let mut root = vec![
         ("k", Value::text("skelpy-log")),
         ("salt", Value::text("00112233445566778899aabbccddeeff")),
         ("format", Value::Int(3)),
         ("seq", Value::Int(0)),
         ("next", Value::Int(1)),
-    ]);
+    ];
+    if !forgot.is_empty() {
+        let named: Vec<Value> =
+            forgot.iter().map(|person| Value::text(skelpy_core::value::hex(person).as_str())).collect();
+        root.push(("forgotten", Value::List(named.into())));
+    }
+    let root = rec(root);
     let salt: Vec<u8> = (0..16u8).map(|at| at * 0x11).collect();
     let mut bytes = b"SKL3".to_vec();
     bytes.extend_from_slice(&u32::try_from(people.len()).expect("a count").to_le_bytes());
@@ -704,6 +716,17 @@ fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten(
     let log = base.join("app.sky.log");
     restore(&log, &copy, Keep::Lacked).expect("it is put back");
     assert_eq!(values_of(&log), vec![personal(anna, "note 1"), personal(bruno, "note 2")]);
+    // A copy whose own root names anna forgotten, while an event of it still holds her value: it is not given back,
+    // and she is given no key.
+    let base = scratch("restore-own");
+    let copy = base.join("copy.log");
+    copy_that_forgot(&copy, &[anna, bruno], &[anna]);
+    let log = base.join("app.sky.log");
+    restore(&log, &copy, Keep::Lacked).expect("it is put back");
+    assert_eq!(values_of(&log), vec![Value::Forgotten, personal(bruno, "note 2")]);
+    let keys = KeyFile::open(&log.join("keys")).expect("the keys");
+    assert_eq!(keys.keys().subjects(), vec![skelpy_core::value::hex(&bruno).as_str()]);
+    drop(keys);
     // Into a log that has forgotten anna since: her value stays forgotten, and she has no key; bruno's opens with his.
     let base = scratch("restore-forgotten");
     let log = base.join("app.sky.log");
@@ -726,6 +749,44 @@ fn a_copy_of_the_first_build_is_put_back_sealed_and_gives_back_no_one_forgotten(
     let keys = KeyFile::open(&log.join("keys")).expect("the keys");
     assert_eq!(keys.keys().subjects(), vec![skelpy_core::value::hex(&bruno).as_str()]);
     assert_eq!(keys.keys().get(&skelpy_core::value::hex(&bruno)), Some(skelpy_core::value::hex(&[9; 32]).as_str()));
+    // Into a log that forgot anna at its event 5 and found her again since, so that she holds a key made after: the
+    // copy is of events before her forget, and what it holds of her is what the forget cleared. It is not sealed
+    // with the key she was given since, which seals nothing of the copy and is hers for what she gives next, and the
+    // root says her forgotten by the copy's last event.
+    let base = scratch("restore-returned");
+    let log = base.join("app.sky.log");
+    let said = |people: &[([u8; 16], i64)]| {
+        let pair = |(person, seq): &([u8; 16], i64)| {
+            Value::List(vec![Value::text(skelpy_core::value::hex(person).as_str()), Value::Int(*seq)].into())
+        };
+        Value::List(people.iter().map(pair).collect::<Vec<_>>().into())
+    };
+    let root = rec(vec![
+        ("k", Value::text("skelpy-log")),
+        ("salt", Value::text("00112233445566778899aabbccddeeff")),
+        ("format", Value::Int(4)),
+        ("seq", Value::Int(6)),
+        ("forgotten", said(&[])),
+        ("returned", said(&[(anna, 5)])),
+    ]);
+    drop(Store::create(&log, &root).expect("a store"));
+    let mut keys = KeyFile::open(&log.join("keys")).expect("the keys");
+    keys.insert(&skelpy_core::value::hex(&anna), &[8; 32], 6).expect("a key");
+    keys.insert(&skelpy_core::value::hex(&bruno), &[9; 32], 0).expect("a key");
+    keys.sync().expect("durable");
+    drop(keys);
+    let copy = base.join("copy.log");
+    copy_of_format_3(&copy, &[anna, bruno]);
+    restore(&log, &copy, Keep::Lacked).expect("it is put back");
+    assert_eq!(values_of(&log), vec![Value::Forgotten, personal(bruno, "note 2")]);
+    let keys = KeyFile::open(&log.join("keys")).expect("the keys");
+    let held = |person: &[u8; 16]| keys.keys().get(&skelpy_core::value::hex(person)).map(str::to_string);
+    assert_eq!(
+        (held(&anna), held(&bruno)),
+        (Some(skelpy_core::value::hex(&[8; 32])), Some(skelpy_core::value::hex(&[9; 32])))
+    );
+    let root = skelpy_runtime::log::store::read_root(&log).expect("the root");
+    assert_eq!((root.field("forgotten"), root.field("returned")), (Some(&said(&[(anna, 2)])), Some(&said(&[]))));
 }
 
 #[test]
@@ -904,18 +965,4 @@ fn a_store_held_by_a_server_that_answers_no_more_is_waited_for() {
     });
     assert!(matches!(Lock::take(&dir, long), Err(Held::By(_))));
     assert_eq!(serving(&dir, long).and_then(|held| held.port), Some(4000));
-}
-
-#[test]
-fn the_forgets_begun_are_kept_until_they_end() {
-    let path = scratch("forgets").join("forgets");
-    assert_eq!(skelpy_runtime::log::keyfile::read_forgets(&path).expect("none"), Vec::new());
-    let begun = vec![("00000000000000000000000001000000".to_string(), 7)];
-    skelpy_runtime::log::keyfile::write_forgets(&path, &begun).expect("written");
-    assert_eq!(skelpy_runtime::log::keyfile::read_forgets(&path).expect("read"), begun);
-    let mut bytes = fs::read(&path).expect("the file");
-    let last = bytes.len() - 1;
-    bytes[last] ^= 1;
-    fs::write(&path, bytes).expect("a write");
-    assert!(skelpy_runtime::log::keyfile::read_forgets(&path).is_err(), "what does not sum is not read");
 }

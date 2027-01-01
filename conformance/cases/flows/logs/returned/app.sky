@@ -1,0 +1,13 @@
+record Reader {
+  id: Id
+  personal shelf of id: Text
+}
+shared readers: List[Reader] = []
+effect join(who: Id, shelf: Text) {
+  allow anyone
+  readers[who] <- Reader { id: who, shelf: shelf }
+}
+effect leave(who: Id) {
+  allow anyone
+  drop readers[who]
+}

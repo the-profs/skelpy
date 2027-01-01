@@ -27,19 +27,8 @@ use std::sync::{Arc, Mutex, OnceLock};
 /// ([the store](../../../../docs/spec/log.md#the-store)). The log of a node that a server keeps in a folder of the
 /// node's name, beside those of the other nodes it hosts, is named as none of them, so a folder of logs is told from
 /// a log, and what a log keeps of itself in its folder, as `before`, from the log of a node.
-pub const NAMES: [&str; 11] = [
-    "root",
-    "segments",
-    "checkpoints",
-    "archive",
-    "lock",
-    "holder",
-    "handing",
-    "forgets",
-    "keys",
-    "before",
-    "restored",
-];
+pub const NAMES: [&str; 10] =
+    ["root", "segments", "checkpoints", "archive", "lock", "holder", "handing", "keys", "before", "restored"];
 
 /// Whether a folder holds a store: its root, or its segments when a stop left it without one.
 #[must_use]

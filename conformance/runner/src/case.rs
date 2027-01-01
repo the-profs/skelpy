@@ -44,8 +44,8 @@ pub struct Step {
     /// A window to close, as a person closes a tab; its person stays, and a `window` step opens it again.
     pub close: Option<String>,
     /// A log in the form of the store, a folder of the case's, read as its specification says and by nothing of the
-    /// build's: `stdout` is then its root, each frame after it with each person's value opened, its checkpoints, its
-    /// keys, and its forgets begun, a line each.
+    /// build's: `stdout` is then its root, each frame after it with each person's value opened, its checkpoints, and
+    /// its keys, a line each.
     pub log: Option<String>,
     /// What the window of `send` or `receive` is sent next, each frame as the text of its value with placeholders.
     #[serde(default)]

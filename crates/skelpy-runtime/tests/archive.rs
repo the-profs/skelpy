@@ -41,8 +41,9 @@ effect forget_me() {
 
 const DAY: i64 = 86_400_000;
 
-// How many changes of the disk a forget makes.
-const FORGET_CHANGES: u64 = 19;
+// How many changes of the disk a forget makes: its event written and made durable, as any commit's is, and its
+// person's key written over and that made durable.
+const FORGET_CHANGES: u64 = 4;
 
 fn resolved(text: &str) -> Result<Program, String> {
     let source = skelpy_core::syntax::lexer::read_source(text);
@@ -513,6 +514,33 @@ fn a_forget_of_an_archived_event_still_in_memory_has_it_removed_from_a_log_kept_
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A stop between a forget's keys and what it does to the archive of a log kept for a time: the event of the forget is
+// in the log and its key is deleted, and the archived event that held the person's value, which now holds nothing
+// that opens, is still there. The log opened again finds the forget among its events and looks at the archive again.
+#[test]
+fn a_forget_a_stop_cut_before_the_archive_has_its_old_events_removed_when_the_log_opens() {
+    let base = folder("cut-forget");
+    let (prog, path, anna, _) = kept_log(&base);
+    let mut world = opened(&prog, &path);
+    let note = world.history().expect("the history").iter().find(|event| event.name == "keep").map(|event| event.seq);
+    let note = note.expect("the note's event");
+    // The disk takes the forget's event and the key written over, and nothing after.
+    refuse(Some(skelpy_runtime::disk::Refusal::From(FORGET_CHANGES + 1)));
+    let _ = world.call("forget_me", "anna", Vec::new(), Some(anna.clone()));
+    drop(world);
+    refuse(None);
+    assert!(!subjects(&path).contains(&anna.key()), "her key is deleted");
+    let held = |world: &World| world.history().expect("the history").iter().any(|event| event.seq == note);
+    let looked = World::reading(&prog, &path).expect("it reads");
+    assert!(looked.forgotten(&anna) && held(&looked), "forgotten, and the event that held her note is there still");
+    drop(looked);
+    let again = opened(&prog, &path);
+    assert!(again.forgotten(&anna) && !held(&again), "the log that opens has it removed");
+    drop(again);
+    assert!(!held(&World::reading(&prog, &path).expect("it reads")));
+    let _ = std::fs::remove_dir_all(&base);
+}
+
 // What a folder of the log holds, each file with its bytes.
 fn held(dir: &Path, ext: &str) -> Vec<(PathBuf, Vec<u8>)> {
     let bytes = |file: &PathBuf| std::fs::read(file).expect("the file reads");
@@ -706,8 +734,8 @@ fn newest_checkpoint(path: &Path) -> (Option<u64>, u64) {
 }
 
 // A forget changes the disk as often whatever the log and the state hold, since it reads and writes nothing of them:
-// its event is written and made durable, its key is written over and that made durable, the forgets begun are said
-// and then ended, and the root says the person forgotten.
+// its event is written and made durable, and its key is written over and that made durable. The event is what says
+// the forget, so nothing else is written for it: the root names the person when a checkpoint next has it written.
 #[test]
 fn a_forget_changes_the_disk_as_often_whatever_the_log_holds() {
     let mut changes = Vec::new();

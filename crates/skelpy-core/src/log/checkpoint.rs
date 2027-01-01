@@ -6,6 +6,7 @@ use super::event::{Crossing, Delivery, PendingJob, crossing_of, crossing_value, 
 use crate::ordered::Ordered;
 use crate::value::Value;
 use crate::value::list::List;
+use crate::value::personal::Forgotten;
 
 /// What a checkpoint holds.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -31,8 +32,8 @@ pub struct CheckpointData {
     pub gate_ids: Ordered<Value>,
     /// The keys a checkpoint of a log of format 3 kept, which go to the keys of the log and are not written again.
     pub legacy_keys: Ordered<String>,
-    /// The people forgotten.
-    pub forget_done: Vec<String>,
+    /// Whom the log forgot.
+    pub forgotten: Forgotten,
     /// The jobs of `after` without a key that wait.
     pub pending: Vec<PendingJob>,
     /// The messages not yet settled.
@@ -200,7 +201,8 @@ pub fn checkpoint_value(data: &CheckpointData) -> Value {
         ("shared", pairs(&data.shared, Clone::clone)),
         ("accounts", pairs(&data.accounts, Clone::clone)),
         ("gates", pairs(&data.gate_ids, Clone::clone)),
-        ("forgotten", texts(&data.forget_done)),
+        ("forgotten", data.forgotten.value(false)),
+        ("returned", data.forgotten.value(true)),
         ("pending", Value::List(data.pending.iter().map(job).collect())),
         ("outbox", Value::List(data.outbox.iter().map(crossing_value).collect())),
         ("sent", pairs(&data.sent, |keys| Value::Bytes(keys.as_slice().into()))),
@@ -242,7 +244,11 @@ pub fn checkpoint_of(value: &Value) -> Option<CheckpointData> {
         accounts: unpair(field("accounts"), Clone::clone),
         gate_ids: unpair(field("gates"), Clone::clone),
         legacy_keys: unpair(field("keys"), |key| text(Some(key))),
-        forget_done: texts_of(field("forgotten")),
+        forgotten: {
+            let mut forgotten = Forgotten::default();
+            forgotten.said_in(value, int(field("seq")));
+            forgotten
+        },
         pending: field("pending").map_or(List::empty(), Value::items).iter().map(job_of).collect(),
         outbox: field("outbox").map_or(List::empty(), Value::items).iter().map(crossing_of).collect(),
         sent: unpair(field("sent"), |keys| if let Value::Bytes(keys) = keys { keys.to_vec() } else { Vec::new() }),

@@ -5,11 +5,13 @@
 
 use super::keyfile::KeyFile;
 use super::keys::{Keys, lock_value, person_of, subjects_of};
+use super::lost::put_back;
 use super::old::{Form, read_old};
 use super::store::{Checkpoint, Store, new_salt};
 use crate::world::serve::token_key;
-use skelpy_core::log::event::{STORE_FORMAT, texts_of};
+use skelpy_core::log::event::{STORE_FORMAT, int_of};
 use skelpy_core::log::frame::{Damage, Found, frame_kind, framed, legacy_frames, read_value_frame, scan_frames};
+use skelpy_core::value::personal::Forgotten;
 use skelpy_core::value::{Rec, Value};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -65,20 +67,22 @@ pub fn take_over(path: &Path) -> Result<Option<TakenOver>, String> {
 
 /// A copy in the first build's form, at a path beside a log it is put back in place of, taken over with the keys of
 /// that log: a person's value the copy holds as it is, of a format before today's, is sealed with the key the log holds
-/// for them, made when it holds none, and cleared for a person the log has forgotten since the copy was made, so a copy
-/// put back gives back nothing a `forget` cleared. The keys it made are in the store it makes.
+/// for them, made when it holds none, and cleared for a person the log has forgotten since the copy was made
+/// ([`put_back`]), so a copy put back gives back nothing a `forget` cleared, to a person who came back to the log
+/// since as to one who did not. The keys it made are in the store it makes.
 ///
 /// # Errors
 /// As `take_over`.
-pub fn take_over_copy(path: &Path, keys: &Keys, forgotten: &[String]) -> Result<Option<TakenOver>, String> {
+pub fn take_over_copy(path: &Path, keys: &Keys, forgotten: &Forgotten) -> Result<Option<TakenOver>, String> {
     if !path.is_file() {
         return Ok(None);
     }
     taking(path, Some((keys, forgotten)))
 }
 
-// A log taken over, with its own keys, or with those of the log a copy is put back in place of.
-fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<TakenOver>, String> {
+// A log taken over, with its own keys, or with those of the log a copy is put back in place of, and whom that log
+// forgot.
+fn taking(path: &Path, given: Option<(&Keys, &Forgotten)>) -> Result<Option<TakenOver>, String> {
     let shown = path.display().to_string();
     let old = read_old(path)?;
     let scanned = if framed(&old.bytes) { scan_frames(&old.bytes) } else { Ok(legacy_frames(&old.bytes)) };
@@ -124,14 +128,17 @@ fn taking(path: &Path, given: Option<(&Keys, &[String])>) -> Result<Option<Taken
             _ => {}
         }
     }
-    // The people forgotten: those the root says, and those of a forget the log holds whose keys were not deleted.
-    let mut forgotten: Vec<String> =
-        old.forgets.iter().filter(|(_, seq)| *seq <= last_seq).map(|(subject, _)| subject.clone()).collect();
-    forgotten.extend(texts_of(root.field("forgotten")));
-    if let Some((_, since)) = given {
-        forgotten.extend(since.iter().cloned());
+    // The people forgotten: those the root says, those of a forget the log holds whose keys were not deleted, and, of
+    // a copy, those the log it is put back in place of forgot since.
+    let mut forgotten = Forgotten::default();
+    forgotten.said_in(root, int_of(root, "seq"));
+    for (subject, seq) in old.forgets.iter().filter(|(_, seq)| *seq <= last_seq) {
+        forgotten.said(subject, *seq, false);
     }
-    let gone = |subject: &str| forgotten.iter().any(|person| person == person_of(subject));
+    if let Some((_, log)) = given {
+        forgotten = put_back(&forgotten, last_seq, log);
+    }
+    let gone = |subject: &str| forgotten.contains(person_of(subject));
     let new = with_suffix(path, ".new");
     if new.exists() {
         // What a taking over that stopped half way left: the old log is still where it was, and is read again.

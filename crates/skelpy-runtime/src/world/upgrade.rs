@@ -9,7 +9,7 @@
 
 use super::World;
 use super::compile::Compiled;
-use super::disk::{forgets_finished, io_trouble, trouble};
+use super::disk::{io_trouble, trouble};
 use super::hash_args;
 use crate::disk;
 use crate::log::keyfile::KeyFile;
@@ -303,7 +303,7 @@ fn upgrade(prog: &Program, world: &World, path: &Path) -> Result<usize, String> 
         return Ok(0);
     }
     // The keys a stop left of a forget the log holds go before anything is opened with them.
-    forgets_finished(path, &mut keys, opened.last_seq()).map_err(&io)?;
+    crate::log::lost::old_deleted(&mut keys, &opened).map_err(&io)?;
     if store.archive().is_some_and(crate::log::archive::Archive::removed_any) {
         return Err(format!(
             "{}: an earlier build of this version removed events of the log's archive, and it is not written again: start from a copy made before, with the command restore",

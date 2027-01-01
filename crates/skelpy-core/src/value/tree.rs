@@ -59,11 +59,12 @@ impl<K, V> Node<K, V> {
     }
 }
 
-// What taking an entry out of a node made of it: nothing, when it had no such entry; nothing left; or the node.
-enum Removed<K, V> {
+// What taking an entry out of a node made of it: nothing, when it had no such entry; nothing left, the node being as
+// it was; or the node without the entry.
+enum Taken {
     Absent,
     Emptied,
-    Node(Arc<Node<K, V>>),
+    Left,
 }
 
 // What a change of a node made of it: the node, and the node split off after it when it grew past `B`.
@@ -302,52 +303,59 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
-    // The node with the entry of the key taken out.
-    fn remove<Q: Ord + ?Sized>(&self, key: &Q) -> Removed<K, V>
+    // The entry of the key taken out of where the node is. A node nothing else holds is changed as it is, and one that
+    // is shared is made again, what it holds shared still: so it is first asked whether it holds the key at all, once,
+    // after which `known` says so to the nodes under it.
+    fn take<Q: Ord + ?Sized>(node: &mut Arc<Node<K, V>>, key: &Q, mut known: bool) -> Taken
     where
         K: Borrow<Q>,
     {
-        match self {
+        if !known && Arc::get_mut(node).is_none() {
+            if node.find(|held| held.borrow().cmp(key)).is_none() {
+                return Taken::Absent;
+            }
+            known = true;
+        }
+        match node.as_ref() {
+            Node::Leaf { keys, .. } if keys.len() == 1 => {
+                return if keys[0].borrow() == key { Taken::Emptied } else { Taken::Absent };
+            }
+            _ => {}
+        }
+        match Arc::make_mut(node) {
             Node::Leaf { keys, values } => {
-                let Ok(at) = keys.binary_search_by(|k| k.borrow().cmp(key)) else { return Removed::Absent };
-                if keys.len() == 1 {
-                    return Removed::Emptied;
-                }
-                let mut keys = keys.clone();
-                let mut values = values.clone();
+                let Ok(at) = keys.binary_search_by(|held| held.borrow().cmp(key)) else { return Taken::Absent };
                 keys.remove(at);
                 values.remove(at);
-                Removed::Node(Arc::new(Node::Leaf { keys, values }))
+                Taken::Left
             }
             Node::Branch { children, mins, ends } => {
                 let at = Self::child_of(mins, key);
-                let child = match children[at].remove(key) {
-                    Removed::Absent => return Removed::Absent,
-                    Removed::Emptied if children.len() == 1 => return Removed::Emptied,
-                    child => child,
+                let emptied = match Self::take(&mut children[at], key, known) {
+                    Taken::Absent => return Taken::Absent,
+                    Taken::Emptied if children.len() == 1 => return Taken::Emptied,
+                    taken => matches!(taken, Taken::Emptied),
                 };
-                let mut children = children.clone();
-                let mut mins = mins.clone();
-                let mut ends = ends.clone();
                 // One entry less under each from there.
                 ends[at..].iter_mut().for_each(|end| *end -= 1);
-                if let Removed::Node(child) = child {
-                    mins[at] = child.min().clone();
-                    children[at] = child;
-                    // A child left with few is put together with one beside it, so a tree that empties is not left
-                    // with a node for each few entries, and one that holds a single child goes when there is room.
-                    if let Some(first) = Self::beside(&children, at) {
-                        children[first] = Arc::new(children[first].both(&children[first + 1]));
-                        children.remove(first + 1);
-                        mins.remove(first + 1);
-                        ends.remove(first);
-                    }
-                } else {
+                if emptied {
                     children.remove(at);
                     mins.remove(at);
                     ends.remove(at);
+                    return Taken::Left;
                 }
-                Removed::Node(Arc::new(Node::Branch { children, mins, ends }))
+                if mins[at] != *children[at].min() {
+                    mins[at] = children[at].min().clone();
+                }
+                // A child left with few is put together with one beside it, so a tree that empties is not left with
+                // a node for each few entries, and one that holds a single child goes when there is room.
+                if let Some(first) = Self::beside(children, at) {
+                    children[first] = Arc::new(children[first].both(&children[first + 1]));
+                    children.remove(first + 1);
+                    mins.remove(first + 1);
+                    ends.remove(first);
+                }
+                Taken::Left
             }
         }
     }
@@ -627,11 +635,29 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     where
         K: Borrow<Q>,
     {
-        match self.root.as_ref().map_or(Removed::Absent, |root| root.remove(key)) {
-            Removed::Absent => self.clone(),
-            Removed::Emptied => Tree { root: None, len: 0 },
-            Removed::Node(root) => Tree { root: Some(lowered(root)), len: self.len - 1 },
+        let mut tree = self.clone();
+        tree.take(key);
+        tree
+    }
+
+    /// The entry of the key taken out of this tree, as `remove` makes a tree without it, and whether it had one: the
+    /// nodes nothing else holds are changed where they are, so a tree emptied one entry after another copies each
+    /// node another tree shares with it once, and none of its own.
+    pub fn take<Q: Ord + ?Sized>(&mut self, key: &Q) -> bool
+    where
+        K: Borrow<Q>,
+    {
+        let Some(mut root) = self.root.take() else { return false };
+        let taken = Node::take(&mut root, key, false);
+        match taken {
+            Taken::Absent => self.root = Some(root),
+            Taken::Emptied => self.len = 0,
+            Taken::Left => {
+                self.root = Some(lowered(root));
+                self.len -= 1;
+            }
         }
+        !matches!(taken, Taken::Absent)
     }
 
     /// The entries from a place to the one before another, of those that are there: a tree that shares with this one all
@@ -986,7 +1012,7 @@ impl<'a, K, V> Iterator for Leaves<'a, K, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{B, Node, Tree};
+    use super::{Arc, B, Node, Tree};
     use std::collections::BTreeMap;
 
     // How many branches are over the leaves of a tree and how many leaves it has, having seen that every leaf is as
@@ -1097,6 +1123,56 @@ mod tests {
             }
             assert_eq!(tree.get(&5_000), None);
         }
+    }
+
+    // Entries put in a tree and taken out of it where it is make the map the same changes make, as tall and as full
+    // as one changed by making it again, whatever of it others hold, who keep what they held. A tree nobody else
+    // holds is changed as it is, and one that is shared is not made again for an entry it has not.
+    #[test]
+    fn a_tree_changed_where_it_is_is_the_map_its_changes_make_and_leaves_what_others_hold() {
+        let mut draw = numbers(17);
+        let mut tree: Tree<u64, u64> = Tree::new();
+        let mut model: BTreeMap<u64, u64> = BTreeMap::new();
+        let mut versions: Vec<(Tree<u64, u64>, BTreeMap<u64, u64>)> = Vec::new();
+        for step in 0..40_000 {
+            let key = draw(3_000);
+            // It fills and empties by turns, so its nodes are split and put together again.
+            let emptying = (step / 6_000) % 2 == 1;
+            if draw(4) < if emptying { 3 } else { 1 } {
+                assert_eq!(tree.take(&key), model.remove(&key).is_some());
+            } else {
+                tree.put(key, step);
+                model.insert(key, step);
+            }
+            if step % 1_499 == 0 {
+                versions.push((tree.clone(), model.clone()));
+            }
+        }
+        for (tree, model) in versions.iter().chain([(tree.clone(), model.clone())].iter()) {
+            assert_eq!(tree.len(), model.len());
+            shape(tree);
+            assert!(tree.iter().map(|(k, v)| (*k, *v)).eq(model.iter().map(|(k, v)| (*k, *v))));
+            for (at, (key, value)) in model.iter().enumerate().step_by(29) {
+                assert_eq!((tree.get(key), tree.nth(at), tree.rank(key)), (Some(value), Some((key, value)), at));
+            }
+        }
+        for key in model.keys() {
+            assert!(tree.take(key));
+        }
+        assert!(tree.is_empty() && tree.root.is_none() && !tree.take(&7));
+        // Where it is: the leaf of a tree nobody else holds is the one it was, and one another tree holds is left to
+        // it, unless the entry is not there to take.
+        let place = |tree: &Tree<u64, u64>| Arc::as_ptr(tree.root.as_ref().expect("a root"));
+        let mut alone: Tree<u64, u64> = Tree::from_sorted((0..20).map(|n| (n, n)));
+        let was = place(&alone);
+        assert!(alone.take(&7));
+        assert_eq!(place(&alone), was);
+        let other = alone.clone();
+        assert!(!alone.take(&7));
+        assert_eq!(place(&alone), was);
+        assert!(alone.take(&8));
+        assert_ne!(place(&alone), was);
+        assert_eq!((alone.len(), other.len(), other.get(&8)), (18, 19, Some(&8)));
     }
 
     // A tree cut in parts that are joined again, some of them left out and others put between, is the map of what was

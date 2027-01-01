@@ -7,14 +7,15 @@
 //! moves to their places. The parts they take the place of are kept in a folder beside the log, which is a copy of the
 //! log as it was, unless the copy put back holds every event of it.
 
-use super::keyfile::{Held as Kept, KeyFile, read_forgets, write_forgets};
+use super::keyfile::{Held as Kept, KeyFile};
 use super::lock::{Held, Lock, holder};
+use super::lost::{deleted, forgot, put_back};
 use super::store::{Reading, Store, copy_dir, read_root, write_root};
 use super::takeover::{key_bytes, take_over, take_over_copy};
 use crate::disk::{self, sync_dir};
-use skelpy_core::log::event::{set_field, texts_of};
+use skelpy_core::log::event::{int_of, set_field};
 use skelpy_core::value::Value;
-use std::collections::BTreeSet;
+use skelpy_core::value::personal::Forgotten;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -129,28 +130,28 @@ fn finish_earlier(log: &Path) -> io::Result<()> {
     Ok(())
 }
 
-// The people the log has forgotten, by their hex: those its root says, and those of a forget its events hold whose keys
-// a stop left; the keys the file still holds of any of them are deleted now. Of a log that no longer opens, a forget
-// begun is taken as one it holds.
-fn forgotten_of(log: &Path, keys: &mut KeyFile) -> io::Result<BTreeSet<String>> {
-    let mut forgotten: BTreeSet<String> = BTreeSet::new();
-    if let Some(root) = read_root(log) {
-        super::lost::old_deleted(keys, &root)?;
-        forgotten.extend(texts_of(root.field("forgotten")));
-    }
-    let begun = read_forgets(&log.join("forgets"))?;
-    if begun.is_empty() {
-        return Ok(forgotten);
-    }
-    let last = match Store::open(log, Reading::Peek) {
-        Ok((_, opened)) => opened.last_seq(),
-        Err(_) => i64::MAX,
+// Whom the log forgot, as its root, the checkpoint it opens from, and the events after say (`forgot`); the keys the
+// file still holds that a forget of the log left are deleted now. Of a log that no longer opens, what its root says,
+// which is written before anything of the log goes to its archive: a forget after it left no key, and no more is known
+// of it.
+fn forgotten_of(log: &Path, keys: &mut KeyFile) -> io::Result<Forgotten> {
+    let (said, frames) = if let Ok((_, opened)) = Store::open(log, Reading::Peek) {
+        (forgot(&opened.root, opened.checkpoint.as_ref(), &opened.frames), opened.frames)
+    } else {
+        let Some(root) = read_root(log) else { return Ok(Forgotten::default()) };
+        (forgot(&root, None, &[]), Vec::new())
     };
-    let done: Vec<String> = begun.into_iter().filter(|(_, seq)| *seq <= last).map(|(person, _)| person).collect();
-    keys.delete_people(&done)?;
-    write_forgets(&log.join("forgets"), &[])?;
-    forgotten.extend(done);
-    Ok(forgotten)
+    deleted(keys, &said, &frames)?;
+    Ok(said)
+}
+
+// What the root of a copy, now a store, says of whom it forgot as it takes the place of a log (`put_back`).
+fn said_by_copy(made: &Path, root: &Value, log: &Forgotten) -> Forgotten {
+    let (own, last) = match Store::open(made, Reading::Peek) {
+        Ok((_, opened)) => (forgot(&opened.root, opened.checkpoint.as_ref(), &opened.frames), opened.last_seq()),
+        Err(_) => (forgot(root, None, &[]), int_of(root, "seq")),
+    };
+    put_back(&own, last, log)
 }
 
 /// A log, or a copy of one, that a copy took the place of, kept as it was, without its keys: a copy, which can be put
@@ -286,7 +287,7 @@ pub fn ready(log: &Path, copy: &Path) -> Result<Ready, String> {
     })?;
     finish(log).map_err(own)?;
     let mut own_keys = KeyFile::open(&log.join("keys")).map_err(own)?;
-    let mut forgotten = forgotten_of(log, &mut own_keys).map_err(own)?;
+    let forgotten = forgotten_of(log, &mut own_keys).map_err(own)?;
     // The copy, as a store, beside the log: taken away again unless it takes the log's place.
     let made = beside(log);
     let trouble = |err: io::Error| format!("{}: {err}", made.display());
@@ -298,9 +299,8 @@ pub fn ready(log: &Path, copy: &Path) -> Result<Ready, String> {
         let file = with_suffix(log, ".restoring.file");
         std::fs::copy(copy, &file).map_err(|err| format!("{}: {err}", file.display()))?;
         // A copy of a format before today's is sealed with the log's keys, and a person the log has forgotten since
-        // stays forgotten.
-        let people: Vec<String> = forgotten.iter().cloned().collect();
-        let taken = take_over_copy(&file, own_keys.keys(), &people);
+        // stays forgotten, whether or not they came back to the log after.
+        let taken = take_over_copy(&file, own_keys.keys(), &forgotten);
         let kept = taken.as_ref().ok().and_then(|taken| taken.as_ref().map(|taken| taken.kept.clone()));
         if let Some(kept) = kept {
             let _ = std::fs::remove_file(kept);
@@ -310,9 +310,9 @@ pub fn ready(log: &Path, copy: &Path) -> Result<Ready, String> {
     }
     // The people the log has forgotten are said by the copy's root, with those the copy had.
     if let Some(root) = read_root(&made) {
-        forgotten.extend(texts_of(root.field("forgotten")));
-        let people = forgotten.iter().map(|hex| Value::text(hex.as_str())).collect();
-        write_root(&made, &set_field(&root, "forgotten", Value::List(people))).map_err(trouble)?;
+        let says = said_by_copy(&made, &root, &forgotten);
+        let root = set_field(&set_field(&root, "forgotten", says.value(false)), "returned", says.value(true));
+        write_root(&made, &root).map_err(trouble)?;
     }
     drop(own_keys);
     Ok(ready)

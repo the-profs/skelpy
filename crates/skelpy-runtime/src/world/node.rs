@@ -741,7 +741,7 @@ impl World {
         if self.disk_failed.is_some() {
             return false;
         }
-        let cleared = self.apply_forgets(std::slice::from_ref(subject));
+        let cleared = self.apply_forgets(std::slice::from_ref(subject), self.st.seq + 1);
         self.st.seq += 1;
         let event = Event {
             seq: self.st.seq,

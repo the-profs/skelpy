@@ -31,7 +31,7 @@ Numbers are little-endian. The CRC-32 is the one of zlib and PNG: polynomial `0x
 frame, is summed with no salt, and so is a checkpoint. Text a person typed can hold the bytes of a whole frame, but not
 one that sums right without the salt, which no window ever sees: a frame found inside a damaged one is never taken for
 the one that follows it. A frame whose first byte is not 7, whose value is not a record a log holds, or whose sum is
-wrong, is not a frame. The root of a store, a checkpoint, and the forgets begun are kept beside the frames of the
+wrong, is not a frame. The root of a store and a checkpoint are kept beside the frames of the
 segments, each a frame alone: their length is the whole `u32`. A record the log makes, a frame and what it says of an event, has its fields in the order of
 their names, compared by their characters; a value of the program is written as it is. A field is read by its name,
 wherever it is.
@@ -85,13 +85,14 @@ today's.
 | `gates` | Each gate's identity, by its name |
 | `events` | The events, when the log is given whole in one value, as a server gives it to the one that takes its place; empty in a log on disk |
 | `every` | When a server first had each job of `every` that the log said nothing of, by the job's key, in milliseconds since 1970: it is first due a period, or a time of day, after. Absent in a log of a format before 6, where a job that no event says it ran is taken to have run when the clock last ran its effect |
-| `forgotten` | The people forgotten, each as the 32 small hex digits of their `Id` |
+| `forgotten` | The people the log had forgotten and not found again when the root was written, each as `[person, event]`: the 32 small hex digits of their `Id`, and the number of the event of their last forget, which is none after the root's `seq`. A root of a format before 6 names each by the digits alone, which is read as forgotten by the root's `seq`. A `forget` does not write the root: whom the log has forgotten since is said by its events ([the keys](#the-keys)) |
+| `returned` | The people the log forgot and found again since, in the same form: the event is still that of their last forget, which no key of theirs from before outlives. Nobody is in both lists. A root of a format before 6 does not have it |
 | `keys` | In a log of format 3, the people's keys by the hex of their `Id`; in no other |
 | `snapshot` | In a log of 0.1, `none`. One that holds a value is a log compacted, which no command made, and is not read |
 | `node` | The node of a cluster whose log it is, by its name, or `none`. A process that is no node of the cluster does not write to it |
 | `archive` | `none`, or, in a store with an archive, `{records, link}`: how many records its chain held, and the link of the last, as 64 small hex digits, when the root was last written ([the archive](#the-archive)). A root of a format before 6 without an archive does not have it |
 
-The root is written again when what it says changes: by a `forget`, when segments are archived, when a server has a job of `every` for
+The root is written again when what it says changes: when segments are archived, when a server has a job of `every` for
 the first time, which changes nothing else it says of the program, and before the first event
 a program writes in a log whose root says another format, other records, other kinds, or no identity of one of its gates.
 So no event is of a version the root does not say, and a program that only opens a log, as while a `migrate` is being
@@ -194,7 +195,7 @@ Each item of `schedule` is a record whose `op` says what it is:
 | `then` | The `then` of a message the event took, as `after` with a key: `name\|` and the message's key |
 | `forget` | `name` `forget`, `args` the person's `Id`, `at`, `key`, `hash`, `from`, and `node`, on a cluster, the node it is for: a forget sent to another log |
 | `signout` | As `forget`, with `name` `signout`, and `args` the person's `Id`, the hash of the token of the device that stays, or none, and of the only one that goes, or none |
-| `forgot` | `args`: the people the call forgot, each their `Id`. It sends nothing: a server that opens the log knows from it who was forgotten, whether or not a stop left the root to say it |
+| `forgot` | `args`: the people the call forgot, each their `Id`. It sends nothing: it is what says who was forgotten, which the root says only when it is next written ([the keys](#the-keys)) |
 | `every` | `job`: the key of the job of `every` this event of the clock ran: the effect, ` every `, and its period in milliseconds, or the effect, ` at `, the minute of the day, ` in `, and the zone; and, of the second job of a program with one key, and each after, ` #2` and so on. A log written before format 6 says it only of a job at a time of day |
 
 An event of the clock written before format 6 does not say which job it ran: it ran those due of its effect with its arguments.
@@ -296,7 +297,7 @@ unless said otherwise.
 | `segments/<n>.find` | Of each segment but the last, its finder ([a finder](#a-finder)): what finds each event it holds without reading it |
 | `checkpoints/<n>.ckp` | `SKC1`, `53 4B 43 31`, then `n`, the last frame it is of, and its last event, two `u64`s, then the checkpoint, one frame summed with no salt. It is written whole to `<n>.ckp.tmp`, made durable, and renamed; what a stop left under that name is no checkpoint, and the next one written takes it away. The last two are kept, and none is needed: a folder that is not there holds none. One that is taken away may end early for whoever holds it open, and is then one that does not read |
 | `lock`, `holder`, `handing` | The lock of its one writer, who that is, and the lock a server holds while it gives the log to a new version ([the lock](#the-lock)) |
-| `forgets` | `SKF1`, `53 4B 46 31`, then one frame summed with no salt, whose value is a list and not a record: `{subject, seq}`, the forgets begun and not ended, each subject with the event its forget is to be, written whole as `root` is |
+| `forgets` | Only in a store that a build up to 0.6.0 wrote: the forgets it had begun. Nothing reads it, and a server that opens the log deletes it |
 | `keys` | Slots of 128 bytes. A slot that holds a key: a byte 1, the subject's bytes and zeros after them to 79 bytes, the key's 32 bytes, the `seq` of the first event it seals a value of, an `i64`, 4 bytes of zeros, and the CRC-32 of the 124 bytes before it. A slot whose subject is `log `, with the space, and the log's salt as its root says it, says that the file is that of the log's keys, its key being zeros and its `seq` the first event whose keys it holds; a file may be that of several logs. A slot that holds none is zeros. A key is written into a slot that holds none, or after the last, and deleted by writing its slot over with zeros, then made durable. A slot lies in one sector of the disk, so it holds a key whole or not at all; one cut short at the end holds none |
 | `before/` | The log as it was before a changed program wrote in it ([the log before a change](#the-log-before-a-change)); not there when none did, or thirty days after |
 | `restored/` | A copy put back in place of the log, whole, which a stop left there ([a copy put back](#a-copy-put-back)); not there in any other log |
@@ -385,14 +386,21 @@ root there says writes frames that the program before does not read. Before the 
 written again, the folder `before` is made: `root`, and each file of `segments`, `checkpoints`, and `archive`, as they
 are, the last segment up to its last frame. A file never written again where it is, every one but the last segment, `chain`, and `kept`, is a second name of
 the log's own where the system gives one, and a copy where it does not. It is made whole as `before.tmp`, made durable,
-and renamed over the `before` that was there. It holds no `keys`, no `forgets`, and no `lock`, so it is a copy as any
+and renamed over the `before` that was there. It holds no `keys` and no `lock`, so it is a copy as any
 other, which [a copy put back](#a-copy-put-back) takes. A log opened to be written thirty days after it was made
 deletes it.
 
 ### A copy put back
 
-A copy is made whole beside the log, `app.sky.log.restoring`, with the people the log has forgotten added to those its
-root says, and an empty file `no-archive` when it holds no archive. When the copy lacks an event of the log, is of
+A copy is made whole beside the log, `app.sky.log.restoring`, with an empty file `no-archive` when it holds no archive.
+Its root says whom the copy forgot, as the copy's own root, last checkpoint, and events after say it, and whom the log
+forgot since: each person the log ever forgot, found again or not, is said forgotten by the event of their last forget,
+or by the copy's last event when that is earlier, unless the copy itself says a forget of theirs at that event or after.
+So what the copy holds of someone forgotten after it was made reads as `forgotten`, whether or not they came back to
+the log since, and a key from before their forget opens nothing of it. Of a log that does not read, what its root says
+is taken. A copy in the first build's form is held to the same rule as it is taken over. The keys a forget of the log
+left are deleted first, as when a log is opened
+([the keys](#the-keys)). When the copy lacks an event of the log, is of
 another log, or the log does not read, a file `aside` in it names the folder beside the log that the log's own parts are
 kept in: `app.sky.log.replaced`, or `.replaced-2` and so on when that is there. It is then renamed to `restored` in the
 log's folder, in one step: before it the log is as it was, and after it the log is the copy. `segments`, `checkpoints`,
@@ -560,7 +568,7 @@ Its value is `{k: "checkpoint", ...}`; a map is a list of pairs, each a list of 
 | `schema` | In a checkpoint of a format before 6, the version of each record its values are at, a map |
 | `shared` | The value of each name of the state an event wrote, a map: one no event wrote is as the program starts it. A checkpoint of a format before 6 holds those too, and one of them that is `none`, 0, false, or empty is passed over when the program no longer has it |
 | `accounts`, `gates` | The people of the devices, each device's `Id` by the hash of its token, and the gates' identities, as maps |
-| `forgotten` | The people forgotten, as the root's |
+| `forgotten`, `returned` | The people forgotten, and those found again since, as the root's, by the events up to the checkpoint's |
 | `pending` | The jobs of `after` without a key that wait, each `{name, args, at, owner, tenant}`: `owner` the hex of who sent it, or none |
 | `outbox` | The messages not yet settled, each `{intent, ord, source, callerKey, from, name, args, key, elseName, elseArgs, at, hash, kind, thenName, thenArgs}`, with `db` and `sql` for a write, `settles`, `tenant`, and `node`: the event that sent it and its place among what it sent, the effect that sent it and its caller's hex, and `kind`, empty, `forget`, `exec`, or `then`. An ask to a service to delete a person has the `name` `<service>.forget` and a `key` that starts with `<service>.forget|`; a build up to 0.6.0 that opened the log again wrote its `name` as `<service>.exec`, and it is read by its key |
 | `sent` | The messages sent and taken, a map by the name each key starts with ([the messages sent](#the-messages-sent)) |
@@ -622,21 +630,35 @@ that names the log, with the number of the event after the last, and each value 
 then on. A file kept from before some of the people came opens the log, and `check --log` says how many have a value
 in it that no key opens and no `forget` cleared.
 
-A file kept from before a `forget` holds the key that was deleted. When the log is opened, and when a copy is put back in
-its place, the key of a person the root says is forgotten is deleted again if it says that it seals an event up to the
-root's `seq`: one given to them as they came back says a later one.
+A file kept from before a `forget` holds the key that was deleted, and so does the file a stop left between the event of
+a `forget` and the deleting of its keys. So whom a log has forgotten is read from it before anything of it is unsealed,
+when it is opened, when it is only read, and when a copy is put back in its place. Of each person it ever forgot, a log
+says the event of their last forget, and whether a value of theirs was written since: its root says it in `forgotten`
+and `returned`, and so does its last checkpoint; each event after that which forgets, which
+[sends](#what-an-event-sends) `forgot` or is named `forget` with a person's `Id`, says it by its own number; and an
+event after a person's forget that holds a value sealed for them says they were found again. Of what those say of one
+person the last event counts, in whatever order they are read, and of two that say the same event the person is found
+again when either says so. A key of theirs that says an event from 1 up to that one is a key the `forget` left:
+nothing is unsealed with it, and what opens the log to write to it, or puts a copy back, deletes it again. A key given
+to them as they came back says a later event and stays. The log goes on saying the event of the forget however long
+after, so a file of keys kept from before it opens nothing of theirs when it is put back.
 
 A subject is the 32 small hex digits of a person's `Id`, or, for a value the program keeps for a time, those digits,
 `@`, and the end of the day it is cleared after, in milliseconds since 1970. A key is 32 random bytes, as 64 small hex
 digits. The keys a commit needs are written before the commit is made durable, so a commit is never on disk without
-them. A `forget` writes its people in `forgets` with the event it will be, then commits, then deletes their keys, each
-for a day too, and their rows of `forgets`: a crash between the log and the keys leaves a forget in the log whose keys
-are deleted when the log is opened, before anything of it is unsealed. At the end of a day, the clock's `keep` clears the
-values kept until then, and their keys are deleted once its event is on disk.
+them. A `forget` is its event and nothing beside it: the event is made durable, then the keys of its people are deleted,
+each for a day too. A crash between the two leaves a forget in the log whose keys are deleted when the log is opened.
+The root is not written for a `forget`. It is written, with everyone forgotten since, before a segment next goes to the
+archive, which a checkpoint brings, and when a log whose root says other than its events do is opened. At the
+end of a day, the clock's `keep` clears the values kept until then, and their keys are deleted once its event is on disk.
 
 A person forgotten who comes back is given a new key, while values sealed with the one deleted stay in the archive and in
 copies under the same subject. So a key says the first event it seals: a value of an event before it, or of a checkpoint
-of one, was sealed with a key that is gone, and is read as `forgotten`. A key a build before format 6 wrote says 0. In a
+of one, was sealed with a key that is gone, and is read as `forgotten`. A key is made for the event that a call would
+be, and a call that commits nothing leaves its key with that number: it is after the person's last forget, whose event
+the log says, so it is kept, whatever a checkpoint or a root written later names. A key a build before format 6 wrote
+says 0, and no event is compared with it. It is deleted, as one a
+`forget` left, when an event among those read forgets its person and no event after that one holds a value of theirs. In a
 log a copy was put back in place of, a key may say an event after the last: it is taken to seal from the next, and is
 written so when the log is opened. A server that shares one wait for the disk among the commits of a turn ends that turn
 at a `forget`: the commits before it and its own are on disk and its keys deleted before anything is written after it.

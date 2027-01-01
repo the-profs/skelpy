@@ -273,6 +273,49 @@ fn a_forget_is_whole_whatever_step_a_stop_cut() {
     );
 }
 
+// A forget that is the first event a program writes: the root is written again before it, for the records and the
+// kinds the program says, and names nobody by an event the disk does not hold yet. A stop between the two leaves a
+// log the forget is not in, whose person keeps her key and what it opens.
+#[test]
+fn a_forget_that_is_the_first_event_of_a_program_is_whole_or_not_there_whatever_step_a_stop_cut() {
+    let prog = compiled(PROGRAM);
+    let next = compiled(&PROGRAM.replace("shared count = 0", "shared count = 0\nshared marks: List[Note] = []"));
+    let base = folder("forget-first");
+    fs::create_dir_all(base.join("start")).expect("a folder");
+    let mut world = opened(&prog, &base.join("start").join("app.log")).expect("made");
+    for n in 0..5 {
+        assert!(write(&mut world, "anna", &format!("anna {n}")) && write(&mut world, "bruno", &format!("bruno {n}")));
+    }
+    drop(world);
+    at_each_step(
+        &base,
+        |at| {
+            let Ok(mut world) = opened(&next, &at.join("app.log")) else { return false };
+            let answered = world.call("forget_me", "anna", Vec::new(), Some(person("anna"))).ok();
+            // The root written before the event is of the events before it, and the world that wrote it is not: it
+            // says whom it forgot as soon as it answers, and so does what it writes next.
+            assert!(!answered || world.forgotten(&person("anna")), "the world says whom it forgot");
+            answered
+        },
+        |at, answered, what| {
+            let log = at.join("app.log");
+            let mut world = opened(&next, &log).unwrap_or_else(|why| panic!("{what}: it does not open: {why:?}"));
+            let history = format!("{:?}", world.history().unwrap_or_else(|why| panic!("{what}: {why}")));
+            let forgot = history.contains("forget_me");
+            assert!(forgot || !answered, "{what}: the forget was answered");
+            assert_eq!(world.forgotten(&person("anna")), forgot, "{what}");
+            let held = if forgot { Value::Forgotten } else { Value::text("anna 4") };
+            assert_eq!(body(&world, "anna", "body"), Some(held), "{what}");
+            assert_eq!(history.contains("anna 0"), !forgot, "{what}: {history}");
+            assert_eq!(body(&world, "bruno", "body"), Some(Value::text("bruno 4")), "{what}");
+            assert!(write(&mut world, "anna", "anna again"), "{what}: it goes on");
+            drop(world);
+            let world = opened(&next, &log).unwrap_or_else(|why| panic!("{what}: it does not open again: {why:?}"));
+            assert_eq!(body(&world, "anna", "body"), Some(Value::text("anna again")), "{what}");
+        },
+    );
+}
+
 #[test]
 fn a_restore_leaves_the_log_or_the_copy_whatever_step_a_stop_cut() {
     let prog = compiled(PROGRAM);
@@ -292,7 +335,7 @@ fn a_restore_leaves_the_log_or_the_copy_whatever_step_a_stop_cut() {
     }
     assert!(world.call("forget_me", "anna", Vec::new(), Some(person("anna"))).ok());
     assert!(write(&mut world, "carla", "carla first"));
-    assert_eq!(world.root().forgotten, vec![person("anna").key()]);
+    assert_eq!(world.root().forgotten.names(), vec![person("anna").key()]);
     let root = skelpy_runtime::log::store::read_root(&log).expect("a root");
     assert_eq!(root.field("forgotten").map(|people| people.items().len()), Some(1), "its root says who it forgot");
     assert!(log.join("archive").is_dir(), "the log archived, and the copy has no archive");

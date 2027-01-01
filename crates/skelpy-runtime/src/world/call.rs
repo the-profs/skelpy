@@ -1814,7 +1814,7 @@ impl World {
         if !forgets.is_empty() {
             // What this commit wrote is in the index before the marks of the people are looked up in it.
             self.reindex_live(&rewritten);
-            let cleared = self.apply_forgets(&forgets);
+            let cleared = self.apply_forgets(&forgets, self.st.seq);
             self.note_cleared(self.st.seq, &cleared);
             for name in cleared {
                 let value = c.shared_at.get(name.as_str()).map_or(Value::None, |at| self.st.shared[*at].clone());

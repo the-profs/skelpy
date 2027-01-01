@@ -127,6 +127,7 @@
 {"file":"flows/logs/numbers/after.sky","records":[{"name":"Reading","version":2,"hash":"3:13a48eb2e1b8ae2d","fields":["id: Id","level: Float","rate: Decimal","flags: u8"],"written":"2:89dba9cc","legacy":"9d5f20e0"}]}
 {"file":"flows/logs/numbers/before.sky","records":[{"name":"Reading","version":1,"hash":"","fields":["id: Id","level: Int"],"written":"","legacy":""}]}
 {"file":"flows/logs/plain/app.sky","records":[{"name":"Person","version":1,"hash":"","fields":["id: Id","personal name: Text"],"written":"","legacy":""}]}
+{"file":"flows/logs/returned/app.sky","records":[{"name":"Reader","version":1,"hash":"","fields":["id: Id","personal shelf: Text"],"written":"","legacy":""}]}
 {"file":"flows/logs/sqlite/app.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","author: Id","personal text: Text"],"written":"","legacy":""}]}
 {"file":"flows/logs/store/notes.sky","records":[{"name":"Note","version":1,"hash":"","fields":["id: Id","owner: Id","personal text: Text","personal mood: Text"],"written":"","legacy":""}]}
 {"file":"flows/logs/times/app.sky","records":[{"name":"Hold","version":3,"hash":"3:1d649f68df9c12f0.45ae9a598ee6bd45","fields":["id: Id","made: Time","open: Duration","seen: List[Time]"],"written":"2:bde7e8c","legacy":"dae16402"}]}

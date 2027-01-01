@@ -45,13 +45,6 @@ pub fn list_of(value: Option<&Value>) -> Vec<Value> {
     value.map_or_else(Vec::new, |value| value.items().to_vec())
 }
 
-/// The texts of a list field; none when it is not a list.
-#[must_use]
-pub fn texts_of(value: Option<&Value>) -> Vec<String> {
-    let text = |item: &Value| if let Value::Text(text) = item { Some(text.to_string()) } else { None };
-    value.map_or_else(Vec::new, |value| value.items().iter().filter_map(text).collect())
-}
-
 /// A record of fields, in the order of their names.
 #[must_use]
 pub fn record(fields: Vec<(&str, Value)>) -> Value {
@@ -607,10 +600,23 @@ pub fn forgot_op(people: &[Value]) -> Value {
 /// The people an event forgot, by their hex: those its call forgot, or the one another log asked to delete.
 #[must_use]
 pub fn forgotten_by(event: &Event) -> Vec<String> {
-    let said = event.schedule.items().iter().filter(|op| text_of(op, "op") == "forgot");
-    let mut people: Vec<String> = said.flat_map(|op| list_of(op.field("args"))).map(|person| person.key()).collect();
-    if event.name == "forget" {
-        people.extend(event.args.items().iter().filter(|arg| matches!(arg, Value::Id(_))).map(Value::key));
+    forgot(&event.name, &event.args, &event.schedule)
+}
+
+/// The people the event of a frame forgot, as [`forgotten_by`] says them, read from the frame as the log holds it: an
+/// event names in clear whom it forgot, so a log says it with none of its keys.
+#[must_use]
+pub fn forgotten_in(frame: &Value) -> Vec<String> {
+    let of = |name: &str| frame.field(name).unwrap_or(&Value::None);
+    forgot(text_of(frame, "name"), of("args"), of("schedule"))
+}
+
+fn forgot(name: &str, args: &Value, schedule: &Value) -> Vec<String> {
+    let said = schedule.items().iter().filter(|op| text_of(op, "op") == "forgot");
+    let named = said.flat_map(|op| op.field("args").unwrap_or(&Value::None).items().iter());
+    let mut people: Vec<String> = named.map(Value::key).collect();
+    if name == "forget" {
+        people.extend(args.items().iter().filter(|arg| matches!(arg, Value::Id(_))).map(Value::key));
     }
     people
 }

@@ -39,7 +39,7 @@ Measured by the bench of the world, `cargo bench -p skelpy-runtime --bench world
 - A commit counts what its event holds, and an item taken away is in it as it was. A list of plain values that is emptied, sorted, or turned counts its items twice toward what the effect `commits`, those it had and those it has: an effect that sorts a long list says `commits 1.mib`.
 - On many nodes, a list that an event wrote by its items, and a map or a set, are sent whole to the other nodes, where the rows of a collection that an event wrote by their ids are sent alone.
 - A list written by its items is read whole for the places of the people's values when an item that was taken away held one. A row of a collection is not.
-- A `forget` clears a person where the index of marks says they are: the events that name them, the rows that hold them, and the messages that carry them. It reads neither the other events nor the other rows. With 8000 rows it takes about 0.005 ms (`personal`). On disk it deletes the person's keys and writes nothing of the log again, so it reads nothing of the log and changes the disk 19 times whatever the log holds, about 8 ms on a server that is asked much ([what the disk costs](design/disk.md#a-forget-that-writes-nothing-again)). What was sealed with those keys stays in the files as bytes that nothing opens, until the log removes its old events, `log keep`, and a checkpoint is replaced by the ones after it.
+- A `forget` clears a person where the index of marks says they are: the events that name them, the rows that hold them, and the messages that carry them. It reads neither the other events nor the other rows. With 8000 rows it takes about 0.005 ms (`personal`). On disk it deletes the person's keys and writes nothing of the log again, so it reads nothing of the log and changes the disk 4 times whatever the log holds, its event and its keys ([what the disk costs](design/disk.md#a-forget-that-writes-nothing-again)). What was sealed with those keys stays in the files as bytes that nothing opens, until the log removes its old events, `log keep`, and a checkpoint is replaced by the ones after it.
 - An effect that `locks` a collection holds it alone while it runs, so a fold over it reads every row and no other write to that collection runs meanwhile. That is what the lock is for. Use it for a total or a `declassify`, not for a write to one row.
 
 ## A server under load
@@ -51,7 +51,7 @@ Measured by [the comparison](compare.md), step E4, on a built server of the prog
 - A turn whose calls write to another database waits for the disk twice, once for its own commits and once for the events that say the writes were made, besides the database's own commit.
 - A server holds more memory the more people came: 31 MB when it starts, 110 MB after 1,300 visits of new people, 259 MB after 13,700, and 420 MB after 34,500, each with a booking, so about 8 KB for each at the end. Which of the state, the keys, the places of the people's values, the calls answered, and the messages sent holds most of it was not measured.
 - The file of keys grows by a slot for each new person, so its `fdatasync` writes the file's length too: 0.17 ms where the log's takes 0.11 ms.
-- A `forget` changes the disk 19 times: about 2.5 ms alone and 6 to 17 ms on a server that is asked much, where clearing a row's columns in a database takes under a millisecond.
+- A `forget` waits for the disk twice, for its event and for its keys, where a commit waits once: 0.6 to 0.9 ms for a person of ten values on a store that does nothing else, where a commit takes 0.1 ms.
 
 ## The store beside others
 
@@ -85,7 +85,7 @@ Measured by [the screens side by side](compare.md#the-screens-side-by-side), the
 
 ## Personal data
 
-- The file of keys, `<file.sky>.log/keys`, is a file on the disk the log is on. A backup of it taken before a forget still holds that person's key until it is put back beside a log that forgot them, which deletes it again; and so does a disk that keeps what was overwritten. A key held by a separate service, which forgets at once wherever it is, is to come.
+- The file of keys, `<file.sky>.log/keys`, is a file on the disk the log is on. A backup of it taken before a forget still holds that person's key until it is put back beside a log that forgot them, which deletes it again, however long after and whether or not the person came back since; and so does a disk that keeps what was overwritten. A key held by a separate service, which forgets at once wherever it is, is to come.
 - A value written to a database the program connects to is that database's, and `forget` does not reach it there: the program clears it with its own statement.
 - A copy on another log is deleted only after that log confirms. A node that never answers leaves `forgotten` false.
 - A value made from two people's values, as `a.name + b.name`, is no one's the compiler can name, and is refused where it would be filed: a field is one person's.

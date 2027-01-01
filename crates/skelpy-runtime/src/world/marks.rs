@@ -118,9 +118,6 @@ impl Going {
 // The most places of a person that are freed where they are let go of: more are freed with the rest.
 const FEW: usize = 32;
 
-// A person at one place in this many of the log, or more, is taken out of its list by making it again (`Marks::forget`).
-const MANY_OF: usize = 48;
-
 /// The most people a server looks at, each one, when the archive takes events; and how many of the places the archive
 /// took are gone through at the end of a turn otherwise, beside as many as the turn added (`Marks::let_go_of_some`).
 /// A thousand of either take a quarter of a millisecond.
@@ -184,7 +181,7 @@ impl Marks {
     pub(crate) fn add(&mut self, forgotten: &mut Forgotten, value: &Value, domain: &str) {
         debug_assert!(in_log(domain).is_none(), "an event is added whole");
         each_mark(value, domain, &mut |person, place| {
-            forgotten.remove(&person);
+            forgotten.found(&person);
             self.by_person.entry(Arc::from(person)).or_default().held.insert(place);
         });
     }
@@ -212,7 +209,7 @@ impl Marks {
         // A place in an event is kept as the event's number and the rows down to it, so it is asked under no domain.
         for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers] {
             each_mark(value, "", &mut |person, place| {
-                forgotten.remove(&person);
+                forgotten.found(&person);
                 let places = self.by_person.entry(Arc::from(person));
                 // The person's hex is kept once, whatever number of places it is at.
                 let person = places.key().clone();
@@ -236,23 +233,19 @@ impl Marks {
         });
     }
 
-    /// Every place of a person let go of, as a forget clears what is there.
-    pub(crate) fn forget(&mut self, person: &str) {
+    /// Every place of a person let go of, as a forget clears what is there: those they were at in the state and in
+    /// the messages that wait are given, for what is there to be cleared. Theirs in the log are taken out of its list
+    /// where it is, so each costs a look, and a node of the list that a checkpoint holds too is made again once,
+    /// however many of its places are theirs.
+    pub(crate) fn forget(&mut self, person: &str) -> Set<String> {
         let taken = self.taken();
-        let Some((person, places)) = self.by_person.remove_entry(person) else { return };
+        let Some((person, places)) = self.by_person.remove_entry(person) else { return Set::default() };
         // The log's own list holds none of the places the archive took.
         let held = places.events.partition_point(|(event, _)| *event <= taken);
-        // A person at a good part of the places of the log: its list is made again once without theirs, which costs
-        // each place there is a look, where theirs taken out one at a time cost each a path of the list copied.
-        if (places.events.len() - held).saturating_mul(MANY_OF) >= self.log.0.len() {
-            let others =
-                self.log.0.iter().filter(|((_, whose, _), ())| !Arc::ptr_eq(whose, &person) && **whose != *person);
-            self.log = LogMarks(Tree::from_sorted(others.map(|(place, ())| (place.clone(), ()))));
-            return;
-        }
         for (seq, rows) in places.events.into_iter().skip(held) {
-            self.log.0 = self.log.0.remove(&(seq, person.clone(), rows));
+            self.log.0.take(&(seq, person.clone(), rows));
         }
+        places.held
     }
 
     /// The places in the events up to one let go of, as the archive takes the events: from here on the log's own list
@@ -348,7 +341,7 @@ impl Marks {
         let kept = seq.map_or(0, |seq| self.log.up_to(seq));
         self.log.0 = self.log.0.slice(0, kept);
         for ((seq, person, rows), ()) in &self.log.0 {
-            forgotten.remove(&**person);
+            forgotten.found(person);
             self.by_person.entry(person.clone()).or_default().events.push((*seq, rows.clone()));
         }
     }
@@ -411,9 +404,11 @@ mod tests {
 
     #[test]
     fn the_places_in_the_log_are_kept_by_person_and_by_event_alike() {
-        let (mut marks, mut forgotten) = (Marks::default(), Forgotten::from_iter([key(ANNA)]));
+        let (mut marks, mut forgotten) = (Marks::default(), Forgotten::default());
+        forgotten.said(&key(ANNA), 2, false);
         marks.add(&mut forgotten, &Value::List(vec![row(7, ANNA), row(8, BRUNO)].into()), "name:notes");
-        assert!(forgotten.is_empty(), "a person found again is no longer forgotten");
+        assert!(!forgotten.contains(&key(ANNA)), "a person found again is no longer forgotten");
+        assert_eq!(forgotten.last(&key(ANNA)), Some(2), "and the event of their forget is kept");
         marks.add_event(&mut forgotten, &event(3, of(BRUNO, Value::Int(1))));
         marks.add_event(&mut forgotten, &event(4, Value::List(vec![row(7, ANNA), row(9, ANNA)].into())));
         marks.add_event(&mut forgotten, &event(12, of(ANNA, of(BRUNO, Value::Int(2)))));
@@ -484,9 +479,9 @@ mod tests {
         told.push((told[0].0, "name:notes"));
         read.read_log(told.into_iter());
         assert_eq!(said(&read.log(), 0), said(&marks.log(), 0));
-        forgotten.insert(key(BRUNO));
+        forgotten.said(&key(BRUNO), 2, false);
         read.keep_log_up_to(Some(5), &mut forgotten);
-        assert!(forgotten.is_empty(), "a person the events before a checkpoint hold is not forgotten");
+        assert!(!forgotten.contains(&key(BRUNO)), "a person the events before a checkpoint hold is not forgotten");
         assert_eq!((places(&read, ANNA), places(&read, BRUNO)), ((vec![], vec![2]), (vec![], vec![5])));
         let fifth = vec![format!("log:5:{}", Value::Id([7; 16]).key())];
         assert_eq!(said(&read.log(), 0), [(key(ANNA), vec!["log:2".to_string()]), (key(BRUNO), fifth)]);

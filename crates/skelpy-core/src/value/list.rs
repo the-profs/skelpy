@@ -52,12 +52,8 @@ pub struct RowKey(u64);
 
 // FNV-1a over the bytes of a key, after a byte for its kind: the same on every machine.
 fn hashed(kind: u8, bytes: &[u8]) -> u64 {
-    let mut hash: u64 = 0xcbf2_9ce4_8422_2325;
-    for byte in std::iter::once(&kind).chain(bytes) {
-        hash ^= u64::from(*byte);
-        hash = hash.wrapping_mul(0x0100_0000_01b3);
-    }
-    hash
+    let step = |hash: u64, byte: u8| (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
+    bytes.iter().fold(step(0xcbf2_9ce4_8422_2325, kind), |hash, byte| step(hash, *byte))
 }
 
 impl RowKey {
@@ -665,6 +661,12 @@ impl List {
         self.0.rows.iter().map(|(_, value)| value)
     }
 
+    /// The rows with the slot each is in, in their order.
+    #[must_use]
+    pub fn rows(&self) -> impl ExactSizeIterator<Item = (Slot, &Value)> {
+        self.0.rows.iter().map(|(number, row)| (Slot(*number), row))
+    }
+
     /// The values in order, a run of them at a time, each a slice: a loop over every row runs as fast as over one.
     pub fn runs(&self) -> impl Iterator<Item = &[Value]> {
         self.0.rows.leaves()
@@ -852,38 +854,34 @@ impl List {
 
     /// This list with the rows in some slots replaced, each in its place as `set` replaces one, a slot given twice
     /// holding the value given last. The indexes are carried to the list made: a list of the state is found in, and
-    /// read in each order, as before. Where no index of a field or of an order was made of the list, the rows are put
-    /// in a copy of its own that shares with it what holds none of them, so a node of the list is made again once
-    /// however many of its rows change, as when what a log holds of people is sealed or opened, or a person is
-    /// forgotten; with one of those indexes each row costs its path, as it does replaced alone.
+    /// read in each order, as before. Where no index of a field or of an order was made of the list, a list nothing
+    /// else holds is changed where it is, and of one that is shared the rows are put in a copy of its own that shares
+    /// with it what holds none of them, so a node of the list is made again once however many of its rows change, as
+    /// when what a log holds of people is sealed or opened, or a person is forgotten; with one of those indexes each
+    /// row costs its path, as it does replaced alone.
     #[must_use]
-    pub fn set_each(&self, changed: Vec<(Slot, Value)>) -> List {
+    pub fn set_each(self, changed: Vec<(Slot, Value)>) -> List {
         let made = |lock: Option<bool>| lock.unwrap_or(false);
         let by_field =
             made(self.0.fields.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()));
         let in_order =
             made(self.0.orders.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()));
         if by_field || in_order {
-            return changed.into_iter().fold(self.clone(), |list, (slot, value)| list.set(slot, value));
+            return changed.into_iter().fold(self, |list, (slot, value)| list.set(slot, value));
         }
-        let mut rows = self.0.rows.clone();
-        let mut index = self.0.index.get().cloned();
+        let (mut rows, mut index, walked) = match Arc::try_unwrap(self.0) {
+            Ok(own) => (own.rows, own.index.into_inner(), own.walked.into_inner()),
+            Err(shared) => (shared.rows.clone(), shared.index.get().cloned(), shared.walked.load(Ordering::Relaxed)),
+        };
         for (slot, value) in changed {
             if let Some(index) = &mut index {
                 *index = carried_keys(index, slot.0, rows.get(&slot.0), Some(&value));
             }
             rows.put(slot.0, value);
         }
-        List::with_indexes(rows, index, None, None).walked_as(self)
-    }
-
-    /// This list with the rows at some places replaced, as `set_each` replaces those in their slots; none when a place
-    /// is not one of the list.
-    #[must_use]
-    pub fn with_rows(&self, changed: Vec<(usize, Value)>) -> Option<List> {
-        let slots: Option<Vec<(Slot, Value)>> =
-            changed.into_iter().map(|(at, value)| Some((self.slot_at(at)?, value))).collect();
-        Some(self.set_each(slots?))
+        let list = List::with_indexes(rows, index, None, None);
+        list.0.walked.store(walked, Ordering::Relaxed);
+        list
     }
 
     /// This list with the value at a place replaced, where it has one: one nothing else holds, and that no index was made
@@ -1252,7 +1250,7 @@ impl<'a> IntoIterator for &'a List {
 
 #[cfg(test)]
 mod tests {
-    use super::{END, Joined, List, STEP, Tree, same_row, shared_ends};
+    use super::{END, Joined, List, STEP, Slot, Tree, same_row, shared_ends};
     use crate::value::{Rec, Value};
 
     fn row(id: i64, n: i64) -> Value {
@@ -1306,7 +1304,10 @@ mod tests {
                     one_by_one = one_by_one.set(one_by_one.slot_at(*at).expect("a slot"), value.clone());
                 }
                 let count = changed.len();
-                let together = list.with_rows(changed).expect("each place is one of the list");
+                let slots = |list: &List, changed: Vec<(usize, Value)>| -> Vec<(Slot, Value)> {
+                    changed.into_iter().map(|(at, value)| (list.slot_at(at).expect("a slot"), value)).collect()
+                };
+                let together = list.clone().set_each(slots(&list, changed));
                 assert_eq!(together, one_by_one);
                 // The list changed is the one it was, and the one made differs from it by the rows given alone.
                 assert_eq!(list.to_vec(), before);
@@ -1327,18 +1328,24 @@ mod tests {
             // A place given twice holds the value given last, few or many the places, and a row given another key is
             // found by it, and no more by the one it had.
             for many in [2, 300] {
-                let twice: Vec<(usize, Value)> = (0..many).flat_map(|at| [(at, row(0, 1)), (at, row(0, 2))]).collect();
-                let together = list.with_rows(twice).expect("each place is one of the list");
+                let slot = |at: usize| list.slot_at(at).expect("a slot");
+                let twice: Vec<(Slot, Value)> =
+                    (0..many).flat_map(|at| [(slot(at), row(0, 1)), (slot(at), row(0, 2))]).collect();
+                let together = list.clone().set_each(twice);
                 assert!((0..many).all(|at| together.to_vec()[at] == row(0, 2)));
                 assert_eq!(together.to_vec()[many..], before[many..]);
                 assert_eq!(together.find_all(&Value::Int(0)).len(), many);
                 assert!(together.find(&Value::Int(1)).is_none() && together.find(&Value::Int(499)).is_some());
             }
-            // A place that is none of the list gives no list, few or many the places, and leaves the list as it was.
-            assert!(list.with_rows(vec![(500, row(500, 0))]).is_none());
-            let past: Vec<(usize, Value)> = (300..501).map(|at| (at, row(0, 0))).collect();
-            assert!(list.with_rows(past).is_none());
             assert_eq!(list.to_vec(), before);
+            // A list nothing else holds, and that no index of a field or of an order was made of, is changed where it
+            // is: the rows it had are the ones it has, the row given among them, and it keeps the index of its keys.
+            let place = |list: &List| list.runs().next().map(<[Value]>::as_ptr);
+            let (was, slot) = (place(&list), list.slot_at(7).expect("a slot"));
+            let alone = list.set_each(vec![(slot, row(7, 5))]);
+            assert_eq!((place(&alone) == was, alone.0.index.get().is_some()), (!indexed, keyed));
+            assert_eq!((alone.len(), alone.get(7), alone.get(8)), (500, Some(&row(7, 5)), Some(&before[8])));
+            assert_eq!(alone.find(&Value::Int(7)), Some(slot));
         }
     }
 

@@ -17,7 +17,7 @@ const ARCHIVED: i64 = 5;
 const NEWER: i64 = 6;
 
 /// The text of a store: a line for its root, its archive when it has one, each frame after it in order, each
-/// checkpoint, each key, and each forget begun and not ended, as a case says them; or what in it does not read.
+/// checkpoint, and each key, as a case says them; or what in it does not read.
 pub fn read(folder: &Path) -> Result<String, String> {
     let (keys, keys_of) = keys(&folder.join("keys"))?;
     let mut out = String::new();
@@ -49,7 +49,7 @@ pub fn read(folder: &Path) -> Result<String, String> {
         }
     }
     let anchor = anchor(&root)?;
-    // Each device by the hash of its token, never the token, and each person forgotten by their `Id`.
+    // Each device by the hash of its token, never the token.
     if let Some(Value::Rec(_, accounts)) = root.field("accounts") {
         for (hash, id) in accounts {
             if hash.len() != 64 || !hash.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f')) {
@@ -60,12 +60,7 @@ pub fn read(folder: &Path) -> Result<String, String> {
             }
         }
     }
-    if let Some(Value::List(people)) = root.field("forgotten")
-        && let Some(person) =
-            people.iter().find(|person| !matches!(person, Value::Text(hex) if is_subject(hex) && !hex.contains('@')))
-    {
-        return Err(format!("root: {} is forgotten, and is not an Id", person.text()));
-    }
+    forgot(&root, "root")?;
     let salt = salt(&root)?;
     let mut reader =
         Events { keys: &keys, seq: 0, time: i64::MIN, frames: 0, gap: false, removed: false, newer: false };
@@ -94,7 +89,6 @@ pub fn read(folder: &Path) -> Result<String, String> {
     for (subject, _) in sorted_keys(&keys) {
         let _ = writeln!(out, "key {subject}");
     }
-    forgets(&folder.join("forgets"), &mut out)?;
     Ok(out)
 }
 
@@ -107,7 +101,9 @@ fn framed<'a>(bytes: &'a [u8], magic: [u8; 4], what: &str) -> Result<&'a [u8], S
 
 // One frame at the start of the bytes, summed with the salt when there is one: its value, a record, and its length.
 fn frame(bytes: &[u8], salt: Option<&[u8; 16]>) -> Result<(Value, usize), Cut> {
-    let (value, length) = any_frame(bytes, salt)?;
+    let Some(length) = bytes.get(..4) else { return Err(Cut::Short) };
+    let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize;
+    let (value, length) = sized_frame(bytes, length, salt)?;
     if !matches!(value, Value::Rec(None, _)) {
         return Err(Cut::Wrong("its value is not a record".to_string()));
     }
@@ -129,13 +125,6 @@ fn log_frame(bytes: &[u8], salt: &[u8; 16], marked: bool) -> Result<(Value, usiz
         return Err(Cut::Wrong("its value is not a record".to_string()));
     }
     Ok((value, length, first))
-}
-
-// One frame whose value may be other than a record, as the forgets begun are a list.
-fn any_frame(bytes: &[u8], salt: Option<&[u8; 16]>) -> Result<(Value, usize), Cut> {
-    let Some(length) = bytes.get(..4) else { return Err(Cut::Short) };
-    let length = u32::from_le_bytes([length[0], length[1], length[2], length[3]]) as usize;
-    sized_frame(bytes, length, salt)
 }
 
 // The frame at the start of the bytes whose value takes this many of them: its sum is of the salt, when there is one,
@@ -781,28 +770,8 @@ fn checkpoints(
         if last > frames || event_seq > seq {
             return Err(format!("{name}: a checkpoint of frame {last}, event {event}, which the log does not have"));
         }
+        forgot(&value, name)?;
         let _ = writeln!(out, "{word}checkpoint of frame {last}, event {event}");
-    }
-    Ok(())
-}
-
-// The forgets begun and not ended, each `{subject, seq}`.
-fn forgets(path: &Path, out: &mut String) -> Result<(), String> {
-    let Ok(bytes) = std::fs::read(path) else { return Ok(()) };
-    let (value, length) =
-        any_frame(framed(&bytes, *b"SKF1", "forgets")?, None).map_err(|why| format!("forgets: {why}"))?;
-    if 4 + length != bytes.len() {
-        return Err("forgets: bytes after its frame".to_string());
-    }
-    let Value::List(items) = &value else { return Err("forgets: not a list".to_string()) };
-    for item in items {
-        sorted(item, "forgets")?;
-        match (text_field(item, "subject"), int_field(item, "seq")) {
-            (Some(subject), Some(seq)) if is_subject(subject) => {
-                let _ = writeln!(out, "forget {subject} at event {seq}");
-            }
-            _ => return Err(format!("forgets: {} is not a subject and its event", item.text())),
-        }
     }
     Ok(())
 }
@@ -919,6 +888,35 @@ fn sorted(value: &Value, what: &str) -> Result<(), String> {
     let Value::Rec(None, fields) = value else { return Err(format!("{what}: not a record")) };
     if let Some(pair) = fields.windows(2).find(|pair| pair[0].0 >= pair[1].0) {
         return Err(format!("{what}: its field {} before {}", pair[0].0, pair[1].0));
+    }
+    Ok(())
+}
+
+// Whom a root or a checkpoint says the log forgot, `forgotten` those not found in it since and `returned` those who
+// were: each person once, by their `Id`, with the event of their last forget, which is one the holder is of or after.
+// One that names the forgotten alone was written before a forget was said with its event, and says its own.
+fn forgot(holder: &Value, what: &str) -> Result<(), String> {
+    let seq = int_field(holder, "seq").unwrap_or(0);
+    let mut people: Vec<&str> = Vec::new();
+    for (field, alone) in [("forgotten", true), ("returned", false)] {
+        let Some(Value::List(said)) = holder.field(field) else { continue };
+        for one in said {
+            let person = match one {
+                Value::Text(person) if alone => person,
+                Value::List(pair) => match pair.as_slice() {
+                    [Value::Text(person), Value::Int(event)] if (0..=seq).contains(event) => person,
+                    _ => return Err(format!("{what}: {field} holds {}, and it is of event {seq}", one.text())),
+                },
+                _ => return Err(format!("{what}: {field} holds {}, which is no person and event", one.text())),
+            };
+            if !is_subject(person) || person.contains('@') {
+                return Err(format!("{what}: {person} is {field}, and is not an Id"));
+            }
+            if people.contains(&person.as_str()) {
+                return Err(format!("{what}: {person} is said forgotten twice"));
+            }
+            people.push(person);
+        }
     }
     Ok(())
 }
@@ -1311,6 +1309,31 @@ mod tests {
             assert_eq!(read(&folder).err().as_deref(), wrong);
         }
         std::fs::remove_dir_all(folder).unwrap();
+    }
+
+    #[test]
+    fn the_forgotten_are_each_said_once_by_their_id_with_an_event_the_holder_has() {
+        let (anna, bruno) = ("0123456789abcdef0123456789abcdef", "fedcba9876543210fedcba9876543210");
+        let said = |fields: &str| {
+            let bytes = value::bytes_of(&format!("{{{fields}, seq: 7}}")).unwrap();
+            forgot(&value::decode(&bytes).unwrap(), "root")
+        };
+        assert_eq!(said(&format!("forgotten: [[\"{anna}\", 7]], returned: [[\"{bruno}\", 0]]")), Ok(()));
+        // One that names the forgotten alone, as a build before wrote it.
+        assert_eq!(said(&format!("forgotten: [\"{anna}\", \"{bruno}\"]")), Ok(()));
+        for (fields, wrong) in [
+            (format!("forgotten: [[\"{anna}\", 8]]"), "and it is of event 7"),
+            (format!("forgotten: [[\"{anna}\", -1]]"), "and it is of event 7"),
+            (format!("forgotten: [[\"{anna}\"]]"), "and it is of event 7"),
+            (format!("forgotten: [[\"{anna}\", 2]], returned: [\"{bruno}\"]"), "which is no person and event"),
+            (format!("forgotten: [[\"{anna}\", 2]], returned: [[\"{anna}\", 2]]"), "is said forgotten twice"),
+            (format!("forgotten: [[\"{anna}\", 2], [\"{anna}\", 3]]"), "is said forgotten twice"),
+            (format!("forgotten: [[\"{anna}@1700000000000\", 2]]"), "and is not an Id"),
+            ("forgotten: [[\"anna\", 2]]".to_string(), "and is not an Id"),
+        ] {
+            let told = said(&fields).unwrap_err();
+            assert!(told.starts_with("root: ") && told.ends_with(wrong), "{fields}: {told}");
+        }
     }
 
     #[test]

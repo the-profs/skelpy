@@ -7,7 +7,6 @@
 
 use super::tenant::Given;
 use super::{Outcome, World};
-use crate::log::keys::person_of;
 use skelpy_core::check::program::Program;
 use skelpy_core::hash::{Hash, same, sha256_hex};
 use skelpy_core::log::event::{Event, Logged, in_time};
@@ -405,7 +404,7 @@ impl World {
     #[must_use]
     pub fn holds_data_of(&self, id: &Value) -> bool {
         let key = id.key();
-        self.st.marks.holds(&key) || self.keys.subjects().into_iter().any(|subject| person_of(subject) == key)
+        self.st.marks.holds(&key) || !self.keys.held_of(&key).is_empty()
     }
 
     /// Who has not yet said they deleted a person this log forgot: each service that is sent people's data, by its name,

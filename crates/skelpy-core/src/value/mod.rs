@@ -21,7 +21,7 @@ pub mod tree;
 use func::Func;
 pub use held::Held;
 use key::{Key, map_of, set_of};
-use list::List;
+use list::{List, Slot};
 use number::{Decimal, Fixed, Float, Number};
 pub use rec::{Rec, Shape};
 pub use text::Text;
@@ -511,7 +511,7 @@ impl Value {
 
     /// The value with each value it holds, in a list, a record, a tag, `some`, `ok`, `err`, or a person's value, changed as
     /// `change` says, or none when `change` changes none of them: what it did not change is shared with this value, and a
-    /// list is changed at the rows that change (`List::with_rows`).
+    /// list is changed at the rows that change (`List::set_each`).
     #[must_use]
     pub fn map_changed(&self, change: &mut impl FnMut(&Value) -> Option<Value>) -> Option<Value> {
         // The values of what holds a few in order, with those that change, or none when none does.
@@ -526,16 +526,16 @@ impl Value {
         }
         match self {
             Value::List(items) => {
-                let mut changed: Vec<(usize, Value)> = Vec::new();
-                for (at, item) in items.iter().enumerate() {
+                let mut changed: Vec<(Slot, Value)> = Vec::new();
+                for (slot, item) in items.rows() {
                     if let Some(next) = change(item) {
-                        changed.push((at, next));
+                        changed.push((slot, next));
                     }
                 }
                 if changed.is_empty() {
                     return None;
                 }
-                Some(Value::List(items.with_rows(changed)?))
+                Some(Value::List(items.clone().set_each(changed)))
             }
             Value::Rec(rec) => few(rec.values(), change).map(|values| Value::Rec(rec.with_values(values.into_iter()))),
             Value::Held(held) => {
@@ -898,12 +898,13 @@ impl Value {
     /// The `Id` that 32 hex digits write, in small letters or capitals, or none for a text that is not them.
     #[must_use]
     pub fn id_of_hex(text: &str) -> Option<Value> {
-        if text.len() != 32 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        if text.len() != 32 {
             return None;
         }
+        let digit = |byte: u8| char::from(byte).to_digit(16);
         let mut bytes = [0; 16];
-        for (at, byte) in bytes.iter_mut().enumerate() {
-            *byte = u8::from_str_radix(&text[at * 2..at * 2 + 2], 16).ok()?;
+        for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
+            *byte = u8::try_from(digit(pair[0])? * 16 + digit(pair[1])?).ok()?;
         }
         Some(Value::Id(bytes))
     }

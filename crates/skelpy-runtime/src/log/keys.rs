@@ -13,7 +13,7 @@ use skelpy_core::log::event::int_of;
 use skelpy_core::log::sqlite::{Database, Unread};
 use skelpy_core::map::Map;
 use skelpy_core::value::codec::Seals;
-use skelpy_core::value::personal::people_of;
+use skelpy_core::value::personal::{Forgotten, people_of};
 use skelpy_core::value::{Locked, Personal, Value};
 
 use std::collections::HashMap;
@@ -237,21 +237,37 @@ impl Keys {
         self.get(subject)
     }
 
-    /// The keys of people forgotten deleted, with the keys of their values kept for a time.
-    pub fn drop_people(&mut self, people: &[String]) {
-        self.let_go(|subject| people.iter().any(|gone| gone == person_of(subject)));
+    /// The subjects of a person that have a key, their own and theirs for each day a value is kept until: found each by
+    /// its name, whatever number of keys there are.
+    #[must_use]
+    pub fn held_of(&self, person: &str) -> Vec<String> {
+        let days = self.days.keys().map(|day| format!("{person}@{day}"));
+        std::iter::once(person.to_string()).chain(days).filter(|subject| self.key(subject).is_some()).collect()
     }
 
-    /// The subjects of the people among these, forgotten by the event `by`, whose keys were made before it: of a file of
-    /// keys kept from before their forget, and put back. The key of one who came back was made after it, and 0 is what
-    /// a build that did not say when it made a key left.
+    /// The keys of people forgotten deleted, with the keys of their values kept for a time.
+    pub fn drop_people(&mut self, people: &[String]) {
+        let went = people.iter().flat_map(|person| self.held_of(person)).collect();
+        self.let_go(went);
+    }
+
+    /// The subjects whose keys were made up to the event of their person's last forget, as the log says it of each:
+    /// those a stop left of a forget, between its event and its keys, and those of a file of keys kept from before a
+    /// forget and put back. A key made for the person since says a later event, whether they came back with it or a
+    /// call that committed nothing made it, and 0 is what a build that did not say when it made a key left.
     #[must_use]
-    pub fn from_before(&self, forgotten: &[String], by: i64) -> Vec<String> {
-        let back = |(subject, key): (&String, &Key)| {
-            let old = (1..=by).contains(&key.from) && forgotten.iter().any(|person| person == person_of(subject));
-            old.then(|| subject.clone())
+    pub fn from_before(&self, forgot: &Forgotten) -> Vec<String> {
+        let old = |(subject, key): (&String, &Key)| {
+            let by = forgot.last(person_of(subject))?;
+            (1..=by).contains(&key.from).then(|| subject.clone())
         };
-        if forgotten.is_empty() { Vec::new() } else { self.all().filter_map(back).collect() }
+        if forgot.is_empty() { Vec::new() } else { self.all().filter_map(old).collect() }
+    }
+
+    /// Whether a key does not say when it was made, as a build before format 6 left it.
+    #[must_use]
+    pub fn any_undated(&self) -> bool {
+        self.all().any(|(_, key)| key.from == 0)
     }
 
     /// The keys of the days that ended by `now` deleted: what the program kept for a time with them is gone, and what of
@@ -262,7 +278,9 @@ impl Keys {
         if self.next_day().is_none_or(|day| day > now) {
             return;
         }
-        self.let_go(|subject| day_of(subject).is_some_and(|day| day <= now));
+        let ended = |subject: &&String| day_of(subject).is_some_and(|day| day <= now);
+        let went = self.all().map(|(subject, _)| subject).filter(ended).cloned().collect();
+        self.let_go(went);
     }
 
     // The key of a subject taken away, and nothing said of it: another takes its place.
@@ -274,10 +292,8 @@ impl Keys {
         }
     }
 
-    // The keys of the subjects that go deleted, with what was worked out of them, and kept to be deleted on disk.
-    fn let_go(&mut self, goes: impl Fn(&str) -> bool) {
-        let went: Vec<String> =
-            self.all().map(|(subject, _)| subject).filter(|subject| goes(subject)).cloned().collect();
+    // The keys of these subjects deleted, with what was worked out of them, and kept to be deleted on disk.
+    fn let_go(&mut self, went: Vec<String>) {
         self.change(went.iter().map(|subject| (subject.clone(), None)));
         let sealers = self.sealers.get_mut().unwrap_or_else(PoisonError::into_inner);
         for subject in &went {
@@ -300,7 +316,7 @@ impl Keys {
         !self.gone.is_empty()
     }
 
-    /// The subjects whose keys were made since this was last asked, each once.
+    /// The subjects whose keys were made since this was last asked, or say another event since, each once.
     pub fn take_fresh(&mut self) -> Vec<String> {
         std::mem::take(&mut self.fresh)
     }
@@ -320,7 +336,7 @@ impl Keys {
             (key.from > last + 1).then(|| (subject.clone(), Some(Key { hex: key.hex.clone(), from: last + 1 })))
         };
         let changed: Vec<(String, Option<Key>)> = self.all().filter_map(later).collect();
-        let subjects = changed.iter().map(|(subject, _)| subject.clone()).collect();
+        let subjects: Vec<String> = changed.iter().map(|(subject, _)| subject.clone()).collect();
         self.change(changed);
         subjects
     }
@@ -668,6 +684,55 @@ mod tests {
         assert!(keys.since.is_empty() && Arc::ptr_eq(&keys.by_subject, &again.by_subject));
         assert_eq!(again.subjects(), [anna.as_str(), bruno.as_str()]);
         assert_eq!((again.from(&anna), keys.by_subject.len(), again.get(&kept), again.get(&carla)), (4, 2, None, None));
+    }
+
+    #[test]
+    fn the_keys_of_a_person_are_found_by_their_names_and_those_a_forget_left_by_the_event_each_says() {
+        let mut keys = Keys::seeded("a world");
+        let (anna, bruno, carla) = ("a".repeat(32), "b".repeat(32), "c".repeat(32));
+        let day = |person: &str, days: i64| format!("{person}@{}", days * DAY);
+        // A person's own key and theirs of each day a value of theirs is kept until, among those of many others.
+        keys.make(&anna, 3);
+        keys.make(&day(&anna, 5), 4);
+        keys.make(&day(&anna, 9), 8);
+        keys.make(&bruno, 6);
+        keys.make(&day(&carla, 5), 7);
+        for other in 0..300 {
+            keys.make(&format!("{other:032x}"), 2);
+        }
+        let mut hers = keys.held_of(&anna);
+        hers.sort();
+        assert_eq!(hers, [anna.clone(), day(&anna, 5), day(&anna, 9)]);
+        assert_eq!(keys.held_of(&carla), [day(&carla, 5)]);
+        assert!(keys.held_of(&"d".repeat(32)).is_empty());
+        // Those made up to the event of each one's last forget: of anna the seventh, so the key of the ninth day, made
+        // for the eighth, is one she was given since, as is every key of hers whether or not she was found again; of
+        // bruno the fifth, before his was made.
+        for back in [false, true] {
+            let mut forgot = Forgotten::default();
+            forgot.said(&anna, 7, back);
+            forgot.said(&bruno, 5, false);
+            forgot.said(&"e".repeat(32), 9, false);
+            let mut old = keys.from_before(&forgot);
+            old.sort();
+            assert_eq!(old, [anna.clone(), day(&anna, 5)]);
+        }
+        assert!(keys.from_before(&Forgotten::default()).is_empty());
+        // A forget lets go of every key of its person, and of no other's.
+        keys.take_fresh();
+        keys.drop_people(&[anna.clone(), "d".repeat(32)]);
+        let mut gone = keys.take_gone();
+        gone.sort();
+        assert_eq!(gone, [anna.clone(), day(&anna, 5), day(&anna, 9)]);
+        assert!(keys.held_of(&anna).is_empty() && keys.subjects().len() == 302);
+        // Forgotten by the ninth event, she is made a key by a call that commits nothing, for the tenth: it is none
+        // her forget left, whenever she comes back with it.
+        keys.make(&anna, 10);
+        let mut forgot = Forgotten::default();
+        forgot.said(&anna, 9, false);
+        assert!(keys.from_before(&forgot).is_empty());
+        forgot.said(&anna, 10, false);
+        assert_eq!(keys.from_before(&forgot), std::slice::from_ref(&anna), "a key of the forget's own event is");
     }
 
     #[test]

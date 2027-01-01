@@ -166,8 +166,6 @@ impl World {
         for (name, id) in &self.st.gates {
             gate_ids.insert(&**name, id.clone());
         }
-        let mut forget_done: Vec<String> = self.st.forget_done.iter().cloned().collect();
-        forget_done.sort_unstable();
         let mut sent = Ordered::default();
         for (name, keys) in self.sent.entries() {
             sent.insert(name, keys);
@@ -183,7 +181,7 @@ impl World {
             accounts: account_ids,
             gate_ids,
             legacy_keys: Ordered::default(),
-            forget_done,
+            forgotten: self.st.forget_done.clone(),
             pending: self.st.pending.iter().map(|(_, job)| job.clone()).collect(),
             outbox: self.st.outbox.iter().map(|(_, job)| job.clone()).collect(),
             sent,

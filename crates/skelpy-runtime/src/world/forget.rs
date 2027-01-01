@@ -8,8 +8,9 @@ use super::{LogWork, State, World};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::{Crossing, ERASE, record};
 use skelpy_core::log::items::parts;
+use skelpy_core::map::Map;
 use skelpy_core::value::Value;
-use skelpy_core::value::list::List;
+use skelpy_core::value::list::{List, Slot};
 use skelpy_core::value::personal::{clear_ended, holds_personal, redact};
 use std::collections::BTreeSet;
 
@@ -250,9 +251,9 @@ impl World {
         for id in ids {
             for place in self.st.marks.held(&id.key()) {
                 let Some(rest) = place.strip_prefix("name:") else { continue };
-                let name = rest.split(':').next().unwrap_or(rest).to_string();
-                if !names.contains(&name) {
-                    names.push(name);
+                let name = rest.split(':').next().unwrap_or(rest);
+                if !names.iter().any(|seen| seen == name) {
+                    names.push(name.to_string());
                 }
             }
         }
@@ -260,11 +261,11 @@ impl World {
     }
 
     // The people of a commit cleared where the index says their marks are, and only there.
-    pub(crate) fn apply_forgets(&mut self, ids: &[Value]) -> Vec<String> {
+    pub(crate) fn apply_forgets(&mut self, ids: &[Value], seq: i64) -> Vec<String> {
         let names = self.marked_names(ids);
         let subjects: Vec<String> = ids.iter().map(Value::key).collect();
         for id in ids {
-            self.redact_id(id);
+            self.redact_id(id, seq);
         }
         self.end_calls_of(ids);
         self.let_go_of_rows();
@@ -292,14 +293,13 @@ impl World {
         self.let_go_of_rows();
     }
 
-    fn redact_id(&mut self, id: &Value) {
+    fn redact_id(&mut self, id: &Value, seq: i64) {
         let key = id.key();
-        let places: Vec<String> = self.st.marks.held(&key).map(str::to_string).collect();
-        let named = |prefix: &str| -> Vec<String> {
-            places.iter().filter_map(|place| place.strip_prefix(prefix)).map(str::to_string).collect()
-        };
-        let walk = |value: &Value| redact(value.clone(), id);
         let seqs: Vec<i64> = self.st.marks.events(&key).collect();
+        // Nothing of theirs is said to be anywhere from here on: the places are cleared below.
+        let places = self.st.marks.forget(&key);
+        let named = |prefix: &'static str| places.iter().filter_map(move |place| place.strip_prefix(prefix));
+        let walk = |value: &Value| redact(value.clone(), id);
         for seq in seqs {
             self.redacted.push(seq);
             // An event the world let go of is on the store alone, sealed with the keys that go.
@@ -308,11 +308,11 @@ impl World {
             }
         }
         // A place in the state is the collection, and the row after it when the marks sit in a row.
-        let mut held: Vec<(String, Option<Vec<String>>)> = Vec::new();
+        let mut held: Vec<(&str, Option<Vec<&str>>)> = Vec::new();
         for place in named("name:") {
             let (name, row) = match place.split_once(':') {
-                Some((name, row)) => (name.to_string(), Some(row.to_string())),
-                None => (place.clone(), None),
+                Some((name, row)) => (name, Some(row)),
+                None => (place, None),
             };
             match held.iter_mut().find(|(seen, _)| *seen == name) {
                 Some((_, rows)) => match (rows.as_mut(), row) {
@@ -323,18 +323,18 @@ impl World {
             }
         }
         for (name, rows) in held {
-            let Some(&at) = self.c.shared_at.get(name.as_str()) else { continue };
-            let value = &self.st.shared[at];
-            let cleared = match (value, rows) {
-                (Value::List(list), Some(rows)) => redact_rows(list, &rows, id),
-                _ => walk(value),
-            };
-            self.st.shared[at] = cleared;
+            let Some(&at) = self.c.shared_at.get(name) else { continue };
+            // Taken out of the state, and what was kept of it let go of, so a list nothing else holds is cleared
+            // where it is.
             self.st.keyed[at] = None;
+            let value = std::mem::replace(&mut self.st.shared[at], Value::None);
+            self.st.shared[at] = match (value, rows) {
+                (Value::List(list), Some(rows)) => redact_rows(list, &rows, id),
+                (value, _) => redact(value, id),
+            };
         }
         // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
-        let sent = named("msg:");
-        for place in &sent {
+        for place in named("msg:") {
             let ends = place.char_indices().filter(|(_, c)| *c == ':').map(|(at, _)| at).chain([place.len()]);
             for end in ends {
                 for job in self.st.outbox.with_key(&place[..end]) {
@@ -343,35 +343,47 @@ impl World {
             }
         }
         self.st.pending.change_args(&mut |arg| holds_personal(arg).then(|| walk(arg)));
-        self.st.marks.forget(&key);
-        self.st.forget_done.insert(key);
+        self.st.forget_done.said(&key, seq, false);
         self.st.outbox.take_changes();
     }
 }
 
 /// The rows of a collection the places name cleared of a person, and no other row. A row id may hold a colon itself,
-/// so each stretch of a place that ends at a colon is tried as the id. When a place names no row, the whole list is
-/// cleared.
-fn redact_rows(list: &List, places: &[String], id: &Value) -> Value {
-    let whole = || redact(Value::List(list.clone()), id);
+/// so each stretch of a place that ends at a colon is tried as the id, and the place whole. A row whose id is an
+/// identity is found through the list's index. Every other is found by how its id is shown, all of them in one
+/// reading of the list, however many they are. When a place names no row, the whole list is cleared.
+fn redact_rows(list: List, places: &[&str], id: &Value) -> Value {
     // A person in a good part of the rows of a list: each row is looked at once, which costs less than finding
     // theirs one after another does.
     if places.len().saturating_mul(MANY_OF) >= list.len() {
-        return whole();
+        return redact(Value::List(list), id);
     }
-    let mut hits: Vec<skelpy_core::value::list::Slot> = Vec::new();
-    for place in places {
-        let parts: Vec<&str> = place.split(':').collect();
-        let mut found = false;
-        for n in 1..=parts.len() {
-            let prefix = parts[..n].join(":");
-            let named = rows_named(list, &prefix);
-            found |= !named.is_empty();
-            hits.extend(named);
+    let mut hits: Vec<Slot> = Vec::new();
+    let mut found = vec![false; places.len()];
+    let mut shown: Map<&str, Vec<usize>> = Map::default();
+    for (at, place) in places.iter().enumerate() {
+        for stretch in place.match_indices(':').map(|(end, _)| &place[..end]).chain([*place]) {
+            match Value::id_of_hex(stretch) {
+                Some(row) => {
+                    let before = hits.len();
+                    hits.extend(list.find_all(&row));
+                    found[at] |= hits.len() > before;
+                }
+                None => shown.entry(stretch).or_default().push(at),
+            }
         }
-        if !found {
-            return whole();
+    }
+    if !shown.is_empty() {
+        for (slot, row) in list.rows() {
+            let Some(of) = row.field("id").and_then(|id| shown.get(id.reveal().key().as_str())) else { continue };
+            hits.push(slot);
+            for place in of {
+                found[*place] = true;
+            }
         }
+    }
+    if found.contains(&false) {
+        return redact(Value::List(list), id);
     }
     // Each row once, however many places name it: a person may hold as many rows as a list has.
     hits.sort_unstable();
@@ -384,21 +396,70 @@ fn redact_rows(list: &List, places: &[String], id: &Value) -> Value {
 // (`redact_rows`): finding a row by its name costs what reading some sixty does.
 const MANY_OF: usize = 64;
 
-/// The rows whose `id` is written as a place says: an identity by its hex, found through the list's index, and any
-/// other key by how it is shown.
-fn rows_named(list: &List, text: &str) -> Vec<skelpy_core::value::list::Slot> {
-    if let Some(id) = Value::id_of_hex(text) {
-        return list.find_all(&id);
-    }
-    list.iter()
-        .enumerate()
-        .filter(|(_, row)| row.field("id").is_some_and(|id| id.reveal().key() == text))
-        .filter_map(|(at, _)| list.slot_at(at))
-        .collect()
-}
-
 /// The services a forget asks to delete a person: each that says how, and that the program sends to.
 pub fn erasing_services(prog: &Program) -> impl Iterator<Item = &skelpy_core::syntax::ast::Secret> {
     prog.secrets()
         .filter(|secret| secret.forget_path.is_some() && prog.sends.iter().any(|send| send.system == secret.name))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skelpy_core::value::Personal;
+    use std::sync::Arc;
+
+    const ANNA: [u8; 16] = [1; 16];
+
+    fn hers(text: &str) -> Value {
+        let subject = Value::Id(ANNA);
+        Value::Personal(Arc::new(Personal { subject, value: Value::text(text), until: None, readers: Vec::new() }))
+    }
+
+    fn row(id: Value, body: Value) -> Value {
+        record(vec![("id", id), ("body", body)])
+    }
+
+    // Few of the rows of a long list are a person's, so they are found one by one and the list is not read whole
+    // (`MANY_OF`). A row known by a text or a number is found by how its id is shown, and only the rows named change.
+    #[test]
+    fn the_rows_a_place_names_by_an_id_that_is_no_identity_are_cleared_and_no_other() {
+        let body = |n: usize| if n == 7 || n == 150 { hers("a line of anna") } else { Value::text("a line of anyone") };
+        let rows: Vec<Value> = (0..200).map(|n| row(Value::text(format!("row-{n}").as_str()), body(n))).collect();
+        let before = rows.clone();
+        let Value::List(cleared) = redact_rows(rows.into(), &["row-7", "row-150"], &Value::Id(ANNA)) else {
+            panic!("a list")
+        };
+        for (n, (now, was)) in cleared.iter().zip(&before).enumerate() {
+            if n == 7 || n == 150 {
+                assert_eq!(now.field("body"), Some(&Value::Forgotten), "row {n}");
+            } else {
+                assert_eq!(now, was, "row {n}");
+            }
+        }
+    }
+
+    // A place names the rows down to a value by their ids, and a list may hold its rows a level down, in lists of
+    // their own: the row a place names is then no row of the list itself. Nothing of the person is left for that.
+    #[test]
+    fn a_place_that_names_no_row_of_a_list_has_the_whole_list_cleared() {
+        let within = Value::Id([9; 16]);
+        let shelf = |n: usize| {
+            let kept = if n == 40 { hers("a line of anna") } else { Value::text("a line of anyone") };
+            Value::List(vec![row(if n == 40 { within.clone() } else { Value::Int(0) }, kept)].into())
+        };
+        let shelves: Vec<Value> = (0..100).map(shelf).collect();
+        let place = within.key();
+        let Value::List(cleared) = redact_rows(shelves.into(), &[place.as_str()], &Value::Id(ANNA)) else {
+            panic!("a list")
+        };
+        let bodies: Vec<Value> = cleared
+            .iter()
+            .filter_map(|shelf| shelf.items().first().and_then(|row| row.field("body").cloned()))
+            .collect();
+        assert_eq!(bodies.len(), 100);
+        for (n, body) in bodies.iter().enumerate() {
+            let held = if n == 40 { Value::Forgotten } else { Value::text("a line of anyone") };
+            assert_eq!(*body, held, "shelf {n}");
+        }
+    }
 }

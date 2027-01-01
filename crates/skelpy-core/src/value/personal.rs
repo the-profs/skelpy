@@ -2,7 +2,7 @@
 //! `forget`, found by their person wherever they are, and sealed for a window that is not theirs.
 
 use super::{Personal, Rec, Value};
-use crate::map::Set;
+use crate::map::Map;
 use std::sync::Arc;
 
 /// A day, in milliseconds: a value kept for a time is cleared at the end of a day.
@@ -11,9 +11,11 @@ pub const DAY: i64 = 86_400_000;
 /// Whether a value of this subject is a person's: theirs, or of several people of whom they are one.
 #[must_use]
 pub fn is_of(subject: &Value, person: &Value) -> bool {
-    match subject {
-        Value::List(people) => people.iter().any(|one| one == person),
-        one => one == person,
+    match (subject, person) {
+        // One person, as nearly every subject is.
+        (Value::Id(one), Value::Id(person)) => one == person,
+        (Value::List(people), _) => people.iter().any(|one| one == person),
+        (one, _) => one == person,
     }
 }
 
@@ -235,6 +237,8 @@ pub fn redact(value: Value, person: &Value) -> Value {
 fn redacted(value: &Value, person: &Value) -> Option<Value> {
     match value {
         Value::Personal(personal) if is_of(&personal.subject, person) => Some(Value::Forgotten),
+        // What holds no other value, as most of what a row holds, is nobody's.
+        Value::Id(_) | Value::Int(_) | Value::Text(_) | Value::Bool(_) | Value::None | Value::Time(_) => None,
         other => other.map_changed(&mut |child| redacted(child, person)),
     }
 }
@@ -308,8 +312,133 @@ pub fn holds_personal(value: &Value) -> bool {
     value.any(&|item| matches!(item, Value::Personal(_) | Value::Sealed))
 }
 
-/// The people whose forget is done, by the hex of their `Id`.
-pub type Forgotten = Set<String>;
+/// Whom a log forgot, by the hex of their `Id`: each person it ever forgot, with the number of the event of their last
+/// forget, those found in it again since kept apart. A key of theirs made up to that event is one the forget left,
+/// whatever came of them after, so the event is kept for as long as the log is. A copy of it, as a checkpoint takes
+/// one of the state, shares what it holds until one of the two changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Forgotten {
+    // Those whose forget is done, and of whom the log holds nothing since.
+    now: Arc<Map<String, i64>>,
+    // Those found in the log again since their last forget.
+    back: Arc<Map<String, i64>>,
+}
+
+impl Forgotten {
+    /// Whether the log never forgot anyone.
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.now.is_empty() && self.back.is_empty()
+    }
+
+    /// Whether a person's forget is done, and nothing of them was found in the log since.
+    #[must_use]
+    pub fn contains(&self, person: &str) -> bool {
+        self.now.contains_key(person)
+    }
+
+    /// The event of a person's last forget; none of one never forgotten.
+    #[must_use]
+    pub fn last(&self, person: &str) -> Option<i64> {
+        self.now.get(person).or_else(|| self.back.get(person)).copied()
+    }
+
+    /// What something says of a person: that an event forgot them, and whether they were found again since. The last
+    /// forget said of them counts, and of that one, that they were found again when anything says so: the same is
+    /// held whatever order the root, a checkpoint, and the events of a log are asked in.
+    pub fn said(&mut self, person: &str, at: i64, back: bool) {
+        match self.last(person) {
+            Some(known) if known > at => {}
+            Some(known) if known == at => {
+                if back {
+                    self.found(person);
+                }
+            }
+            _ => {
+                for held in [&mut self.now, &mut self.back] {
+                    if held.contains_key(person) {
+                        Arc::make_mut(held).remove(person);
+                    }
+                }
+                let held = if back { &mut self.back } else { &mut self.now };
+                Arc::make_mut(held).insert(person.to_string(), at);
+            }
+        }
+    }
+
+    /// A person found in the log: whether their forget was done, which it no longer is. One whose forget is not
+    /// done, as almost everyone a log holds a value of, costs a look.
+    pub fn found(&mut self, person: &str) -> bool {
+        if !self.now.contains_key(person) {
+            return false;
+        }
+        let Some((person, at)) = Arc::make_mut(&mut self.now).remove_entry(person) else { return false };
+        Arc::make_mut(&mut self.back).insert(person, at);
+        true
+    }
+
+    /// The people whose forget is done and of whom nothing was found since, or those found again, each with the event
+    /// of their last forget, in the order of their names.
+    #[must_use]
+    pub fn people(&self, back: bool) -> Vec<(&str, i64)> {
+        let held = if back { &self.back } else { &self.now };
+        let mut people: Vec<(&str, i64)> = held.iter().map(|(person, at)| (person.as_str(), *at)).collect();
+        people.sort_unstable();
+        people
+    }
+
+    /// Those whose forget is done and of whom nothing was found since, in the order of their names.
+    #[must_use]
+    pub fn names(&self) -> Vec<String> {
+        self.people(false).into_iter().map(|(person, _)| person.to_string()).collect()
+    }
+
+    /// As a log writes one of the two, in its root and in a checkpoint: each person and their event, `[person, seq]`.
+    #[must_use]
+    pub fn value(&self, back: bool) -> Value {
+        let pair = |(person, at): (&str, i64)| Value::List(vec![Value::text(person), Value::Int(at)].into());
+        Value::List(self.people(back).into_iter().map(pair).collect())
+    }
+
+    /// What a root or a checkpoint says, in its `forgotten` and its `returned`. One written before a log said the
+    /// event of each forget names its people alone: each is taken to have been forgotten by `seq`, the event that
+    /// root or checkpoint is of.
+    pub fn said_in(&mut self, record: &Value, seq: i64) {
+        for (name, back) in [("forgotten", false), ("returned", true)] {
+            let Some(Value::List(people)) = record.field(name) else { continue };
+            for one in people.iter() {
+                match one {
+                    Value::Text(person) => self.said(person, seq, back),
+                    Value::List(pair) => {
+                        if let (Some(Value::Text(person)), Some(Value::Int(at))) = (pair.get(0), pair.get(1)) {
+                            self.said(person, *at, back);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
+    /// What this said when the log ended at an event: the forgets of the events up to it. Of a person forgotten by a
+    /// later one, what was held before is not known, and nothing is said.
+    #[must_use]
+    pub fn up_to(&self, seq: i64) -> Forgotten {
+        let up_to = |people: &Map<String, i64>| -> Arc<Map<String, i64>> {
+            Arc::new(people.iter().filter(|(_, at)| **at <= seq).map(|(person, at)| (person.clone(), *at)).collect())
+        };
+        Forgotten { now: up_to(&self.now), back: up_to(&self.back) }
+    }
+
+    /// Everything another says, added to this.
+    pub fn add(&mut self, other: &Forgotten) {
+        for (people, back) in [(&other.now, false), (&other.back, true)] {
+            for (person, at) in people.iter() {
+                self.said(person, *at, back);
+            }
+        }
+    }
+}
 
 /// Each mark of a value kept at a domain, as whose it is, by the hex of their `Id`, and the place it is at: the
 /// domain and the `Id`s of the rows down to it, `orders:0123...`, since a row of a list that has an `id` is a place
@@ -431,5 +560,94 @@ mod tests {
         each_mark(&shared, "log:7", &mut |person, place| told.push((person, place)));
         let at = |who: [u8; 16]| (Value::Id(who).key(), "log:7".to_string());
         assert_eq!(told, [at(ANNA), at(BRUNO), at(ANNA)]);
+    }
+
+    // What is said of a person's forgets, in each order it may be asked in.
+    fn told(said: &[(&str, i64, bool)]) -> Vec<Forgotten> {
+        let mut orders = Vec::new();
+        for first in 0..said.len() {
+            for turned in [false, true] {
+                let mut order: Vec<_> = said[first..].iter().chain(&said[..first]).collect();
+                if turned {
+                    order.reverse();
+                }
+                let mut forgot = Forgotten::default();
+                for (person, at, back) in order {
+                    forgot.said(person, *at, *back);
+                }
+                orders.push(forgot);
+            }
+        }
+        orders
+    }
+
+    #[test]
+    fn the_last_forget_said_of_a_person_counts_and_that_they_were_found_since_when_anything_says_so() {
+        let said = [("anna", 4, false), ("anna", 9, false), ("anna", 9, true), ("bruno", 7, true), ("bruno", 8, false)];
+        for forgot in told(&said) {
+            assert_eq!((forgot.last("anna"), forgot.contains("anna")), (Some(9), false), "found since her last");
+            assert_eq!((forgot.last("bruno"), forgot.contains("bruno")), (Some(8), true), "forgotten again since");
+            assert_eq!((forgot.last("carla"), forgot.contains("carla"), forgot.is_empty()), (None, false, false));
+            assert_eq!((forgot.people(false), forgot.people(true)), (vec![("bruno", 8)], vec![("anna", 9)]));
+            assert_eq!(forgot.names(), ["bruno"]);
+        }
+        // One found is no longer one whose forget is done, and keeps the event of it; one never forgotten is not found.
+        let mut forgot = Forgotten::default();
+        assert!(forgot.is_empty() && !forgot.found("anna") && forgot.is_empty());
+        forgot.said("anna", 3, false);
+        assert!(forgot.found("anna") && !forgot.found("anna"));
+        assert_eq!((forgot.contains("anna"), forgot.last("anna"), forgot.is_empty()), (false, Some(3), false));
+        // A forget after it is done again, and an earlier one said late changes nothing.
+        forgot.said("anna", 5, false);
+        forgot.said("anna", 3, true);
+        assert_eq!((forgot.contains("anna"), forgot.last("anna")), (true, Some(5)));
+    }
+
+    #[test]
+    fn whom_a_log_forgot_is_written_as_two_lists_of_a_person_and_an_event_and_read_back() {
+        let mut forgot = Forgotten::default();
+        for (person, at, back) in [("bruno", 8, false), ("anna", 9, true), ("carla", 2, false)] {
+            forgot.said(person, at, back);
+        }
+        let pair = |person: &str, at: i64| Value::List(vec![Value::text(person), Value::Int(at)].into());
+        assert_eq!(forgot.value(false), Value::List(vec![pair("bruno", 8), pair("carla", 2)].into()));
+        assert_eq!(forgot.value(true), Value::List(vec![pair("anna", 9)].into()));
+        let record = |forgotten: Value, returned: Value| {
+            Value::Rec(Rec::named(vec![("forgotten", forgotten), ("returned", returned), ("seq", Value::Int(12))]))
+        };
+        let mut read = Forgotten::default();
+        read.said_in(&record(forgot.value(false), forgot.value(true)), 12);
+        assert_eq!(read, forgot);
+        // One that names its people alone says each forgotten by the event it is of; what is no person is passed over.
+        let alone = Value::List(vec![Value::text("dora"), Value::Int(3), pair("elio", 4)].into());
+        let mut read = Forgotten::default();
+        read.said_in(&record(alone, Value::List(vec![Value::text("fabio")].into())), 12);
+        assert_eq!((read.people(false), read.people(true)), (vec![("dora", 12), ("elio", 4)], vec![("fabio", 12)]));
+        read.said_in(&Value::Int(0), 12);
+        assert_eq!(read.people(false).len(), 2);
+    }
+
+    #[test]
+    fn what_a_log_said_at_an_earlier_event_is_of_the_forgets_up_to_it_and_two_are_added() {
+        let mut forgot = Forgotten::default();
+        for (person, at, back) in [("anna", 4, true), ("bruno", 7, false), ("carla", 9, false), ("dora", 10, true)] {
+            forgot.said(person, at, back);
+        }
+        let then = forgot.up_to(7);
+        assert_eq!((then.people(false), then.people(true)), (vec![("bruno", 7)], vec![("anna", 4)]));
+        assert!(forgot.up_to(3).is_empty());
+        assert_eq!(forgot.up_to(10), forgot);
+        // Added to what a root said before: each person by the later of the two, found when either says so of it.
+        let mut root = Forgotten::default();
+        for (person, at, back) in [("anna", 4, false), ("carla", 2, true), ("elio", 1, false)] {
+            root.said(person, at, back);
+        }
+        let mut both = then.clone();
+        both.add(&root);
+        let mut other = root.clone();
+        other.add(&then);
+        assert_eq!(both, other);
+        assert_eq!(both.people(false), vec![("bruno", 7), ("elio", 1)]);
+        assert_eq!(both.people(true), vec![("anna", 4), ("carla", 2)]);
     }
 }

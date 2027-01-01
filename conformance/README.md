@@ -57,8 +57,8 @@ runs until the case ends, its `stdout` being what it said up to its address; or 
 with its `method`, `path`, `headers`, in which `{{base}}` is the server's address, as a window's origin is, and `body`, whose answer is said by its `status`, `body` or `body_json`, and
 `headers`, each a header compared, the others not; or a log of the folder in the form of the store, `log`, read by
 the runner as [its specification](../docs/spec/log.md#the-store) says and by nothing of the build's, whose `stdout` is
-then its root, each frame after it with each person's value opened with their key, the checkpoints, the keys, and the
-forgets begun, a line each: a frame that does not sum, is out of its place, or keeps a person's value as it is, a
+then its root, each frame after it with each person's value opened with their key, the checkpoints, and the keys, a
+line each: a frame that does not sum, is out of its place, or keeps a person's value as it is, a
 record of the log whose fields are not in the order of their names, or a key or a checkpoint that does not read, is
 said, so a log the build writes is held to the bytes another build reads. A run has:
 
