@@ -1,0 +1,75 @@
+# The prototype of prototypes/front-js in each browser. It runs for the branch of the prototype alone, when the
+# prototype changes, and for nothing of main: it is no part of what a push to main is held to, and goes with the
+# prototype when the prototype goes.
+name: prototype front-js
+
+on:
+  push:
+    branches: [claude/project-thread-1l397n]
+    paths: [prototypes/front-js/**, .github/workflows/prototype-front-js.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: prototype (${{ matrix.engine }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [chromium, firefox, webkit]
+    services:
+      # The ports of the programs for Node.js, which serve the compiled screens taken alone, keep their rows in it.
+      postgres:
+        image: mirror.gcr.io/library/postgres:16
+        env:
+          POSTGRES_PASSWORD: skelpy
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 30
+    env:
+      BROWSER: ${{ matrix.engine }}
+      PGPASSWORD: skelpy
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # As the browser job of ci.yml installs it: a download that hangs is tried again.
+      - name: Install Playwright and the browser
+        run: |
+          printf 'Acquire::Retries "3";\nAcquire::http::Timeout "30";\nAcquire::https::Timeout "30";\n' |
+            sudo tee /etc/apt/apt.conf.d/99-short-waits
+          npm ci --prefix scripts
+          for try in 1 2 3; do
+            timeout 300 scripts/node_modules/.bin/playwright install --with-deps ${{ matrix.engine }} && exit 0
+            echo "the install of ${{ matrix.engine }} did not end, try $try"
+            sudo pkill -x 'apt-get|dpkg' && sleep 5
+            sudo dpkg --configure -a || true
+          done
+          exit 1
+      - name: Install the Rust of rust-toolchain.toml
+        run: rustup toolchain install
+      - name: Build the command
+        run: cargo build --locked --release -p skelpy
+      # What the compiled code computes gives the bytes the evaluator gives, or asks for the engine: by the record of
+      # the conformance suite and by the calls made for the edges, in Node and in a page of the browser.
+      - name: The compiled pures beside the evaluator
+        run: PROTO_WORK="$RUNNER_TEMP/proto" prototypes/front-js/conform.sh ${{ matrix.engine }}
+      - name: Two screens of examples, compiled, beside the window of today
+        if: ${{ !cancelled() }}
+        run: PROTO_WORK="$RUNNER_TEMP/proto" prototypes/front-js/beside.sh
+      # The 36 things compare/pages/check.ts does: the compiled screens taken alone, and on the Skelpy server, must
+      # show what the window of today shows, in this browser.
+      - name: The three programs, compiled, beside the window of today
+        if: ${{ !cancelled() }}
+        run: |
+          export PROTO_WORK="$RUNNER_TEMP/proto" SIDES="skelpy compiled together"
+          prototypes/front-js/run.sh build
+          prototypes/front-js/run.sh check

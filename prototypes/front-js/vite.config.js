@@ -4,7 +4,7 @@
 import { defineConfig } from 'vite'
 
 const { HOST: host, PROGRAM: program } = process.env
-if (!host || !program) throw new Error('HOST names the host, port or skelpy, and PROGRAM the program: booking, teams, or courses')
+if (!host || !program) throw new Error('HOST names the host, port or skelpy, and PROGRAM the folder of a program in it')
 
 export default defineConfig({
   root: `hosts/${host}/${program}`,

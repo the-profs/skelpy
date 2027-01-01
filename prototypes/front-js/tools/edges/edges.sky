@@ -1,0 +1,57 @@
+// The edges of what a compiled screen computes itself (prototypes/front-js/runtime/values.js): each operation the
+// prototype writes as JavaScript, as a pure, so that tools/edges.mjs calls it on the values where JavaScript and the
+// evaluator could part: whole numbers around 2^53, where JavaScript stops being exact, a division with each sign and
+// by zero, texts whose order in UTF-16 is not their order in UTF-8, keys of a set, ranges that hold nothing.
+// The conformance record calls each pure on zero, on the ends of 64 bits and at random, which is past 2^53 nearly
+// always, so it reaches few of these.
+
+shared pairs: Set[(Int, Int)] = Set.of([(1, 0), (2, 1), (0, 2), (-1, 2), (9007199254740991, 0), (0, 0)])
+shared wholes: Set[Int] = Set.of([0, 1, -1, 7, 9007199254740991, 9007199254740993, -9007199254740992])
+shared flags: Set[Bool] = Set.of([true])
+
+pure add(a: Int, b: Int) -> Int { a + b }
+pure sub(a: Int, b: Int) -> Int { a - b }
+pure mul(a: Int, b: Int) -> Int { a * b }
+pure div(a: Int, b: Int) -> Int { a / b }
+pure rem(a: Int, b: Int) -> Int { a % b }
+pure neg(a: Int) -> Int { -a }
+pure less(a: Int, b: Int) -> Bool { a < b }
+pure most(a: Int, b: Int) -> Bool { a <= b }
+pure more(a: Int, b: Int) -> Bool { a > b }
+pure least(a: Int, b: Int) -> Bool { a >= b }
+pure same(a: Int, b: Int) -> Bool { a == b }
+pure other(a: Int, b: Int) -> Bool { a != b }
+pure mixed(a: Int, b: Int) -> Int { (a + b) * (a - b) / 3 % 7 }
+pure guarded(a: Int, b: Int) -> Bool { b != 0 and a / b > 1 }
+pure unguarded(a: Int, b: Int) -> Bool { b == 0 or a % b == 0 }
+pure chosen(a: Bool, n: Int, m: Int) -> Int { if a { n * 2 } else { m - 1 } }
+
+pure text_less(a: Text, b: Text) -> Bool { a < b }
+pure text_most(a: Text, b: Text) -> Bool { a <= b }
+pure text_more(a: Text, b: Text) -> Bool { a > b }
+pure text_same(a: Text, b: Text) -> Bool { a == b }
+pure text_other(a: Text, b: Text) -> Bool { a != b }
+pure joined(a: Text, b: Text) -> Text { a + b }
+pure holds(a: Text, b: Text) -> Bool { a.contains(b) }
+pure said(a: Text, n: Int) -> Text { "{a} has {n}, and {n * 2}" }
+pure shown(n: Int, b: Bool) -> Text { "{n} {b} {-n}" }
+
+pure both(a: Bool, b: Bool) -> Bool { a and b }
+pure either(a: Bool, b: Bool) -> Bool { a or b }
+pure no(a: Bool) -> Bool { not a }
+pure bool_same(a: Bool, b: Bool) -> Bool { a == b }
+
+pure pair(a: Int, b: Int) -> (Int, Int) { (a, b) }
+pure first(a: Int, b: Int) -> Int { (a, b).0 }
+pure second(a: Int, b: Int) -> Int { (a + 1, b - 1).1 }
+pure upto(a: Int, b: Int) -> List[Int] { (a % 40..b % 40) }
+pure span(a: Int, b: Int) -> Int { (a..b).length() }
+pure squares(a: Int) -> List[Int] { (0..a % 20).map(|n| n * n - a) }
+pure cells(a: Int) -> List[(Int, Int)] { (0..a % 5 * (a % 5)).map(|n| (n % 3, n / 3)) }
+pure among(a: Int, b: Int) -> Bool { pairs.has((a, b)) }
+pure held(a: Int) -> Bool { wholes.has(a) }
+pure flagged(a: Bool) -> Bool { flags.has(a) }
+pure many() -> Int { pairs.length() + wholes.length() + flags.length() }
+pure maybe(a: Int) -> Option[Int] { if a > 0 { some(a) } else { none } }
+pure there(a: Int) -> Int { if maybe(a) is some(n) { n + 1 } else { -1 } }
+pure missing(a: Int) -> Bool { maybe(a) is none }

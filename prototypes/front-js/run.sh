@@ -3,7 +3,7 @@
 # compare/pages/check.ts, which does the same things on each side and reads that they show the same, and
 # compare/pages/measure.ts, which measures one side in Chromium.
 #
-#   prototypes/front-js/run.sh build              the Skelpy servers, the pages of the frameworks, and the prototype's
+#   prototypes/front-js/run.sh build              the Skelpy servers, and the pages of the sides that are run
 #   prototypes/front-js/run.sh check [program]    the sides do the same things and must show the same
 #   prototypes/front-js/run.sh measure [program]  each side measured, a line for each in results.jsonl
 #   prototypes/front-js/run.sh table              the tables of results.jsonl
@@ -13,6 +13,7 @@
 # same port, which is Skelpy Front taken alone; `together`, the same compiled screens on the Skelpy server as it is;
 # and `lean`, the same on a Skelpy server that sends a compiled page no nodes (hosts/skelpy/before.mjs does it).
 # SIDES says which are run, and COMPARE_ROUNDS how many times each is measured (3), another side first each round.
+# BROWSER names the browser of a check: chromium, firefox or webkit. A measure is of Chromium alone.
 #
 # It needs what compare/run.sh pages needs: cargo, node with npm, python3, psql with a PostgreSQL it may make
 # databases in (PGHOST, PGPORT, PGUSER, PGPASSWORD), and the Chromium of the Playwright of scripts/.
@@ -154,7 +155,18 @@ side() {
   esac
 }
 
+# Whether a side is among those that are run.
+among() {
+  case " $sides " in *" $1 "*) return 0 ;; esac
+  return 1
+}
+
+# What the sides that are run need, and nothing of the others.
 build() {
+  local ported=0 hosts=()
+  for stack in react vue svelte compiled; do
+    among "$stack" && ported=1
+  done
   (cd "$root" && cargo build --release --locked -p skelpy)
   mkdir -p "$work/skelpy"
   for program in booking teams courses; do
@@ -162,16 +174,19 @@ build() {
     cp -R "$root/projects/$program" "$work/skelpy/$program"
     rm -rf "$work/skelpy/$program/dist"
     (cd "$work/skelpy/$program" && "$root/target/release/skelpy" build --host)
-    (cd "$root/compare/$program/node" && npm ci --silent)
+    [ $ported = 0 ] || (cd "$root/compare/$program/node" && npm ci --silent)
   done
   [ -d "$root/scripts/node_modules" ] || npm ci --silent --prefix "$root/scripts"
   for framework in react vue svelte; do
+    among "$framework" || continue
     (cd "$root/compare/pages/$framework" && npm ci --silent)
     for program in booking teams courses; do
       (cd "$root/compare/pages/$framework" && PROGRAM=$program npx vite build --logLevel warn)
     done
   done
-  "$here/build.sh" "$work/skelpy"
+  among compiled && hosts+=(port)
+  if among together || among lean; then hosts+=(skelpy); fi
+  [ ${#hosts[@]} = 0 ] || "$here/build.sh" "$work/skelpy" "${hosts[@]}"
 }
 
 check() {

@@ -22,7 +22,7 @@ const ADDRESSES = new Set(['href', 'xlink:href', 'src', 'action', 'formaction', 
 // Where the parser of HTML keeps no text of spaces, or moves it, so a text that changes has no node to be set in.
 const NO_TEXT = new Set(['table', 'thead', 'tbody', 'tfoot', 'tr', 'colgroup', 'select', 'optgroup'])
 const FOREIGN = new Set(['svg', 'math'])
-const BINOPS = { '+': 'add', '-': 'sub', '*': 'mul', '==': 'eq', '!=': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge' }
+const BINOPS = { '+': 'add', '-': 'sub', '*': 'mul', '/': 'div', '%': 'rem', '==': 'eq', '!=': 'ne', '<': 'lt', '<=': 'le', '>': 'gt', '>=': 'ge' }
 
 const ident = (name) => /^[A-Za-z_$][\w$]*$/.test(name)
 const member = (object, name) => (ident(name) ? `${object}.${name}` : `${object}[${JSON.stringify(name)}]`)
@@ -96,7 +96,8 @@ export function compile(payload, starts, runtime = '.', survey = false) {
       case 'name': {
         for (let at = scope.length - 1; at >= 0; at--) {
           if (scope[at].name !== x.n) continue
-          deps?.depths.add(scope[at].depth)
+          // What a function is given is read by nothing outside it.
+          if (!scope[at].given) deps?.depths.add(scope[at].depth)
           return scope[at].js
         }
         if (deps) deps.bits |= bitOf(x.n)
@@ -105,7 +106,7 @@ export function compile(payload, starts, runtime = '.', survey = false) {
       }
       case 'field': {
         if (x.maybe) no('a field of a value that may be none')
-        if (/^\d/.test(x.name)) no('a place of a tuple')
+        if (/^\d+$/.test(x.name)) return `${use('values', 'place')}(${sub(x.a)}, ${Number(x.name)})`
         return `${use('values', 'field')}(${sub(x.a)}, ${JSON.stringify(x.name)})`
       }
       case 'interp': {
@@ -160,9 +161,23 @@ export function compile(payload, starts, runtime = '.', survey = false) {
       }
       case 'list':
         return `[${x.xs.map((one) => sub(one)).join(', ')}]`
-      case 'method':
-        if ((x.name === 'count' || x.name === 'length') && x.args.length === 0 && !x.text) return `${use('values', 'count')}(${sub(x.recv)})`
+      case 'tuple':
+        return `new ${use('kinds', 'Tuple')}([${x.xs.map((one) => sub(one)).join(', ')}])`
+      case 'range':
+        return `${use('values', 'range')}(${sub(x.from)}, ${sub(x.to)})`
+      case 'method': {
+        const [first] = x.args
+        if ((x.name === 'count' || x.name === 'length') && x.args.length === 0 && !x.text) return `${use('values', x.name)}(${sub(x.recv)})`
+        if (x.name === 'has' && x.args.length === 1 && !x.text) return `${use('values', 'has')}(${sub(x.recv)}, ${sub(first)})`
+        if (x.name === 'contains' && x.args.length === 1 && x.text) return `${use('values', 'contains')}(${sub(x.recv)}, ${sub(first)})`
+        if (x.name === 'map' && x.args.length === 1 && first.k === 'function' && first.params.length === 1) {
+          // The function is given each value under its name, which what it reads finds before the names around it.
+          const given = fresh('g')
+          const within = [...scope, { name: first.params[0], js: given, depth: depthOf(scope), given: true }]
+          return `${use('values', 'map')}(${sub(x.recv)}, (${given}) => ${sub(first.body, within)})`
+        }
         return no(`the method ${x.name}`)
+      }
       case 'call': {
         const pure = pureOf(x.name)
         // What the pure reads of the program is read by what calls it.
@@ -387,9 +402,10 @@ export function compile(payload, starts, runtime = '.', survey = false) {
         updates.push({ mask: bitOf(name), code: `(v = ${member('e', name)}) !== ${input}.value && (${input}.value = v)` })
       }
       for (const on of node.on) {
-        if (on.when) lack('an event with a condition')
         needed = true
-        const does = action(on.action, scope, on.action.k === 'call' ? (formed ?? inForm) : undefined)
+        const acts = action(on.action, scope, on.action.k === 'call' ? (formed ?? inForm) : undefined)
+        // An event with `when` does nothing while its condition does not hold, read as the event comes.
+        const does = on.when ? `if (${use('values', 'B')}(${counting(on.when, () => ex(on.when, scope, undefined, undefined))})) { ${acts} }` : acts
         if (on.event === 'click') setup.push(`${ref()}.addEventListener("click", (event) => { event.preventDefault(); ${does} })`)
         else if (on.event === 'enter') setup.push(`${ref()}.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); ${does} } })`)
         else if (on.event === 'change' || on.event === 'input' || on.event === 'submit') setup.push(`${ref()}.addEventListener(${JSON.stringify(on.event)}, () => { ${does} })`)
@@ -440,7 +456,7 @@ export function compile(payload, starts, runtime = '.', survey = false) {
       if (!one) return lack('a row that draws nothing')
       merge(one)
       // The key of a row is what its key shows, and of a list without one its place.
-      const key = node.key ? `(${item}) => ${use('values', 'shown')}(${counting(node.key, () => ex(node.key, within, undefined, undefined))})` : '(row, at) => "@" + at'
+      const key = node.key ? `(${item}) => ${use('values', 'keyed')}(${counting(node.key, () => ex(node.key, within, undefined, undefined))})` : '(row, at) => "@" + at'
       const list = fresh('b')
       // What a row reads besides itself: a row that is the one it was is drawn again only at these.
       const rowMask = one.bits | ([...one.depths].some((at) => at < inner) ? 1 : 0)

@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>The pures beside the conformance record</title>
+  </head>
+  <body>
+    <script type="module">
+      // The calls tools/conform.mjs wrote, made in this browser by the file Node makes them with.
+      import { run } from './conform-run.js'
+      try {
+        window.ran = await run(await (await fetch('/calls.json')).json())
+      } catch (err) {
+        window.ran = { failed: String(err?.stack ?? err) }
+      }
+    </script>
+  </body>
+</html>
