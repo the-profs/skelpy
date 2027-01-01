@@ -368,7 +368,7 @@ impl Builder<'_> {
             | Op::Along { to, .. }
             | Op::FieldOr { to, .. }
             | Op::IfMessage { other: to, .. } => *to = here,
-            other => unreachable!("{other:?} does not go on elsewhere"),
+            _ => unreachable!("an operation that does not go on elsewhere"),
         }
     }
 
@@ -906,7 +906,7 @@ impl Builder<'_> {
                 }
             }
             StmtKind::Cases { .. } => {}
-            other => unreachable!("{other:?} is no line of a value"),
+            _ => unreachable!("no line of a value"),
         }
     }
 

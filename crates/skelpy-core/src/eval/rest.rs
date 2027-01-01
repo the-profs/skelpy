@@ -781,7 +781,7 @@ impl Machine {
                 }
                 put!(self, at, dst, Value::List(each.into()));
             }
-            ref other => unreachable!("{other:?} is run by the machine itself"),
+            _ => unreachable!("an operation the machine runs itself"),
         }
         Ok(next)
     }

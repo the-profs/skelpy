@@ -536,7 +536,7 @@ impl Machine {
                         let function = match func {
                             Src::Slot(slot) | Src::Take(slot) => &before[from + usize::from(slot)],
                             Src::Const(at) => &code.consts[at as usize],
-                            other => unreachable!("a function is in a place, and not in {other:?}"),
+                            _ => unreachable!("a function is in a place"),
                         };
                         let Value::Func(function) = function else { unreachable!("a function") };
                         own[usize::from(n)..]

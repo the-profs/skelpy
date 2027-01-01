@@ -102,6 +102,18 @@ fn the_runtime_is_sent_compressed_as_the_browser_takes_it() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+// What a first visit downloads of the runtime, as a browser takes it: a bound a little over what each is. Code that
+// makes one larger fails this, and is then weighed against what it gives: a value written in the message of what
+// cannot happen brought the window the code that writes every kind of value, 14 KB of it.
+#[test]
+fn the_runtime_is_no_larger_than_it_was_made() {
+    const WINDOW_MOST: usize = 384_000;
+    const SCRIPT_MOST: usize = 13_500;
+    let (window, script) = (page::RUNTIME_WASM.brotli.len(), page::RUNTIME_JS.brotli.len());
+    assert!(window <= WINDOW_MOST, "the window is {window} bytes with Brotli, and {WINDOW_MOST} at most");
+    assert!(script <= SCRIPT_MOST, "the script is {script} bytes with Brotli, and {SCRIPT_MOST} at most");
+}
+
 #[test]
 fn an_accepted_encoding_is_read_with_its_weight() {
     use skelpy_server::page::takes;

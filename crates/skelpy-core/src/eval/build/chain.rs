@@ -447,7 +447,7 @@ impl<'c> Builder<'c> {
                 let value = stays(self.whole(value));
                 self.on(rest, Held::Pair([value, Src::Row(kept)]), out, body);
             }
-            _ => unreachable!("{what:?} is the end of a chain"),
+            _ => unreachable!("the end of a chain"),
         }
         if !ends.is_empty() {
             past.push(self.op(Op::Jump(0)));

@@ -9,6 +9,7 @@ The order in which [the foundation](design/foundation.md) is built: Skelpy in Ru
 - **No behaviour changes before the switch.** Stage B ports; it does not improve. What Skelpy does differently comes in stages C and after, each a step with its tests, its documentation, and its line in the changelog.
 - **The documentation follows the code.** A step changes the reference, the guide, the limits, and the designs it touches in the same commit, as every change does today.
 - **The status below is updated in the commit that changes it,** with the day a step was done.
+- **A piece is built to stand alone, and to be the best of its kind.** A step that makes a piece better does so for the piece alone, in any stack; what another piece adds comes after, and is said as that. A measure where a piece is behind is a price, with what it buys measured and written, or a defect to fix ([a piece at a time](design/pieces.md#a-piece-stands-alone)).
 - **No release before the switch.** What is on `main` today, 6.1 to 6.3, is released with the first build in Rust, which is 0.6.0. After it, each stage may end with a release; each release waits for the owner's yes.
 
 ## Where the code lives

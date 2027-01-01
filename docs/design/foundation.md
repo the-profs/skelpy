@@ -119,7 +119,7 @@ The rules do not move: the server sends each client only what the views let thro
 
 ## A piece at a time
 
-Each part above is also taken alone, into a stack that is not Skelpy's: the screens as Skelpy Front, the server as Skelpy Back, the log as Skelpy Store, the clients as Skelpy Native, and all of them together as Skelpy One. Who takes one says the data and the rules in a Skelpy file and goes on writing in their own language, through what `skelpy client` writes for it; a server is reached over HTTP as well as by a window's socket; a screen is an element of any page; and the runtime is loaded as a library. The owner asked for it on 31 December 2026, and its design is [a piece at a time](pieces.md).
+Each part above is also taken alone, into a stack that is not Skelpy's: the screens as Skelpy Front, the server as Skelpy Back, the log as Skelpy Store, the clients as Skelpy Native, and all of them together as Skelpy One. Who takes one says the data and the rules in a Skelpy file and goes on writing in their own language, through what `skelpy client` writes for it; a server is reached over HTTP as well as by a window's socket; a screen is an element of any page; and the runtime is loaded as a library. The owner asked for it on 31 December 2026, and its design is [a piece at a time](pieces.md), with the two rules every piece is built by: it [stands alone](pieces.md#a-piece-stands-alone), and it is [held to be the best of its kind](pieces.md#what-a-piece-is-held-to).
 
 ## Identity
 

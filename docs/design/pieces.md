@@ -17,6 +17,18 @@ There are four, because four do a work of their own in a stack that exists:
 
 The language is not a piece. An application in TypeScript with pages in Vue and its data in MySQL has no use for a language alone; it is what the four are written in, and what makes them one thing. The checks of a person's data and the tools for agents are not pieces either: they are not a part of a product but beside it, and they come with each piece.
 
+## A piece stands alone
+
+A piece works alone, with any of the others, and with all of them, and what it is worth does not come from another piece. Skelpy Front is as light and as quick in a page that any server serves as in one a Skelpy server serves; Skelpy Back answers a page of React as it answers a Skelpy screen; Skelpy Store is as fast under an application as under a Skelpy program. Another piece may add to one, as a Skelpy server that draws the first screen of a page before the browser asks for anything, and is never what makes it good: who takes one piece has that one. The owner asked for it on 1 January 2027, for the speed of a piece by name: a piece that is fast because of another is slow where the other is not.
+
+So a measure of a piece says what was there, the piece alone or with which others, and a design that makes one piece better through another is an addition to a design that makes it good alone, never in its place. Where a piece leans on another today, [what is there today](#what-is-there-today) says so, with the step that ends it.
+
+## What a piece is held to
+
+Each piece is meant to be the best of what it is taken in place of, in what is measured first and in the details: the fastest, the lightest, the least to write, the easiest to take. As good as the others is not where the work stops; where nothing is given up for it, a piece is worked on until it is ahead.
+
+Behind in a measure is one of two things. It is a price, when it is paid to be ahead in several other measures: the cost and what it buys are then measured, and the reason is written beside the measure. The window is compiled to be small and not to be fast, a seventh more of script for a change, which no one sees, for a fifth less to download, which a first visit on a phone sees as half a second (`crates/skelpy-server/build.rs`). Or it is a defect, when nothing is gained for it, or what is gained cannot be measured: it is then fixed, or written in [the limits](../limits.md) with its cause and the step that ends it. The owner asked for it on 31 December 2026.
+
 ## One file says it
 
 Who takes a piece says the data and the rules once, in a Skelpy file, and writes nothing else in Skelpy. The file of a shop of lamps:
@@ -215,7 +227,7 @@ Each piece is installed alone, in the form its stack installs (H4): the server a
 
 ## What is there today
 
-- **Skelpy Back** reads and writes PostgreSQL, MySQL, and SQLite, is called by another system through a gate, signed and once for each key, and calls one as a service. A page reaches it only as a Skelpy screen.
-- **Skelpy Store** is there only under a program that is its own server. It is measured beside PostgreSQL, SQLite, and KurrentDB in [the comparison](../compare.md#the-stores-side-by-side).
-- **Skelpy Front** runs on a Skelpy server, and takes a component written in JavaScript as a widget.
-- **Skelpy Native** is not there: the client library runs in a browser.
+- **Skelpy Back** reads and writes PostgreSQL, MySQL, and SQLite, is called by another system through a gate, signed and once for each key, and calls one as a service. A page reaches it only as a Skelpy screen, until a server is reached over HTTP (G1).
+- **Skelpy Store** is there only under a program that is its own server, until the runtime is loaded as a library (H2). It is measured alone, as a library, beside PostgreSQL, SQLite, and KurrentDB in [the comparison](../compare.md#the-stores-side-by-side).
+- **Skelpy Front** runs on a Skelpy server, which sends it its screens and what changes in them, until a screen is an element of any page (H1), and takes a component written in JavaScript as a widget. Its measures beside React, Vue, and Svelte are [of the two together](../compare.md#the-screens-side-by-side).
+- **Skelpy Native** is not there: the client library runs in a browser (G2, G4).
