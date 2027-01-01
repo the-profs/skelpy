@@ -9,8 +9,9 @@ running. The programs are the three of `projects/`: booking, teams, courses.
 **The second step** closed what the first left open: how much of the screens the compiler writes, and whether what
 it writes computes what the engine computes, in each browser. It wrote the parts of the language the 14 screens use
 and the first step had not, made calls for the edges and had the evaluator itself answer them, and ran everything in
-Chromium, Firefox and WebKit, in a workflow of this branch
-([run 53079483907](https://github.com/the-profs/skelpy/actions/runs/53079483907)).
+Chromium, Firefox and WebKit, in a workflow of this branch, three times in Firefox and twice in the two others
+(runs [53079483907](https://github.com/the-profs/skelpy/actions/runs/53079483907), which was run again in Firefox,
+and [53080955118](https://github.com/the-profs/skelpy/actions/runs/53080955118)).
 
 The sides:
 
@@ -36,7 +37,7 @@ What would confirm the road and what would refute it was written before a line o
 | A change on a small screen, µs of the main thread | 670 at most | over today's | **428 to 456**: confirms | 464 to 478: confirms | 454 to 478: confirms |
 | A change in a hundred rows, µs of the main thread | 1,800 at most | over today's | **1,287 to 1,464**: confirms | 1,334 to 1,489: confirms | 1,313 to 1,444: confirms |
 | MB of memory more than a tab that shows nothing | 13 at most | over 20 | **11.7 to 12.6**: confirms | 14.9 to 15.1: neither | 13.0 to 13.5: neither, by half a MB |
-| The 36 things `compare/pages/check.ts` does | all the same | one differs | all the same in Chromium and WebKit; in Firefox 35, and the one is the window of today's (below) | the same | not run in Firefox and WebKit |
+| The 36 things `compare/pages/check.ts` does | all the same | one differs | all the same in Chromium and WebKit; in Firefox all the same twice, and once 35, where the one is the window of today's (below) | the same | not run in Firefox and WebKit |
 | Expressions of the 14 screens written as JavaScript | over 95% | under 80% | **99.2% (124 of 125)**: confirms | the same | the same |
 | Calls that give other bytes than the evaluator | none, in three browsers | one the engine cannot take | **none of 20,687, in Chromium, Firefox and WebKit**: confirms | the same | the same |
 
@@ -70,13 +71,14 @@ In one sentence each:
 3. **A field read shows a personal value.** The server sends a personal field as it is held, and the engine shows its
    value when the field is read (`crates/skelpy-core/src/eval/read.rs`). The first compiled screen did not, and one of
    the 36 things differed until it did. This is the kind of rule two executors can come apart on.
-4. **Where the focus goes at an arrival depends on a frame in the window of today, and in Firefox it goes
-   elsewhere.** The server answers a `go` with a screen of no rows and then a patch with the row. The window of
-   today draws at the next frame: in Chromium and in WebKit it has both by then and the focus is on the heading, and
-   in Firefox it had drawn before the row came, and the focus was on `main` ("Ada makes Lanterns and is in it", of
-   teams). The compiled screens put it on the heading in the three browsers. It is the one thing of the 36 that
-   differed in any browser, and it is the window of today that leaves what Skelpy says it does
-   (`docs/compare.md`: the focus on the heading of a screen it comes to).
+4. **Where the focus goes at an arrival depends on a frame in the window of today, and in Firefox it went
+   elsewhere once in three runs.** The server answers a `go` with a screen of no rows and then a patch with the
+   row. The window of today draws at the next frame: when it has both by then the focus is on the heading, and when
+   it has drawn before the row came the focus is on `main`. That happened in the first of three runs in Firefox
+   ("Ada makes Lanterns and is in it", of teams), and in none of the two runs in Chromium and in WebKit. The
+   compiled screens put the focus on the heading in every run of the three browsers. It is the one thing of the 36
+   that differed in any browser, and it is the window of today that leaves what Skelpy says it does
+   (`docs/compare.md`: the focus on the heading of a screen it comes to), by how the frames fall.
 5. **Memory follows what the page holds, not the engine alone**: 20 to 22.5 MB today, 11.7 to 12.6 MB compiled and
    alone, under each of the three others (12.9 to 13.6 MB). Together is 15 MB, and Lean is 13.0 to 13.5 MB: the
    difference is the nodes and pures the first frame carries, decoded and never read.
@@ -253,7 +255,8 @@ fetches the engine for that screen alone. Of these 14 screens it is one.
 
 ## The compiled pures beside the evaluator
 
-`conform.sh`, in Node 22 (V8) here, and in a page of Chromium 153, Firefox 155 and WebKit 26.6 in the workflow.
+`conform.sh`, in Node 22 (V8) here, and in a page of Chromium 153, Firefox 155 and WebKit 26.6 in the workflow, where
+every run gave the same counts.
 
 ### By the record of the conformance suite
 
@@ -383,12 +386,14 @@ JavaScript does not hold exactly, is never computed with here.
 ## The compiled screens beside the window of today, in each browser
 
 `run.sh check` with the sides `skelpy compiled together` (the 36 things of `compare/pages/check.ts`), and
-`beside.sh` (two screens of `examples/` that use what the three programs do not, 11 things), in the workflow:
+`beside.sh` (two screens of `examples/` that use what the three programs do not, 11 things), in the workflow. Each
+browser was run twice, and Firefox a third time; a cell says what every run of the browser showed, but where it says
+otherwise:
 
 | | Chromium 153 | Firefox 155 | WebKit 26.6 |
 | --- | --- | --- | --- |
 | booking, 10 things | the same | the same | the same |
-| teams, 15 things | the same | 14 the same; at one the window of today puts the focus on `main`, the compiled screens on the heading | the same |
+| teams, 15 things | the same | the same in two runs; in the first, 14, and at one the window of today put the focus on `main`, the compiled screens on the heading | the same |
 | courses, 11 things | the same | the same | the same |
 | life, 5 things | the same | the same | the same |
 | signup, 6 things | the same | the same | the same |
