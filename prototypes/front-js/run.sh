@@ -10,7 +10,8 @@
 #
 # The sides: `skelpy`, the window of today on its Skelpy server; `react`, `vue`, `svelte`, the pages of
 # compare/pages on the port of the program for Node.js; `compiled`, the screens compiled by the prototype on that
-# same port, which is Skelpy Front taken alone; and `together`, the same compiled screens on the Skelpy server.
+# same port, which is Skelpy Front taken alone; `together`, the same compiled screens on the Skelpy server as it is;
+# and `lean`, the same on a Skelpy server that sends a compiled page no nodes (hosts/skelpy/before.mjs does it).
 # SIDES says which are run, and COMPARE_ROUNDS how many times each is measured (3), another side first each round.
 #
 # It needs what compare/run.sh pages needs: cargo, node with npm, python3, psql with a PostgreSQL it may make
@@ -24,13 +25,13 @@ key=operator-key
 export PGHOST=${PGHOST:-127.0.0.1} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-postgres} PGPASSWORD=${PGPASSWORD:-postgres}
 postgres=postgres://$PGUSER:$PGPASSWORD@$PGHOST:$PGPORT
 programs=${2:-booking teams courses}
-sides=${SIDES:-skelpy react vue svelte compiled together}
+sides=${SIDES:-skelpy react vue svelte compiled together lean}
 
 port() {
   local program stack
   case $1 in booking) program=0 ;; teams) program=10 ;; courses) program=20 ;; *) echo "$1 is no program" >&2; exit 2 ;; esac
   case $2 in
-  skelpy) stack=1 ;; react) stack=5 ;; vue) stack=6 ;; svelte) stack=7 ;; compiled) stack=8 ;; together) stack=9 ;;
+  skelpy) stack=1 ;; react) stack=5 ;; vue) stack=6 ;; svelte) stack=7 ;; compiled) stack=8 ;; together) stack=9 ;; lean) stack=209 ;;
   *) echo "$2 is no side" >&2; exit 2 ;;
   esac
   echo $((${COMPARE_PORT:-4400} + program + stack))
@@ -115,13 +116,14 @@ up() {
   skelpy) skelpy_up "$program" skelpy "$port" ;;
   # The compiled screens on the Skelpy server: the server behind, and before it what serves the compiled page at the
   # server's own origin and passes its socket on.
-  together)
-    skelpy_up "$program" together-behind $((port + 100))
+  together | lean)
+    skelpy_up "$program" "$stack-behind" $((port + 100))
     (
-      exec env PORT="$port" BEHIND=$((port + 100)) PAGES="$here/dist/skelpy/$program" node "$here/hosts/skelpy/before.mjs" >"$work/$program-together.log" 2>&1
+      [ "$stack" = lean ] && export LEAN=1
+      exec env PORT="$port" BEHIND=$((port + 100)) PAGES="$here/dist/skelpy/$program" node "$here/hosts/skelpy/before.mjs" >"$work/$program-$stack.log" 2>&1
     ) &
-    echo $! >"$work/$program-together.pid"
-    listens "$port" "$work/$program-together.log"
+    echo $! >"$work/$program-$stack.pid"
+    listens "$port" "$work/$program-$stack.log"
     ;;
   react | vue | svelte | compiled)
     fresh "${program}_$stack"
@@ -147,7 +149,7 @@ up() {
 side() {
   case $2 in
   skelpy) echo "skelpy:$(port "$1" skelpy):$(ls "$work/skelpy/$1/dist/$1"-*):$work/data/$1-skelpy" ;;
-  together) echo "skelpy:$(port "$1" together):$(ls "$work/skelpy/$1/dist/$1"-*):$work/data/$1-together-behind" ;;
+  together | lean) echo "skelpy:$(port "$1" "$2"):$(ls "$work/skelpy/$1/dist/$1"-*):$work/data/$1-$2-behind" ;;
   *) echo "$2:$(port "$1" "$2"):$key" ;;
   esac
 }
@@ -191,16 +193,31 @@ check() {
 measure() {
   local file=${RESULTS:-$here/results.jsonl} order=$sides line
   for round in $(seq "${COMPARE_ROUNDS:-3}"); do
-    for program in $programs; do
-      for stack in $order; do
-        up "$program" "$stack"
-        echo "== round $round: the screens of $program on $stack" >&2
-        # The line says the side by the name it has here: the compiled screens on a Skelpy server are no `skelpy`.
-        line=$(node "$root/compare/pages/measure.ts" "$program" "$(side "$program" "$stack")")
-        echo "${line/\"side\":\"skelpy\"/\"side\":\"$stack\"}" >>"$file"
-        down "$program" "$stack"
+    # ROUND_FROM takes up a run that stopped: the rounds before it are passed over, and the order is as it was.
+    if [ "$round" -ge "${ROUND_FROM:-1}" ]; then
+      for program in $programs; do
+        for stack in $order; do
+          line=
+          # A visit that never says it was painted stops the measure of a side: the side is measured again, twice at most.
+          for _ in 1 2 3; do
+            up "$program" "$stack"
+            echo "== round $round: the screens of $program on $stack" >&2
+            if line=$(node "$root/compare/pages/measure.ts" "$program" "$(side "$program" "$stack")"); then
+              break
+            fi
+            line=
+            echo "== it stopped, and is measured again" >&2
+          done
+          down "$program" "$stack"
+          if [ -z "$line" ]; then
+            echo "== round $round: no measure of $program on $stack" >&2
+            continue
+          fi
+          # The line says the side by the name it has here: the compiled screens on a Skelpy server are no `skelpy`.
+          echo "${line/\"side\":\"skelpy\"/\"side\":\"$stack\"}" >>"$file"
+        done
       done
-    done
+    fi
     order="${order#* } ${order%% *}"
   done
 }

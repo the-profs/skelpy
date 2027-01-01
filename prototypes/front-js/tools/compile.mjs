@@ -108,8 +108,11 @@ export function compile(payload, starts, runtime = '.', survey = false) {
         if (/^\d/.test(x.name)) no('a place of a tuple')
         return `${use('values', 'field')}(${sub(x.a)}, ${JSON.stringify(x.name)})`
       }
-      case 'interp':
-        return `(${x.parts.map((part) => (part.k === 'lit' ? JSON.stringify(part.s) : `${use('values', 'H')}(${sub(part.e)})`)).join(' + ') || '""'})`
+      case 'interp': {
+        const parts = x.parts.map((part) => (part.k === 'lit' ? JSON.stringify(part.s) : `${use('values', 'H')}(${sub(part.e)})`))
+        // A text made of parts is bounded as any text is; one that is written out whole is as long as it is written.
+        return x.parts.every((part) => part.k === 'lit') ? `(${parts.join(' + ') || '""'})` : `${use('values', 'made')}(${parts.join(' + ')})`
+      }
       case 'unop':
         if (x.op === 'not') return `${use('values', 'not')}(${sub(x.a)})`
         if (x.op === 'neg') return `${use('values', 'neg')}(${sub(x.a)})`
@@ -197,7 +200,7 @@ export function compile(payload, starts, runtime = '.', survey = false) {
       return known ?? no(`the pure ${name}, which needs the engine`)
     }
     const pure = payload.pures.find((one) => one.name === name) ?? no(`the pure ${name}, which the screen was not given`)
-    const js = `pure_${name.replace(/\W/g, '_')}`
+    const js = `pure${pures.size}_${name.replace(/\W/g, '_')}`
     pures.set(name, null)
     const outer = [declared, reading]
     declared = []

@@ -17,9 +17,13 @@ export const bail = (why) => {
 
 const int = (v) => typeof v === 'number'
 const safe = (n, op) => (Number.isSafeInteger(n) ? n : bail(`${op} past 2^53`))
+// A text the engine may hold is 16 MiB of UTF-8 at most (TEXT_BYTES_MOST), where it stops: one that could be longer,
+// counted as three bytes for each unit of UTF-16, is the engine's to make or to refuse.
+const LONGEST = Math.floor((16 << 20) / 3)
+export const made = (text) => (text.length <= LONGEST ? text : bail('a text near the longest a text may be'))
 
 // Whole numbers, while both are and the result stays one that JavaScript holds exactly: the engine's are of 64 bits.
-export const add = (a, b) => (int(a) && int(b) ? safe(a + b, '+') : typeof a === 'string' && typeof b === 'string' ? a + b : bail('+ of these kinds'))
+export const add = (a, b) => (int(a) && int(b) ? safe(a + b, '+') : typeof a === 'string' && typeof b === 'string' ? made(a + b) : bail('+ of these kinds'))
 export const sub = (a, b) => (int(a) && int(b) ? safe(a - b, '-') : bail('- of these kinds'))
 // A product is exact when it is a safe integer: two safe integers whose product is one have no rounding on the way.
 export const mul = (a, b) => (int(a) && int(b) ? safe(a * b, '*') : bail('* of these kinds'))
