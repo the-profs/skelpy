@@ -635,8 +635,12 @@ fn a_file_another_program_holds_holds_no_call_of_a_server_and_its_writes_keep_th
     // One write at a time is off the world, the first.
     let mut asks = world.take_asks();
     assert_eq!(asks.len(), 1);
+    // The write that is off the world asks for the file again and again, and each time it asks it reads the file for
+    // a moment: a commit that finds it reading waits for it, as a program that shares a file does, where one that
+    // does not wait is refused, on Windows often enough to be seen.
     let releasing = std::thread::spawn(move || {
         std::thread::sleep(std::time::Duration::from_millis(300));
+        holder.busy_timeout(std::time::Duration::from_secs(5)).unwrap();
         holder.execute_batch("commit").unwrap();
     });
     let (ticket, ask) = asks.pop().expect("the first write");
