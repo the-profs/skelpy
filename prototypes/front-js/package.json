@@ -1,0 +1,9 @@
+{
+  "name": "skelpy-front-js-prototype",
+  "private": true,
+  "description": "A prototype: the screens of Skelpy compiled to JavaScript, to measure beside the window of today and three frameworks",
+  "type": "module",
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}
