@@ -98,11 +98,17 @@
   const nodes = new Map([[0, app]]);
   const ids = new WeakMap([[app, 0]]);
   const live = new WeakMap();
-  // The titles the view draws, of which the page takes the first: the page's own is the program's name.
+  // The titles the view draws, of which the page takes the first: the page's own is the program's name. The page is
+  // named again after a paint that may have changed its name: `naming` is the element it is named by, and `renamed`
+  // whether that element, or what it says, may be another.
   const titles = new Set();
   const named = document.title;
+  let naming = null;
+  let renamed = true;
+  // The dialogs a paint put in the page, to be shown once it is done; and of those shown, what had the focus before
+  // each, which has it again when the dialog goes.
   const opened = [];
-  const openers = new WeakMap();
+  const openers = new Map();
   let painted = null;
 
   function apply() {
@@ -153,6 +159,7 @@
         case 3: {
           const node = nodes.get(int());
           node.data = text();
+          if (naming?.contains(node)) renamed = true;
           break;
         }
         case 4: {
@@ -179,9 +186,12 @@
           show(el, text());
           break;
         }
-        case 8:
-          nodes.delete(int());
+        case 8: {
+          const id = int();
+          if (nodes.get(id) === naming) renamed = true;
+          nodes.delete(id);
           break;
+        }
         case 9: {
           const el = nodes.get(int());
           const flow = text();
@@ -287,19 +297,62 @@
     }
   }
 
-  // The children of an element made to be `order`: what it held besides goes, and a dialog that goes gives the focus
-  // back to what had it.
+  // The children of an element made to be `order`: what it held besides goes. The children that stay at its start
+  // and at its end are passed over, and when those between are all new, the ones they take the place of go and they
+  // are put there: a child put in, taken away, or put in place of another costs that child, and not the children
+  // there are. What the window says itself, `says`, is no child of the view, and stays where it is.
   function place(parent, order) {
-    const wanted = new Set(order);
-    for (const child of [...parent.childNodes]) {
-      if (wanted.has(child) || child === says) continue;
-      const dialogs = child instanceof Element ? [...(child.localName === "dialog" ? [child] : []), ...child.querySelectorAll("dialog")] : [];
-      child.remove();
-      for (const one of dialogs) {
-        const opener = openers.get(one);
-        if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
-      }
+    if (naming?.contains(parent)) renamed = true;
+    const count = order.length;
+    let at = 0;
+    let child = parent.firstChild;
+    while (at < count && child === order[at]) {
+      child = child.nextSibling;
+      at++;
     }
+    // The last of the children passed over, the first of those that stay at the end, and the last of those between.
+    const stop = child ? child.previousSibling : parent.lastChild;
+    let end = count;
+    let tail = null;
+    let last = parent.lastChild;
+    if (last === says && last !== stop) {
+      tail = last;
+      last = last.previousSibling;
+    }
+    while (end > at && last !== stop && last === order[end - 1]) {
+      tail = last;
+      last = last.previousSibling;
+      end--;
+    }
+    for (let i = at; i < end; i++) {
+      const from = order[i].parentNode;
+      if (from === parent) return rearrange(parent, order);
+      if (from) renamed = true;
+    }
+    while (last !== stop) {
+      const gone = last;
+      last = last.previousSibling;
+      if (gone !== says) drop(gone);
+    }
+    for (let i = at; i < end; i++) parent.insertBefore(order[i], tail);
+  }
+
+  // A child taken away: a dialog that goes with it gives the focus back to what had it.
+  function drop(child) {
+    child.remove();
+    if (openers.size === 0) return;
+    for (const [one, opener] of openers) {
+      if (one.isConnected) continue;
+      openers.delete(one);
+      if (opener instanceof HTMLElement && opener.isConnected) opener.focus();
+    }
+  }
+
+  // The children of an element made to be `order` when some of them move among the others.
+  function rearrange(parent, order) {
+    renamed = true;
+    const wanted = new Set(order);
+    for (const child of [...parent.childNodes]) if (!wanted.has(child) && child !== says) drop(child);
     // An element moved among the others loses the focus in a browser; what had it, as an input of a row a sort moved
     // while it is typed into, has it again, where the text was selected.
     const focused = document.activeElement;
@@ -407,6 +460,7 @@
   function make(tag, svg) {
     const el = svg ? document.createElementNS(SVG, tag) : document.createElement(tag);
     if (el instanceof HTMLTitleElement) titles.add(el);
+    if (tag === "h1" || tag === "title") renamed = true;
     return el;
   }
 
@@ -514,22 +568,28 @@
     }, 1000);
   }
 
+  // The window says what it shows beside what it draws, a slow link, the note of one, and that it looks at its page,
+  // when that is no more what it said last, and that it came to another place at the paint that draws the place.
   function paint() {
     if (applying) return schedulePaint();
     const started = performance.now();
     painted = null;
     call(() => w.paint());
     if (performance.now() - started > FRAME_MS) call(() => w.late());
-    if (!painted) return;
-    slow = painted.slow;
-    document.body.classList.toggle("slow", slow);
-    for (const one of opened.splice(0)) {
+    if (painted) {
+      if (slow !== painted.slow) document.body.classList.toggle("slow", painted.slow);
+      slow = painted.slow;
+      audits = painted.audits;
+      note.textContent = painted.note;
+    }
+    while (opened.length) {
+      const one = opened.shift();
       if (!one.isConnected || one.open) continue;
       openers.set(one, document.activeElement);
       one.showModal();
     }
-    entitle();
-    if (painted.arrived) focusArrival();
+    if (renamed) entitle();
+    if (painted?.arrived) focusArrival();
     else if (landing && app.firstChild) {
       // The page opened on a part of itself, which was not there before the first paint.
       const part = location.hash.slice(1);
@@ -542,11 +602,7 @@
       (document.getElementById(part) ?? document.getElementById(named))?.scrollIntoView();
     }
     if (app.firstChild) landing = false;
-    if (painted.audits) {
-      audits = true;
-      scheduleAudit();
-    }
-    note.textContent = painted.note;
+    if (audits) scheduleAudit();
   }
 
   // Under `skelpy dev`, what is wrong with the program as it is written now, over the page of the program before, which
@@ -577,9 +633,10 @@
   // The page is named as its view says, by a `<title>`, or else by its first heading, so a tab, a bookmark, and a screen
   // reader tell a screen from another.
   function entitle() {
+    renamed = false;
     for (const one of titles) if (!nodes.has(ids.get(one))) titles.delete(one);
-    const own = [...titles].find((one) => one.isConnected) ?? app.querySelector("h1");
-    const title = own?.textContent.trim().replace(/\s+/g, " ") || named;
+    naming = [...titles].find((one) => one.isConnected) ?? app.querySelector("h1");
+    const title = naming?.textContent.trim().replace(/\s+/g, " ") || named;
     if (document.title !== title) document.title = title;
   }
 

@@ -47,6 +47,9 @@ pub struct Window {
     /// the template last said what they hold, and those that said a mistake; with, of a row, the part its `for` is
     /// drawn in, which goes through its rows.
     pub(crate) stirred: Set<u32>,
+    /// The parts a row among them is drawn in: a `for` drawn in one of these looks for each of its rows among the
+    /// others, and draws again those that are to be.
+    pub(crate) rowed: Set<u32>,
     /// The parts that said a mistake when they were last drawn, which say it at every paint.
     pub(crate) mistaken: Set<u32>,
     /// Each `<select>` an option of which was drawn since it was last told what it holds.
@@ -56,12 +59,16 @@ pub struct Window {
     pub(crate) read: Vec<Read>,
     pub(crate) turned: Vec<u32>,
     pub(crate) again: Vec<(u32, u32)>,
-    /// How many parts the paints drew, all told.
+    /// How many parts the paints drew, all told, and how many rows they went through to find those to draw.
     pub(crate) drew: u64,
+    pub(crate) walked: u64,
     /// The paint takes no part as it was drawn before.
     pub(crate) whole: bool,
     /// The nodes that went, which the page lets go of at the end of the paint.
     pub(crate) gone: Vec<u32>,
+    /// What the page was last told of the window beside what it draws: whether it looks at what it shows, and the
+    /// note, which is of a link that is slow. It is told again when one is no more so.
+    pub(crate) beside: (bool, String),
 }
 
 impl Window {
@@ -88,14 +95,17 @@ impl Window {
             watch: Watch::default(),
             screen: Value::None,
             stirred: Set::default(),
+            rowed: Set::default(),
             mistaken: Set::default(),
             choices: Vec::new(),
             read: Vec::new(),
             turned: Vec::new(),
             again: Vec::new(),
             drew: 0,
+            walked: 0,
             whole: false,
             gone: Vec::new(),
+            beside: (false, String::new()),
         }
     }
 

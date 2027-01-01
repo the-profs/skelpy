@@ -252,6 +252,8 @@ A part is an element, or a row of an `s-for`; what is outside every element is t
 
 An element is drawn again where it stands: from the node it was drawn from, inside the names it was drawn inside, with nothing around it or beside it drawn. A row is drawn by the element its `s-for` is in, which finds each row among the others, so that element is drawn again, and its other rows stand. A part is drawn after the parts it is in, whatever order they are found in, since drawing one may let go of a part in it, or give it another row to be drawn from; and a paint draws a part once.
 
+An `s-for` does not go through its rows to find the ones a patch wrote. Its list is then the one its rows were drawn from, with some rows written again where they were, and the two share all the rest: the rows written are found through what they do not share (`List::rewritten_from` in `skelpy-core`), and each is drawn in its place, with no other row looked at. A row that changed costs the same in a list of ten rows and in one of ten thousand. A list a row came to or went from says so before a row is read, and its rows are gone through, each found among the others, as are those of an `s-for` one of whose rows is to be drawn again for what it read, and of one whose row has another key than the row drawn at its place.
+
 Where a part is drawn again, what is drawn in it stands when all of these hold:
 
 - An element is drawn from the node it was drawn from, inside the same names.
@@ -269,17 +271,21 @@ Measured by `cargo bench -p skelpy-web --bench window`, the window's work alone,
 
 | | 10 rows | 100 rows | when every row was drawn |
 |---|---|---|---|
-| a patch that changes one row | 4.4 µs | 6.3 µs | 19 µs and 165 µs |
-| the last row moved before all the others | 6.0 µs | 15 µs | 20 µs and 173 µs |
-| a key typed in an input that every row reads | 7.3 µs | 68 µs | 17 µs and 158 µs |
+| a patch that changes one row | 4.2 µs | 5.1 µs | 19 µs and 165 µs |
+| the last row moved before all the others | 6.2 µs | 15 µs | 20 µs and 173 µs |
+| a key typed in an input that every row reads | 7.2 µs | 67 µs | 17 µs and 158 µs |
 | a paint when nothing changed | 0.1 µs | 0.1 µs | 16 µs and 158 µs |
-| the screen first drawn | 51 µs | 300 µs | 48 µs and 270 µs |
+| the screen first drawn | 50 µs | 300 µs | 48 µs and 270 µs |
 
 CI runs the bench, which fails when a hundred rows cost more than their bound times ten: five times for a row that changed or moved, three for a paint of nothing, fifteen where every row is drawn. A key typed draws every row that reads it, and each where it stands, which is why it costs less than half of what it did.
 
-What this costs is paid once, where a screen is first drawn: a part says what it read as it ends, and the window keeps it, which makes the first paint of a hundred rows a ninth longer, 30 µs. The code that does it is 11 KB more of the window on the network, 392 KB where it was 381, which a browser asks for once and a phone's network of 1.6 Mbit/s carries in a twentieth of a second. Both are given for what every change after costs: each line of the table but the last, which are the work of a list patched, of a row that moves, of a key typed, and of a paint for nothing.
+What this costs is paid once, where a screen is first drawn: a part says what it read as it ends, and the window keeps it, which makes the first paint of a hundred rows a ninth longer, 30 µs. The code that does it is 12 KB more of the window on the network, 393 KB where it was 381, which a browser asks for once and a phone's network of 1.6 Mbit/s carries in a twentieth of a second. Both are given for what every change after costs: each line of the table but the last, which are the work of a list patched, of a row that moves, of a key typed, and of a paint for nothing.
 
-A paint that takes parts as they stood must leave what the paint that draws every part leaves. The tests of the window hold each paint to that (`crates/skelpy-web/tests/window.rs`): after every paint of every test, the window draws every part again, and neither the page nor what the window remembers for the paint after may differ, nor is a control told what it holds. Since the paint after goes by what is remembered, one paint that is right makes the next one right. The tests also count the parts each paint draws, so a part drawn for nothing fails one as a part left stale does.
+One line of the table pays for another. A patch makes a short list again whole, so one a row moved in has as many rows as before, each written over: the `s-for` takes the first for a row that changed, finds by its key that it is another row, and goes through its rows as it did, a fifth of a microsecond later, 6.2 µs where it was 6.0. That is given for the row that changed, which is most of what a list is sent: 4.2 µs where it was 4.4, 5.1 where it was 6.3 in a hundred rows, and no more in a list of any length. A long list is patched row by row, and a row that moved in one is a row that went and one that came, which costs what it did.
+
+Beside what it draws, a paint tells the page what the window says of itself: that its link is slow, with the note of what the last patch cost, which is all `--slow` shows; that it looks at what it shows, under `skelpy dev`; and that it came to another place, where the page puts the focus at the start. The window says so when that is no more what the page was last told, and the page names itself again, by its `<title>` or its first heading, when a paint made or took away one of those or changed what the one it is named by says. A paint for one row then tells the page of that row and of nothing else. The page gives an element the children it is told by passing over those that stay at its start and at its end: a child put in, taken away, or put in place of another costs that child, and the children are put in order as a whole only when some of them moved among the others.
+
+A paint that takes parts as they stood must leave what the paint that draws every part leaves. The tests of the window hold each paint to that (`crates/skelpy-web/tests/window.rs`): after every paint of every test, the window draws every part again, and neither the page nor what the window remembers for the paint after may differ, nor is a control told what it holds. Since the paint after goes by what is remembered, one paint that is right makes the next one right. The tests also count the parts each paint draws and the rows it goes through, so a part drawn for nothing, or a list gone through for one row, fails one as a part left stale does.
 
 ## How it is built
 

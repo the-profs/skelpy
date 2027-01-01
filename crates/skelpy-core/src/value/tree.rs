@@ -709,6 +709,16 @@ impl<'a, K: Ord + Clone, V: Clone> Rest<'a, K, V> {
         })
     }
 
+    // The keys and the values of the first of what is left, and the values of the first of what is left of another,
+    // when the two are whole leaves of the same keys.
+    fn beside(&self, other: &Rest<'a, K, V>) -> Option<(&'a [K], &'a [V], &'a [V])> {
+        let (&(a, 0), &(b, 0)) = (self.0.last()?, other.0.last()?) else { return None };
+        let (Node::Leaf { keys, values: held }, Node::Leaf { keys: others, values }) = (&**a, &**b) else {
+            return None;
+        };
+        (keys == others).then_some((keys, held, values))
+    }
+
     // The first of what is left made of its children, when it is a branch.
     fn open(&mut self) -> bool {
         let Some((node, _)) = self.0.last() else { return false };
@@ -735,7 +745,9 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
     /// Each entry that differs from an earlier version of this tree, in the order of their keys, given to `found` with
     /// what it was and what it is, none where it was not there: found through the nodes the two do not share, so the
     /// walk costs what changed and not what there is, and copies nothing. Two entries of one key differ when `same`
-    /// says so of their values. The walk ends where `found` says to stop, and says whether it went to the end.
+    /// says so of their values. The walk ends where `found` says to stop, and says whether it went to the end. Two
+    /// leaves of the same keys, as one a value was written in is beside the one it was made from, are read side by
+    /// side, which is most of what a write leaves to read.
     pub fn differs_from<'a>(
         &'a self,
         earlier: &'a Tree<K, V>,
@@ -761,6 +773,11 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
                         was.0.pop();
                         now.0.pop();
                         true
+                    } else if let Some((keys, held, values)) = was.beside(&now) {
+                        was.0.pop();
+                        now.0.pop();
+                        let mut pairs = keys.iter().zip(held).zip(values);
+                        pairs.all(|((key, a), b)| same(a, b) || found(key, Some(a), Some(b)))
                     } else if !(was.open() | now.open())
                         && let (Some((key, a)), Some((_, b))) = (was.take(), now.take())
                     {
@@ -1210,6 +1227,35 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_leaf_written_in_is_read_beside_the_one_it_was_made_from() {
+        let tree: Tree<u64, u64> = Tree::from_sorted((0..100u64).map(|n| (n * 2, n)));
+        // A value written in: the one entry, with no entry of another leaf read.
+        let asked = std::cell::Cell::new(0);
+        let same = |a: &u64, b: &u64| {
+            asked.set(asked.get() + 1);
+            a == b
+        };
+        assert_eq!(tree.insert(40, 7).changes_from(&tree, usize::MAX, same), Some(vec![(40, Some(20), Some(7))]));
+        assert!(asked.get() <= B, "{} entries read", asked.get());
+        // As many keys in a leaf, and not the same ones: the one that went and the one that came.
+        let other = tree.remove(&40).insert(41, 9);
+        let want = vec![(40, Some(20), None), (41, None, Some(9))];
+        assert_eq!(other.changes_from(&tree, usize::MAX, |a, b| a == b), Some(want));
+        // The walk stops where it is told to, in a leaf read beside another as anywhere.
+        let two = tree.insert(40, 7).insert(42, 8);
+        let mut found = Vec::new();
+        let stopped = two.differs_from(
+            &tree,
+            |a, b| a == b,
+            |key, _, _| {
+                found.push(*key);
+                false
+            },
+        );
+        assert!(!stopped && found == [40], "{found:?}");
     }
 
     #[test]

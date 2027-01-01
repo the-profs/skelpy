@@ -16,7 +16,7 @@
 //! looks at every node to tell.
 
 use crate::ops;
-use crate::page::{Drawn, Held, Kind};
+use crate::page::{Drawn, Held, Kind, Rows};
 use crate::window::Window;
 use skelpy_client::holes::{Binding, Read, Scope};
 use skelpy_core::bounds::READ_STEPS;
@@ -262,6 +262,7 @@ impl Window {
         turned.extend(&self.mistaken);
         self.watch.changed(&self.session, &self.owns, &mut turned);
         self.stirred.clear();
+        self.rowed.clear();
         let mut again = std::mem::take(&mut self.again);
         // Another screen, or none drawn yet, is drawn whole.
         if self.whole || !self.session.ui.same(&self.screen) {
@@ -272,6 +273,7 @@ impl Window {
             let mut at = part;
             while self.stirred.insert(at) {
                 if let Some(around) = self.page.rows.get(&at) {
+                    self.rowed.insert(*around);
                     at = *around;
                 } else {
                     if at != 0 {
@@ -310,9 +312,16 @@ impl Window {
             self.ops.node(ops::RELEASE, id, &[]);
         }
         self.gone = gone;
-        let note = self.note();
+        // The page is told what it shows of the window beside what is drawn when that is no more what it was told, or
+        // when the window came to another place. The note is of a link that is slow, the one page that shows it, and
+        // says so: a link that is slow no more has another note.
+        let (slow, audits) = (self.session.told.slow, self.session.told.audits);
+        let note = if slow { self.note() } else { String::new() };
         let arrived = std::mem::take(&mut self.session.arrived);
-        self.ops.painted(self.session.told.slow, arrived, self.session.told.audits, &note);
+        if arrived || audits != self.beside.0 || note != self.beside.1 {
+            self.ops.painted(slow, arrived, audits, &note);
+            self.beside = (audits, note);
+        }
     }
 
     /// The screen drawn with every part drawn again, as if none had been drawn before. A paint that takes a part as it
@@ -345,6 +354,13 @@ impl Window {
         mistaken.sort_unstable();
         let _ = write!(out, "rows {rows:?} mistaken {mistaken:?} read {}", self.watch.len());
         out
+    }
+
+    /// How many rows the paints went through, all told, to find those to draw: each row of a `for` gone through,
+    /// and of one whose list was the one before but for rows written again, those rows.
+    #[must_use]
+    pub fn walked(&self) -> u64 {
+        self.walked
     }
 
     /// How many parts the paints drew, all told, elements and rows: what they cost, which the tests go by.
@@ -731,27 +747,96 @@ impl Window {
             held.spec = node.clone();
             held.inside.clone_from(&self.bound);
         }
-        let mut each = Each {
-            item: arc_of(node, "item"),
-            key: node.field("key").filter(|expr| !matches!(expr, Value::None)),
-            children,
-            stands,
-            was: std::mem::take(&mut held.drawn),
-            now: self.spare.rows.pop().unwrap_or_default(),
-            next: 0,
-            keys: None,
-            mark: placing.key.len(),
-        };
-        for (index, row) in rows.iter().enumerate() {
-            self.row(&mut each, index, row, placing);
+        let item = arc_of(node, "item");
+        let key = node.field("key").filter(|expr| !matches!(expr, Value::None));
+        let first = placing.order.len();
+        // No row is looked for among the others when none came, went, or took another key, and none is to be drawn
+        // again for what it read.
+        let few =
+            stands && !self.rowed.contains(&self.part) && self.few(&mut held, &rows, &item, key, children, placing);
+        if !few {
+            let mut each = Each {
+                item,
+                key,
+                children,
+                stands,
+                was: std::mem::take(&mut held.drawn),
+                now: self.spare.rows.pop().unwrap_or_default(),
+                next: 0,
+                keys: None,
+                mark: placing.key.len(),
+            };
+            self.walked += rows.len() as u64;
+            for (index, row) in rows.iter().enumerate() {
+                self.row(&mut each, index, row, placing);
+            }
+            // The rows that are no more go, with their nodes and what their instances kept.
+            for mut gone in each.was.drain(..).flatten() {
+                self.row_gone(&mut gone);
+            }
+            self.spare.rows.push(each.was);
+            held.drawn = each.now;
+            held.ids.clear();
+            held.ids.extend_from_slice(&placing.order[first..]);
         }
-        // The rows that are no more go, with their nodes and what their instances kept.
-        for mut gone in each.was.drain(..).flatten() {
-            self.row_gone(&mut gone);
-        }
-        self.spare.rows.push(each.was);
-        held.drawn = each.now;
+        held.from = Some(rows);
         placing.now.fors.push(held);
+    }
+
+    // The rows of a `for` that stands, when its list is the one its rows were drawn from but for rows written again
+    // where they were: those are found through what the two lists do not share, and each is drawn again in its place,
+    // so the `for` costs the rows that changed and not the rows there are. Whether that was so. A list a row came to
+    // or went from says so before a row is read; one whose row has another key than the row drawn at its place, as
+    // a short list a row moved in, which is made again whole, is left at that row to the walk of every row, which
+    // takes the rows drawn here as they stand.
+    fn few(
+        &mut self,
+        held: &mut Rows,
+        rows: &List,
+        item: &Arc<str>,
+        key: Option<&Value>,
+        children: &List,
+        placing: &mut Placing,
+    ) -> bool {
+        let Some(written) = held.from.as_ref().and_then(|earlier| rows.rewritten_from(earlier)) else { return false };
+        let mark = placing.key.len();
+        let first = placing.order.len();
+        let mut kept = true;
+        for (slot, row) in written {
+            let at = rows.place(slot);
+            self.walked += 1;
+            let Some(mut drawn) = held.drawn.get_mut(at).and_then(Option::take) else { return false };
+            let binding = Binding { name: item.clone(), value: row.clone(), own: None };
+            let done = self.within([binding], |window| {
+                let around = window.begin(0);
+                if let Some(expr) = key {
+                    if drawn.key[..drawn.said] != *window.value(expr).show() {
+                        window.reads.end(around.reads, &mut Vec::new());
+                        window.leave(&around);
+                        return false;
+                    }
+                    placing.key.push('@');
+                    placing.key.push_str(&drawn.key);
+                } else {
+                    let _ = write!(placing.key, "@{at}");
+                }
+                kept &= window.row_drawn(&mut drawn, &around, row, children, mark, placing);
+                placing.order.truncate(first);
+                true
+            });
+            held.drawn[at] = Some(drawn);
+            if !done {
+                return false;
+            }
+        }
+        if !kept {
+            held.ids.clear();
+            for drawn in held.drawn.iter().flatten() {
+                held.ids.extend_from_slice(&drawn.ids);
+            }
+        }
+        placing.order.extend_from_slice(&held.ids);
+        true
     }
 
     // A row of a `for`: as it was drawn, when that stands, or drawn now.
@@ -786,30 +871,49 @@ impl Window {
                 let _ = write!(placing.key, "@{index}");
                 each.was.get_mut(index).and_then(Option::take).unwrap_or_default()
             };
-            if drawn.part == 0 {
-                drawn.part = window.page.row(around.around);
-            }
-            window.part = drawn.part;
-            // The row's own nodes, rows and instances are found in what it held, and put in what it holds now.
-            let before = std::mem::replace(&mut placing.before, std::mem::take(&mut drawn.held));
-            let now = std::mem::replace(&mut placing.now, window.spare.helds.pop().unwrap_or_default());
-            let base = std::mem::replace(&mut placing.base, placing.key.len());
-            let next = std::mem::replace(&mut placing.next, 0);
-            let from = placing.order.len();
-            window.gather(each.children, placing);
-            placing.key.truncate(each.mark);
-            (placing.base, placing.next) = (base, next);
-            let gone = std::mem::replace(&mut placing.before, before);
-            drawn.held = std::mem::replace(&mut placing.now, now);
-            window.settle(gone, &drawn.held);
-            drawn.ids.clear();
-            drawn.ids.extend_from_slice(&placing.order[from..]);
-            drawn.row = row.clone();
-            window.reads.end(around.reads, &mut window.read);
-            window.watch.read(drawn.part, &mut window.read, &mut drawn.reads);
-            window.end(&around);
+            window.row_drawn(&mut drawn, &around, row, each.children, each.mark, placing);
             each.now.push(Some(drawn));
         });
+    }
+
+    // A row drawn, inside its name and at its key, which is written after `mark`: its nodes are put after those of the
+    // rows before it, and what it read since `around` began, the key of the row among it, is the row's. Whether its
+    // nodes are those it had.
+    fn row_drawn(
+        &mut self,
+        drawn: &mut Drawn,
+        around: &Began,
+        row: &Value,
+        children: &List,
+        mark: usize,
+        placing: &mut Placing,
+    ) -> bool {
+        if drawn.part == 0 {
+            drawn.part = self.page.row(around.around);
+        }
+        self.part = drawn.part;
+        // The row's own nodes, rows and instances are found in what it held, and put in what it holds now.
+        let before = std::mem::replace(&mut placing.before, std::mem::take(&mut drawn.held));
+        let now = std::mem::replace(&mut placing.now, self.spare.helds.pop().unwrap_or_default());
+        let base = std::mem::replace(&mut placing.base, placing.key.len());
+        let next = std::mem::replace(&mut placing.next, 0);
+        let from = placing.order.len();
+        self.gather(children, placing);
+        placing.key.truncate(mark);
+        (placing.base, placing.next) = (base, next);
+        let gone = std::mem::replace(&mut placing.before, before);
+        drawn.held = std::mem::replace(&mut placing.now, now);
+        self.settle(gone, &drawn.held);
+        let kept = drawn.ids == placing.order[from..];
+        if !kept {
+            drawn.ids.clear();
+            drawn.ids.extend_from_slice(&placing.order[from..]);
+        }
+        drawn.row = row.clone();
+        self.reads.end(around.reads, &mut self.read);
+        self.watch.read(drawn.part, &mut self.read, &mut drawn.reads);
+        self.end(around);
+        kept
     }
 
     // Whether a row drawn before stands: its `for` does, and neither it nor a part in it is to be drawn again.

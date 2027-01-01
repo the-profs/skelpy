@@ -522,6 +522,24 @@ impl List {
         whole.then_some(slots)
     }
 
+    /// The rows written again where they were since an earlier version of this list, each with its slot, when that is
+    /// all that was done to it: none when a row came or went, which the first slot that is in one of the two alone
+    /// says, or when the rows are more than a part of the list. Found as `apart_from` finds its slots, so a list that
+    /// is not one of these costs the way to that slot, and one that is, the rows written.
+    #[must_use]
+    pub fn rewritten_from<'a>(&'a self, earlier: &'a List) -> Option<Vec<(Slot, &'a Value)>> {
+        let most = self.len() / APART + SMALL;
+        let mut rows = Vec::new();
+        let whole = self.0.rows.differs_from(&earlier.0.rows, Value::same, |number, was, now| match (was, now) {
+            (Some(_), Some(row)) if rows.len() < most => {
+                rows.push((Slot(*number), row));
+                true
+            }
+            _ => false,
+        });
+        whole.then_some(rows)
+    }
+
     /// This list as one made from an earlier version of it, when the slots given are those of the rows that are not
     /// the same ones in both: the list itself when it has each index the earlier one has, and else the earlier one with
     /// those rows put in, replaced, or taken away, which carries them. A program makes a list from another in ways that
@@ -1490,6 +1508,30 @@ mod tests {
         let few: List = (0..10).map(|n| row(n, n)).collect();
         let fresh: List = (0..10).map(|n| row(n, n)).collect();
         assert_eq!(fresh.apart_from(&few).map(|slots| slots.len()), Some(10));
+    }
+
+    // The rows written again where they were are found as the rows apart are, when nothing else was done to the list:
+    // a row that came or went, alone or with as many that went or came, says at once that more was done.
+    #[test]
+    fn the_rows_written_over_an_earlier_list_are_told_from_rows_that_came_or_went() {
+        let list: List = (0..100_000).map(|n| row(n, n)).collect();
+        assert_eq!(list.rewritten_from(&list.clone()), Some(Vec::new()));
+        let (one, other) = (list.slot_at(70_000).expect("a slot"), list.slot_at(90_000).expect("a slot"));
+        let written = list.set(one, row(70_000, 1)).set(other, row(90_000, 2));
+        assert_eq!(written.rewritten_from(&list), Some(vec![(one, &row(70_000, 1)), (other, &row(90_000, 2))]));
+        assert_eq!(list.push(row(-1, 0)).rewritten_from(&list), None);
+        assert_eq!(list.remove(one).rewritten_from(&list), None);
+        // As many rows as before, and not in the same slots: a row went and another came, before or after it.
+        assert_eq!(list.remove(one).push(row(-1, 0)).rewritten_from(&list), None);
+        assert_eq!(list.remove(other).spliced(5, 0, &[row(-1, 0)]).rewritten_from(&list), None);
+        assert_eq!(written.remove(other).push(row(-1, 0)).rewritten_from(&list), None);
+        // A short list made again holds its rows in the same slots, and the rows it kept are the same ones.
+        let few: List = (0..10).map(|n| row(n, n)).collect();
+        let again: List = few.iter().map(|held| if *held == row(5, 5) { row(5, 6) } else { held.clone() }).collect();
+        assert_eq!(again.rewritten_from(&few), Some(vec![(few.slot_at(5).expect("a slot"), &row(5, 6))]));
+        // More rows than a part of the list: it is not followed row by row.
+        let fresh: List = (0..100_000).map(|n| row(n, n)).collect();
+        assert_eq!(fresh.rewritten_from(&list), None);
     }
 
     // A list made from another in a way that carries no index is, by the rows the two do not share, one that has
