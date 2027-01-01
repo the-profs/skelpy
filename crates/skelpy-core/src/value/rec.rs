@@ -52,13 +52,24 @@ impl Shape {
     /// The shape of these names in order and this type, shared with every record of the same on this thread.
     #[must_use]
     pub fn of(names: &[&Arc<str>], ty: Option<&(Arc<str>, i64)>) -> Arc<Shape> {
-        let hash = hash_of(names.iter().map(|name| &***name), ty);
+        Shape::shared(&names.iter().map(|name| &***name), ty, || names.iter().map(|name| (*name).clone()).collect())
+    }
+
+    // The shape of these names in order and this type, found among those of this thread by the names as they are
+    // written: `held` makes them names a shape holds, which is asked only the first time, when no shape of them is
+    // there.
+    fn shared<'n>(
+        names: &(impl ExactSizeIterator<Item = &'n str> + Clone),
+        ty: Option<&(Arc<str>, i64)>,
+        held: impl FnOnce() -> Box<[Arc<str>]>,
+    ) -> Arc<Shape> {
+        let hash = hash_of(names.clone(), ty);
         SHAPES.with_borrow_mut(|shapes| {
             if let Some(found) = shapes.by_hash.get(&hash).and_then(|bucket| {
                 bucket.iter().find(|shape| {
                     shape.ty.as_ref() == ty
                         && shape.names.len() == names.len()
-                        && shape.names.iter().zip(names).all(|(held, name)| held == *name)
+                        && shape.names.iter().zip(names.clone()).all(|(held, name)| **held == *name)
                 })
             }) {
                 return found.clone();
@@ -67,7 +78,7 @@ impl Shape {
                 shapes.by_hash.clear();
                 shapes.count = 0;
             }
-            let shape = Arc::new(Shape { names: names.iter().map(|name| (*name).clone()).collect(), ty: ty.cloned() });
+            let shape = Arc::new(Shape { names: held(), ty: ty.cloned() });
             shapes.by_hash.entry(hash).or_default().push(shape.clone());
             shapes.count += 1;
             shape
@@ -135,6 +146,16 @@ impl Rec {
     #[must_use]
     pub fn sorted(fields: Vec<(Arc<str>, Value)>) -> Rec {
         Rec::sorted_as(fields, None)
+    }
+
+    /// The same of fields named as the code writes them: a name is made one a record holds only the first time a
+    /// record of these names is made, since the shape they share holds them after.
+    #[must_use]
+    pub fn named(mut fields: Vec<(&str, Value)>) -> Rec {
+        fields.sort_by(|a, b| crate::text::order(a.0, b.0));
+        let names = fields.iter().map(|(name, _)| *name);
+        let shape = Shape::shared(&names, None, || names.clone().map(Arc::from).collect());
+        Rec::of(shape, fields.into_iter().map(|(_, value)| value))
     }
 
     /// A record of a type, its fields in the order of their names, as a row read from outside is made.

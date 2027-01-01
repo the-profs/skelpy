@@ -11,7 +11,7 @@ use skelpy_core::errors::Span;
 use skelpy_core::eval::code::Code;
 use skelpy_core::syntax::ast::{self, CallRef, Expr, ExprKind, ItemKind, Param, Path, Reply, Step, Stmt, StmtKind};
 use skelpy_core::syntax::show::{show_written, written_name};
-use skelpy_core::value::personal::Mark;
+use skelpy_core::value::personal::{Mark, Marks};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -340,7 +340,7 @@ pub(crate) struct Compiled {
     pub(crate) migrates: Vec<MigrateCode>,
     /// What the program says of each field of each record, as sealing a value asks it, and whether any value of the
     /// program can be a person's.
-    pub(crate) marks: HashMap<String, Vec<(String, skelpy_core::value::personal::Mark)>>,
+    pub(crate) marks: skelpy_core::map::Map<String, Vec<(String, Mark)>>,
     pub(crate) personal: bool,
     /// What each name the code reads and does not make is, by its place among them.
     pub(crate) sources: Vec<super::scope::Source>,
@@ -372,7 +372,7 @@ impl Compiled {
             screen_at: HashMap::new(),
             messages: HashMap::new(),
             migrates: Vec::new(),
-            marks: HashMap::new(),
+            marks: skelpy_core::map::Map::default(),
             personal: false,
             sources: Vec::new(),
             window: super::flow::WindowCode::new(prog),
@@ -442,7 +442,7 @@ impl Compiled {
         }
         compiled.migrates = migrates_of(prog, &mut compiled.code);
         compiled.marks = marks_of(prog);
-        compiled.personal = compiled.marks.values().flatten().any(|(_, mark)| matches!(mark, Mark::Personal { .. }))
+        compiled.personal = compiled.marks.values().any(|theirs| !theirs.is_empty())
             || compiled.effects.iter().any(|effect| effect.params.iter().any(|param| param.personal.is_some()));
         compiled.sources = super::scope::sources(prog, &compiled);
         compiled
@@ -760,11 +760,10 @@ impl Compiled {
 }
 
 impl Compiled {
-    /// What the program says of a field of a record, as sealing a value asks it; with no field, whether the record is
+    /// The person's fields of a record of the program, as sealing a value asks them, and none of a record that is not
     /// the program's.
-    pub(crate) fn mark(&self, record: &str, field: &str) -> Mark {
-        let Some(fields) = self.marks.get(record) else { return Mark::NoRecord };
-        fields.iter().find(|(name, _)| *name == field).map_or(Mark::Plain, |(_, mark)| mark.clone())
+    pub(crate) fn marks(&self, record: &str) -> Option<&Marks> {
+        self.marks.get(record).map(Vec::as_slice)
     }
 }
 
@@ -804,23 +803,19 @@ fn migrates_of(prog: &Program, code: &mut Code) -> Vec<MigrateCode> {
     out
 }
 
-// What the program says of each field of each record, as sealing a value asks it.
-fn marks_of(prog: &Program) -> HashMap<String, Vec<(String, Mark)>> {
-    let mut out = HashMap::new();
+// The person's fields of each record, as sealing a value asks them.
+fn marks_of(prog: &Program) -> skelpy_core::map::Map<String, Vec<(String, Mark)>> {
+    let mut out = skelpy_core::map::Map::default();
     for name in prog.records.keys() {
         let Some(record) = prog.record(name) else { continue };
         let marks = record
             .fields
             .iter()
-            .map(|field| {
-                let mark = match &field.personal {
-                    #[allow(clippy::cast_possible_truncation)]
-                    Some(subject) => {
-                        Mark::Personal { subject: subject.clone(), keep: field.keep.map(|keep| keep as i64) }
-                    }
-                    None => Mark::Plain,
-                };
-                (field.name.clone(), mark)
+            .filter_map(|field| {
+                let subject = field.personal.clone()?;
+                #[allow(clippy::cast_possible_truncation)]
+                let keep = field.keep.map(|keep| keep as i64);
+                Some((field.name.clone(), Mark { subject, keep }))
             })
             .collect();
         out.insert(name.to_string(), marks);

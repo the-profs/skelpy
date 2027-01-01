@@ -62,9 +62,22 @@ pub fn frame_into(
     framed: Framed,
     out: &mut Vec<u8>,
 ) -> Result<(), crate::value::codec::TooLong> {
+    frame_with(salt, framed, out, |out| crate::value::codec::encode_into(value, out))
+}
+
+/// A frame of the bytes of a value that `value` writes after what it is given, as `frame_into` makes one of a value.
+///
+/// # Errors
+/// When `value` says there are no bytes, or there are more than a frame's length counts; the buffer is then as it was.
+pub fn frame_with(
+    salt: Option<&[u8]>,
+    framed: Framed,
+    out: &mut Vec<u8>,
+    value: impl FnOnce(&mut Vec<u8>) -> Result<(), crate::value::codec::TooLong>,
+) -> Result<(), crate::value::codec::TooLong> {
     let start = out.len();
     out.extend_from_slice(&[0; 4]);
-    let written = crate::value::codec::encode_into(value, out).and_then(|()| {
+    let written = value(out).and_then(|()| {
         u32::try_from(out.len() - start - 4)
             .ok()
             .filter(|length| framed == Framed::Beside || length & FIRST == 0)

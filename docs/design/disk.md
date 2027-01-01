@@ -226,6 +226,31 @@ So a kiln that fires twelve pots, each of which cools by a message and is then g
 
 The first two columns and the last two were measured in two sessions, each by turns. The disk of this machine makes a write durable in a tenth of a millisecond, so the waits saved count for little here once they are shared; on a disk that takes a millisecond or more, a booking waits once where it waited three times.
 
+## What a write costs its thread
+
+Found by the comparison of the stores, and done at the recheck of stage E. A commit of Skelpy's store cost its thread about nine times what an insert costs SQLite in the same process, and the recheck asked where that went.
+
+**What was counted.** A world was written to as [the comparison](../compare.md#the-stores-side-by-side) writes its store, a call that makes a row of five fields, sixteen calls to a turn, under a counter of instructions, which says the same thing at every run where a clock does not. A commit took 71,300 instructions of the world's thread, where an insert of SQLite takes 8,300. No one place held much of it: the call was 52,900, of which the commit 27,200 and the statements of the effect 14,800, and the turn's write 16,400 for each commit. What was found was work done more than once.
+
+**An event is written in one pass.** To write an event the world made a value of it, a record of its fields; walked that value for each person's value, to seal it, which copied what held one; walked the sealed value again for what finds the event, who called it and what it wrote; and then wrote its bytes. And the events of a turn were copied before any of that. Now the bytes of an event are written from the event as the log holds it, field after field in the order of their names: a person's value is sealed when the writing comes to it, with its own key and, inside it, another's with the other's; whose each sealed value is is kept as it is written, which is what finds the event; and nothing is copied. The bytes are those the value of the event has, and a test holds the two to each other, a nesting too deep refused by both alike. A checkpoint, a copy, and a log taken over still seal a value whole, since theirs is made for more than being written. The turn's write went from 16,400 instructions a commit to 7,500.
+
+**A record's marks are asked once.** Whether a field is a person's was asked of the program for each field of each record a call wrote, sealed, or filed, by the record's name and the field's, eleven times a commit. The program now says the fields of a record that are a person's, once for the record, and a record that has none, as most have, is passed whole.
+
+**A record of names the code writes keeps no name of its own.** An event, a patch, and the change of a row are records of names the code writes, and each made its names again to find the shape such records share. The shape is found by the names as they are written, and a name is made one a record holds only the first time.
+
+**What a commit notes is read where it is.** The world copied the event it had just committed to note it in its marks, its messages, and its releases; it reads it in the log. The place of a row, the name of its collection and its `id` written out, was made before the row was looked through for a person's value, and is made now when it holds one.
+
+| A commit, in instructions of the world's thread | Before | After |
+| --- | --- | --- |
+| the call | 52,900 | 45,200 |
+| of which the commit | 27,200 | 21,100 |
+| the turn's write, for each commit | 16,400 | 7,500 |
+| all of it | 71,300 | 54,700 |
+
+In time, the build before and this one were run one after the other three times on the same machine: with one writer that waits for each commit, 11,200 to 11,600 commits a second became 12,100 to 12,700, and with sixteen calls that share a wait, 42,300 to 51,200 became 48,200 to 55,000. A clock gains less than the counter, since what is left of a commit touches memory the counter does not time: a call takes 11 to 13 µs of its thread, and the write of a turn of sixteen 150 to 200 µs, about 100 of them the wait for the disk.
+
+**What is left, and why.** A commit is still more than six times the instructions of an insert, and most of that is what it does that an insert does not. The effect is run by the evaluator, and its rule is asked before the call may wait and again when it runs: 8,800. The row is put in a list that every reader shares with the version before, and in its index by `id`, each a tree of which a path is made again: 6,400, which is what keeps a reader from ever waiting for a writer. The rows the call changed are found and said in the event with what they were and what they are, which is what `why` and a window read: 5,800. Each value of the event is looked through for a person's, which is what a `forget` finds them by: 2,700. The event's bytes are written with the names of its fields: 7,500. The rest is spread over what a call is: its arguments held to their kinds, what it writes counted against what a commit may write, its caller's session, and the version before let go of. The first of these is what [step J3](../foundation-roadmap.md) compiles. The others are the store's promises, and a smaller event is the bytes of a value made smaller, which the log, a checkpoint, and a window share ([limits](../limits.md#the-store-beside-others)).
+
 ## What still costs the world's thread
 
 - **The wait for the disk.** The commits of a turn are written and made durable by the world's thread, 0.3 ms a turn here, and nothing runs meanwhile. It is the wait for the turn's own bytes now, and it is kept on that thread on purpose. A server was measured with its log on the disk and with its log in memory, where making it durable costs nothing: 90 windows that each wait for their answer, a thousand calls each, the best of two rounds.

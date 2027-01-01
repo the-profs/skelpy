@@ -12,19 +12,19 @@ use crate::log::archive::Archive;
 use crate::log::before;
 use crate::log::find;
 use crate::log::keyfile::{KeyFile, read_forgets, write_forgets};
-use crate::log::keys::{Keys, lock_value, open_value, opens_personal};
+use crate::log::keys::{Keys, Sealer, lock_value, open_value, opens_personal};
 use crate::log::lock::{Held, Lock};
 use crate::log::lost;
 use crate::log::restore::{self, Replaced};
 use crate::log::store::{
-    Checkpoint, Checkpointed, Opened, Reading, Ready, SEGMENT_BYTES, Store, Trouble, checkpoint_spacing, new_salt,
-    ready_segments, write_checkpoint,
+    Checkpoint, Checkpointed, Opened, Reading, Ready, SEGMENT_BYTES, Store, Trouble, Write, checkpoint_spacing,
+    new_salt, ready_segments, write_checkpoint,
 };
 use crate::log::takeover::{key_bytes, take_over};
 use skelpy_core::check::program::Program;
 use skelpy_core::check::schema::{RecordHeader, logged_records, schema_header};
 use skelpy_core::log::checkpoint::{CheckpointData, checkpoint_of, checkpoint_value};
-use skelpy_core::log::event::{Event, LOG_FORMAT, event_from, event_value, int_of, record, text_of};
+use skelpy_core::log::event::{Event, LOG_FORMAT, event_from, event_into, int_of, record, text_of};
 use skelpy_core::log::frame::frame_kind;
 use skelpy_core::log::kinds::kind_hashes;
 use skelpy_core::log::why::value_path;
@@ -468,7 +468,8 @@ impl World {
         if let Some(disk) = &mut self.disk
             && !self.devices.unsaved.is_empty()
         {
-            disk.append(&self.devices.unsaved)?;
+            let people = disk.store.write_of(&self.devices.unsaved);
+            disk.append(&people)?;
             self.devices.unsaved.clear();
         }
         let Some(disk) = &self.disk else { return Ok(()) };
@@ -761,10 +762,19 @@ impl World {
             redacted.iter().filter_map(|seq| u64::try_from(*seq).ok()).filter(|seq| *seq <= archived).collect();
         in_archive.sort_unstable();
         in_archive.dedup();
-        let fresh: Vec<Event> = self.st.log[disk.durable..].to_vec();
-        let frames: Vec<Value> =
-            fresh.iter().map(|event| lock_value(&event_value(event), &mut self.keys, event.seq)).collect();
+        // The people who came, then the events since the last write, each written once as the log holds it: a person's
+        // value is sealed as its event is written, which makes the keys the disk holds before it holds the events.
+        let fresh = &self.st.log[disk.durable..];
         let last = fresh.last().map_or(self.st.seq, |event| event.seq);
+        let mut write = disk.store.write_of(&self.devices.unsaved);
+        for event in fresh {
+            let mut sealer = Sealer::new(&mut self.keys, event.seq);
+            let written = write.event(u64::try_from(event.seq).unwrap_or_default(), |out| {
+                event_into(event, out, &mut sealer)?;
+                Ok(find::terms(Some(&event.caller), &sealer.people, Some(&event.writes)))
+            });
+            written.expect("an event of the log has bytes");
+        }
         let Some(disk) = &mut self.disk else { return Ok(()) };
         let path = disk.path.clone();
         disk.write_keys(&mut self.keys).map_err(io_trouble(&path))?;
@@ -784,13 +794,10 @@ impl World {
             renewed?;
         }
         let Some(disk) = &mut self.disk else { return Ok(()) };
-        let people = self.devices.unsaved.len();
-        self.devices.unsaved.extend(frames);
-        if !self.devices.unsaved.is_empty() {
-            let appended = disk.append(&self.devices.unsaved);
+        if write.frames() > 0 {
             // The people who came are written by the next write the disk takes; an event it refused is no event.
-            self.devices.unsaved.truncate(if appended.is_err() { people } else { 0 });
-            appended?;
+            disk.append(&write)?;
+            self.devices.unsaved.clear();
         }
         disk.durable = self.st.log.len();
         disk.last = (self.st.seq, self.st.time);
@@ -1306,11 +1313,11 @@ impl Disk {
         self.store.salt().map(hex).unwrap_or_default()
     }
 
-    // Frames appended to the log, on the disk when it returns, and counted to its next checkpoint.
-    fn append(&mut self, frames: &[Value]) -> Result<(), String> {
-        let bytes = self.store.append(frames).map_err(trouble(&self.path))?;
+    // The frames of a write appended to the log, on the disk when it returns, and counted to its next checkpoint.
+    fn append(&mut self, write: &Write) -> Result<(), String> {
+        let bytes = self.store.append_write(write).map_err(trouble(&self.path))?;
         self.store.sync().map_err(trouble(&self.path))?;
-        self.since += frames.len();
+        self.since += usize::try_from(write.frames()).unwrap_or(usize::MAX);
         self.grown += bytes;
         Ok(())
     }

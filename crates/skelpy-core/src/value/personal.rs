@@ -86,35 +86,37 @@ impl Filed {
     }
 }
 
-/// What the program says of a field of a record, as sealing a value asks it.
+/// What the program says of a person's field of a record, as sealing a value asks it: the field of the record that
+/// says whose it is, and, for a field kept for a time, how long, in milliseconds.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Mark {
-    /// The program has no record of that name.
-    NoRecord,
-    /// A field that is not a person's, or not a field of the record.
-    Plain,
-    /// A person's field: the field of the record that says whose it is, and, for a field kept for a time, how long,
-    /// in milliseconds.
-    Personal {
-        /// The field that holds whose it is.
-        subject: String,
-        /// How long it is kept, or forever.
-        keep: Option<i64>,
-    },
+pub struct Mark {
+    /// The field that holds whose it is.
+    pub subject: String,
+    /// How long it is kept, or forever.
+    pub keep: Option<i64>,
+}
+
+/// The person's fields of a record, each by its name: what sealing a value asks of a record once, whatever its fields.
+pub type Marks = [(String, Mark)];
+
+// What the program says of a field of a record whose person's fields are those.
+fn mark_of<'m>(marks: &'m Marks, field: &str) -> Option<&'m Mark> {
+    marks.iter().find(|(name, _)| name == field).map(|(_, mark)| mark)
 }
 
 /// A value as the state keeps it: each person's field of a record marked with its subject, and, of a field the
 /// program keeps for a time, with the end of the day after which it is cleared, counted from `now`, when it is
 /// written. A value that keeps its mark keeps its day: a row written again does not keep what it held longer.
-/// `mark` says what the program says of a field of a record.
+/// `marks` gives the person's fields of a record of the program by its name, and none of a record that is not the
+/// program's.
 #[must_use]
-pub fn seal_value(value: Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64>) -> Value {
-    sealed(&value, mark, now).unwrap_or(value)
+pub fn seal_value<'m>(value: Value, marks: &impl Fn(&str) -> Option<&'m Marks>, now: Option<i64>) -> Value {
+    sealed(&value, marks, now).unwrap_or(value)
 }
 
 /// A value sealed as `seal_value` seals it, or none when it is sealed already, as most rows written are.
 #[must_use]
-pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64>) -> Option<Value> {
+pub fn sealed<'m>(value: &Value, marks: &impl Fn(&str) -> Option<&'m Marks>, now: Option<i64>) -> Option<Value> {
     match value {
         Value::List(_)
         | Value::Some(_)
@@ -123,17 +125,15 @@ pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64
         | Value::Personal(_)
         | Value::Tuple(_)
         | Value::Held(_)
-        | Value::Map(_) => value.map_changed(&mut |child| sealed(child, mark, now)),
+        | Value::Map(_) => value.map_changed(&mut |child| sealed(child, marks, now)),
         Value::Rec(rec) => {
             let Some((name, _)) = rec.ty() else {
-                return value.map_changed(&mut |child| sealed(child, mark, now));
+                return value.map_changed(&mut |child| sealed(child, marks, now));
             };
-            if mark(name, "") == Mark::NoRecord {
-                return None;
-            }
+            let theirs = marks(name)?;
             let mut out: Option<Vec<Value>> = None;
             for (at, (key, field)) in rec.iter().enumerate() {
-                if let Some(next) = sealed_field(rec, name, key, field, mark, now) {
+                if let Some(next) = sealed_field(rec, mark_of(theirs, key), field, marks, now) {
                     out.get_or_insert_with(|| rec.values().to_vec())[at] = next;
                 }
             }
@@ -143,31 +143,30 @@ pub fn sealed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: Option<i64
     }
 }
 
-// A field of a record of `name` sealed, or none when it is sealed already.
-fn sealed_field(
+// A field of a record sealed as the program says of it, or none when it is sealed already.
+fn sealed_field<'m>(
     fields: &Rec,
-    name: &str,
-    key: &str,
+    mark: Option<&Mark>,
     field: &Value,
-    mark: &impl Fn(&str, &str) -> Mark,
+    marks: &impl Fn(&str) -> Option<&'m Marks>,
     now: Option<i64>,
 ) -> Option<Value> {
     if matches!(field.reveal(), Value::Forgotten) || matches!(field, Value::Forgotten) {
         return (!matches!(field, Value::Forgotten)).then_some(Value::Forgotten);
     }
     let revealed = field.reveal();
-    let inner = sealed(revealed, mark, now);
-    let Mark::Personal { subject, keep } = mark(name, key) else {
+    let inner = sealed(revealed, marks, now);
+    let Some(Mark { subject, keep }) = mark else {
         // A field that is not a person's holds its value as it is.
         return match field {
             Value::Personal(_) => Some(inner.unwrap_or_else(|| revealed.clone())),
             _ => inner,
         };
     };
-    let whose = fields.get(&subject).map_or(Value::None, |whose| whose.reveal().clone());
+    let whose = fields.get(subject).map_or(Value::None, |whose| whose.reveal().clone());
     let kept = if let Value::Personal(personal) = field { personal.until } else { None };
     let until = match (keep, now) {
-        (Some(keep), Some(now)) => Some(kept.unwrap_or_else(|| day_after(now, keep))),
+        (Some(keep), Some(now)) => Some(kept.unwrap_or_else(|| day_after(now, *keep))),
         _ => None,
     };
     if let Value::Personal(personal) = field
@@ -184,27 +183,26 @@ fn sealed_field(
 
 /// Notes each person's value a call puts in a value now: a field of a person's that holds a value the state has not
 /// marked as theirs. One the call only carries, in a row it writes again, is marked already.
-pub fn note_filed(value: &Value, mark: &impl Fn(&str, &str) -> Mark, now: i64, filed: &mut Filed) {
+pub fn note_filed<'m>(value: &Value, marks: &impl Fn(&str) -> Option<&'m Marks>, now: i64, filed: &mut Filed) {
     match value {
         Value::Rec(rec) => {
-            let ty = rec.ty();
+            let theirs = rec.ty().as_ref().and_then(|(name, _)| marks(name)).unwrap_or_default();
             for (key, field) in rec.iter() {
-                if let Some((name, _)) = ty
-                    && let Mark::Personal { subject, keep } = mark(name, key)
+                if let Some(Mark { subject, keep }) = mark_of(theirs, key)
                     && !matches!(field, Value::Personal(_) | Value::Forgotten)
                 {
-                    let whose = rec.get(&subject).map_or(&Value::None, |whose| whose.reveal());
+                    let whose = rec.get(subject).map_or(&Value::None, |whose| whose.reveal());
                     filed.add(whose, keep.map(|keep| day_after(now, keep)));
                 }
-                note_filed(field.reveal(), mark, now, filed);
+                note_filed(field.reveal(), marks, now, filed);
             }
         }
-        Value::List(items) => items.iter().for_each(|item| note_filed(item, mark, now, filed)),
-        Value::Tuple(items) => items.iter().for_each(|item| note_filed(item, mark, now, filed)),
-        Value::Held(held) => held.values().iter().for_each(|item| note_filed(item, mark, now, filed)),
-        Value::Map(map) => map.iter().for_each(|(_, item)| note_filed(item, mark, now, filed)),
-        Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => note_filed(inner, mark, now, filed),
-        Value::Personal(personal) => note_filed(&personal.value, mark, now, filed),
+        Value::List(items) => items.iter().for_each(|item| note_filed(item, marks, now, filed)),
+        Value::Tuple(items) => items.iter().for_each(|item| note_filed(item, marks, now, filed)),
+        Value::Held(held) => held.values().iter().for_each(|item| note_filed(item, marks, now, filed)),
+        Value::Map(map) => map.iter().for_each(|(_, item)| note_filed(item, marks, now, filed)),
+        Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => note_filed(inner, marks, now, filed),
+        Value::Personal(personal) => note_filed(&personal.value, marks, now, filed),
         _ => {}
     }
 }
@@ -376,12 +374,10 @@ mod tests {
         ))
     }
 
-    fn marks(record: &str, field: &str) -> Mark {
-        match (record, field) {
-            ("Note", "text") => Mark::Personal { subject: "author".into(), keep: Some(DAY) },
-            ("Note", _) => Mark::Plain,
-            _ => Mark::NoRecord,
-        }
+    fn marks(record: &str) -> Option<&'static Marks> {
+        static NOTE: std::sync::LazyLock<Vec<(String, Mark)>> =
+            std::sync::LazyLock::new(|| vec![("text".into(), Mark { subject: "author".into(), keep: Some(DAY) })]);
+        (record == "Note").then(|| NOTE.as_slice())
     }
 
     #[test]

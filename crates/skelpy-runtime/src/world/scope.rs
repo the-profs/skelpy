@@ -9,7 +9,7 @@ use crate::log::keys::Keys;
 use skelpy_core::check::program::Program;
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Global, Hooks, Names, Site, Stop, Totalled};
-use skelpy_core::log::event::record;
+use skelpy_core::log::event::{Event, record};
 use skelpy_core::value::number::Number;
 use skelpy_core::value::{Personal, Rec, Value};
 use std::cell::OnceCell;
@@ -286,6 +286,28 @@ pub(crate) struct Releases {
 }
 
 impl Releases {
+    /// What an event let out by `declassify`, kept by its collection and what it added up, so a total after a restart
+    /// still differs by as many rows from every earlier one, and its collection is not released again sooner than it
+    /// may be.
+    pub(crate) fn note(&mut self, event: &Event) {
+        let Some(Value::Text(key)) = event.declassify.field("key") else { return };
+        let rows: HashSet<String> = event
+            .declassify
+            .field("contributors")
+            .map(|rows| {
+                rows.items()
+                    .iter()
+                    .filter_map(|row| match row {
+                        Value::Text(text) => Some(text.to_string()),
+                        _ => None,
+                    })
+                    .collect()
+            })
+            .unwrap_or_default();
+        self.past.entry(key.to_string()).or_default().push(rows);
+        self.released_at(&event.declassify, event.time);
+    }
+
     /// A release committed, at its event's time: its collection is released again no sooner than
     /// `DECLASSIFY_EVERY_MS` after. A log read again from its events notes each the same way.
     pub(crate) fn released_at(&mut self, declassify: &Value, time: i64) {
@@ -510,11 +532,10 @@ impl Server<'_> {
         // The rows of a record with a person's field keep that field marked with its person, so the event seals it with
         // their key and a forget clears it, as a write of the row would.
         let c = self.c;
-        let mark = |record: &str, field: &str| -> skelpy_core::value::personal::Mark { c.mark(record, field) };
         let kept = if personal {
             Value::None
         } else {
-            skelpy_core::value::personal::seal_value(answer.clone(), &mark, Some(self.st.time))
+            skelpy_core::value::personal::seal_value(answer.clone(), &|record| c.marks(record), Some(self.st.time))
         };
         self.turn.answers.push(skelpy_core::log::event::record(vec![("from", Value::text(from)), ("answer", kept)]));
     }

@@ -74,22 +74,32 @@ pub fn person(who: &str) -> u64 {
 }
 
 /// What finds an event, from its frame as the log holds it: who called it, each person whose values it holds, each name
-/// it wrote, and each row or entry it wrote, or the name written whole when its rows are not all named by an `id` that is not
-/// sealed. None for a frame that is not an event.
+/// it wrote, and each row or entry it wrote, or the name written whole when its rows are not all named by an `id` that
+/// holds nothing of a person's. None for a frame that is not an event.
 #[must_use]
 pub fn terms_of(frame: &Value) -> Vec<u64> {
+    let Some(caller) = frame.field("caller") else { return terms(None, &[], frame.field("writes")) };
+    let people = std::cell::RefCell::new(Vec::new());
+    let _ = frame.any(&|item| {
+        if let Value::Locked(locked) = item {
+            people.borrow_mut().push(locked.subject.clone());
+        }
+        false
+    });
+    terms(Some(caller), &people.into_inner(), frame.field("writes"))
+}
+
+/// What finds an event, as `terms_of` says, from what the event holds before it is a frame: who called it, whose each
+/// sealed value written of it is, as the value says it, and what it wrote, with the people's values in it sealed or
+/// not yet.
+#[must_use]
+pub fn terms(called_by: Option<&Value>, people: &[Value], writes: Option<&Value>) -> Vec<u64> {
     let mut out = Vec::new();
-    if let Some(caller_id) = frame.field("caller") {
-        out.push(caller(&caller_id.key()));
-        let people = std::cell::RefCell::new(&mut out);
-        let _ = frame.any(&|item| {
-            if let Value::Locked(locked) = item {
-                people.borrow_mut().extend(people_of(&locked.subject).into_iter().map(|one| person(&one.key())));
-            }
-            false
-        });
+    if let Some(called_by) = called_by {
+        out.push(caller(&called_by.key()));
+        out.extend(people.iter().flat_map(people_of).map(|one| person(&one.key())));
     }
-    if let Some(Value::Rec(writes)) = frame.field("writes") {
+    if let Some(Value::Rec(writes)) = writes {
         for (name, written) in writes.iter() {
             out.push(wrote(name));
             if is_entry_patch(written) {
@@ -100,9 +110,11 @@ pub fn terms_of(frame: &Value) -> Vec<u64> {
                 out.push(whole(name));
                 continue;
             };
+            // An id that is a person's is sealed in the frame, and names no row there.
+            let theirs = |inner: &Value| matches!(inner, Value::Locked(_) | Value::Personal(_) | Value::Forgotten);
             for patch in rows.iter() {
                 match patch.field("id") {
-                    Some(id) if !id.any(&|inner| matches!(inner, Value::Locked(_))) => out.push(row(name, &id.key())),
+                    Some(id) if !id.any(&theirs) => out.push(row(name, &id.key())),
                     _ => out.push(whole(name)),
                 }
             }

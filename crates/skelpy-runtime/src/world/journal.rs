@@ -32,7 +32,7 @@ use skelpy_core::log::rows::{RowFold, is_row_patch};
 use skelpy_core::log::sent::Sent;
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::syntax::show::show_type;
-use skelpy_core::value::personal::{Mark, sealed};
+use skelpy_core::value::personal::{Marks, sealed};
 use skelpy_core::value::{Personal, Rec, Value};
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
@@ -243,7 +243,7 @@ impl World {
             }
         }
         for event in &events {
-            self.note_release(event);
+            self.rel.note(event);
         }
         self.recall_answers(start, &events);
         self.base = start.map(|start| Base {
@@ -464,11 +464,11 @@ impl World {
         }
         if version == now && self.c.personal {
             let c = self.c.clone();
-            let mark = |record: &str, field: &str| c.mark(record, field);
+            let marks = |record: &str| c.marks(record);
             if steps && let Some(Value::Rec(made)) = &mut moved {
-                *made = with_days(row, made, |field| mark(&name, field));
+                *made = with_days(row, made, marks(&name).unwrap_or_default());
             }
-            moved = sealed(moved.as_ref().unwrap_or(value), &mark, Some(of.time)).or(moved);
+            moved = sealed(moved.as_ref().unwrap_or(value), &marks, Some(of.time)).or(moved);
         }
         if version == now
             && self.rows_said.as_ref().is_some_and(|said| said.get(&*name).is_none_or(|said| written > *said))
@@ -562,27 +562,6 @@ impl World {
         }
         Some(reached.settled())
     }
-
-    // What an event let out by `declassify`, kept by its collection and what it added up, so a total after a restart still differs
-    // by as many rows from every earlier one, and its collection is not released again sooner than it may be.
-    pub(crate) fn note_release(&mut self, event: &Event) {
-        let Some(Value::Text(key)) = event.declassify.field("key") else { return };
-        let rows: HashSet<String> = event
-            .declassify
-            .field("contributors")
-            .map(|rows| {
-                rows.items()
-                    .iter()
-                    .filter_map(|row| match row {
-                        Value::Text(text) => Some(text.to_string()),
-                        _ => None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-        self.rel.past.entry(key.to_string()).or_default().push(rows);
-        self.rel.released_at(&event.declassify, event.time);
-    }
 }
 
 // How a value of a log was written: the version of each record then, and when.
@@ -603,14 +582,14 @@ impl<'a> Written<'a> {
 
 // A row the steps of a migration made, each person's value in it kept until the day the row before kept it: that of the
 // field of its name, or the first of the row's when the step made it of another. A step does not keep a value longer.
-fn with_days(before: &Rec, made: &Rec, mark: impl Fn(&str) -> Mark) -> Rec {
+fn with_days(before: &Rec, made: &Rec, theirs: &Marks) -> Rec {
     let day = |value: &Value| if let Value::Personal(theirs) = value { theirs.until } else { None };
     let first = before.iter().filter_map(|(_, value)| day(value)).min();
     if first.is_none() {
         return made.clone();
     }
     made.with_values(made.iter().map(|(name, value)| {
-        let kept = matches!(mark(name), Mark::Personal { keep: Some(_), .. });
+        let kept = theirs.iter().any(|(field, mark)| **field == **name && mark.keep.is_some());
         let until = before.get(name).and_then(day).or(first);
         if !kept || matches!(value, Value::Personal(_) | Value::Forgotten) {
             return value.clone();

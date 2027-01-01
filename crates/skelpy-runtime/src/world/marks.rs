@@ -209,14 +209,14 @@ impl Marks {
         if event.seq <= self.taken() {
             drop(self.let_go_some(usize::MAX));
         }
-        let domain = format!("log:{}", event.seq);
+        // A place in an event is kept as the event's number and the rows down to it, so it is asked under no domain.
         for value in [&event.writes, &event.args, &event.schedule, &event.result, &event.declassify, &event.answers] {
-            each_mark(value, &domain, &mut |person, place| {
+            each_mark(value, "", &mut |person, place| {
                 forgotten.remove(&person);
                 let places = self.by_person.entry(Arc::from(person));
                 // The person's hex is kept once, whatever number of places it is at.
                 let person = places.key().clone();
-                let at = (event.seq, Arc::<str>::from(&place[domain.len()..]));
+                let at = (event.seq, Arc::<str>::from(place));
                 let events = &mut places.or_default().events;
                 // An event is looked through once more when its commit forgets someone: a place is kept once.
                 if let Err(after) = events.binary_search(&at) {

@@ -164,12 +164,12 @@ impl World {
             _ => None,
         });
         let st = &mut self.st;
+        let personal = |item: &Value| item.any(&|held| matches!(held, Value::Personal(_)));
         let Some(rows) = rows else {
             let domain = format!("name:{name}");
             // Of a list written by its items, those it put there are marked, each as a row of a list is. What those it
             // took away held of a person is told from what the others hold only by reading them all, so the list is
             // read whole when one of them held anything, as few do.
-            let personal = |item: &Value| item.any(&|held| matches!(held, Value::Personal(_)));
             if let Some(items) = &write.items
                 && !parts(items).any(|(_, before, _)| before.iter().any(personal))
             {
@@ -183,10 +183,17 @@ impl World {
             return;
         };
         for item in rows.iter() {
+            let side = |side: &str| item.field(side).unwrap_or(&Value::None);
+            let (before, after) = (side("before"), side("after"));
+            // Most rows hold nothing of a person's, before or after: there is no mark of theirs to take or to put, and
+            // their place is not written out.
+            if !personal(before) && !personal(after) {
+                continue;
+            }
             let id = item.field("id").map_or_else(String::new, Value::key);
             let domain = format!("name:{name}:{id}");
-            st.marks.take(item.field("before").unwrap_or(&Value::None), &domain);
-            st.marks.add(&mut st.forget_done, item.field("after").unwrap_or(&Value::None), &domain);
+            st.marks.take(before, &domain);
+            st.marks.add(&mut st.forget_done, after, &domain);
         }
     }
 

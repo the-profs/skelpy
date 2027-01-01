@@ -117,6 +117,61 @@ pub fn encode_into(value: &Value, out: &mut Vec<u8>) -> Result<(), TooLong> {
     write(value, out)
 }
 
+/// What writing a value for a log asks at each person's value it comes to, so the value is sealed as it is written,
+/// and not walked once before to make another that is.
+pub trait Seals {
+    /// The value a person's value is written as, sealed or forgotten; none for one written as it is, the values it
+    /// holds asked in turn.
+    fn sealed(&mut self, personal: &Personal) -> Option<Value>;
+
+    /// A sealed value was written, one given by `sealed` or one the value held.
+    fn wrote(&mut self, locked: &Locked);
+}
+
+/// The bytes of a value written after what a buffer holds, each person's value in it as `seals` gives it: the same
+/// bytes as those of the value with each of them put in its place.
+///
+/// # Errors
+///
+/// As `encode`; the buffer then holds what was written before the value was found too long.
+pub fn encode_sealing(value: &Value, out: &mut Vec<u8>, seals: &mut dyn Seals) -> Result<(), TooLong> {
+    write(value, &mut Sealing { out, seals })
+}
+
+/// The start of the bytes of a record without a type that has so many fields, each written after it by `field_into`
+/// or `text_field_into`, in the order of their names: what `encode` writes of such a record, without the record being
+/// made.
+///
+/// # Errors
+///
+/// As `encode`.
+pub fn rec_into(fields: usize, out: &mut Vec<u8>) -> Result<(), TooLong> {
+    out.byte(REC);
+    length(fields, out)
+}
+
+/// A field of a record begun by `rec_into`: its name, and its value as `encode_sealing` writes one, a level inside the
+/// record.
+///
+/// # Errors
+///
+/// As `encode`.
+pub fn field_into(name: &str, value: &Value, out: &mut Vec<u8>, seals: &mut dyn Seals) -> Result<(), TooLong> {
+    text(name, out)?;
+    written(value, &mut Sealing { out, seals }, 1)
+}
+
+/// A field of a record begun by `rec_into` that holds a text, without the value of the text being made.
+///
+/// # Errors
+///
+/// As `encode`.
+pub fn text_field_into(name: &str, held: &str, out: &mut Vec<u8>) -> Result<(), TooLong> {
+    text(name, out)?;
+    out.byte(TEXT);
+    text(held, out)
+}
+
 /// The bytes of a list of these values, the same as those of the list, without making the list.
 ///
 /// # Errors
@@ -234,6 +289,38 @@ trait Sink {
     /// Whether it takes no more, and what is left of the value is not written.
     fn full(&self) -> bool {
         false
+    }
+
+    /// The value a person's value is written as in its place, which only what seals as it writes gives.
+    fn sealed(&mut self, _personal: &Personal) -> Option<Value> {
+        None
+    }
+
+    /// A sealed value was written.
+    fn wrote(&mut self, _locked: &Locked) {}
+}
+
+// A vector that keeps the bytes of a value, each person's value in it written as `seals` gives it.
+struct Sealing<'a> {
+    out: &'a mut Vec<u8>,
+    seals: &'a mut dyn Seals,
+}
+
+impl Sink for Sealing<'_> {
+    fn put(&mut self, bytes: &[u8]) {
+        self.out.extend_from_slice(bytes);
+    }
+
+    fn byte(&mut self, byte: u8) {
+        self.out.push(byte);
+    }
+
+    fn sealed(&mut self, personal: &Personal) -> Option<Value> {
+        self.seals.sealed(personal)
+    }
+
+    fn wrote(&mut self, locked: &Locked) {
+        self.seals.wrote(locked);
     }
 }
 
@@ -419,6 +506,10 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
             written(inner, out, depth + 1)?;
         }
         Value::Personal(personal) => {
+            // What it is sealed as is sealed or forgotten, and is asked for nothing again.
+            if let Some(sealed) = out.sealed(personal) {
+                return written(&sealed, out, depth);
+            }
             if let Some(day) = personal.until {
                 out.byte(PERSONAL_UNTIL);
                 out.put(&day.to_le_bytes());
@@ -432,6 +523,7 @@ fn written(value: &Value, out: &mut impl Sink, depth: usize) -> Result<(), TooLo
         Value::Forgotten => out.byte(FORGOTTEN),
         Value::Sealed => out.byte(SEALED),
         Value::Locked(locked) => {
+            out.wrote(locked);
             if let Some(day) = locked.until {
                 out.byte(LOCKED_UNTIL);
                 out.put(&day.to_le_bytes());

@@ -3,7 +3,7 @@
 
 use super::earlier::as_before;
 use crate::hash::sha256_hex;
-use crate::value::codec::encode_list;
+use crate::value::codec::{self, Seals, TooLong, encode_list};
 use crate::value::{Rec, Value};
 use std::sync::Arc;
 
@@ -55,7 +55,7 @@ pub fn texts_of(value: Option<&Value>) -> Vec<String> {
 /// A record of fields, in the order of their names.
 #[must_use]
 pub fn record(fields: Vec<(&str, Value)>) -> Value {
-    Value::Rec(Rec::sorted(fields.into_iter().map(|(name, value)| (name.into(), value)).collect()))
+    Value::Rec(Rec::named(fields))
 }
 
 /// A record of the log with a field given a value, in the place of the one it had, its fields in the order of their
@@ -241,43 +241,87 @@ pub fn event_from(value: &Value) -> Event {
     event
 }
 
+// What a field of an event holds, as it is written.
+enum Part<'e> {
+    Int(i64),
+    Text(&'e str),
+    Held(&'e Value),
+    Schema(&'e [(String, i64)]),
+}
+
+// The fields an event is written with, in the order of their names: a field that holds nothing is left out, and read
+// back as nothing.
+fn parts(event: &Event) -> impl Iterator<Item = (&'static str, Part<'_>)> {
+    // What a call gave back may be an empty list, which is not nothing.
+    fn held<'e>(name: &'static str, value: &'e Value) -> Option<(&'static str, Part<'e>)> {
+        let nothing = match value {
+            Value::None => true,
+            Value::List(items) => name != "result" && items.is_empty(),
+            Value::Rec(rec) => name != "result" && rec.is_empty(),
+            _ => false,
+        };
+        (!nothing).then_some((name, Part::Held(value)))
+    }
+    fn text<'e>(name: &'static str, text: &'e str) -> Option<(&'static str, Part<'e>)> {
+        (!text.is_empty()).then_some((name, Part::Text(text)))
+    }
+    [
+        held("answers", &event.answers),
+        held("args", &event.args),
+        text("call", &event.call),
+        Some(("caller", Part::Held(&event.caller))),
+        held("declassify", &event.declassify),
+        text("gate", &event.gate_key),
+        Some(("name", Part::Text(&event.name))),
+        Some(("next", Part::Int(event.next))),
+        held("reads", &event.reads),
+        held("result", &event.result),
+        held("schedule", &event.schedule),
+        (!event.schema.is_empty()).then(|| ("schema", Part::Schema(&event.schema))),
+        Some(("seq", Part::Int(event.seq))),
+        Some(("time", Part::Int(event.time))),
+        held("writes", &event.writes),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+// The versions of the records an event was written with, as it holds them.
+fn schema_value(schema: &[(String, i64)]) -> Value {
+    let versions = schema.iter().map(|(name, version)| (name.as_str().into(), Value::Int(*version)));
+    Value::Rec(Rec::sorted(versions.collect()))
+}
+
 /// The value an event is written as: a field that holds nothing is left out, and read back as nothing.
 #[must_use]
 pub fn event_value(event: &Event) -> Value {
-    let mut fields = vec![
-        ("seq", Value::Int(event.seq)),
-        ("time", Value::Int(event.time)),
-        ("caller", event.caller.clone()),
-        ("name", Value::text(event.name.as_str())),
-        ("next", Value::Int(event.next)),
-    ];
-    let held = [
-        ("args", &event.args),
-        ("result", &event.result),
-        ("reads", &event.reads),
-        ("writes", &event.writes),
-        ("schedule", &event.schedule),
-        ("declassify", &event.declassify),
-        ("answers", &event.answers),
-    ];
-    // What a call gave back may be an empty list, which is not nothing.
-    let is_nothing = |name: &str, value: &Value| match value {
-        Value::None => true,
-        Value::List(items) => name != "result" && items.is_empty(),
-        Value::Rec(rec) => name != "result" && rec.is_empty(),
-        _ => false,
+    let value = |part| match part {
+        Part::Int(number) => Value::Int(number),
+        Part::Text(text) => Value::text(text),
+        Part::Held(value) => value.clone(),
+        Part::Schema(schema) => schema_value(schema),
     };
-    let held = held.into_iter().filter(|(name, value)| !is_nothing(name, value));
-    fields.extend(held.map(|(name, value)| (name, value.clone())));
-    let texts = [("gate", &event.gate_key), ("call", &event.call)];
-    fields.extend(
-        texts.into_iter().filter(|(_, text)| !text.is_empty()).map(|(name, text)| (name, Value::text(text.as_str()))),
-    );
-    if !event.schema.is_empty() {
-        let versions = event.schema.iter().map(|(name, version)| (name.as_str().into(), Value::Int(*version)));
-        fields.push(("schema", Value::Rec(Rec::sorted(versions.collect()))));
+    record(parts(event).map(|(name, part)| (name, value(part))).collect())
+}
+
+/// The bytes of the value an event is written as, after what a buffer holds, each person's value in it as `seals`
+/// gives it: the same bytes as those of `event_value` with each of them put in its place, without that value or
+/// the other being made.
+///
+/// # Errors
+///
+/// When the event has no bytes, as a value has none (`codec::encode`); the buffer then holds what was written before.
+pub fn event_into(event: &Event, out: &mut Vec<u8>, seals: &mut dyn Seals) -> Result<(), TooLong> {
+    codec::rec_into(parts(event).count(), out)?;
+    for (name, part) in parts(event) {
+        match part {
+            Part::Int(number) => codec::field_into(name, &Value::Int(number), out, seals)?,
+            Part::Text(text) => codec::text_field_into(name, text, out)?,
+            Part::Held(value) => codec::field_into(name, value, out, seals)?,
+            Part::Schema(schema) => codec::field_into(name, &schema_value(schema), out, seals)?,
+        }
     }
-    record(fields)
+    Ok(())
 }
 
 /// What an event holds of a name it wrote: the rows or the entries a patch says it changed, or the value whole, before
@@ -611,5 +655,85 @@ mod tests {
             ["#1", "#2", "#3"]
         );
         assert!(in_time(&[]).is_empty());
+    }
+
+    #[test]
+    fn a_record_of_names_as_the_code_writes_them_is_the_record_of_the_names_a_record_holds() {
+        let fields =
+            [("seq", Value::Int(4)), ("args", Value::None), ("name", Value::text("tally")), ("call", Value::None)];
+        let written = record(fields.to_vec());
+        let held = Rec::sorted(fields.iter().map(|(name, value)| (Arc::from(*name), value.clone())).collect());
+        assert_eq!(written, Value::Rec(held.clone()));
+        let Value::Rec(written) = &written else { panic!("a record") };
+        // In the order of the names, whatever order they were written in, and of the one shape the two share.
+        assert_eq!(written.iter().map(|(name, _)| &**name).collect::<Vec<_>>(), ["args", "call", "name", "seq"]);
+        assert!(Arc::ptr_eq(written.shape(), held.shape()));
+        assert_eq!(written.get("seq"), Some(&Value::Int(4)));
+    }
+
+    // What writes each person's value as it is.
+    struct AsItIs;
+
+    impl Seals for AsItIs {
+        fn sealed(&mut self, _personal: &crate::value::Personal) -> Option<Value> {
+            None
+        }
+
+        fn wrote(&mut self, _locked: &crate::value::Locked) {}
+    }
+
+    #[test]
+    fn an_event_written_in_one_pass_has_the_bytes_of_its_value() {
+        let text = |text: &str| Value::text(text);
+        // One with every field it may hold, one with only those every event has, and one that gave back an empty
+        // list, which is written where an empty list of anything else is left out.
+        let full = event_from(&record(vec![
+            ("seq", Value::Int(7)),
+            ("time", Value::Int(1_700_000_000_000)),
+            ("caller", Value::Id([3; 16])),
+            ("name", text("move_stone")),
+            ("args", list(vec![text("d4"), Value::Int(2)])),
+            ("result", record(vec![("taken", Value::Int(1))])),
+            ("reads", list(vec![text("boards")])),
+            ("writes", record(vec![("stones", record(vec![("k", text("rows")), ("rows", list(Vec::new()))]))])),
+            ("schema", record(vec![("Stone", Value::Int(2)), ("Board", Value::Int(1))])),
+            ("schedule", list(vec![record(vec![("at", Value::Int(9))])])),
+            ("gate", text("cross\0a1")),
+            ("declassify", list(vec![text("score")])),
+            ("next", Value::Int(41)),
+            ("call", text("c-12")),
+            ("answers", list(vec![record(vec![("from", text("clock")), ("answer", Value::Int(5))])])),
+        ]));
+        let bare = at(1, 10);
+        let mut gave_none = at(2, 20);
+        gave_none.result = list(Vec::new());
+        for event in [&full, &bare, &gave_none] {
+            let value = event_value(event);
+            let mut bytes = b"held".to_vec();
+            event_into(event, &mut bytes, &mut AsItIs).expect("bytes");
+            assert_eq!(bytes[..4], *b"held", "after what the buffer holds");
+            assert_eq!(bytes[4..], codec::encode(&value).expect("bytes")[..], "of {value:?}");
+            assert_eq!(event_from(&value), *event);
+        }
+        assert_eq!(
+            event_value(&full).field("schema"),
+            Some(&record(vec![("Board", Value::Int(1)), ("Stone", Value::Int(2))]))
+        );
+        let fields = |event: &Event| match event_value(event) {
+            Value::Rec(rec) => rec.iter().map(|(name, _)| name.to_string()).collect::<Vec<_>>(),
+            other => panic!("an event is a record, not {other:?}"),
+        };
+        // What nests as deep as a value's bytes go is written, and one deeper is refused, by both alike.
+        let nested = |deep: usize| (0..deep).fold(Value::None, |held, _| list(vec![held]));
+        for (deep, fits) in [(codec::MAX_DEPTH - 2, true), (codec::MAX_DEPTH - 1, false)] {
+            let mut deepest = at(3, 30);
+            deepest.args = nested(deep);
+            let mut bytes = Vec::new();
+            assert_eq!(event_into(&deepest, &mut bytes, &mut AsItIs).is_ok(), fits, "{deep} deep");
+            assert_eq!(codec::encode(&event_value(&deepest)).is_ok(), fits, "{deep} deep");
+        }
+        assert_eq!(fields(&bare), ["caller", "name", "next", "seq", "time"]);
+        assert_eq!(fields(&gave_none), ["caller", "name", "next", "result", "seq", "time"]);
+        assert_eq!(fields(&full).len(), 15);
     }
 }

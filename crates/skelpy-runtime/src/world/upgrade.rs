@@ -24,7 +24,7 @@ use skelpy_core::log::event::{
 use skelpy_core::log::frame::frame_kind;
 use skelpy_core::log::jobs::{JobId, Jobs};
 use skelpy_core::text::counted;
-use skelpy_core::value::personal::{Filed, Mark, day_after, seal_value};
+use skelpy_core::value::personal::{Filed, day_after, seal_value};
 use skelpy_core::value::{Personal, Value, hex};
 use std::collections::HashMap;
 use std::path::Path;
@@ -64,10 +64,6 @@ impl<'a> Upgrade<'a> {
         }
     }
 
-    fn mark(&self) -> impl Fn(&str, &str) -> Mark + '_ {
-        |record, field| self.c.mark(record, field)
-    }
-
     /// The event as this build writes it.
     fn event(&mut self, event: &Event) -> Event {
         // A row a migration made held what was personal as no one's: it is marked as the program says it is, where the
@@ -76,8 +72,8 @@ impl<'a> Upgrade<'a> {
             let written = event.schema.iter().find(|(name, _)| name == record).map(|(_, version)| *version);
             written.is_some_and(|written| self.prog.version.get(record) == Some(&written))
         };
-        let mark = |record: &str, field: &str| if now(record) { self.c.mark(record, field) } else { Mark::NoRecord };
-        let writes = seal_value(event.writes.clone(), &mark, Some(event.time));
+        let marks = |record: &str| self.c.marks(record).filter(|_| now(record));
+        let writes = seal_value(event.writes.clone(), &marks, Some(event.time));
         let event = &Event { writes, ..event.clone() };
         let mut out = event.clone();
         let its_own = ITS_OWN.contains(&event.name.as_str());
@@ -161,7 +157,7 @@ impl<'a> Upgrade<'a> {
         args.iter()
             .enumerate()
             .map(|(place, arg)| {
-                let arg = seal_value(arg.clone(), &self.mark(), Some(due));
+                let arg = seal_value(arg.clone(), &|record| self.c.marks(record), Some(due));
                 let subject = params
                     .get(place)
                     .filter(|_| params.len() == args.len() && !matches!(arg, Value::Personal(_) | Value::Forgotten))

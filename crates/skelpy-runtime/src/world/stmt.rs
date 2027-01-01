@@ -731,7 +731,7 @@ impl World {
     pub(crate) fn note_filed(&mut self, value: &Value) {
         if self.c.personal {
             let World { c, turn, st, .. } = self;
-            note_filed(value, &|record, field| c.mark(record, field), st.now(), &mut turn.filed);
+            note_filed(value, &|record| c.marks(record), st.now(), &mut turn.filed);
         }
     }
 
@@ -742,9 +742,10 @@ impl World {
         }
         if let Value::Rec(rec) = row
             && let Some((record, _)) = rec.ty()
-            && let Mark::Personal { subject, keep } = self.c.mark(record, field)
+            && let Some((_, Mark { subject, keep })) =
+                self.c.marks(record).and_then(|theirs| theirs.iter().find(|(name, _)| name == field))
         {
-            let whose = rec.get(&subject).map_or(Value::None, |whose| whose.reveal().clone());
+            let whose = rec.get(subject).map_or(Value::None, |whose| whose.reveal().clone());
             let now = self.st.now();
             self.turn.filed.add(&whose, keep.map(|keep| day_after(now, keep)));
         }
@@ -865,7 +866,7 @@ impl World {
             .map(|arg| {
                 self.note_filed(&arg);
                 let c = &self.c;
-                seal_value(arg, &|record, field| c.mark(record, field), Some(self.st.now()))
+                seal_value(arg, &|record| c.marks(record), Some(self.st.now()))
             })
             .collect();
         let c = self.c.clone();

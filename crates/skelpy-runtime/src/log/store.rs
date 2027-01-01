@@ -11,9 +11,10 @@ use super::restore::RESTORED;
 use super::room::{Room, zeros_at_end};
 use crate::disk::{self, replace_file, sync_dir};
 use skelpy_core::log::frame::{
-    Found, Framed, Skimmed, begins_write, frame_into, frame_kind, frame_length, read_frame, read_value_frame, salt_of,
-    skim_frame,
+    Found, Framed, Skimmed, begins_write, frame_into, frame_kind, frame_length, frame_with, read_frame,
+    read_value_frame, salt_of, skim_frame,
 };
+use skelpy_core::value::codec::TooLong;
 use skelpy_core::value::{Value, hex};
 use std::borrow::Cow;
 use std::fs::{self, File, OpenOptions};
@@ -428,6 +429,50 @@ fn seq_of(value: &Value) -> Option<u64> {
     }
 }
 
+/// The frames of one write to a store, made before it is appended (`Store::write_of`, `Store::append_write`).
+pub struct Write {
+    salt: Option<Vec<u8>>,
+    bytes: Vec<u8>,
+    // Each event among the frames, by its number, and where its frame begins among the bytes.
+    events: Vec<(u64, u64)>,
+    // What finds each of those events, a hash and the event's number.
+    finds: Vec<(u64, u64)>,
+    frames: u64,
+}
+
+impl Write {
+    /// The frame of the event of a number, its bytes written by `written` after what it is given, which gives back what
+    /// finds the event (`find::terms`): for an event whose value is not made to be written.
+    ///
+    /// # Errors
+    /// When the event has no bytes: nothing of it is then in the write.
+    pub fn event(
+        &mut self,
+        seq: u64,
+        written: impl FnOnce(&mut Vec<u8>) -> Result<Vec<u64>, TooLong>,
+    ) -> Result<(), TooLong> {
+        let place = self.bytes.len() as u64;
+        let framed = self.framed();
+        let mut finds = Vec::new();
+        frame_with(self.salt.as_deref(), framed, &mut self.bytes, |out| written(out).map(|found| finds = found))?;
+        self.events.push((seq, place));
+        self.finds.extend(finds.into_iter().map(|hash| (hash, seq)));
+        self.frames += 1;
+        Ok(())
+    }
+
+    /// How many frames it holds.
+    #[must_use]
+    pub fn frames(&self) -> u64 {
+        self.frames
+    }
+
+    // The first frame of a write says so.
+    fn framed(&self) -> Framed {
+        if self.bytes.is_empty() { Framed::First } else { Framed::Log }
+    }
+}
+
 impl Store {
     /// A new store, in a folder that is not there, or that holds nothing but what a stop left of one begun: its root is
     /// written last, once the rest is on the disk, so a folder is a store from the moment it holds one.
@@ -735,6 +780,35 @@ impl Store {
     /// # Errors
     /// When the disk refuses, or refused to cut an earlier write away.
     pub fn append(&mut self, values: &[Value]) -> Result<u64, Trouble> {
+        self.append_write(&self.write_of(values))
+    }
+
+    /// A write of this store that begins with the frames of these values, to which the frames of events are then
+    /// given (`Write::event`) before it is appended: what is written of each is made once.
+    ///
+    /// # Panics
+    /// When a value has no bytes, which a value of a log has.
+    #[must_use]
+    pub fn write_of(&self, values: &[Value]) -> Write {
+        let mut write =
+            Write { salt: self.salt.clone(), bytes: Vec::new(), events: Vec::new(), finds: Vec::new(), frames: 0 };
+        for value in values {
+            if let Some(seq) = seq_of(value) {
+                write.events.push((seq, write.bytes.len() as u64));
+                write.finds.extend(terms_of(value).into_iter().map(|hash| (hash, seq)));
+            }
+            let framed = write.framed();
+            frame_into(value, write.salt.as_deref(), framed, &mut write.bytes).expect("a value of the log has bytes");
+            write.frames += 1;
+        }
+        write
+    }
+
+    /// The frames of a write appended, as `append` appends those of values.
+    ///
+    /// # Errors
+    /// As `append`.
+    pub fn append_write(&mut self, write: &Write) -> Result<u64, Trouble> {
         if matches!(self.trust, Trust::NotEnd | Trust::Nothing) {
             return damage("an earlier write was left half made, and is cut away when the log is next opened");
         }
@@ -755,16 +829,10 @@ impl Store {
         }
         let segment = self.segments.last_mut().expect("a segment");
         let (indexed, found) = (self.index.len(), self.finds.len());
-        let mut bytes = Vec::new();
-        for value in values {
-            if let Some(seq) = seq_of(value) {
-                self.index.push((seq, segment.len + bytes.len() as u64));
-                self.finds.extend(terms_of(value).into_iter().map(|hash| (hash, seq)));
-            }
-            let framed = if bytes.is_empty() { Framed::First } else { Framed::Log };
-            frame_into(value, self.salt.as_deref(), framed, &mut bytes).expect("a value of the log has bytes");
-        }
-        if let Err(err) = disk::write(&mut self.last, &bytes) {
+        let bytes = &write.bytes;
+        self.index.extend(write.events.iter().map(|(seq, place)| (*seq, segment.len + place)));
+        self.finds.extend_from_slice(&write.finds);
+        if let Err(err) = disk::write(&mut self.last, bytes) {
             self.index.truncate(indexed);
             self.finds.truncate(found);
             // What was written of it is cut away, with what room the segment had, and the file stands again where
@@ -779,7 +847,7 @@ impl Store {
         segment.len += bytes.len() as u64;
         self.last_bytes = self.last_bytes.max(segment.len);
         self.unsynced += bytes.len() as u64;
-        self.next += values.len() as u64;
+        self.next += write.frames;
         self.want_room();
         Ok(bytes.len() as u64)
     }

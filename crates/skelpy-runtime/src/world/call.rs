@@ -20,7 +20,7 @@ use skelpy_core::log::outbox::fold_crossings;
 use skelpy_core::log::rows::{row_patch, row_patch_at, rows_known};
 use skelpy_core::syntax::ast::{ItemKind, Source};
 use skelpy_core::value::list::{List, Slot};
-use skelpy_core::value::personal::{Filed, Mark, is_of, redact, seal_value, sealed};
+use skelpy_core::value::personal::{Filed, is_of, redact, seal_value, sealed};
 use skelpy_core::value::{Rec, Value, codec, hex};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
@@ -1870,7 +1870,7 @@ impl World {
         }
         self.note_filed(&result);
         let c = &self.c;
-        seal_value(result, &|record, field| c.mark(record, field), Some(self.st.now()))
+        seal_value(result, &|record| c.marks(record), Some(self.st.now()))
     }
 
     // The people whose values an effect says it is given.
@@ -1988,7 +1988,7 @@ impl World {
     // the others are the state's own, sealed when they were written.
     fn seal_against(&self, before: &Value, value: Value, slots: Option<&[Slot]>, now: i64) -> Value {
         let c = &self.c;
-        let mark = |record: &str, field: &str| -> Mark { c.mark(record, field) };
+        let mark = |record: &str| c.marks(record);
         match (before, &value, slots) {
             (_, table, _) if table.is_table() => value,
             (Value::List(_), Value::List(rows), Some(slots)) => {
@@ -2054,21 +2054,23 @@ impl World {
     // it wrote.
     pub(crate) fn note_event(&mut self, rewritten: Option<&[Rewritten]>) {
         self.st.unsee();
-        let Some(event) = self.st.log.last().cloned() else { return };
+        // The event is read where the log holds it, each part of the world that notes it taking what it needs of it.
+        let Some(event) = self.st.log.last() else { return };
         // The key of a gate's message is taken with the event that holds it, as a crossing's is below, before any
         // checkpoint can follow, so a restart finds it in one or the other and the message never runs twice.
         if !event.gate_key.is_empty() && !event.gate_key.starts_with(CROSS) {
             self.gate_keys.take(&event.gate_key, event.time);
         }
-        let found = foreign_deliveries(std::slice::from_ref(&event), &[]);
+        let found = foreign_deliveries(std::slice::from_ref(event), &[]);
         self.deliveries.extend(found);
         if let Some(rewritten) = rewritten {
             self.note_closed(rewritten);
         }
+        let Some(event) = self.st.log.last() else { return };
         // A release is spaced from the one before it once it committed, and not when it was only tried.
-        self.note_release(&event);
+        self.rel.note(event);
         let outbox = std::mem::take(&mut self.st.outbox);
-        self.st.outbox = fold_crossings(std::slice::from_ref(&event), outbox, &mut self.sent, true);
+        self.st.outbox = fold_crossings(std::slice::from_ref(event), outbox, &mut self.sent, true);
         self.reindex_event(rewritten);
         // The event is written once the world is what it is after it, since a forget writes a checkpoint of that.
         self.persist();

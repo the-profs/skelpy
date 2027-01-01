@@ -12,6 +12,7 @@ use skelpy_core::hash::{Sha256, sha256_hex};
 use skelpy_core::log::event::int_of;
 use skelpy_core::log::sqlite::{Database, Unread};
 use skelpy_core::map::Map;
+use skelpy_core::value::codec::Seals;
 use skelpy_core::value::personal::people_of;
 use skelpy_core::value::{Locked, Personal, Value};
 
@@ -473,17 +474,26 @@ pub fn lock_value(value: &Value, keys: &mut Keys, at: i64) -> Value {
 // is then not copied. Whatever holds others is walked, so a person's value is sealed wherever it is.
 fn locked(value: &Value, keys: &mut Keys, at: i64) -> Option<Value> {
     let Value::Personal(personal) = value else { return value.map_changed(&mut |child| locked(child, keys, at)) };
-    let within = locked(&personal.value, keys, at);
     let subjects = subjects_of(&personal.subject, personal.until);
     if subjects.is_empty() {
+        let within = locked(&personal.value, keys, at);
         return within.map(|value| Value::Personal(Arc::new(Personal { value, ..(**personal).clone() })));
     }
+    sealed_with(personal, &subjects, keys, at)
+}
+
+// A value of these people sealed with their key, what it holds of another's sealed first with the other's within it:
+// forgotten when one of them has no key and is given none, and none when it has no bytes.
+fn sealed_with(personal: &Personal, subjects: &[String], keys: &mut Keys, at: i64) -> Option<Value> {
+    let mut held = Vec::new();
+    let mut within = Sealer::new(&mut *keys, at);
+    let written = skelpy_core::value::codec::encode_sealing(&personal.value, &mut held, &mut within);
     if subjects.iter().any(|subject| keys.make(subject, at).is_none()) {
         return Some(Value::Forgotten);
     }
-    let Some(key) = keys.sealing(&subjects, at) else { return Some(Value::Forgotten) };
+    let Some(key) = keys.sealing(subjects, at) else { return Some(Value::Forgotten) };
+    written.ok()?;
     let nonce = nonce();
-    let mut held = skelpy_core::value::codec::encode(within.as_ref().unwrap_or(&personal.value)).ok()?;
     let tag = key
         .seal_in_place_separate_tag(
             Nonce::assume_unique_for_key(nonce),
@@ -495,6 +505,36 @@ fn locked(value: &Value, keys: &mut Keys, at: i64) -> Option<Value> {
     sealed.extend_from_slice(tag.as_ref());
     sealed.extend_from_slice(&held);
     Some(Value::Locked(Arc::new(Locked { subject: personal.subject.clone(), sealed, until: personal.until })))
+}
+
+/// What seals each person's value of an event as the event is written (`codec::encode_sealing`), as `lock_value` seals
+/// them in a value: the log then writes an event without a value of it being made and walked first.
+pub struct Sealer<'k> {
+    keys: &'k mut Keys,
+    at: i64,
+    /// Whose each sealed value that was written is, as the value says it: what the event is found by.
+    pub people: Vec<Value>,
+}
+
+impl<'k> Sealer<'k> {
+    /// What seals the values of the event `at` with these keys.
+    pub fn new(keys: &'k mut Keys, at: i64) -> Sealer<'k> {
+        Sealer { keys, at, people: Vec::new() }
+    }
+}
+
+impl Seals for Sealer<'_> {
+    fn sealed(&mut self, personal: &Personal) -> Option<Value> {
+        let subjects = subjects_of(&personal.subject, personal.until);
+        if subjects.is_empty() {
+            return None;
+        }
+        sealed_with(personal, &subjects, self.keys, self.at)
+    }
+
+    fn wrote(&mut self, locked: &Locked) {
+        self.people.push(locked.subject.clone());
+    }
 }
 
 /// A value as the log reads it from disk, of the event `at` or of a checkpoint of it: each sealed value opened with its
@@ -628,5 +668,106 @@ mod tests {
         assert!(keys.since.is_empty() && Arc::ptr_eq(&keys.by_subject, &again.by_subject));
         assert_eq!(again.subjects(), [anna.as_str(), bruno.as_str()]);
         assert_eq!((again.from(&anna), keys.by_subject.len(), again.get(&kept), again.get(&carla)), (4, 2, None, None));
+    }
+
+    #[test]
+    fn an_event_sealed_as_it_is_written_is_the_event_sealed_before_it_is_written() {
+        use crate::log::find::{caller, person, row, terms, terms_of, whole, wrote};
+        use skelpy_core::log::event::{event_from, event_into, event_value, record};
+        use skelpy_core::value::codec::decode;
+
+        let id = |byte: u8| Value::Id([byte; 16]);
+        let (anna, bruno, carla) = (id(1), id(2), id(3));
+        let theirs = |subject: &Value, value: Value, until: Option<i64>| {
+            Value::Personal(Arc::new(Personal { subject: subject.clone(), value, until, readers: Vec::new() }))
+        };
+        let list = |items: Vec<Value>| Value::List(items.into());
+        let text = |text: &str| Value::text(text);
+        // A person's value: alone, of two people, kept for a time, kept until a day that ended, of no one said, within
+        // another's, and already sealed; and a row named by an id that is a person's, beside one named plainly.
+        let both = list(vec![anna.clone(), bruno.clone()]);
+        let within =
+            theirs(&anna, record(vec![("note", text("a move")), ("from", theirs(&carla, text("c3"), None))]), None);
+        let mut before = Keys::seeded("a world");
+        before.expire(2 * DAY);
+        let sealed_before = lock_value(&theirs(&bruno, text("kept from before"), None), &mut before, 4);
+        let patch =
+            |id: Value| record(vec![("id", id), ("before", Value::None), ("after", theirs(&bruno, text("b2"), None))]);
+        let rows =
+            |ids: Vec<Value>| record(vec![("k", text("rows")), ("rows", list(ids.into_iter().map(patch).collect()))]);
+        let event = event_from(&record(vec![
+            ("seq", Value::Int(5)),
+            ("time", Value::Int(3 * DAY)),
+            ("caller", carla.clone()),
+            ("name", text("place_stone")),
+            (
+                "args",
+                list(vec![
+                    theirs(&anna, text("d4"), None),
+                    theirs(&both, Value::Int(7), None),
+                    theirs(&anna, text("for a week"), Some(9 * DAY)),
+                    theirs(&anna, text("for a day that ended"), Some(DAY)),
+                    theirs(&Value::None, list(vec![theirs(&bruno, text("of no one said"), None)]), None),
+                    within,
+                    sealed_before,
+                    text("plain"),
+                ]),
+            ),
+            ("result", theirs(&carla, Value::Bool(true), None)),
+            (
+                "writes",
+                record(vec![
+                    ("stones", rows(vec![id(9), theirs(&anna, id(8), None)])),
+                    ("moves", rows(vec![id(7)])),
+                    ("score", text("whole")),
+                ]),
+            ),
+        ]));
+
+        // Sealed before it is written, as a checkpoint's values are, and as it is written: the keys made are the same
+        // and in the same order, and each reads as the same event.
+        let value_sealed = lock_value(&event_value(&event), &mut before, event.seq);
+        let mut keys = Keys::seeded("a world");
+        keys.expire(2 * DAY);
+        assert!(matches!(lock_value(&theirs(&bruno, text("kept from before"), None), &mut keys, 4), Value::Locked(_)));
+        let mut sealer = Sealer::new(&mut keys, event.seq);
+        let mut bytes = Vec::new();
+        event_into(&event, &mut bytes, &mut sealer).expect("bytes");
+        let people = std::mem::take(&mut sealer.people);
+        let written = decode(&bytes).expect("a value");
+        assert_eq!((keys.take_fresh(), keys.subjects()), (before.take_fresh(), before.subjects()));
+        let opened = open_value(&written, &keys, event.seq).expect("opened");
+        assert_eq!(opened, open_value(&value_sealed, &before, event.seq).expect("opened"));
+        // Nothing of a person's is left as it was: what is written holds no person's value but the one no one is
+        // said of, which holds another's sealed, and the one whose day ended is forgotten.
+        let args = written.field("args").map(Value::items).expect("the arguments");
+        assert!(args.iter().take(3).all(|arg| matches!(arg, Value::Locked(_))));
+        assert_eq!(args.get(3), Some(&Value::Forgotten));
+        assert!(
+            matches!(args.get(4), Some(Value::Personal(of_no_one)) if !of_no_one.value.any(&|v| matches!(v, Value::Personal(_))))
+        );
+        assert!(!written.any(&|held| matches!(held, Value::Text(text) if &**text == "d4" || &**text == "c3")));
+        assert_eq!(event_from(&opened).args.items().get(5), event.args.items().get(5), "another's within one's");
+        // Another's within one's is sealed with the other's key inside it: once that key is gone, it is forgotten where
+        // it is, and what is around it still reads.
+        let mut without = keys.clone();
+        without.drop_people(&[carla.key()]);
+        let around = open_value(&written, &without, event.seq).expect("opened");
+        let note = |around: &Value| match around.field("args").map(Value::items).and_then(|args| args.get(5).cloned()) {
+            Some(Value::Personal(annas)) => (annas.value.field("note").cloned(), annas.value.field("from").cloned()),
+            other => panic!("anna's note, not {other:?}"),
+        };
+        assert_eq!(note(&around), (Some(text("a move")), Some(Value::Forgotten)));
+
+        // What finds it, from what it held as it was written, is what its frame says: whoever's sealed values it
+        // holds, not the one within another's, and the row whose id is a person's by its name whole.
+        let found = terms(Some(&event.caller), &people, Some(&event.writes));
+        assert_eq!(found, terms_of(&written));
+        assert_eq!(found, terms_of(&value_sealed));
+        let has = |hash: u64| found.binary_search(&hash).is_ok();
+        assert!(has(caller(&carla.key())) && has(person(&anna.key())) && has(person(&bruno.key())));
+        assert!(has(person(&carla.key())), "what it gave back is the caller's");
+        assert!(has(row("stones", &id(9).key())) && has(whole("stones")) && !has(row("stones", &id(8).key())));
+        assert!(has(row("moves", &id(7).key())) && !has(whole("moves")) && has(whole("score")) && has(wrote("score")));
     }
 }
