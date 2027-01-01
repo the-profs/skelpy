@@ -55,8 +55,18 @@ export const ge = (a, b) => ordered(a, b) && a >= b
 // A list the screen holds, and how many rows it has.
 export const list = (v) => (Array.isArray(v) ? v : bail('what is no list'))
 export const count = (v) => list(v).length
-// A field of a record.
-export const field = (v, name) => (v !== null && typeof v === 'object' && v.constructor === Object && name in v ? v[name] : bail(`the field ${name} of what is no record`))
+// A field of a record, and of the record an Option holds (crates/skelpy-core/src/eval/read.rs, `found`): none of
+// none, what was forgotten of what was, and a person's value as the value it is, which is how the engine reads one.
+export const field = (v, name) => {
+  if (v instanceof Some) v = v.value
+  if (v === null) return null
+  if (v === FORGOTTEN) return FORGOTTEN
+  if (typeof v === 'object' && v.constructor === Object && Object.hasOwn(v, name)) {
+    const held = v[name]
+    return held instanceof Personal ? held.value : held
+  }
+  return bail(`the field ${name} of what is no record`)
+}
 
 // The name of a tag as a text shows it: a tag of a module, `orders.Paid`, is shown as its own name.
 const own = (name) => name.slice(name.lastIndexOf('.') + 1)

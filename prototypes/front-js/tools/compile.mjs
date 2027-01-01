@@ -47,13 +47,15 @@ export function locals(source) {
   return found
 }
 
-export function compile(payload, starts, runtime = '.') {
+// With `survey`, nothing stops at what needs the engine: each expression and each part of the page that does is counted
+// with its reason, and the module is not written.
+export function compile(payload, starts, runtime = '.', survey = false) {
   const used = new Map([['front', new Set(['T'])], ['values', new Set()], ['kinds', new Set()]])
   const use = (file, name) => (used.get(file).add(name), name)
   const bits = new Map()
   const bitOf = (name) => {
     if (!bits.has(name)) {
-      if (bits.size >= 30) no('more names than the prototype gives a screen')
+      if (bits.size >= 30) lack('more names than the prototype gives a screen')
       bits.set(name, 2 << bits.size)
     }
     return bits.get(name)
@@ -66,8 +68,15 @@ export function compile(payload, starts, runtime = '.') {
   let title = 0
   let serial = 0
   const fresh = (letter) => `${letter}${serial++}`
-  // What was counted: each expression of the screen, and those the engine is needed for, with the reason.
-  const counted = { expressions: 0, engine: [] }
+  // What was counted: each expression of the screen, those the engine is needed for, with the reason, and the parts
+  // of the page that are no expression and that the prototype does not draw.
+  const counted = { expressions: 0, engine: [], parts: [] }
+  // A part of the page the prototype does not draw: said once, and the survey goes on.
+  const lack = (why) => {
+    if (!survey) no(why)
+    if (!counted.parts.includes(why)) counted.parts.push(why)
+    return undefined
+  }
 
   // An expression as JavaScript. `scope` is the names bound around it, the innermost last, each with the variable
   // that holds it and how deep its block is; `deps`, when the expression is of a part that is drawn, takes the names
@@ -91,14 +100,13 @@ export function compile(payload, starts, runtime = '.') {
           return scope[at].js
         }
         if (deps) deps.bits |= bitOf(x.n)
+        reading?.add(x.n)
         return member('e', x.n)
       }
       case 'field': {
         if (x.maybe) no('a field of a value that may be none')
         if (/^\d/.test(x.name)) no('a place of a tuple')
-        // A row of a list of the window is a record: its field is read as it is.
-        const row = x.a.k === 'name' && scope.findLast((one) => one.name === x.a.n)?.row
-        return row ? member(sub(x.a), x.name) : `${use('values', 'field')}(${sub(x.a)}, ${JSON.stringify(x.name)})`
+        return `${use('values', 'field')}(${sub(x.a)}, ${JSON.stringify(x.name)})`
       }
       case 'interp':
         return `(${x.parts.map((part) => (part.k === 'lit' ? JSON.stringify(part.s) : `${use('values', 'H')}(${sub(part.e)})`)).join(' + ') || '""'})`
@@ -154,7 +162,12 @@ export function compile(payload, starts, runtime = '.') {
         return no(`the method ${x.name}`)
       case 'call': {
         const pure = pureOf(x.name)
-        return `${pure}(${x.args.map((one) => sub(one)).join(', ')})`
+        // What the pure reads of the program is read by what calls it.
+        for (const name of pure.reads) {
+          if (deps) deps.bits |= bitOf(name)
+          reading?.add(name)
+        }
+        return `${pure.js}(${x.args.map((one) => sub(one)).join(', ')})`
       }
       case 'refusal':
       case 'pending': {
@@ -173,34 +186,57 @@ export function compile(payload, starts, runtime = '.') {
   let declared = []
   const declare = (name) => (declared.push(name), name)
 
+  // The names of the program the pure being written reads, when one is.
+  let reading
+  // A pure as a function of JavaScript, written once, with the names of the program it reads. One that calls itself
+  // needs the engine, which counts its steps and how deep its calls go: JavaScript would go on where the engine stops.
   function pureOf(name) {
-    if (pures.has(name)) return pures.get(name) ?? no(`the pure ${name}, which needs the engine`)
+    if (pures.has(name)) {
+      const known = pures.get(name)
+      if (known === null) no(`the pure ${name}, which calls itself`)
+      return known ?? no(`the pure ${name}, which needs the engine`)
+    }
     const pure = payload.pures.find((one) => one.name === name) ?? no(`the pure ${name}, which the screen was not given`)
     const js = `pure_${name.replace(/\W/g, '_')}`
-    // A pure that calls itself is the function being written.
-    pures.set(name, js)
-    const outer = declared
+    pures.set(name, null)
+    const outer = [declared, reading]
     declared = []
+    reading = new Set()
+    // The body of a pure is an expression of the screen, counted once.
+    counted.expressions += 1
     try {
-      const scope = pure.params.map((param) => ({ name: param, js: `a_${param}`, depth: 0 }))
+      const scope = pure.params.map((param, at) => ({ name: param, js: `a${at}`, depth: 0 }))
       const body = ex(pure.body, scope, undefined, undefined)
       const vars = declared.length ? `let ${declared.join(', ')}; ` : ''
       pureCode.push(`function ${js}(${scope.map((one) => one.js).join(', ')}) { ${vars}return ${body} }`)
+      pures.set(name, { js, reads: reading })
     } catch (err) {
       pures.set(name, undefined)
+      if (err instanceof Unsupported) {
+        counted.engine.push(err.message)
+        why.set(name, err.message)
+      }
       throw err
     } finally {
-      declared = outer
+      ;[declared, reading] = outer
     }
-    return js
+    return pures.get(name)
   }
+  const why = new Map()
 
   // An expression of the screen, counted: written, or the reason the engine is needed for it.
   const tries = []
   function counting(x, write) {
     counted.expressions += 1
     tries.push(x)
-    return write()
+    if (!survey) return write()
+    try {
+      return write()
+    } catch (err) {
+      if (!(err instanceof Unsupported)) throw err
+      counted.engine.push(err.message)
+      return 'null'
+    }
   }
 
   // What an element does on an event, as a statement.
@@ -217,7 +253,7 @@ export function compile(payload, starts, runtime = '.') {
       case 'back':
         return 'w.b()'
       default:
-        return no(`an action that is ${a.k}`)
+        return lack(`an action that is ${a.k}`)
     }
   }
 
@@ -264,7 +300,7 @@ export function compile(payload, starts, runtime = '.') {
           // A text of nothing has no node in what the parser reads, and one of spaces has none where the parser keeps
           // none: nothing stands for either.
           if (said === '' || (said !== undefined && NO_TEXT.has(parentTag) && said.trim() === '')) return
-          if (NO_TEXT.has(parentTag)) no(`a text inside <${parentTag}>`)
+          if (NO_TEXT.has(parentTag)) lack(`a text inside <${parentTag}>`)
           // Two texts side by side are one node to the parser: a comment between them keeps them two.
           if (wasText) {
             html += '<!>'
@@ -297,7 +333,7 @@ export function compile(payload, starts, runtime = '.') {
           const anchor = ref()
           if (node.k === 'if') branch(node, anchor, inForm)
           else rows(node, anchor, inForm)
-        } else no(`a node that is ${node.k}`)
+        } else lack(`a node that is ${node.k}`)
         before = held ?? `(${path})`
       })
     }
@@ -309,9 +345,9 @@ export function compile(payload, starts, runtime = '.') {
       (node.k === 'el' && (node.on.length > 0 || node.model !== null || node.form || node.attrs.some((one) => one.parts.some((part) => part.k !== 'lit')) || node.children.some(needs)))
 
     function element(node, ref, inForm) {
-      if (FOREIGN.has(node.tag)) no(`<${node.tag}>, which the prototype does not draw`)
-      if (node.live) no('an input that calls as it is typed')
-      if (node.scroll) no('a window of the rows of a flow')
+      if (FOREIGN.has(node.tag)) lack(`<${node.tag}>, which the prototype does not draw`)
+      if (node.live) lack('an input that calls as it is typed')
+      if (node.scroll) lack('a window of the rows of a flow')
       let needed = false
       html += `<${node.tag}`
       for (const one of node.attrs) {
@@ -320,7 +356,7 @@ export function compile(payload, starts, runtime = '.') {
           html += said === '' ? ` ${one.name}` : ` ${one.name}="${quoted(said)}"`
           continue
         }
-        if (ADDRESSES.has(one.name.toLowerCase())) no(`an address that changes, in ${one.name}`)
+        if (ADDRESSES.has(one.name.toLowerCase())) lack(`an address that changes, in ${one.name}`)
         needed = true
         const deps = { bits: 0, depths: new Set() }
         const single = one.bound && one.parts.length === 1 && one.parts[0].k === 'expr'
@@ -339,8 +375,8 @@ export function compile(payload, starts, runtime = '.') {
       }
       if (node.model) {
         const { name, kind, maybe, fields } = node.model
-        if (kind !== 'Text' || maybe || fields) no(`an input bound to a value that is ${maybe ? 'an Option of ' : ''}${kind}`)
-        if (scope.some((one) => one.name === name)) no('an input bound to a value of a component')
+        if (kind !== 'Text' || maybe || fields) lack(`an input bound to a value that is ${maybe ? 'an Option of ' : ''}${kind}`)
+        if (scope.some((one) => one.name === name)) lack('an input bound to a value of a component')
         needed = true
         const input = ref()
         setup.push(`${input}.addEventListener("input", () => w.s(${JSON.stringify(name)}, ${input}.value))`)
@@ -348,13 +384,13 @@ export function compile(payload, starts, runtime = '.') {
         updates.push({ mask: bitOf(name), code: `(v = ${member('e', name)}) !== ${input}.value && (${input}.value = v)` })
       }
       for (const on of node.on) {
-        if (on.when) no('an event with a condition')
+        if (on.when) lack('an event with a condition')
         needed = true
         const does = action(on.action, scope, on.action.k === 'call' ? (formed ?? inForm) : undefined)
         if (on.event === 'click') setup.push(`${ref()}.addEventListener("click", (event) => { event.preventDefault(); ${does} })`)
         else if (on.event === 'enter') setup.push(`${ref()}.addEventListener("keydown", (event) => { if (event.key === "Enter" && !event.isComposing && event.keyCode !== 229) { event.preventDefault(); ${does} } })`)
         else if (on.event === 'change' || on.event === 'input' || on.event === 'submit') setup.push(`${ref()}.addEventListener(${JSON.stringify(on.event)}, () => { ${does} })`)
-        else no(`the event ${on.event}`)
+        else lack(`the event ${on.event}`)
       }
       // The tab is named by a <title> the view draws, or by its first heading: by what these read, and the blocks
       // they are in.
@@ -390,7 +426,7 @@ export function compile(payload, starts, runtime = '.') {
 
     // A `for`: the rows of a flow, or of a list the screen works out, each drawn by its key.
     function rows(node, anchor, inForm) {
-      if (node.by) no('a flow drawn for each row of another')
+      if (node.by) lack('a flow drawn for each row of another')
       const deps = { bits: 0, depths: new Set() }
       const source = node.source ? counting(node.source, () => ex(node.source, scope, deps, undefined)) : ((deps.bits |= bitOf(node.flow)), member('e', node.flow))
       took(deps)
@@ -398,7 +434,7 @@ export function compile(payload, starts, runtime = '.') {
       const inner = depth + 1
       const within = [...scope, { name: node.item, js: item, depth: inner, row: !node.source }]
       const one = block(node.children, within, inner, item, inForm, around | maskOf(deps))
-      if (!one) no('a row that draws nothing')
+      if (!one) return lack('a row that draws nothing')
       merge(one)
       // The key of a row is what its key shows, and of a list without one its place.
       const key = node.key ? `(${item}) => ${use('values', 'shown')}(${counting(node.key, () => ex(node.key, within, undefined, undefined))})` : '(row, at) => "@" + at'
@@ -450,6 +486,18 @@ export function compile(payload, starts, runtime = '.') {
   // A part is drawn when what it reads changed, and one that reads nothing when its block is made.
   const test = (mask) => (mask ? `d & ${mask}` : 'd === -1')
 
+  // The pures alone, of a program and no screen: each as a function given `e`, the names of the program.
+  if (payload.k === 'pures') {
+    for (const pure of payload.pures) {
+      try {
+        pureOf(pure.name)
+      } catch (err) {
+        if (!(err instanceof Unsupported)) throw err
+      }
+    }
+    const written = [...pures].filter(([, pure]) => pure)
+    return { used, code: `${pureCode.join('\n')}\nreturn { ${written.map(([name, pure]) => `${JSON.stringify(name)}: ${pure.js}`).join(', ')} }`, why, counted }
+  }
   let made
   try {
     made = block(payload.ui, [], 0, undefined, undefined, 0)
@@ -458,9 +506,21 @@ export function compile(payload, starts, runtime = '.') {
     if (!(err instanceof Unsupported)) throw err
     return { engine: err.message, at: tries.at(-1), counted }
   }
+  if (survey) {
+    // The pures the screen was given and did not call where the survey went are read too.
+    for (const pure of payload.pures) {
+      if (pures.has(pure.name)) continue
+      try {
+        pureOf(pure.name)
+      } catch (err) {
+        if (!(err instanceof Unsupported)) throw err
+      }
+    }
+    return { counted }
+  }
   // The values the screen starts with, of the names it keeps.
   const keeps = Object.entries(starts).map(([name, value]) => {
-    if (value === undefined) no(`the value ${name} starts with, which the prototype does not read`)
+    if (value === undefined) lack(`the value ${name} starts with, which the prototype does not read`)
     return `${JSON.stringify(name)}: ${value}`
   })
   const imports = [...used]
@@ -470,13 +530,12 @@ export function compile(payload, starts, runtime = '.') {
     `// ${payload.screen}: written by the prototype of the compiler (prototypes/front-js/tools/compile.mjs) from the screen of the same name.`,
     ...imports,
     ...templates.map((html, at) => `const t${at} = T(${JSON.stringify(html)})`),
-    ...pureCode,
     'export default {',
     `  n: { ${[...bits].map(([name, bit]) => `${JSON.stringify(name)}: ${bit}`).join(', ')} },`,
     `  k: { ${keeps.join(', ')} },`,
     `  r: { ${[...refusals].map(([name, err]) => `${JSON.stringify(name)}: ${err}`).join(', ')} },`,
     `  t: ${title},`,
-    `  m: (w) => { const e = w.e; return (${made.code})() },`,
+    `  m: (w) => { const e = w.e; ${pureCode.join('; ')}${pureCode.length ? '; ' : ''}return (${made.code})() },`,
     '}',
     '',
   ].join('\n')

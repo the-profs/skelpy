@@ -1,0 +1,11 @@
+# A tool of the prototype alone, outside the workspace: it is built only by prototypes/front-js/conform.sh.
+[package]
+name = "pures"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[workspace]
+
+[dependencies]
+skelpy-core = { path = "../../../../crates/skelpy-core" }

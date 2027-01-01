@@ -217,7 +217,9 @@ export function open(app, says, host) {
       drawn = next.m(w)
       put(drawn, app, null)
       entitle()
-      if (came) arrive()
+      // At the next frame, as the window of today, which draws then: what the server sends right after the screen,
+      // as the rows a heading is drawn for, is there by then.
+      if (came) requestAnimationFrame(arrive)
     },
     take(changes) {
       let d = 0
