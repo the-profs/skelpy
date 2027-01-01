@@ -33,8 +33,8 @@ pub const DIALOG: u8 = 12;
 pub const SEND: u8 = 13;
 /// The screen is to be drawn again at the next frame.
 pub const PAINT: u8 = 14;
-/// What a paint ends with: whether the page is slow, whether the window came to another place, whether it audits,
-/// and the note under the page.
+/// What the window says of itself beside what it draws, at the end of a paint where that is no more what it said
+/// last: whether its link is slow, whether it came to another place, whether it audits, and the note under the page.
 pub const PAINTED: u8 = 15;
 /// What an input holds is no value of its kind, or is one again: the element, and what is said of it, or nothing.
 pub const INVALID: u8 = 16;
@@ -146,7 +146,7 @@ impl Ops {
         self.0.extend_from_slice(bytes);
     }
 
-    /// What a paint ends with.
+    /// What the window says of itself beside what a paint drew.
     pub fn painted(&mut self, slow: bool, arrived: bool, audits: bool, note: &str) {
         self.byte(PAINTED);
         self.byte(u8::from(slow));

@@ -139,8 +139,10 @@ pub extern "C" fn audit(len: u32) {
 /// A message of the server, its bytes.
 #[unsafe(no_mangle)]
 pub extern "C" fn receive(len: u32) {
-    let message = Reader::take(len).bytes;
-    with(|window| window.receive(&message));
+    // The message is read where the page put it, and the room it was given is kept for the next.
+    let message = INPUT.take();
+    with(|window| window.receive(&message[..(len as usize).min(message.len())]));
+    INPUT.set(message);
 }
 
 /// The screen drawn now.

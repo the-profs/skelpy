@@ -6,6 +6,7 @@ use skelpy_client::holes::Binding;
 use skelpy_client::watch::Watch;
 use skelpy_core::map::{Map, Set};
 use skelpy_core::value::Value;
+use skelpy_core::value::list::List;
 use skelpy_core::wire::model_written;
 use std::fmt::Write as _;
 use std::rc::Rc;
@@ -61,7 +62,14 @@ impl Held {
         fors.sort_unstable_by(|one, other| one.at.cmp(&other.at));
         let _ = write!(out, "{{nodes {nodes:?} places {:?}", self.places);
         for rows in fors {
-            let _ = write!(out, " for {:?} [", rows.at);
+            // The list a `for` goes by is the one its rows were drawn from, each row of it the row of its place.
+            let follows = rows.from.as_ref().is_some_and(|list| {
+                let drawn = |(row, drawn): (&Value, &Option<Box<Drawn>>)| {
+                    drawn.as_ref().is_some_and(|drawn| drawn.row.same(row))
+                };
+                list.len() == rows.drawn.len() && list.iter().zip(&rows.drawn).all(drawn)
+            });
+            let _ = write!(out, " for {:?} {:?} {follows} [", rows.at, rows.ids);
             for drawn in rows.drawn.iter().flatten() {
                 let read: Vec<_> = watch.of(&drawn.reads).collect();
                 let _ = write!(out, "({:?} {} {} {:?} {read:?} ", drawn.key, drawn.said, drawn.part, drawn.ids);
@@ -84,6 +92,11 @@ pub struct Rows {
     pub inside: Vec<Binding>,
     /// Its rows, in order: each is there between two paints, and taken while one draws.
     pub drawn: Vec<Option<Box<Drawn>>>,
+    /// The list the rows were drawn from, and the nodes of all of them in order. A paint finds the rows of a list
+    /// made from that one through what the two do not share, and where each of those keeps its nodes, the nodes of
+    /// the `for` are these, with no other row looked at.
+    pub from: Option<List>,
+    pub ids: Vec<u32>,
 }
 
 /// A row of a `for` as it was last drawn.

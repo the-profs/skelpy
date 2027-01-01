@@ -45,6 +45,9 @@ struct Page {
     said: Vec<(u32, String)>,
     // The controls the window told what they hold, in order, each with what.
     told: Vec<(u32, String)>,
+    // What the window said of itself beside what it draws, each time it did: that its link is slow, that it came to
+    // another place, that it looks at what it shows, and its note.
+    beside: Vec<(bool, bool, bool, String)>,
 }
 
 impl Page {
@@ -93,6 +96,7 @@ impl Page {
                 Op::Says(says) => self.says = says,
                 Op::Send(bytes) => self.sent.push(codec::decode(&bytes).expect("a message")),
                 Op::Paint => self.paint = true,
+                Op::Painted(slow, arrived, audits, note) => self.beside.push((slow, arrived, audits, note)),
                 Op::Invalid(id, said) => self.nodes.get_mut(&id).expect("an input").invalid = said,
                 Op::Log(level, line) => self.logs.push(format!("{level}: {line}")),
                 _ => {}
@@ -171,9 +175,11 @@ struct Browser {
     // Whether each time the window settles the page is compared with what a paint that draws every part again makes
     // of it. That paint also says anew the mistakes of the screen, so a test of those does without it.
     proving: bool,
-    // How many parts the paints drew when a test last asked, and how many of them the paints that draw every part.
+    // How many parts the paints drew when a test last asked, and how many of them the paints that draw every part;
+    // and the same of the rows the paints went through.
     seen: u64,
     whole: u64,
+    walked: (u64, u64),
 }
 
 impl Browser {
@@ -188,6 +194,7 @@ impl Browser {
             proving: true,
             seen: 0,
             whole: 0,
+            walked: (0, 0),
         };
         browser.world.session("w", None);
         browser.window.opened("/", &[], &["en".into()]);
@@ -235,8 +242,10 @@ impl Browser {
         }
         let (before, sent, paint) = (self.page.state(), self.page.sent.len(), self.page.paint);
         let (remembered, told, drew) = (self.window.remembered(), self.page.told.len(), self.window.drew());
+        let walked = self.window.walked();
         self.window.paint_whole();
         self.whole += self.window.drew() - drew;
+        self.walked.1 += self.window.walked() - walked;
         self.page.apply(&self.window.take_ops());
         assert_eq!(self.page.state(), before, "a paint that takes no part as it stood changes nothing");
         assert!(self.page.sent.len() == sent && self.page.paint == paint, "and asks for nothing");
@@ -295,6 +304,12 @@ impl Browser {
     fn drew(&mut self) -> u64 {
         let now = self.window.drew() - self.whole;
         now - std::mem::replace(&mut self.seen, now)
+    }
+
+    // How many rows the paints went through since a test last asked, but for the paints that draw every part.
+    fn walked(&mut self) -> u64 {
+        let now = self.window.walked() - self.walked.1;
+        now - std::mem::replace(&mut self.walked.0, now)
     }
 
     fn typed(&mut self, id: u32, text: &str) {
@@ -1980,4 +1995,163 @@ fn a_row_inside_another_is_drawn_again_for_what_it_read_while_the_row_around_it_
     }
     browser.proving = true;
     browser.prove();
+}
+
+// A list made from the one a `for` was drawn from, with rows written again where they were, costs the `for` those rows:
+// they are found through what the two lists do not share, and no other row is looked at. A row that comes, goes, or
+// moves, one whose key is no more what it was, and a row that is to be drawn again for what it read, are found by the
+// walk of every row, as before. Each paint is held to what a paint of every part leaves, the rows a `for` goes by
+// among it.
+#[test]
+fn a_for_goes_through_the_rows_written_again_and_no_other() {
+    let page = "<skelpy setup screen home>
+  import app { all }
+  import ui.Mark
+  local mark = \"\"
+</skelpy>
+
+<template>
+  <main>
+    <ul><li s-for=\"r in all key r.id\">{r.label}</li></ul>
+    <ol><li s-for=\"r in all\">{r.label}</li></ol>
+    <nav><Mark s-for=\"r in all key r.id\" :of='\"{r.label}{mark}\"' /></nav>
+    <menu><li s-for=\"r in all key r.label\">{r.n}</li></menu>
+    <button type=\"button\" @click='mark = \"!\"'>mark</button>
+  </main>
+</template>
+";
+    let mark = "<skelpy setup>
+  props(of: Text)
+</skelpy>
+
+<template>
+  <b s-if='of != \"none\"'>{of}</b>
+</template>
+";
+    let files = [("app.sky", SHELF), ("Page.skyview", page), ("ui/Mark.skyview", mark)];
+    let mut browser = Browser::open(written("few", &files));
+    browser.arrange(&[(1, "ash"), (2, "oak"), (3, "elm"), (4, "fir"), (5, "yew"), (6, "box")]);
+    let (ash, oak, elm) = (browser.item(1), browser.item(2), browser.item(3));
+    browser.walked();
+    // One row written again: of the three lists whose rows keep their keys, that row; of the one whose key says its
+    // label, that row, which is found to be another one, and then every row.
+    browser.does("rename", vec![oak.clone(), Value::text("pine")]);
+    assert_eq!(browser.html().matches("pine").count(), 3, "{}", browser.html());
+    assert_eq!(browser.walked(), 1 + 1 + 1 + 7);
+    // Two rows written again in one patch.
+    for (id, label) in [(&ash, "teak"), (&elm, "lime")] {
+        assert!(browser.world.call("rename", "w", vec![id.clone(), Value::text(label)], None).ok());
+    }
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.receive(&patch);
+    assert_eq!(browser.walked(), 2 + 2 + 2 + 7);
+    // A row whose nodes are no more those it had, since what it shows is under an `s-if`, and are again.
+    browser.does("rename", vec![oak.clone(), Value::text("none")]);
+    assert_eq!(browser.html().matches("<b>").count(), 5, "{}", browser.html());
+    browser.does("rename", vec![oak.clone(), Value::text("gum")]);
+    assert!(browser.html().contains("<b>teak</b><b>gum</b><b>lime</b>"), "{}", browser.html());
+    assert_eq!(browser.walked(), 2 * (1 + 1 + 1 + 7));
+    // A row that moves past four others, which leaves five places with another row each. Where rows have keys, the
+    // first of them is found to be another row, and every row is gone through; where they have none, the five are
+    // drawn where they are.
+    browser.does("place", vec![oak.clone(), Value::Int(9)]);
+    assert!(
+        browser.html().contains("<li>lime</li><li>fir</li><li>yew</li><li>box</li><li>gum</li></ul>"),
+        "{}",
+        browser.html()
+    );
+    assert_eq!(browser.walked(), 7 + 5 + 7 + 7);
+    // A row that comes, and one that goes: every row of each list.
+    browser.does("add", vec![Value::Int(7), Value::text("bay")]);
+    assert_eq!(browser.walked(), 4 * 7);
+    browser.does("take", vec![elm]);
+    assert_eq!(browser.walked(), 4 * 6);
+    // A row written again in the paint that draws rows again for what they read, here what each gives its instance:
+    // every row of that list is gone through, and each is drawn; the other lists go through the row written, as
+    // the paint after does in each.
+    assert!(browser.world.call("rename", "w", vec![ash.clone(), Value::text("fig")], None).ok());
+    let patch = browser.world.snapshot("w", false).expect("a patch");
+    browser.window.receive(&codec::encode(&patch).unwrap());
+    let mark = browser.page.find("button");
+    browser.fire(mark, "click");
+    assert!(browser.html().contains("<nav><b>fig!</b><b>fir!</b>"), "{}", browser.html());
+    assert_eq!(browser.walked(), 1 + 1 + 6 + 7);
+    browser.does("rename", vec![ash, Value::text("nut")]);
+    assert_eq!(browser.walked(), 1 + 1 + 1 + 7);
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
+}
+
+// The page is told what the window says of itself beside what it draws, that its link is slow, that it came to
+// another place, that it looks at what it shows, and what a patch cost, when that is no more what the page was last
+// told, and not at every paint: a paint for one row then tells the page of that row and of nothing else. The note is
+// of a link that is slow, the one page that shows it.
+#[test]
+fn the_page_is_told_what_is_beside_the_screen_when_that_is_another() {
+    let page = "<skelpy setup screen home>
+  import app { all }
+  local seen = 0
+</skelpy>
+
+<template>
+  <main>
+    <ul><li s-for=\"r in all key r.id\">{r.label}</li></ul>
+    <button type=\"button\" @click=\"seen = seen + 1\">{seen}</button>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("beside", &[("app.sky", SHELF), ("Page.skyview", page)]));
+    browser.arrange(&[(1, "ash"), (2, "oak")]);
+    let (oak, button) = (browser.item(2), browser.page.find("button"));
+    // A link that is not slow, and a window that looks at nothing: there is nothing to tell, at the first paint, at
+    // one for a patch, at one for what the window holds itself, or at one that took more than a frame.
+    browser.does("rename", vec![oak.clone(), Value::text("elm")]);
+    browser.window.late();
+    browser.fire(button, "click");
+    assert_eq!(browser.page.beside, []);
+    // A slow link: each patch says what it cost, and a paint for what the window holds says nothing more.
+    browser.world.dev.causes = true;
+    browser.world.dev.slow = true;
+    browser.does("rename", vec![oak.clone(), Value::text("fir")]);
+    let told = browser.page.beside.clone();
+    let [(true, false, false, note)] = &told[..] else { panic!("{told:?}") };
+    assert!(note.starts_with("patch ") && note.contains("rename") && note.ends_with(" · frame · slow"), "{note}");
+    browser.fire(button, "click");
+    assert_eq!(browser.page.beside.len(), 1);
+    browser.does("place", vec![oak.clone(), Value::Int(0)]);
+    assert_eq!(browser.page.beside.len(), 2);
+    assert!(browser.page.beside[1].3.contains("place"), "{:?}", browser.page.beside);
+    // A link that is slow no more: said once, with no note.
+    browser.world.dev.causes = false;
+    browser.world.dev.slow = false;
+    browser.does("rename", vec![oak.clone(), Value::text("yew")]);
+    browser.does("rename", vec![oak.clone(), Value::text("box")]);
+    assert_eq!(browser.page.beside[2..], [(false, false, false, String::new())]);
+    // A window that looks at what it shows, as the screen it is sent says: said once.
+    browser.world.dev.audits = true;
+    let screen = browser.world.snapshot("w", true).expect("a screen");
+    browser.receive(&screen);
+    browser.does("rename", vec![oak, Value::text("gum")]);
+    assert_eq!(browser.page.beside[3..], [(false, false, true, String::new())]);
+    // Under `skelpy dev` a patch says why it came, and nothing else was said.
+    assert!(browser.page.logs.iter().all(|line| line.starts_with("info: skelpy: ")), "{:?}", browser.page.logs);
+    // A window that came to another place: said at the paint that draws it, and not at the one after.
+    let page = "<skelpy setup screen home>
+  import app { all }
+</skelpy>
+
+<template>
+  <ul><li s-for=\"r in all key r.id\">{r.label}</li></ul>
+</template>
+";
+    let mut browser = Browser::open(written("arrived", &[("app.sky", SHELF), ("Page.skyview", page)]));
+    browser.arrange(&[(1, "ash")]);
+    let ash = browser.item(1);
+    let Value::Rec(screen) = browser.world.snapshot("w", true).expect("a screen") else { panic!("a screen") };
+    let mut said = screen.fields();
+    said.retain(|(name, _)| &**name != "path");
+    said.push(("path".into(), Value::text("/elsewhere")));
+    browser.receive(&Value::Rec(skelpy_core::value::rec::Rec::new(said, None)));
+    browser.does("rename", vec![ash, Value::text("oak")]);
+    assert_eq!(browser.page.beside, [(false, true, false, String::new())]);
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
 }
