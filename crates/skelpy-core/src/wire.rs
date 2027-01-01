@@ -317,10 +317,14 @@ pub fn expr_value(e: &Expr) -> Value {
             node("binop", vec![("op", text(op)), ("a", expr_value(a)), ("b", expr_value(b))])
         }
         ExprKind::Preview { name, args } => node("preview", vec![("name", text(name)), ("args", exprs(args))]),
-        ExprKind::Field { a, name, base, .. } => {
+        // What a person's field reads as once forgotten goes with it, so a window reads one as the server does.
+        ExprKind::Field { a, name, blank, base, .. } => {
             let mut fields = vec![("a", expr_value(a)), ("name", text(name))];
             if *base == Base::Maybe {
                 fields.push(("maybe", Value::Bool(true)));
+            }
+            if let Some(blank) = blank {
+                fields.push(("blank", expr_value(blank)));
             }
             node("field", fields)
         }
@@ -486,7 +490,7 @@ pub fn expr_of(v: &Value) -> Expr {
             name: text_at("name", ""),
             at: None,
             rec: None,
-            blank: None,
+            blank: v.field("blank").map(|blank| Box::new(expr_of(blank))),
             base: if v.field("maybe") == Some(&Value::Bool(true)) { Base::Maybe } else { Base::There },
         },
         "index" => ExprKind::Index { a: boxed("a"), i: boxed("i") },

@@ -1,6 +1,8 @@
-//! What holds compiled code to the evaluator (docs/design/compiled.md, "The rule of the same result").
+//! What holds compiled code to the evaluator (docs/design/compiled.md, "The rule of the same result"), and the
+//! screens of a program as the sources draw them.
 //!
 //!   skelpy-compiled <folder> [conformance]
+//!   skelpy-compiled screens <file.sky> <folder> <runtime>
 //!
 //! It writes into the folder the pures of each program of the conformance suite's record of the evaluator
 //! (`conformance/spec/eval.jsonl`) as a module of JavaScript, what they compute with, and `calls.json`: each call of
@@ -241,12 +243,46 @@ fn run(out: &Path, conformance: &Path, seeds: &[u32]) -> Result<(), String> {
     Ok(())
 }
 
+// The screens of a program, each that is compiled written to the folder as a module of its own, which reads what it
+// is drawn with from `runtime`, the sources as they are written and not the one module `skelpy build` joins them to.
+// So a mistake made on purpose in a source is a text put in the place of another (`scripts/screens.ts`).
+fn screens(file: &Path, out: &Path, runtime: &str) -> Result<(), String> {
+    let source = std::fs::read_to_string(file).map_err(|err| format!("{}: {err}", file.display()))?;
+    let dir = file.parent().expect("a folder");
+    let entry = file.file_name().expect("a name").to_string_lossy().into_owned();
+    let Ok(prog) = resolve_program(&read_source(&source), &DiskTree::new(dir), &entry, false).0 else {
+        return Err(format!("{} does not compile", file.display()));
+    };
+    std::fs::create_dir_all(out).map_err(|err| format!("{}: {err}", out.display()))?;
+    for name in prog.screens.keys() {
+        if let Ok(module) = skelpy_front::screen(&prog, name, runtime) {
+            let path = out.join(format!("{name}.js"));
+            std::fs::write(&path, module).map_err(|err| format!("{}: {err}", path.display()))?;
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
     let mut args = std::env::args().skip(1);
+    let usage = "usage: skelpy-compiled <folder> [conformance [seed...]]\n       skelpy-compiled screens <file.sky> <folder> <runtime>";
     let Some(out) = args.next() else {
-        eprintln!("usage: skelpy-compiled <folder> [conformance [seed...]]");
+        eprintln!("{usage}");
         return ExitCode::from(2);
     };
+    if out == "screens" {
+        let (Some(file), Some(out), Some(runtime), None) = (args.next(), args.next(), args.next(), args.next()) else {
+            eprintln!("{usage}");
+            return ExitCode::from(2);
+        };
+        return match screens(Path::new(&file), Path::new(&out), &runtime) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(said) => {
+                eprintln!("{said}");
+                ExitCode::FAILURE
+            }
+        };
+    }
     let conformance = args.next().map_or_else(|| PathBuf::from("conformance"), PathBuf::from);
     // The seeds of the programs made at random, in hexadecimal: the one every run makes, or those asked for.
     let seeds: Result<Vec<u32>, _> = args.map(|seed| u32::from_str_radix(&seed, 16)).collect();

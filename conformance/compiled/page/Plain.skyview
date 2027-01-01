@@ -1,0 +1,15 @@
+<skelpy setup screen>
+  import page { left, motto, pear }
+</skelpy>
+
+<template>
+  <main>
+    <p>Nothing is written here.</p>
+    <p>It is a page with no name of its own. <div>A block in a paragraph</div> does not end it.</p>
+    <table><tr><td>a table with no body</td></tr></table>
+    <h1 s-if="motto == 'pear'">Pears</h1>
+    <p s-if="left < 100" title='say "jar"' data-lines="two&#13;lines">Fish &amp;amp; chips &amp;lt; 5<br />a &lt;b&gt; c &#13; d</p>
+    <button type="button" @click="pear()">pear</button>
+    <button type="button" @click="back">shelf</button>
+  </main>
+</template>

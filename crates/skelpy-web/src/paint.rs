@@ -21,6 +21,8 @@ use crate::window::Window;
 use skelpy_client::holes::{Binding, Read, Scope};
 use skelpy_core::bounds::READ_STEPS;
 use skelpy_core::map::{Map, Set};
+// One whose scheme is not of the web, mailto, or none is not set: a value from the data is never code.
+use skelpy_core::syntax::view::ADDRESSES;
 use skelpy_core::value::Value;
 use skelpy_core::value::json::{Private, write_json};
 use skelpy_core::value::list::List;
@@ -30,10 +32,6 @@ use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::rc::Rc;
 use std::sync::Arc;
-
-// The attributes whose value is an address. One whose scheme is not of the web, mailto, or none is not set: a value from
-// the data is never code.
-const ADDRESSES: [&str; 8] = ["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"];
 
 fn text_of<'v>(value: &'v Value, name: &str) -> &'v str {
     match value.field(name) {
@@ -57,11 +55,12 @@ fn list_of<'v>(value: &'v Value, name: &str) -> Option<&'v List> {
     }
 }
 
-/// A value as a page shows it, written after `out`: a text as it is, none as nothing, and `some` as what it holds.
+/// A value as a page shows it, written after `out`: a text as it is, none and what was forgotten as nothing, and
+/// `some` as what it holds.
 pub fn write_shown(out: &mut String, value: &Value) {
     match value {
         Value::Text(text) => out.push_str(text),
-        Value::None => {}
+        Value::None | Value::Forgotten => {}
         Value::Some(inner) => write_shown(out, inner),
         other => out.push_str(&other.show()),
     }

@@ -9,6 +9,7 @@
 #   compare/run.sh all                        build, check, load, table
 #   compare/run.sh stores                     the stores side by side: compare/store/results.jsonl, and its tables
 #   compare/run.sh pages [program]            the screens side by side: compare/pages/results.jsonl, and its tables
+#   compare/run.sh same [program]             the first part of pages alone: the sides built, and held to the first
 #
 # A program is booking, teams, or courses, and a stack skelpy, node, phoenix, or axum; all of them when none is said.
 #
@@ -30,9 +31,11 @@
 # STORES_HISTORY how many notes the person erased wrote (1000,10000,100000); and COMPARE_ROUNDS how many times each
 # is run (3).
 #
-# The screens are Skelpy's and the same pages written for React, Vue, and Svelte, each served by the port for Node.js
-# (compare/pages/). They need cargo, node with npm, python3, the PostgreSQL above, and the Chromium of the Playwright
-# that scripts/ installs. PAGES_VISITS is how many times each visit is made (7), PAGES_PHONE how many on a phone's
+# The screens are Skelpy's, as its server draws them; the same screens compiled and drawn on the page of the port for
+# Node.js, with nothing else of Skelpy (front); and the same pages written for React, Vue, and Svelte, served by that
+# port (compare/pages/). PAGES_SIDES says which of them ("skelpy front react vue svelte"), the first the one the
+# others must show the same as. They need cargo, node with npm, python3, the PostgreSQL above, and the Chromium of
+# the Playwright that scripts/ installs. PAGES_VISITS is how many times each visit is made (7), PAGES_PHONE how many on a phone's
 # network (3), PAGES_WINDOWS how many windows are open through the changes (8), PAGES_TRIPS how many changes of each
 # kind are timed and as many again counted for their work (20), after PAGES_WARM that are neither (5), and
 # COMPARE_ROUNDS how many times each side is measured (3), another side first in each round.
@@ -56,7 +59,7 @@ port() {
   case $1 in booking) program=0 ;; teams) program=10 ;; courses) program=20 ;; *) echo "$1 is no program" >&2; exit 2 ;; esac
   case $2 in
   skelpy) stack=1 ;; node) stack=2 ;; phoenix) stack=3 ;; axum) stack=4 ;;
-  react) stack=5 ;; vue) stack=6 ;; svelte) stack=7 ;;
+  react) stack=5 ;; vue) stack=6 ;; svelte) stack=7 ;; front) stack=8 ;;
   *) echo "$2 is no stack" >&2; exit 2 ;;
   esac
   echo $((${COMPARE_PORT:-4400} + program + stack))
@@ -111,7 +114,7 @@ down() {
   fi
   rm -f "$file"
   case $2 in
-  node | phoenix | react | vue | svelte)
+  node | phoenix | react | vue | svelte | front)
     PGOPTIONS=--client-min-messages=warning psql -q -d postgres \
       -c "drop database if exists $1_$2 with (force)" -c "drop database if exists $1_$2_registry with (force)" || true
     ;;
@@ -153,8 +156,9 @@ db.executescript(open(sys.argv[2]).read())' "$data/registry.db" "$root/projects/
       exec env "${said[@]}" ./"$program"-* >"$log" 2>&1
     ) &
     ;;
-  # The port for Node.js, alone or serving the pages written for a framework, the folder PAGES names.
-  node | react | vue | svelte)
+  # The port for Node.js, alone or serving the pages written for a framework or compiled by Skelpy, the folder PAGES
+  # names.
+  node | react | vue | svelte | front)
     fresh "${program}_$stack"
     psql -q -d "${program}_$stack" -f "$root/compare/$program/node/schema.sql"
     if [ "$program" = courses ]; then
@@ -386,21 +390,26 @@ side() {
   esac
 }
 
-pages() {
-  local file=$root/compare/pages/results.jsonl sides="skelpy react vue svelte" said failed=0 order
+# The sides of the screens built, and held to the first: the people of each program do the same things in the windows
+# of each side, which must show the same after each.
+same() {
+  local sides=${PAGES_SIDES:-skelpy front react vue svelte} said failed=0
   (cd "$root" && cargo build --release --locked -p skelpy)
   build_skelpy
   [ -d "$root/scripts/node_modules" ] || npm ci --silent --prefix "$root/scripts"
   for program in $programs; do
     (cd "$root/compare/$program/node" && npm ci --silent)
   done
-  for framework in react vue svelte; do
+  # Each page is packed by the same tool: those of the frameworks, and the screens `skelpy build` compiled, which the
+  # page of a port takes from the folder the build wrote them to.
+  for framework in $sides; do
+    [ "$framework" != skelpy ] || continue
     (cd "$root/compare/pages/$framework" && npm ci --silent)
     for program in $programs; do
-      (cd "$root/compare/pages/$framework" && PROGRAM=$program npx vite build --logLevel warn)
+      (cd "$root/compare/pages/$framework" && PROGRAM=$program BUILT=$work/skelpy/$program/dist npx vite build --logLevel warn)
     done
   done
-  # The four sides of a program do the same things, and must show the same after each, before any is measured.
+  # The sides of a program do the same things, and must show the same after each, before any is measured.
   for program in $programs; do
     said=()
     for stack in $sides; do
@@ -412,7 +421,12 @@ pages() {
       down "$program" "$stack"
     done
   done
-  [ $failed = 0 ] || return 1
+  [ $failed = 0 ]
+}
+
+pages() {
+  local file=$root/compare/pages/results.jsonl sides=${PAGES_SIDES:-skelpy front react vue svelte} order
+  same
   : >"$file"
   order=$sides
   for round in $(seq "${COMPARE_ROUNDS:-3}"); do
@@ -437,6 +451,7 @@ load) load ;;
 table) table ;;
 stores) stores ;;
 pages) pages ;;
+same) same ;;
 all)
   build
   check

@@ -2,7 +2,7 @@
 // evaluator gives (crates/skelpy-core/src/eval/). Each reads the kinds it is sure of and nothing else. Given any
 // other value, or a number that leaves the whole numbers JavaScript holds exactly, it does not guess: it stops with
 // `Engine`, and the expression is the evaluator's to work out. A wrong answer is never given: a slow right one is.
-import { Entries, FORGOTTEN, Held, Id, Personal, SEALED, Some, Tag, Tuple, isRec } from './kinds.js'
+import { Entries, FORGOTTEN, Held, Id, Money, Personal, SEALED, Some, Tag, Tuple, isRec } from './kinds.js'
 
 export class Engine extends Error {
   constructor(why) {
@@ -240,9 +240,9 @@ export const has = (held, key) => {
 
 // The name of a tag as a text shows it: a tag of a module, `orders.Paid`, is shown as its own name.
 const own = (name) => name.slice(name.lastIndexOf('.') + 1)
-// A value in a hole of a text (rest.rs, `show_after`), of the kinds whose holes are compiled: a text as it is, a whole
-// number by its digits, true and false, an identity, a tag by its own name. What was forgotten shows nothing.
-export const H = (v) => {
+// A value as a program shows it (rest.rs, `show`), of the kinds whose holes are compiled: a text as it is, a whole
+// number by its digits, true and false, an identity, a tag by its own name.
+export const shown = (v) => {
   switch (typeof v) {
     case 'string':
       return v
@@ -251,8 +251,29 @@ export const H = (v) => {
     case 'boolean':
       return v ? 'true' : 'false'
   }
-  if (v === FORGOTTEN) return ''
   if (v instanceof Id) return v.hex
   if (v instanceof Tag) return own(v.name)
   return bail('a text of this kind')
+}
+// The digits after the point of an amount, for the currencies that have not two (value/mod.rs, `Currency::digits`).
+const DIGITS = new Map([
+  ...['BIF', 'CLP', 'DJF', 'GNF', 'ISK', 'JPY', 'KMF', 'KRW', 'PYG', 'RWF', 'UGX', 'UYI', 'VND', 'VUV', 'XAF', 'XOF', 'XPF'].map((code) => [code, 0]),
+  ...['BHD', 'IQD', 'JOD', 'KWD', 'LYD', 'OMR', 'TND'].map((code) => [code, 3]),
+  ...['CLF', 'UYW'].map((code) => [code, 4]),
+])
+// An amount as a program shows it (value/mod.rs, `put`): its currency, then the number of it in whole units,
+// `EUR 12.50`, `JPY 1200`, the sign of one that is owed before the currency.
+export const priced = (v) => {
+  if (!(v instanceof Money) || !int(v.amount)) return bail('an amount of this kind')
+  const digits = DIGITS.get(v.currency) ?? 2
+  const unit = 10 ** digits
+  const size = Math.abs(v.amount)
+  const part = digits > 0 ? `.${String(size % unit).padStart(digits, '0')}` : ''
+  return `${v.amount < 0 ? '-' : ''}${v.currency} ${(size - (size % unit)) / unit}${part}`
+}
+// A value in a hole of a text (rest.rs, `show_after`): what was forgotten shows nothing. `show` is how a value of the
+// kind of the hole is shown, when it is none of those `shown` shows.
+export const H = (v, show = shown) => {
+  if (v === FORGOTTEN) return ''
+  return show(v)
 }

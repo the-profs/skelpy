@@ -1,0 +1,8 @@
+<skelpy setup>
+  props(label: Text)
+  own off = false
+</skelpy>
+
+<template>
+  <span class="lid"><button type="button" :aria-pressed="off" @click="off = not off">lid of {label}</button><i s-if="off"> is off</i></span>
+</template>

@@ -162,6 +162,13 @@ pure lengths(a: List[Text]) -> List[Int] { a.map(|t| t.length()) }
 pure or_zero(a: List[Option[Int]]) -> List[Int] { a.map(|n| if n is some(m) { m } else { 0 }) }
 pure lit_row(a: Set[(Int, Int)], y: Int) -> List[Bool] { (0..12).map(|x| a.has((x, y))) }
 
+// An amount shown: its currency, its sign before it, and as many digits after the point as the currency has.
+pure costing(a: Money[eur]) -> Text { "costs {a}" }
+pure in_yen(a: Money[jpy]) -> Text { "{a}" }
+pure in_dinars(a: Money[kwd], b: Money[eur]) -> Text { "{a} and {b}" }
+pure in_units(a: Money[clf]) -> Text { "{a}." }
+pure prices(a: List[Money[eur]]) -> List[Text] { a.map(|one| "{one}") }
+
 // What compiled code leaves to the evaluator, each named `engine_`: skelpy-compiled says one that is compiled, as it
 // says one of the others that is not.
 pure engine_past(a: Int) -> Int { a + 9007199254740993 }

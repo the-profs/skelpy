@@ -1,7 +1,7 @@
 <!-- The page of projects/booking/Page.skyview, in Svelte. -->
 <script>
   import { sentence } from '../../live.js'
-  import { kept, orders } from '../../programs.js'
+  import { orders } from '../../programs.js'
   import { live } from '../live.svelte.js'
 
   const { call, held } = live({ orders: orders.booking })
@@ -44,7 +44,7 @@
       {#each held.page.mine as booking (booking.id)}
         <div class="sky-contents">
           <div class="sky-column" style="--gap: 8px">
-            <p>{kept(booking.name)}: {booking.party} guests, {booking.state}</p>
+            <p>{booking.name}: {booking.party} guests, {booking.state}</p>
             <div class="sky-row" style="--gap: 8px">
               <button type="button" onclick={() => asked(call('cancel'))}>cancel</button>
               <button type="button" onclick={() => asked(call('forget_me'))}>forget me</button>

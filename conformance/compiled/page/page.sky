@@ -1,0 +1,125 @@
+// The edges of what a page draws: a shelf of jars, whose screens come to each rule of a compiled screen that the
+// programs of the repository do not come to (docs/design/compiled.md, "The screens"). `scripts/screens.ts` draws it
+// beside the window of today, and makes the mistakes of `conformance/compiled/mistakes.js` against it.
+
+export purpose keeping "Keeping a shelf: what the keeper of a jar says of it"
+
+export enum Kind { Jam Honey Pickle }
+
+export record Jar {
+  id: Id
+  label: Text
+  kind: Kind
+  place: Int
+  count: Int
+  price: Money[eur]
+  deposit: Option[Money[eur]]
+  note: Option[Text]
+  link: Text
+  open: Bool
+  tags: List[Text]
+  keeper: Id
+  secret: Text
+  personal taste of keeper: Kind for keeping
+}
+
+// The taste is the keeper's, and the secret reaches the keeper's window alone: every other receives it sealed.
+export view JarCard(Jar) for keeping {
+  allow anyone
+  id
+  label
+  kind
+  place
+  count
+  price
+  deposit
+  note
+  link
+  open
+  tags
+  taste
+  secret to keeper
+}
+
+shared jars: List[Jar] = []
+export shared left = 0
+export shared name = "The  shelf \u{a0} of jars"
+export shared motto = "plum"
+export shared prize: Option[Text] = none
+
+export flow shelf(jars) as JarCard limit 50 sort place
+
+// Six jars are put on the shelf: the first is the caller's, and the others are of a keeper who has no window.
+export effect stock() for keeping {
+  allow anyone
+  let other = Id.new()
+  let links = ["https://example.com/plum", "mailto:bees@example.com", "javascript:alert(1)", " JavaScript:alert(2)", "HTTP://EXAMPLE.COM/E", "notes/jar:6"]
+  let labels = ["Plum", "Heather", "Gherkin", "Quince", "Lime", "Onion"]
+  for at in 0..6 limit 6 {
+    let id = Id.new()
+    let first = at == 0
+    jars[id] <- Jar {
+      id: id,
+      label: labels[at].default(""),
+      kind: if at % 3 == 0 { Jam } else if at % 3 == 1 { Honey } else { Pickle },
+      place: at + 1,
+      count: if at == 1 { 9007199254740993 } else { at * 3 },
+      price: 450 eur,
+      deposit: if first { some(100 eur) } else { none },
+      note: if at < 2 { some("last of the year") } else { none },
+      link: links[at].default(""),
+      open: at < 2,
+      tags: if first { ["sweet", "sweet", "dark"] } else { [] },
+      keeper: if first { caller } else { other },
+      secret: "under the lid",
+      taste: Honey,
+    }
+  }
+  left <- 6
+  prize <- some("a ribbon")
+}
+
+// The shelf is read from its other end.
+export effect turn() for keeping locks jars {
+  allow anyone
+  jars <- jars.map(|jar| Jar { ..jar, place: 7 - jar.place })
+}
+
+// The last jar is put first.
+export effect front() for keeping locks jars {
+  allow anyone
+  jars <- jars.map(|jar| Jar { ..jar, place: if jar.place == 6 { 0 } else { jar.place } })
+}
+
+// What the jars said is taken back, and the motto and the prize are others.
+export effect mend() for keeping locks jars {
+  allow anyone
+  jars <- jars.map(|jar| Jar { ..jar, note: none, open: false, deposit: none, tags: ["dark", "sweet", "sweet"] })
+  motto <- "quince"
+  prize <- some("a medal")
+}
+
+// The motto is a third, and nothing else changes.
+export effect pear() {
+  allow anyone
+  motto <- "pear"
+}
+
+// The jars at the odd places go.
+export effect thin() locks jars {
+  allow anyone
+  jars <- jars.filter(|jar| jar.place % 2 == 0)
+  left <- 3
+}
+
+export effect clear() locks jars {
+  allow anyone
+  jars <- []
+  left <- 0
+  prize <- none
+}
+
+export effect forget_me() {
+  allow anyone
+  forget caller
+}

@@ -1,7 +1,7 @@
 <!-- The page of projects/courses/Home.skyview, in Svelte. -->
 <script>
   import { sentence } from '../../live.js'
-  import { kept, orders } from '../../programs.js'
+  import { orders } from '../../programs.js'
   import { live } from '../live.svelte.js'
 
   const { call, held } = live({ orders: orders.courses })
@@ -42,7 +42,7 @@
       {#each held.page.mine as place (place.id)}
         <div class="sky-contents">
           <div class="sky-row" style="--gap: 8px">
-            <p>{kept(place.name)}: {place.state}</p>
+            <p>{place.name}: {place.state}</p>
             {#if place.mark !== null}
               <div class="sky-contents">
                 <p>mark {place.mark}</p>
@@ -57,7 +57,7 @@
       {#each held.page.my_class as place (place.id)}
         <div class="sky-contents">
           <div class="sky-row" style="--gap: 8px">
-            <p>{place.turn}. {kept(place.name)}: {place.state}</p>
+            <p>{place.turn}. {place.name}: {place.state}</p>
             {#if place.mark !== null}
               <div class="sky-contents">
                 <p>marked {place.mark}</p>

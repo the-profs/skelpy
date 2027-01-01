@@ -13,9 +13,6 @@ export const orders = {
   courses: { all_courses: by('title'), my_class: by('turn') },
 }
 
-// A value of a person, which is gone when they asked to be forgotten: a page says so, in the word a Skelpy page says.
-export const kept = (value) => value ?? 'forgotten'
-
 // The screens of teams: a person's companies at `/`, and the projects of a company at `/<company>/Projects`.
 const projects = /^\/([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})\/Projects$/
 export const teams = {

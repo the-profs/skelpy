@@ -4,7 +4,7 @@ import { createRoot } from 'react-dom/client'
 import '../../../../projects/courses/skelpy.css'
 import '../../says.css'
 import { sentence } from '../../live.js'
-import { kept, orders } from '../../programs.js'
+import { orders } from '../../programs.js'
 import { live } from '../live.js'
 
 const { call, say, usePage, useSaid } = live({ orders: orders.courses })
@@ -38,7 +38,7 @@ function Mine({ place }) {
     <div className="sky-contents">
       <div className="sky-row" style={{ '--gap': '8px' }}>
         <p>
-          {kept(place.name)}: {place.state}
+          {place.name}: {place.state}
         </p>
         {place.mark !== null && (
           <div className="sky-contents">
@@ -58,7 +58,7 @@ function Student({ place }) {
     <div className="sky-contents">
       <div className="sky-row" style={{ '--gap': '8px' }}>
         <p>
-          {place.turn}. {kept(place.name)}: {place.state}
+          {place.turn}. {place.name}: {place.state}
         </p>
         {place.mark !== null && (
           <div className="sky-contents">

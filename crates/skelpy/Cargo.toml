@@ -12,6 +12,7 @@ publish.workspace = true
 regex.workspace = true
 ring.workspace = true
 skelpy-core.workspace = true
+skelpy-front.workspace = true
 skelpy-runtime.workspace = true
 skelpy-server.workspace = true
 url.workspace = true

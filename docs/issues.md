@@ -16,7 +16,10 @@ None open.
 
 ## Medium
 
-None open.
+**I-74. The focus at an arrival depends on a frame.** Found on 1 January 2027, holding the compiled screens to the window in three browsers.
+*See it:* in `projects/teams`, a person who makes a company is taken to its screen, whose heading is the company's name. The effect writes the name's copy with `after 0.ms`, a second event, so the server sends the screen with no heading, then the answer of the call, then a patch with the heading: three frames of the socket. The window paints at the next frame of the display and puts the focus on the first heading of what it painted, or on the screen. With the frames as they come the focus is on the heading; with each held 60 ms (`routeWebSocket` of Playwright), four runs of four put it on `main`. In Firefox it fell on `main` in one run of three with nothing held.
+*Why it matters:* a person who reads with a screen reader is told the name of the place in one run and not in another, and a check that looks at the focus after an arrival fails now and then. The check of the compiled screens alone is held to the page of Svelte in CI for that reason, and not to the window.
+*Fix:* both ends. The server runs what fell due in a turn before it tells its windows what the turn changed, so a screen a person is taken to is sent whole, in one frame where it is three. And the compiled window puts the focus by the screen as it is given, never by a frame of the display, as `front.js` does already: the window of today goes when every screen is compiled ([step E6](design/compiled.md#the-parts)).
 
 ## Low
 

@@ -2155,3 +2155,58 @@ fn the_page_is_told_what_is_beside_the_screen_when_that_is_another() {
     assert_eq!(browser.page.beside, [(false, true, false, String::new())]);
     assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
 }
+
+// A person's field that was forgotten is read in a window as it is read anywhere: as the empty value of its kind, so a
+// page shows nothing of it, compares it as a test does, and a pure gives of it what the server's gives. One of a kind
+// with no empty value shows nothing either.
+#[test]
+fn a_window_reads_what_was_forgotten_as_the_program_does() {
+    let app = "export record Card {
+  id: Id
+  personal motto of id: Text
+  personal born of id: Date
+  personal lucky of id: Int
+}
+view Face(Card) {
+  allow anyone
+  id
+  motto
+  born
+  lucky
+}
+shared cards: List[Card] = []
+export flow faces(cards) as Face limit 10
+export pure said(card: Face) -> Text { \"says {card.motto}, born {card.born}\" }
+export effect write(motto: Text) {
+  allow anyone
+  cards[caller] <- Card { id: caller, motto: motto, born: Date.of(2001, 2, 3), lucky: 7 }
+}
+export effect leave() {
+  allow anyone
+  forget caller
+}
+";
+    let page = "<skelpy setup screen home>
+  import app { faces, leave, said, write }
+</skelpy>
+
+<template>
+  <main>
+    <p s-for=\"card in faces key card.id\">[{card.motto}] [{card.born}] [{card.lucky + 1}] [{said(card)}] <b s-if=\"card.motto == ''\">blank</b></p>
+    <button type=\"button\" @click=\"write('onward')\">write</button>
+    <button type=\"button\" @click=\"leave()\">leave</button>
+  </main>
+</template>
+";
+    let mut browser = Browser::open(written("forgotten", &[("app.sky", app), ("Page.skyview", page)]));
+    let buttons = browser.page.all("button");
+    browser.fire(buttons[0], "click");
+    assert!(
+        browser.html().contains("<p>[onward] [2001-02-03] [8] [says onward, born 2001-02-03] </p>"),
+        "{}",
+        browser.html()
+    );
+    browser.fire(buttons[1], "click");
+    assert!(browser.html().contains("<p>[] [] [1] [says , born ] <b>blank</b></p>"), "{}", browser.html());
+    assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
+}

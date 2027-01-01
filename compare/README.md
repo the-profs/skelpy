@@ -8,14 +8,17 @@ The three programs of [`projects/`](../projects) written three more times, each 
 | `load/` | `skelpy-compare`, the tool: it opens windows on a server of any of the four stacks, runs the checks of a program against it, plays its load, and writes the tables. |
 | `results/` | What the loads measured, a line of JSON for each run. |
 | `store/` | `skelpy-stores`, the tool of [the stores side by side](../docs/compare.md#the-stores-side-by-side): the log of Skelpy, SQLite, PostgreSQL, and KurrentDB asked for the same commits, the same reads, and the same person erased, with what each measured in `results.jsonl`. It is a workspace of its own, as the `axum` ports are, so the clients of the other stores are no part of Skelpy's build. |
-| `pages/` | [The screens side by side](../docs/compare.md#the-screens-side-by-side): the views of the three programs written as pages of React (`react/`), of Vue (`vue/`), and of Svelte (`svelte/`), with what the three share, the socket of a port (`live.js`) and the order of each list (`programs.js`); `serve.mjs`, by which a port for Node.js serves one of them; `check.ts`, which does the same things in the four pages of a program and reads that they show the same; `measure.ts`, which measures one page in Chromium; `table.ts`, which writes the tables; and what was measured, in `results.jsonl`. |
+| `pages/` | [The screens side by side](../docs/compare.md#the-screens-side-by-side): the views of the three programs written as pages of React (`react/`), of Vue (`vue/`), and of Svelte (`svelte/`), with what the three share, the socket of a port (`live.js`) and the order of each list (`programs.js`); `front/`, the page of a port that holds the screens `skelpy build` compiled and nothing else of Skelpy, which is Skelpy Front alone ([screens compiled to JavaScript](../docs/design/compiled.md#the-screens)); `serve.mjs`, by which a port for Node.js serves one of them; `check.ts`, which does the same things in the pages of a program and reads that they show the same; `measure.ts`, which measures one page in Chromium; `table.ts`, which writes the tables; and what was measured, in `results.jsonl`. |
 | `run.sh` | All of it from nothing: build, check, load, table. |
 
 ```sh
 compare/run.sh all
 compare/run.sh stores
 compare/run.sh pages
+compare/run.sh same
 ```
+
+`same` is the first part of `pages`, with nothing measured: the sides of the screens built, and each held to the first after each thing the people of a program do.
 
 It needs `cargo`, `node` with `npm`, `mix`, `python3`, `curl`, and `psql` with a PostgreSQL that it may make databases in, told as `psql` is told (`PGHOST`, `PGPORT`, `PGUSER`, `PGPASSWORD`); the screens need the Chromium of the Playwright that `scripts/` installs too. `compare/run.sh` alone says what else it takes. The versions the results were measured with are in docs/compare.md, and each port locks its own (`package-lock.json`, `mix.lock`, `Cargo.lock`).
 

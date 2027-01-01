@@ -25,8 +25,9 @@ pub const FORBIDDEN: &[&str] =
 /// What an element does when the user acts on it, by the name written after `@`.
 pub const EVENTS: &[&str] = &["click", "submit", "input", "change", "enter", "cancel"];
 
-/// The attributes whose value is an address, which is a page's own, or of the web, and never code.
-const ADDRESSES: &[&str] = &["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"];
+/// The attributes whose value is an address, which is a page's own, or of the web, and never code. A view that writes
+/// one of another scheme is refused, and a page sets none that a value of the data makes so.
+pub const ADDRESSES: &[&str] = &["href", "xlink:href", "src", "action", "formaction", "poster", "cite", "srcset"];
 
 /// The characters HTML writes by name that a view writes.
 pub const NAMED: &[(&str, &str)] = &[

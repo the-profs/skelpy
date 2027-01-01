@@ -1,0 +1,13 @@
+<skelpy setup screen>
+  import page { left, mend, motto, name }
+</skelpy>
+
+<template>
+  <main>
+    <title>Labels of {name}, in {motto}</title>
+    <h1>Labels</h1>
+    <p>{left} to write</p>
+    <button type="button" @click="mend()">mend</button>
+    <button type="button" @click="back">shelf</button>
+  </main>
+</template>

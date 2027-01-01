@@ -226,7 +226,7 @@ given for a prop, gives the same value as every other of that number while the n
 | `unop` | `op`, `a` |
 | `binop` | `op`, `a`, `b` |
 | `preview` | `name`, `args` |
-| `field` | `a`, `name`: a field of a record, or, in digits, the place of a tuple, `0` |
+| `field` | `a`, `name`: a field of a record, or, in digits, the place of a tuple, `0`; and `blank`, when the field is a person's: the expression it reads as once forgotten, so a window reads it as the server does |
 | `index` | `a`, `i` |
 | `some`, `ok`, `err` | `value` |
 | `try` | `value`: a `?` after it |

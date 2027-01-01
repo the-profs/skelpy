@@ -38,6 +38,9 @@ const TRAILER: usize = 8 + 32 + MAGIC.len();
 /// is carried under this name.
 pub const ENTRY: &str = "_program.sky";
 
+/// The module the compiled screens of a program are drawn with, in `dist/`.
+const COMPILED: &str = "front.js";
+
 /// The systems a server is built for, besides this one.
 const TARGETS: [&str; 5] = ["linux-x64", "linux-arm64", "windows-x64", "darwin-x64", "darwin-arm64"];
 
@@ -280,6 +283,18 @@ pub fn run(args: &Parsed) -> End {
             return End::Failed(format!("the screen {name} is too large"));
         };
         if let Err(why) = written(&dist.join("screens").join(format!("{name}.bin")), &bytes) {
+            return End::Failed(why);
+        }
+    }
+    // The screens as a page draws them with no engine of the language (docs/design/compiled.md): each screen the
+    // compiler takes whole is a module beside what the window of today reads of it, and `front.js` is what those
+    // modules are drawn with, which a page of any server may open them in.
+    let compiled = skelpy_front::build(&prog, &format!("../{COMPILED}"));
+    let modules =
+        compiled.screens.iter().map(|(name, module)| (dist.join("screens").join(format!("{name}.js")), module));
+    let common = (!compiled.screens.is_empty()).then(|| (dist.join(COMPILED), &compiled.common));
+    for (path, module) in modules.chain(common) {
+        if let Err(why) = written(&path, module.as_bytes()) {
             return End::Failed(why);
         }
     }

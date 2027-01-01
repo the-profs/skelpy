@@ -203,6 +203,36 @@ mistake in `compiled/mistakes.js` for each rule it keeps. A pure of `edges.sky` 
 the compiler must refuse, and every other one must be compiled: the tool fails otherwise. `skelpy-compiled <folder>
 conformance <seed>...` makes its programs at random from other seeds, each in hexadecimal.
 
+## The compiled screens
+
+`scripts/screens.ts` holds [the compiled screens of Skelpy Front](../docs/design/compiled.md#the-screens) to the
+window of today, in a browser:
+
+```sh
+cargo build --release -p skelpy -p skelpy-compiled
+BROWSER=chromium node scripts/screens.ts
+```
+
+It builds seven programs of `examples/` and `projects/` and `compiled/page/`, serves each with `skelpy dev`, and has a
+person do things in the window of today. After each thing, a window of today that just opened at the same place must
+show the page the compiled screen shows when it is given the frames that window was sent: drawn whole, kept from the
+thing before, and drawn from the sources with each screen a module apart, as `skelpy-compiled screens <program>
+<folder> <sources>` writes them. With a thing may go what a hand does then that asks nothing of a server, a button
+pressed or a text typed: it is done in both pages, which must be the same again.
+
+- `compiled/page/` is a program whose screens come to each rule of a compiled screen that the programs of the
+  repository do not come to: a row that reads what is outside it, a side inside a row, a heading that comes alone, a
+  link inside a drawing, a text with an ampersand, a component that keeps a value of its own. A rule added to the
+  compiler of a screen is added there as something a page shows, with a thing its person does that changes it.
+- `compiled/window.js` is what a window holds that a page drawn from values does not show, each thing a sentence
+  and a function that throws when it is not held.
+- `compiled/mistakes.js` keeps under `drawn` a mistake for each rule of what a screen is drawn with
+  (`crates/skelpy-front/js/front.js`): its text in the source, found there once, and what takes its place. The script
+  makes each in the copy a page reads, and fails unless a page or the window says it.
+
+The screens the compiler does not take yet are named in the script, with the programs they are of: it fails when the
+compiler leaves another, or takes one of them, until the list is changed with it.
+
 ## Harvested cases
 
 `cases/harvest/` was made, not written: each program the tests of the TypeScript build loaded, with every file the

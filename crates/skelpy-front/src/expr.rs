@@ -12,6 +12,7 @@
 use crate::js;
 use skelpy_core::check::each::{Asked, Each, asked, written};
 use skelpy_core::check::program::Program;
+use skelpy_core::check::pure::pure_reads;
 use skelpy_core::check::types::{Ty, TyKind};
 use skelpy_core::check::walk::tuple_place;
 use skelpy_core::syntax::ast::{Base, Expr, ExprKind, Lambda, Part, Pattern, Unop};
@@ -23,9 +24,9 @@ use std::fmt::Write;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Why(pub(crate) String);
 
-type Made = Result<String, Why>;
+pub(crate) type Made = Result<String, Why>;
 
-fn no<T>(why: impl Into<String>) -> Result<T, Why> {
+pub(crate) fn no<T>(why: impl Into<String>) -> Result<T, Why> {
     Err(Why(why.into()))
 }
 
@@ -38,22 +39,82 @@ enum Known {
     Engine(Why),
 }
 
-// What the function being written holds.
+/// What an expression of a screen reads that may be another value the next time the screen is drawn.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Reads {
+    /// What its window holds: `=name` a value by its name, `*name` the rows of a flow by the name the window holds
+    /// them by, `?effect` whether a call of an effect is on its way, `!effect` why one was refused, and `$variable`
+    /// an own value by the variable that holds it.
+    pub(crate) held: BTreeSet<String>,
+    /// The outermost of the names bound around the expression that it reads, by its place in the scope.
+    pub(crate) bound: Option<usize>,
+}
+
+/// What the function being written holds.
 #[derive(Default)]
-struct Body {
-    // The names bound around the expression, the innermost last, each with the variable that holds it.
-    scope: Vec<(String, String)>,
-    // The variables the function declares for what its conditions bind.
-    declared: Vec<String>,
-    // How many expressions it is made of, which its steps are counted from.
-    nodes: u64,
+pub(crate) struct Body {
+    /// The names bound around the expression, the innermost last, each with the variable that holds it.
+    pub(crate) scope: Vec<(String, String)>,
+    /// The variables the function declares for what its conditions bind.
+    pub(crate) declared: Vec<String>,
+    /// How many expressions it is made of, which its steps are counted from.
+    pub(crate) nodes: u64,
     // How many functions written inside it were given a variable.
     given: usize,
+    // The number its variables are named from: a function written inside another starts after those the other
+    // declared, so it declares none of a name the other holds a value in.
+    first: usize,
+    // Of an expression of a screen: what it reads so far, and how many names were bound around it where it starts. A
+    // name no one binds is then one its window holds.
+    window: Option<(Reads, usize)>,
+    // The variables of the scope that hold an own value.
+    owns: BTreeSet<String>,
 }
 
 impl Body {
-    fn fresh(&mut self) -> String {
-        let name = format!("x{}", self.declared.len());
+    /// The body of a function of a screen, which holds the names bound around it and declares its variables after
+    /// those the functions around it declared.
+    pub(crate) fn of_screen(scope: Vec<(String, String)>, owns: BTreeSet<String>, first: usize) -> Body {
+        let around = scope.len();
+        Body { scope, first, owns, window: Some((Reads::default(), around)), ..Body::default() }
+    }
+
+    /// An expression of the screen starts: what is read and counted from here is its own.
+    pub(crate) fn begin(&mut self) {
+        self.nodes = 0;
+        self.window = Some((Reads::default(), self.scope.len()));
+    }
+
+    /// What the expression read, and the steps counted when it is entered.
+    pub(crate) fn read(&mut self) -> (Reads, u64) {
+        let reads = self.window.as_mut().map(|(reads, _)| std::mem::take(reads)).unwrap_or_default();
+        (reads, STEPS_OF_ONE * self.nodes + STEPS_OF_ONE)
+    }
+
+    /// The number the variables of a function written inside this one are named from.
+    pub(crate) fn next(&self) -> usize {
+        self.first + self.declared.len()
+    }
+
+    /// A variable that holds an own value, under its name.
+    pub(crate) fn own(&mut self, name: &str, variable: &str) {
+        self.scope.push((name.to_string(), variable.to_string()));
+        self.owns.insert(variable.to_string());
+    }
+
+    /// The variables that hold an own value.
+    pub(crate) fn owns(&self) -> &BTreeSet<String> {
+        &self.owns
+    }
+
+    fn reads(&mut self, what: String) {
+        if let Some((reads, _)) = &mut self.window {
+            reads.held.insert(what);
+        }
+    }
+
+    pub(crate) fn fresh(&mut self) -> String {
+        let name = format!("x{}", self.first + self.declared.len());
         self.declared.push(name.clone());
         name
     }
@@ -71,12 +132,22 @@ impl Body {
 /// smallest. Four for each is more than it counts for any, which the calls of the suite are held to.
 const STEPS_OF_ONE: u64 = 4;
 
+/// Where a module imports what it computes and is drawn with from.
+#[derive(Clone, Copy)]
+pub(crate) enum From<'a> {
+    /// The folder of the sources as they are written: `values.js`, `kinds.js`, and `front.js`.
+    Sources(&'a str),
+    /// The one module they were joined to (`link`), by its address.
+    Joined(&'a str),
+}
+
 /// The compiler of the expressions of one program, and the module they are written into.
 pub(crate) struct Compiler<'p> {
     prog: &'p Program,
-    // What the module imports of `values.js` and of `kinds.js`.
+    // What the module imports of `values.js`, of `kinds.js` and of `front.js`.
     values: BTreeSet<&'static str>,
     kinds: BTreeSet<&'static str>,
+    front: BTreeSet<&'static str>,
     // The tags the module names, each made once.
     tags: Vec<String>,
     pures: HashMap<String, Known>,
@@ -89,24 +160,35 @@ impl<'p> Compiler<'p> {
             prog,
             values: BTreeSet::new(),
             kinds: BTreeSet::new(),
+            front: BTreeSet::new(),
             tags: Vec::new(),
             pures: HashMap::new(),
             functions: Vec::new(),
         }
     }
 
+    /// What the module imports, by the names the sources give.
+    pub(crate) fn imports(&self) -> BTreeSet<&'static str> {
+        self.values.iter().chain(&self.kinds).chain(&self.front).copied().collect()
+    }
+
     /// The module as far as it was written: what it imports, the tags it names, and its functions.
-    pub(crate) fn module(&self, runtime: &str) -> String {
+    pub(crate) fn module(&self, from: From) -> String {
         let mut out = String::new();
         let mut import = |names: &BTreeSet<&'static str>, file: &str| {
             if !names.is_empty() {
                 let names: Vec<&str> = names.iter().copied().collect();
-                let _ =
-                    writeln!(out, "import {{ {} }} from {}", names.join(", "), js::text(&format!("{runtime}/{file}")));
+                let _ = writeln!(out, "import {{ {} }} from {}", names.join(", "), js::text(file));
             }
         };
-        import(&self.values, "values.js");
-        import(&self.kinds, "kinds.js");
+        match from {
+            From::Sources(folder) => {
+                import(&self.values, &format!("{folder}/values.js"));
+                import(&self.kinds, &format!("{folder}/kinds.js"));
+                import(&self.front, &format!("{folder}/front.js"));
+            }
+            From::Joined(module) => import(&self.imports(), module),
+        }
         for (at, tag) in self.tags.iter().enumerate() {
             let _ = writeln!(out, "const t{at} = new Tag({})", js::text(tag));
         }
@@ -117,13 +199,19 @@ impl<'p> Compiler<'p> {
         out
     }
 
-    fn value(&mut self, name: &'static str) -> &'static str {
+    pub(crate) fn value(&mut self, name: &'static str) -> &'static str {
         self.values.insert(name);
         name
     }
 
-    fn kind(&mut self, name: &'static str) -> &'static str {
+    pub(crate) fn kind(&mut self, name: &'static str) -> &'static str {
         self.kinds.insert(name);
+        name
+    }
+
+    /// What a screen is drawn with (`js/front.js`), by its name there.
+    pub(crate) fn front(&mut self, name: &'static str) -> &'static str {
+        self.front.insert(name);
         name
     }
 
@@ -136,11 +224,11 @@ impl<'p> Compiler<'p> {
         format!("t{at}")
     }
 
-    fn ty(&self, e: &Expr) -> Option<&'p Ty> {
+    pub(crate) fn ty(&self, e: &Expr) -> Option<&'p Ty> {
         self.prog.types.get(&e.id)
     }
 
-    fn is(&self, e: &Expr, asked: impl Fn(&TyKind) -> bool) -> bool {
+    pub(crate) fn is(&self, e: &Expr, asked: impl Fn(&TyKind) -> bool) -> bool {
         self.ty(e).is_some_and(|ty| asked(&ty.kind))
     }
 
@@ -184,7 +272,7 @@ impl<'p> Compiler<'p> {
     // An expression as JavaScript. What its conditions bind is added to the scope where it holds: the caller takes the
     // scope back to where it was once what reads it is written.
     #[allow(clippy::too_many_lines)]
-    fn ex(&mut self, e: &Expr, body: &mut Body) -> Made {
+    pub(crate) fn ex(&mut self, e: &Expr, body: &mut Body) -> Made {
         body.nodes += 1;
         match &e.kind {
             ExprKind::Int(n) => match i64::try_from(*n) {
@@ -252,6 +340,10 @@ impl<'p> Compiler<'p> {
             ExprKind::Field { .. } => no("a field of what may be missing"),
             ExprKind::Call { name, args, as_: None, in_: None } => {
                 let function = self.pure(name)?;
+                // What a pure reads of the program, a screen that calls it reads.
+                for shared in pure_reads(self.prog, name) {
+                    body.reads(format!("={shared}"));
+                }
                 let args = self.all(args, body)?;
                 Ok(format!("{function}(e{}{args})", if args.is_empty() { "" } else { ", " }))
             }
@@ -259,6 +351,16 @@ impl<'p> Compiler<'p> {
                 Ok(format!("{}({}, {})", self.value("range"), self.ex(from, body)?, self.ex(to, body)?))
             }
             ExprKind::Method { .. } => self.method(e, body),
+            // What a window knows of the calls it made (`skelpy_client::calls`): whether one of an effect is on its
+            // way, and why the last was refused, of those given these values first.
+            ExprKind::Pending { name, args } if body.window.is_some() => {
+                body.reads(format!("?{name}"));
+                Ok(format!("w.q({}, [{}])", js::text(name), self.all(args, body)?))
+            }
+            ExprKind::Refusal { name, args, err: false } if body.window.is_some() => {
+                body.reads(format!("!{name}"));
+                Ok(format!("w.f({}, [{}])", js::text(name), self.all(args, body)?))
+            }
             other => no(format!("an expression that is {}", form(other))),
         }
     }
@@ -311,20 +413,36 @@ impl<'p> Compiler<'p> {
     // A name: the one bound around the expression, the tag it names when it is written as one, which no other name
     // is (`Op::Name`), or a shared of the program, which what the function is given first holds. The checker lets no
     // name hide another, so which of them a name is does not turn on where it is read.
-    fn name(&mut self, name: &str, body: &Body) -> Made {
-        if let Some((_, held)) = body.scope.iter().rev().find(|(known, _)| known == name) {
-            return Ok(held.clone());
+    pub(crate) fn name(&mut self, name: &str, body: &mut Body) -> Made {
+        if let Some(at) = body.scope.iter().rposition(|(known, _)| known == name) {
+            let held = body.scope[at].1.clone();
+            // Of a screen, what is bound around the expression may be another value the next time it is drawn.
+            if let Some((reads, around)) = &mut body.window
+                && at < *around
+            {
+                if body.owns.contains(&held) {
+                    reads.held.insert(format!("${held}"));
+                } else {
+                    reads.bound = Some(reads.bound.map_or(at, |outer| outer.min(at)));
+                }
+            }
+            return Ok(held);
         }
         if tag_like(name) {
             return Ok(self.tag(name));
         }
-        if self.prog.shared.contains(name) {
+        if self.prog.pures.contains(name) {
+            return no(format!("the pure {name} as a value"));
+        }
+        // A screen reads what its window holds by a name: a shared, a view, a local of its own.
+        if self.prog.shared.contains(name) || body.window.is_some() {
+            body.reads(format!("={name}"));
             return Ok(format!("{}(e, {})", self.value("N"), js::text(name)));
         }
         no(format!("the name {name}, which is no shared and is not bound here"))
     }
 
-    fn all(&mut self, items: &[Expr], body: &mut Body) -> Made {
+    pub(crate) fn all(&mut self, items: &[Expr], body: &mut Body) -> Made {
         let made: Result<Vec<String>, Why> = items.iter().map(|item| self.ex(item, body)).collect();
         Ok(made?.join(", "))
     }
@@ -337,11 +455,12 @@ impl<'p> Compiler<'p> {
             pieces.push(match part {
                 Part::Lit(text) => js::text(text),
                 Part::Expr(hole) => {
-                    if !self.is(hole, shows) {
+                    let Some(by) = self.ty(hole).and_then(|ty| shows(&ty.kind)) else {
                         return no("a text that shows a value of this kind");
-                    }
+                    };
                     holes = true;
-                    format!("{}({})", self.value("H"), self.ex(hole, body)?)
+                    let by = self.by(by);
+                    format!("{}({}{by})", self.value("H"), self.ex(hole, body)?)
                 }
             });
         }
@@ -380,8 +499,20 @@ impl<'p> Compiler<'p> {
         both(int) || both(text) || both(bool) || both(id) || both(tag)
     }
 
-    // A condition: an expression that is true or false, and nothing else where it is read.
-    fn condition(&mut self, e: &Expr, body: &mut Body) -> Made {
+    /// The rows of a flow that the window of a screen holds by a name (`R`, in `front.js`).
+    pub(crate) fn rows(&mut self, held: &str, body: &mut Body) -> String {
+        body.reads(format!("*{held}"));
+        format!("{}(w.r,{})", self.front("R"), js::text(held))
+    }
+
+    /// What is given after a value to what shows it, `H` in a text and `S` in a page: nothing for the kinds `shown`
+    /// shows, which they take when they are given nothing, and else what of `values.js` shows the kind.
+    pub(crate) fn by(&mut self, shows: &'static str) -> String {
+        if shows == SHOWN { String::new() } else { format!(",{}", self.value(shows)) }
+    }
+
+    /// A condition: an expression that is true or false, and nothing else where it is read.
+    pub(crate) fn condition(&mut self, e: &Expr, body: &mut Body) -> Made {
         match &e.kind {
             ExprKind::Is { .. } => {
                 body.nodes += 1;
@@ -470,10 +601,16 @@ fn key_of(kind: &TyKind) -> bool {
     }
 }
 
-// A kind a hole of a text shows as the evaluator does (`shown`, in `values.js`). The checker takes no hole of an
-// `Option`, which may be missing.
-fn shows(kind: &TyKind) -> bool {
-    int(kind) || text(kind) || bool(kind) || id(kind) || tag(kind)
+// What of `values.js` shows the kinds most holes are of.
+const SHOWN: &str = "shown";
+
+/// What of `values.js` shows a value of this kind in a hole of a text as the evaluator does, or none when nothing
+/// compiled does. The checker takes no hole of an `Option`, which may be missing.
+pub(crate) fn shows(kind: &TyKind) -> Option<&'static str> {
+    if matches!(kind, TyKind::Money(_)) {
+        return Some("priced");
+    }
+    (int(kind) || text(kind) || bool(kind) || id(kind) || tag(kind)).then_some(SHOWN)
 }
 
 // Whether a name is written as a tag is, `Paid` or `orders.Paid` (`eval::build`, `tag_like`).

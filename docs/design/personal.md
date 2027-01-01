@@ -34,7 +34,7 @@ effect answer(id: Id, reply: Text) for support {
   personal note of owner: Text keep 2.years for support
 ```
 
-- `keep 2.years` on a personal field says how long a value of it is kept after it is written. The server clears it when that time has passed: the value is forgotten, as `forget` forgets one, and a window that showed it shows it forgotten.
+- `keep 2.years` on a personal field says how long a value of it is kept after it is written. The server clears it when that time has passed: the value is forgotten, as `forget` forgets one, and a window that showed it shows what a forgotten value reads as ([what is forgotten](../reference.md#what-is-forgotten)): the empty value of its kind, or nothing.
 - Clearing reaches every copy and backup at once, as `forget` does, without rewriting them: a value that is kept for a time is sealed with a key of its subject for the day it is to be cleared, kept beside the person's key, and the server deletes that key on that day. The log is not rewritten, and a copy of it cannot open the value afterwards.
 - A field without `keep` is kept until `forget`.
 - `log keep 2.years`, a line of the program, is the log's own retention: it removes from the archive the events older than that, and only those that hold nothing of a person's that still opens, so a person's events stay until their `forget` or their `keep` ([the archive](../spec/log.md#the-archive)).

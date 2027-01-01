@@ -2,7 +2,7 @@
 <script setup>
 import { ref } from 'vue'
 import { sentence } from '../../live.js'
-import { kept, orders } from '../../programs.js'
+import { orders } from '../../programs.js'
 import { live } from '../live.js'
 
 const { call, held } = live({ orders: orders.courses })
@@ -35,7 +35,7 @@ const asked = async (answer) => (held.says = sentence(await answer))
       <p>Mine</p>
       <div v-for="place in held.page.mine" :key="place.id" class="sky-contents">
         <div class="sky-row" style="--gap: 8px">
-          <p>{{ kept(place.name) }}: {{ place.state }}</p>
+          <p>{{ place.name }}: {{ place.state }}</p>
           <div v-if="place.mark !== null" class="sky-contents">
             <p>mark {{ place.mark }}</p>
           </div>
@@ -46,7 +46,7 @@ const asked = async (answer) => (held.says = sentence(await answer))
       <p>My class</p>
       <div v-for="place in held.page.my_class" :key="place.id" class="sky-contents">
         <div class="sky-row" style="--gap: 8px">
-          <p>{{ place.turn }}. {{ kept(place.name) }}: {{ place.state }}</p>
+          <p>{{ place.turn }}. {{ place.name }}: {{ place.state }}</p>
           <div v-if="place.mark !== null" class="sky-contents">
             <p>marked {{ place.mark }}</p>
           </div>

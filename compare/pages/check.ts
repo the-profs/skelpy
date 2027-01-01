@@ -1,7 +1,7 @@
 // The screens side by side are the same screens (docs/compare.md): the people of each program do the same things in
 // the windows of each side, and after each thing the windows of a side must show what those of the first side show,
-// which is Skelpy's: the same words in the same elements, the same address and name of the tab, the same fields, the
-// same sentence over the page, and the focus on the same control.
+// which is Skelpy's when every side is held: the same words in the same elements, the same address and name of the
+// tab, the same fields, the same sentence over the page, and the focus on the same control.
 //
 //   node compare/pages/check.ts <program> <side>...     a side as compare/pages/sides.ts says it
 //

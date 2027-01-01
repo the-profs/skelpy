@@ -1,0 +1,10 @@
+{
+  "name": "pages-front",
+  "private": true,
+  "description": "The screens of projects/ as Skelpy compiles them, drawn on the pages of the ports, for the screens side by side of docs/compare.md",
+  "type": "module",
+  "scripts": { "build": "vite build" },
+  "devDependencies": {
+    "vite": "8.4.6"
+  }
+}

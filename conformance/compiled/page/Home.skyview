@@ -1,0 +1,51 @@
+<skelpy setup screen home>
+  import page { clear, forget_me, front, left, mend, motto, name, pear, prize, shelf, stock, thin, turn }
+  import ui.Lid
+  local search = motto
+  local twice = search
+  local upside = false
+</skelpy>
+
+<template>
+  <main>
+    <header s-if="left > 0"><h1 s-if="left > 3">{name}</h1><h1 s-else>A thin shelf</h1><p s-if="left > 1">kept in {motto}</p></header>
+    <label>Find <input s-model="search" /></label>
+    <label>Nudge <input @input="upside = not upside" /></label>
+    <p s-if="left >= 0" class="found">{twice}<!-- a comment parts two texts --> was sought first, and {left}<!-- a hole from a text --> are left</p>
+    <p s-if="prize is some(won)">the prize is {won}</p>
+    <p s-if="left > 3">a full shelf</p>
+    <p s-else>a thin shelf, in {motto}</p>
+    <table class="ledger" data-of="shelf" :data-rows="2 * 3">
+      <tr s-for="jar in shelf key jar.id" class="jar" :class="jar.kind" :data-open="jar.open" :aria-expanded="jar.open" :title="jar.label" :data-price="jar.price">
+        <td><a :href="jar.link">{jar.label}</a> <a :HREF="jar.link">again</a></td>
+        <td class="n" data-unit="jars"><b s-if="jar.open" class="open">open</b> holds {jar.count}</td>
+        <td>{jar.kind} at {jar.price}<span s-if="jar.deposit is some(back)">, back {back}</span><span s-if="jar.note is some(said)">, {said}</span></td>
+        <td>tastes of {jar.taste}<span s-if="jar.secret is some(hidden)">, hides {hidden}</span></td>
+        <td><i s-if="jar.open" s-for="tag in jar.tags key tag">{tag} {jar.place}</i></td>
+        <td>{jar.place} of {left}<em s-if="left > 0">, at {jar.place} in {motto}</em></td>
+        <td><Lid :label="jar.label" /></td>
+      </tr>
+    </table>
+    <ul class="lids">
+      <li s-for="word in (if upside { ['quince', 'plum'] } else { ['plum', 'quince'] }) key (word, 0)"><Lid :label="word" /></li>
+    </ul>
+    <svg class="dots" viewBox="0 0 60 10" role="img" aria-label="jars on the shelf">
+      <a s-if="left > 3" href="#shelf"></a>
+      <circle s-for="n in 0..left" r="4" cy="5" :cx="n * 10 + 5"></circle>
+      <foreignObject x="0" y="0" width="60" height="10"><b>shelf</b><p s-if="left > 0">of {left} jars</p></foreignObject>
+    </svg>
+    <button type="button" @click="stock()">stock</button>
+    <button type="button" @click="turn()">turn</button>
+    <button type="button" @click="front()">front</button>
+    <button type="button" @click="mend()">mend</button>
+    <button type="button" @click="thin()">thin</button>
+    <button type="button" @click="pear()">pear</button>
+    <button type="button" @click="clear()">clear</button>
+    <button type="button" @click="forget_me()">forget me</button>
+    <button type="button" @click="upside = not upside">upside</button>
+    <button type="button" @click="search = name when left > 0">name it</button>
+    <button type="button" @click="go Label">labels</button>
+    <button type="button" @click="go Plain">plain</button>
+    <footer>{left} left</footer>
+  </main>
+</template>

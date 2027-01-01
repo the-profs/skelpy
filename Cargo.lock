@@ -1301,6 +1301,7 @@ dependencies = [
  "regex",
  "ring",
  "skelpy-core",
+ "skelpy-front",
  "skelpy-runtime",
  "skelpy-server",
  "url",
