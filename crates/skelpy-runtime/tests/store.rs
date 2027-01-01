@@ -347,6 +347,35 @@ fn an_index_that_is_not_there_or_out_of_date_is_made_again_from_its_segment() {
     assert_eq!(store.event(41).expect("a read"), None);
 }
 
+// An index that a store has open and finds out of date is made again once, and the one made is read from then on: the
+// store lets go of the one it had open, which is no longer the file beside the segment. Here the time of the index made
+// again is set back, and a later read leaves it as it is; an index made again at each read would be of now.
+#[test]
+fn an_index_made_again_is_the_one_read_from_then_on() {
+    let dir = scratch("index-once").join("app.sky.log");
+    let mut store = Store::create(&dir, &root()).expect("a store").with_segment_bytes(300);
+    store.append(&events(1, 30)).expect("an append");
+    store.append(&events(31, 40)).expect("an append");
+    store.sync().expect("a sync");
+    let first = dir.join("segments").join(format!("{:016}.idx", 1));
+    let held = fs::read(&first).expect("the index of the first segment");
+    // The store opens the index, and keeps it open.
+    assert_eq!(store.event(2).expect("a read"), Some(event(2, &"x".repeat(6))));
+    let mut wrong = held.clone();
+    wrong[8..16].copy_from_slice(&999u64.to_le_bytes());
+    fs::write(&first, &wrong).expect("an index out of date");
+    assert_eq!(store.event(1).expect("a read"), Some(event(1, &"x".repeat(3))));
+    assert_eq!(fs::read(&first).expect("made again"), held);
+    let long_ago = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000_000);
+    let made = fs::File::options().write(true).open(&first).expect("the index made");
+    made.set_modified(long_ago).expect("its time set back");
+    drop(made);
+    assert_eq!(store.event(1).expect("a read"), Some(event(1, &"x".repeat(3))));
+    assert_eq!(store.event(2).expect("a read"), Some(event(2, &"x".repeat(6))));
+    let written = fs::metadata(&first).expect("the index").modified().expect("its time");
+    assert_eq!(written, long_ago, "the index was made again at a later read");
+}
+
 // One event of a full segment is found by two entries of its index, the first and its own, where no event was removed
 // before it: the rest of the index is not read, so what an event costs does not grow with its segment. Here the rest
 // says nothing right, and the index is not made again, as it would be had an entry read not been the event's.

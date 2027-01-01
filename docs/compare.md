@@ -270,6 +270,8 @@ Each was found by the tool and fixed before the numbers above were taken ([chang
 
 What it found and did not change, the bytes of an event, the work of a commit, and a forget that costs each value of the person, is what the stage is looked at again for before it ends ([limits](limits.md#the-store-beside-others)).
 
+Since the tables above were taken, the recheck took a quarter of the work of a commit from its thread ([what a write costs its thread](design/disk.md#what-a-write-costs-its-thread)) and brought an event read by its number from 4 µs to 2 ([what a read of one event costs](design/disk.md#what-a-read-of-one-event-costs)); the tool now opens the log it reads from as the server whose log it is does. The tables are those of 31 December until the stores are run side by side again, which is before the stage ends.
+
 ## The screens side by side
 
 The second part of step E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026 on [the same machine](#the-machine). This is of one piece again, the window of Skelpy, which is to be taken alone as Skelpy Front ([a piece at a time](design/pieces.md)), beside three ways a page is written today. The tools are in [`compare/pages/`](../compare/pages).

@@ -147,8 +147,9 @@ pub fn write(file: &mut File, bytes: &[u8]) -> io::Result<()> {
     file.write_all(bytes)
 }
 
-/// Bytes read from a place of a file, as many as were asked for. Where the system reads at a place, the file stays
-/// where it stood, and one handle serves readers at once; elsewhere it is moved there, so the handle is the reader's own.
+/// Bytes read from a place of a file, as many as were asked for. Where the system reads at a place, which Unix and
+/// Windows do, one handle serves readers at once: each read says its place, whatever place the file is left standing
+/// at. Elsewhere the file is moved there and then read, so the handle is the reader's own.
 ///
 /// # Errors
 /// What the disk said, or that the file ends before them.
@@ -157,7 +158,24 @@ pub fn read_at(file: &File, at: u64, bytes: &mut [u8]) -> io::Result<()> {
     {
         std::os::unix::fs::FileExt::read_exact_at(file, bytes, at)
     }
-    #[cfg(not(unix))]
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::FileExt as _;
+        let (mut at, mut bytes) = (at, bytes);
+        while !bytes.is_empty() {
+            match file.seek_read(bytes, at) {
+                Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
+                Ok(read) => {
+                    at += read as u64;
+                    bytes = &mut bytes[read..];
+                }
+                Err(err) if err.kind() == io::ErrorKind::Interrupted => {}
+                Err(err) => return Err(err),
+            }
+        }
+        Ok(())
+    }
+    #[cfg(not(any(unix, windows)))]
     {
         use std::io::Read as _;
         let mut file = file;

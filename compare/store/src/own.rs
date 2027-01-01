@@ -119,7 +119,9 @@ pub fn read(opts: &Opts) {
         }
     }
     let build_s = began.elapsed().as_secs_f64();
-    let (store, opened) = Store::open(&log, Reading::Peek).unwrap_or_else(|why| panic!("the log reads: {why}"));
+    // Opened as the server whose log it is opens it, which is what reads an old event to answer a call again.
+    let (store, opened) =
+        Store::open(&log, Reading::FromCheckpoint).unwrap_or_else(|why| panic!("the log reads: {why}"));
     assert!(opened.last_seq() as u64 >= opts.events, "the log holds {} events", opened.last_seq());
     let took = read_twice(&numbers(opts.events, opts.reads), |seq| {
         let event = store.event(seq).unwrap_or_else(|why| panic!("event {seq} reads: {why}"));

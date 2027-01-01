@@ -9,6 +9,7 @@ pub mod keys;
 pub mod lock;
 pub mod lost;
 pub mod old;
+mod reads;
 pub mod restore;
 pub mod room;
 pub mod store;

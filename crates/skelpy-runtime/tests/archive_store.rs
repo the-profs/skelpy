@@ -240,6 +240,56 @@ fn an_archived_event_is_found_by_reading_one_index() {
     let _ = std::fs::remove_dir_all(&base);
 }
 
+// A store that writes its log keeps open the files it reads single events from, and what it reads is what the disk
+// holds all the same, whatever became of a segment since it was read from: each event just appended to the last
+// segment, each of more segments than it keeps the files of, in and out of order, each once its segment was moved to
+// the archive, and none of those a removal or a retention then took out of the archive, which writes their segments
+// again.
+#[test]
+fn an_event_read_from_files_kept_open_is_the_one_the_disk_holds() {
+    type Removal = fn(&mut Store) -> bool;
+    let odd = |frame: &Value| seq_of(frame) % 2 == 1;
+    let ways: [(&str, Removal); 2] = [
+        ("a removal", |store| store.remove_old(i64::MAX, None, &mut |frame| seq_of(frame) % 2 == 1).expect("removed")),
+        ("a retention", |store| {
+            store.prune(i64::MAX, i64::MIN, &|_| true, &mut |frame| seq_of(frame) % 2 == 1).expect("removed")
+        }),
+    ];
+    let read = |store: &Store, seq: u64| store.event(seq).expect("it reads").as_ref().map(seq_of);
+    for (way, remove) in ways {
+        let base = folder("kept-open");
+        let path = base.join("app.sky.log");
+        let mut store = Store::create(&path, &root()).expect("created").with_segment_bytes(300);
+        let events = 150;
+        for seq in 1..=events {
+            store.append(&[event(seq)]).expect("appended");
+            assert_eq!(read(&store, seq), Some(seq), "{way}: the event just appended");
+        }
+        store.sync().expect("synced");
+        assert!(files(&path.join("segments"), "seg").len() > 40, "more segments than a store keeps the files of");
+        for seq in (1..=events).chain((1..=events).map(|at| 1 + at * 37 % events)) {
+            assert_eq!(read(&store, seq), Some(seq), "{way}: event {seq}");
+        }
+        assert_eq!(read(&store, events + 1), None);
+        let n = store.next() - 1;
+        let value = record(vec![("time", Value::Int(1000))]);
+        store.checkpoint(&Checkpoint { n, seq: events, value }).expect("a checkpoint");
+        assert!(store.archive_old(false).expect("archived"));
+        let archived = store.archived_until();
+        assert!(archived > events / 2 && archived < events, "{archived} events archived");
+        for seq in (1..=events).rev() {
+            assert_eq!(read(&store, seq), Some(seq), "{way}: event {seq}, once its segment was moved");
+        }
+        assert!(remove(&mut store), "{way}");
+        for seq in 1..=events {
+            let kept = !(seq <= archived && odd(&event(seq)));
+            assert_eq!(read(&store, seq), kept.then_some(seq), "{way}: event {seq}, after it");
+        }
+        drop(store);
+        let _ = std::fs::remove_dir_all(&base);
+    }
+}
+
 // --- The cost of opening --------------------------------------------------------------------------------------------
 
 // The bytes of a record of the chain, as the spec's table says them, and its link.
