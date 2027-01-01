@@ -207,6 +207,27 @@ A forget still changed the disk 19 times. Beside its event and its keys it wrote
 
 A person of ten values, forgotten on a store that does nothing else, the two builds by turns: 1.8 to 2.1 ms before, and 0.6 to 0.9 ms after.
 
+### What a forget costs the memory
+
+Found by [the stores side by side](../compare.md#the-stores-side-by-side). Once a forget wrote nothing again, what it took was the memory: a person is taken out of the rows of the state, of the events not yet archived, of the messages and the calls that wait, and of the places that say where all of those are. A person of 10,000 notes, in a collection of 100,000, took 93 ms, on the thread of the state. Four things were in it, and none was needed.
+
+- **A row was replaced, where it can be changed.** One rule says what is put in the place of a person's value (`forgetting`, in `crates/skelpy-core/src/value/personal.rs`), and a value is read once with it. What nothing else holds is changed in its own memory (`Value::change_all`). What something else holds too, as the thread that writes a checkpoint holds the state, is made again only down to the values that change, and shares the rest with what it was. A row was made again each time, with the path of the list down to it.
+- **The rows of a collection are changed in one pass.** The rows a person's places name are found together, through the index of the list in the order of its keys, and then changed in one descent of its tree (`List::find_each`, `Tree::change`). When they are one row in twelve or more, every row is read instead, which costs less from there: reading a row that is not theirs takes a tenth of a microsecond, and finding one of theirs by its name about one. The indexes of the fields and of the orders a list was asked by, which every list a window shows sorted has, are carried for each row that changed, and no longer made again around it: a window that shows the collection costs a forget nothing more.
+- **What the windows were shown is let go of first.** A window keeps the rows it was sent, to say later what changed of them, and so held the collection beside the state: every row of the person was copied to be changed. It is let go of before the person is cleared and worked out again after, so the collection is changed where it is.
+- **The places in the log are left where they are.** A person's places in the events were taken out of the log's list one by one, 7 ms for 10,000 events. The list keeps them now, and says beside them the event of each person's last forget: a place at that event or before it is nobody's, for a checkpoint that writes the places and for a log that is kept (`LogMarks::holds`). They go when the archive takes their events, as every place does. That part takes 0.08 ms.
+
+A person erased, by how many notes they wrote, each among ten times as many, with the tool of the comparison, the builds and SQLite by turns on 1 January 2027:
+
+| Notes | Before | After | SQLite, and what then takes the bytes away |
+| --- | ---: | ---: | ---: |
+| 1,000 | 13 ms | 3.9 to 5.8 ms | 2.3 to 3.2 ms + 3.4 to 4.1 |
+| 10,000 | 93 ms | 19 to 34 ms | 27 to 39 ms + 4 to 7 |
+| 100,000 | 730 ms | 230 to 400 ms | 246 to 290 ms + 30 to 37 |
+
+What is left is what memory costs. The values of a person are each in a row and in an event, apart from one another, and each is read where it lies: 2 to 5 µs for each, most of it waiting for memory that no cache holds. With 100,000 notes among a million the person holds one row in ten, so every row is read, and that is the whole of the time ([limits](../limits.md#the-store-beside-others)).
+
+Two things `skelpy dev` says were wrong beside it, and are mended. What a change wrote over, which a patch says under `dev` as the value before, was kept from before the people of the commit were forgotten: it is cleared of them as all the world holds is, and is kept under `dev` alone. And a forget that another node asked for was said to the windows as the effect before it, with that effect's caller: what a clock event says to the windows is now said in one place (`World::note_clock_event`), for a forget as for a message that falls due.
+
 ## A message that stays in the log waits for no disk of its own
 
 The same load found the other thing. A guest's request writes the booking and sends a message to the slot, `after 0.ms take(...) key attempt`, which takes the seats and sends one back to confirm. A message was delivered only once the commit that sent it was on the disk, so that nothing would be delivered that the log might not come to hold. The commits of a turn share one wait for the disk, but each message delivered after it was written and made durable alone: with 32 requests in a turn, one wait for the turn and 64 for its messages, and the server answered about 2,000 visits a second whatever it was asked.
@@ -284,7 +305,7 @@ The times are of the tool of the comparison, the build before and this one run o
   | computes, 2,000 turns of a loop, and writes | 15,900 | 16,000 |
 
   A thread that made the turns durable while the world ran the next ones could give no more than that: about a quarter more calls that only write, and nothing for calls that compute. It gives no call its answer sooner, since an answer is not sent before its turn is on the disk, nor is anything a later turn shows of it. The turns already share the wait: every call that came while one was made durable is of the next turn, which is written once, so the more a server is asked, the smaller the part of its time the disk takes. And it would cost what the log is surest of. The world would run on commits the disk has not taken, so a disk that refuses would be known a turn or more late, and each of those turns undone; and a write would begin before the one before it is durable, so it could no longer say that all before it was on the disk, only how far the log was durable when it began. It is not built. A disk that takes ten times as long to keep a write would make it worth measuring again.
-- **A forget.** It ends the turn it is in, with a wait of its own, and waits a second time for its keys: 4 changes of the disk where a turn takes 2. It also costs each value of the person that the state holds, on the thread of the world ([limits](../limits.md#cost-of-a-commit)).
+- **A forget.** It ends the turn it is in, with a wait of its own, and waits a second time for its keys: 4 changes of the disk where a turn takes 2. It also costs each value of the person that the world holds in memory, 2 to 5 µs for each, on the thread of the world ([what a forget costs the memory](#what-a-forget-costs-the-memory)).
 - **A commit that the disk keeps waiting.** A few times in 10,000 turns a commit waits 5 to 19 ms for the disk, and once in some runs the end of a turn takes 28 to 45 ms. Nothing the server does was found to cause those that no other write is near.
 - **Taking the state.** What a checkpoint is of is taken in a moment, but the calls answered lately and the last times of the jobs of `every` are read for it, 1 to 3 ms with 200,000 rows, and the keys of 200,000 people are shared with the thread that seals it in 1 to 5 ms, the first time.
 - **Moving to a checkpoint.** The events a world keeps in memory are moved to the front of their list when the ones before a checkpoint are let go of, 1 to 5 ms for 10,000 events once every thousand or more.

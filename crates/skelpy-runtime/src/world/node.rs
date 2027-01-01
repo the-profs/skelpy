@@ -763,14 +763,9 @@ impl World {
         self.st.log.push(event);
         self.note_event(None);
         self.note_cleared(self.st.seq, &cleared);
-        let mut changed = if self.carrying { std::mem::take(&mut self.surf.last_changed) } else { Vec::new() };
-        for name in cleared {
-            if let Some(&at) = self.c.shared_at.get(name.as_str()) {
-                let value = self.st.shared[at].clone();
-                super::surface::put(&mut changed, &name, value);
-            }
-        }
-        self.surf.last_changed = changed;
+        let held = cleared.iter().filter_map(|name| self.c.shared_at.get_key_value(name.as_str()));
+        let changed: Vec<Arc<str>> = held.map(|(name, _)| name.clone()).collect();
+        self.note_clock_event(changed);
         self.disk_failed.is_none()
     }
 
@@ -780,7 +775,7 @@ impl World {
         let mut held_in: Vec<Arc<str>> = Vec::new();
         for held in copies.held.values_mut() {
             for (at, value) in &mut held.values {
-                *value = skelpy_core::value::personal::redact(value.clone(), id);
+                skelpy_core::value::personal::redact(value, id);
                 held_in.push(self.c.shared[*at].clone());
             }
         }
@@ -1012,15 +1007,15 @@ impl World {
             return held_to;
         }
         let mut held = self.st.copies.as_ref().and_then(|copies| copies.held.get(node).cloned()).unwrap_or_default();
-        let mut changed: Vec<(Arc<str>, Value)> = Vec::new();
+        let mut changed: Vec<Arc<str>> = Vec::new();
         if *whole {
             // What the copy held and a whole one does not say changed too.
-            changed.extend(held.values.drain().map(|(at, _)| (self.c.shared[at].clone(), Value::None)));
+            changed.extend(held.values.drain().map(|(at, _)| self.c.shared[at].clone()));
         }
         for (name, value) in values.iter() {
             let Some(&at) = self.c.shared_at.get(&**name) else { continue };
             held.values.insert(at, value.clone());
-            super::surface::put(&mut changed, name, value.clone());
+            changed.push(self.c.shared[at].clone());
         }
         for patch in rows.iter() {
             let (Some(Value::Text(name)), Some(id), Some(row)) =
@@ -1040,9 +1035,8 @@ impl World {
                 (_, Some(slot)) => xs = xs.remove(slot),
                 _ => {}
             }
-            let value = Value::List(xs);
-            held.values.insert(at, value.clone());
-            super::surface::put(&mut changed, name, value);
+            held.values.insert(at, Value::List(xs));
+            changed.push(self.c.shared[at].clone());
         }
         held.up_to = up_to;
         if let Some(copies) = self.st.copies.as_mut() {
@@ -1075,23 +1069,22 @@ impl World {
             return false;
         }
         held.up_to = shown.up_to;
-        let mut changed: Vec<(Arc<str>, Value)> = Vec::new();
+        let mut changed: Vec<usize> = Vec::new();
         for (at, value) in &shown.values {
             if held.values.get(at).is_some_and(|had| had.same(value)) {
                 continue;
             }
             held.values.insert(*at, value.clone());
-            changed.push((self.c.shared[*at].clone(), value.clone()));
+            changed.push(*at);
         }
         if changed.is_empty() {
             return false;
         }
         copies.copied();
-        for (name, _) in &changed {
-            if let Some(&at) = self.c.shared_at.get(&**name) {
-                self.st.unsee_at(at);
-            }
+        for at in &changed {
+            self.st.unsee_at(*at);
         }
+        let changed = changed.into_iter().map(|at| self.c.shared[at].clone()).collect();
         self.copy_changed(changed);
         true
     }
@@ -1116,22 +1109,16 @@ impl World {
 
     // What a copy of another node changed, by name: the windows are told, and one in an organisation that node took
     // away goes home.
-    fn copy_changed(&mut self, changed: Vec<(Arc<str>, Value)>) {
-        self.copied(changed.iter().map(|(name, _)| name.clone()));
-        if self.carrying {
-            for (name, value) in changed {
-                super::surface::put(&mut self.surf.last_changed, &name, value);
-            }
-        } else {
-            self.surf.last_changed = changed;
-        }
+    fn copy_changed(&mut self, changed: Vec<Arc<str>>) {
+        self.copied(changed.iter().cloned());
+        self.surf.changed(changed, self.carrying);
         self.leave_organisations_taken();
     }
 
     // A window here in an organisation the other node took away goes home, as one on that node does.
     fn leave_organisations_taken(&mut self) {
         let Some(tenant) = self.prog.tenant.clone() else { return };
-        if !self.surf.last_changed.iter().any(|(name, _)| **name == *tenant.collection) {
+        if !self.surf.last_changed.iter().any(|name| **name == *tenant.collection) {
             return;
         }
         let Some(&at) = self.c.shared_at.get(tenant.collection.as_str()) else { return };

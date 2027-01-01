@@ -22,6 +22,15 @@ enum Node<K, V> {
     Branch { children: Vec<Arc<Node<K, V>>>, mins: Vec<K>, ends: Vec<usize> },
 }
 
+/// What changes the values of a tree (`Tree::change`): where it is a value nothing else holds, and by making
+/// another of a value something else holds too, which keeps the one it has.
+pub trait Changer<K, V> {
+    /// The value changed where it is: whether it changed.
+    fn own(&mut self, key: &K, value: &mut V) -> bool;
+    /// The value this one becomes, and none when it stays as it is.
+    fn made(&mut self, key: &K, value: &V) -> Option<V>;
+}
+
 /// A persistent sorted map.
 #[derive(Clone, Debug)]
 pub struct Tree<K, V> {
@@ -136,19 +145,19 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
-    // The first entry whose key is not before the key.
-    fn from<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    // The entries from the first whose key is not before the key, in their order, given to `each` while it says to
+    // go on: whether it said so of them all.
+    fn each_from<Q: Ord + ?Sized>(&self, key: &Q, each: &mut impl FnMut(&K, &V) -> bool) -> bool
     where
         K: Borrow<Q>,
     {
         match self {
             Node::Leaf { keys, values } => {
                 let at = keys.partition_point(|k| k.borrow() < key);
-                keys.get(at).zip(values.get(at))
+                keys[at..].iter().zip(&values[at..]).all(|(key, value)| each(key, value))
             }
             Node::Branch { children, mins, .. } => {
-                let at = Self::child_of(mins, key);
-                children[at].from(key).or_else(|| children.get(at + 1)?.from(key))
+                children[Self::child_of(mins, key)..].iter().all(|child| child.each_from(key, each))
             }
         }
     }
@@ -360,8 +369,168 @@ impl<K: Ord + Clone, V: Clone> Node<K, V> {
         }
     }
 
-    // Where a child left with few is put together with one beside it: the first of the two, when there is one that
-    // leaves the node they make room to grow.
+    // The entries of these keys taken out of where the node is, the keys in their order and each once: how many of
+    // them it had. The node is gone down once, whatever number of the keys are under it, and put right once: a child
+    // left empty goes, and one left with few is put together with one beside it, as `take` does after each. A node
+    // left empty is for whoever holds it to take away. One something else holds too is made again first, when it
+    // holds one of the keys, and is left as it is when it holds none.
+    fn take_each(node: &mut Arc<Node<K, V>>, keys: &[K]) -> usize {
+        if Arc::get_mut(node).is_none() && !keys.iter().any(|key| node.find(|held| held.cmp(key)).is_some()) {
+            return 0;
+        }
+        match Arc::make_mut(node) {
+            Node::Leaf { keys: held, values } => {
+                // From the last of them, so an entry taken moves none that is still to be found: a leaf of many
+                // entries that holds few of the keys costs those few.
+                let (before, mut end) = (held.len(), held.len());
+                for key in keys.iter().rev() {
+                    end = match held[..end].binary_search(key) {
+                        Ok(at) => {
+                            held.remove(at);
+                            values.remove(at);
+                            at
+                        }
+                        Err(at) => at,
+                    };
+                }
+                before - held.len()
+            }
+            Node::Branch { children, mins, ends } => {
+                let (mut rest, mut taken) = (keys, 0);
+                for at in 0..children.len() {
+                    let mine = Self::keys_under(mins, at, &mut rest);
+                    let had = if mine.is_empty() { 0 } else { Self::take_each(&mut children[at], mine) };
+                    if had == 0 {
+                        continue;
+                    }
+                    taken += had;
+                    if children[at].held() > 0 && mins[at] != *children[at].min() {
+                        mins[at] = children[at].min().clone();
+                    }
+                }
+                if taken == 0 {
+                    return 0;
+                }
+                for at in (0..children.len()).rev() {
+                    if children[at].held() == 0 {
+                        children.remove(at);
+                        mins.remove(at);
+                    }
+                }
+                let mut at = 0;
+                while at < children.len() {
+                    // What two make together may be few still, and is looked at again.
+                    let Some(first) = Self::beside(children, at) else {
+                        at += 1;
+                        continue;
+                    };
+                    children[first] = Arc::new(children[first].both(&children[first + 1]));
+                    children.remove(first + 1);
+                    mins.remove(first + 1);
+                    at = first;
+                }
+                let mut before = 0;
+                ends.clear();
+                ends.extend(children.iter().map(|child| {
+                    before += child.count();
+                    before
+                }));
+                taken
+            }
+        }
+    }
+
+    // The keys under the child at a place of a branch, split off those still to be given out, the keys in their
+    // order: the ones before the least key of the next child.
+    fn keys_under<'k>(mins: &[K], at: usize, rest: &mut &'k [K]) -> &'k [K] {
+        let under = mins.get(at + 1).map_or(rest.len(), |next| rest.partition_point(|key| key < next));
+        let (held, after) = rest.split_at(under);
+        *rest = after;
+        held
+    }
+
+    // The values of these keys given to `change`, the keys in their order and each once, or every value when no keys
+    // are given: whether one changed. A node nothing else holds has its values changed where they are. One that is
+    // shared is made again when a value under it changes (`made`), and is left as it is otherwise. Only the nodes on
+    // the way to a key are gone into. No key changes, so what a branch says of its children stays.
+    fn change(node: &mut Arc<Node<K, V>>, keys: Option<&[K]>, change: &mut impl Changer<K, V>) -> bool {
+        let Some(own) = Arc::get_mut(node) else {
+            let made = node.made(keys, change);
+            return made.map(|made| *node = made).is_some();
+        };
+        let mut any = false;
+        match (own, keys) {
+            (Node::Leaf { keys: held, values }, None) => {
+                held.iter().zip(values).for_each(|(key, value)| any |= change.own(key, value));
+            }
+            (Node::Leaf { keys: held, values }, Some(keys)) => {
+                Self::each_held(held, keys, |at| any |= change.own(&held[at], &mut values[at]));
+            }
+            (Node::Branch { children, .. }, None) => {
+                for child in children.iter_mut() {
+                    any |= Self::change(child, None, change);
+                }
+            }
+            (Node::Branch { children, mins, .. }, Some(mut rest)) => {
+                for (at, child) in children.iter_mut().enumerate() {
+                    let mine = Self::keys_under(mins, at, &mut rest);
+                    any |= !mine.is_empty() && Self::change(child, Some(mine), change);
+                }
+            }
+        }
+        any
+    }
+
+    // The node made of this one with the values `change` makes of those of these keys, or of every value when no
+    // keys are given, and none when it makes none: it shares with this one every node under it that no value changes
+    // in, and this one keeps what it holds.
+    fn made(&self, keys: Option<&[K]>, change: &mut impl Changer<K, V>) -> Option<Arc<Node<K, V>>> {
+        match self {
+            Node::Leaf { keys: held, values } => {
+                let mut made: Option<Vec<V>> = None;
+                let mut one = |at: usize| {
+                    if let Some(next) = change.made(&held[at], &values[at]) {
+                        made.get_or_insert_with(|| values.clone())[at] = next;
+                    }
+                };
+                match keys {
+                    Some(keys) => Self::each_held(held, keys, one),
+                    None => (0..held.len()).for_each(&mut one),
+                }
+                made.map(|values| Arc::new(Node::Leaf { keys: held.clone(), values }))
+            }
+            Node::Branch { children, mins, ends } => {
+                let mut made: Option<Vec<Arc<Node<K, V>>>> = None;
+                let mut rest = keys;
+                for (at, child) in children.iter().enumerate() {
+                    let mine = rest.as_mut().map(|rest| Self::keys_under(mins, at, rest));
+                    if mine.is_some_and(<[K]>::is_empty) {
+                        continue;
+                    }
+                    if let Some(next) = child.made(mine, change) {
+                        made.get_or_insert_with(|| children.clone())[at] = next;
+                    }
+                }
+                made.map(|children| Arc::new(Node::Branch { children, mins: mins.clone(), ends: ends.clone() }))
+            }
+        }
+    }
+
+    // Where each of these keys is among those a leaf holds, both in their order, given to `each`: a key the leaf has
+    // not is passed over.
+    fn each_held(held: &[K], keys: &[K], mut each: impl FnMut(usize)) {
+        let mut from = 0;
+        for key in keys {
+            match held[from..].binary_search(key) {
+                Ok(at) => {
+                    each(from + at);
+                    from += at + 1;
+                }
+                Err(at) => from += at,
+            }
+        }
+    }
+
     fn beside(children: &[Arc<Node<K, V>>], at: usize) -> Option<usize> {
         let held = children[at].held();
         if held > FEW {
@@ -577,13 +746,15 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
         self.root.as_ref()?.find(order)
     }
 
-    /// The first entry whose key is not before the key.
-    #[must_use]
-    pub fn from<Q: Ord + ?Sized>(&self, key: &Q) -> Option<(&K, &V)>
+    /// The entries from the first whose key is not before the key, in their order, given to `each` while it says to
+    /// go on.
+    pub fn each_from<Q: Ord + ?Sized>(&self, key: &Q, mut each: impl FnMut(&K, &V) -> bool)
     where
         K: Borrow<Q>,
     {
-        self.root.as_ref()?.from(key)
+        if let Some(root) = &self.root {
+            root.each_from(key, &mut each);
+        }
     }
 
     /// The entry at a place, counting from the least key.
@@ -658,6 +829,31 @@ impl<K: Ord + Clone, V: Clone> Tree<K, V> {
             }
         }
         !matches!(taken, Taken::Absent)
+    }
+
+    /// The entries of these keys taken out of this tree, the keys given in their order and each once, and how many
+    /// of them it had: the tree is gone down once, whatever number they are, where taking them one at a time goes
+    /// down it for each.
+    pub fn take_each(&mut self, keys: &[K]) -> usize {
+        debug_assert!(keys.windows(2).all(|two| two[0] < two[1]), "the keys in their order, each once");
+        if keys.is_empty() {
+            return 0;
+        }
+        let Some(mut root) = self.root.take() else { return 0 };
+        let taken = Node::take_each(&mut root, keys);
+        self.len -= taken;
+        self.root = (root.held() > 0).then(|| lowered(root));
+        taken
+    }
+
+    /// The values of these keys given to `change`, each with its key, or every value when no keys are given: whether
+    /// one changed. The keys are given in their order and each once, and the tree is gone down once for them all,
+    /// through the nodes on the way to them and no other: a key the tree has not is passed over. The values of the
+    /// nodes nothing else holds are changed where they are. A node another tree shares is made again once, when a
+    /// value in it changes, so the other tree keeps what it had, and the nodes no value changes in stay shared.
+    pub fn change(&mut self, keys: Option<&[K]>, change: &mut impl Changer<K, V>) -> bool {
+        debug_assert!(keys.is_none_or(|keys| keys.is_sorted_by(|one, next| one < next)), "keys in order, each once");
+        self.root.as_mut().is_some_and(|root| Node::change(root, keys, change))
     }
 
     /// The entries from a place to the one before another, of those that are there: a tree that shares with this one all
@@ -1012,7 +1208,7 @@ impl<'a, K, V> Iterator for Leaves<'a, K, V> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Arc, B, Node, Tree};
+    use super::{Arc, B, Changer, Node, Tree};
     use std::collections::BTreeMap;
 
     // How many branches are over the leaves of a tree and how many leaves it has, having seen that every leaf is as
@@ -1043,6 +1239,45 @@ mod tests {
         assert!(root.held() > 1 || matches!(**root, Node::Leaf { .. }), "a root of one child");
         assert_eq!(root.count(), tree.len());
         of(root)
+    }
+
+    // What adds to the values `asked` names, and how many it changed where they were and how many it made again.
+    struct Adds<'a> {
+        asked: &'a dyn Fn(u64) -> bool,
+        by: u64,
+        own: usize,
+        made: usize,
+    }
+    impl Changer<u64, u64> for Adds<'_> {
+        fn own(&mut self, key: &u64, value: &mut u64) -> bool {
+            let any = (self.asked)(*key);
+            if any {
+                *value += self.by;
+                self.own += 1;
+            }
+            any
+        }
+        fn made(&mut self, key: &u64, value: &u64) -> Option<u64> {
+            (self.asked)(*key).then(|| {
+                self.made += 1;
+                value + self.by
+            })
+        }
+    }
+
+    // The nodes of a tree, each by where it is in memory.
+    fn nodes(tree: &Tree<u64, u64>) -> Vec<*const Node<u64, u64>> {
+        fn of(node: &Arc<Node<u64, u64>>, out: &mut Vec<*const Node<u64, u64>>) {
+            out.push(Arc::as_ptr(node));
+            if let Node::Branch { children, .. } = &**node {
+                for child in children {
+                    of(child, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        tree.root.iter().for_each(|root| of(root, &mut out));
+        out
     }
 
     // Numbers from a seed, the same each run.
@@ -1118,8 +1353,17 @@ mod tests {
                 assert_eq!(tree.get(key), Some(value));
                 assert_eq!(tree.nth(at), Some((key, value)));
                 assert_eq!(tree.rank(key), at);
-                assert_eq!(tree.from(key), Some((key, value)));
-                assert_eq!(tree.from(&(key + 1)), model.range(key + 1..).next());
+                // From a key on, and from past it: the entries in their order, as many as are asked for.
+                for (from, many) in [(*key, 1), (key + 1, 1), (*key, 70), (key + 1, 0)] {
+                    let mut found = Vec::new();
+                    tree.each_from(&from, |key, value| {
+                        found.push((*key, *value));
+                        found.len() < many
+                    });
+                    let wanted: Vec<(u64, u64)> =
+                        model.range(from..).take(many.max(1)).map(|(k, v)| (*k, *v)).collect();
+                    assert_eq!(found, wanted, "from {from}, {many}");
+                }
             }
             assert_eq!(tree.get(&5_000), None);
         }
@@ -1173,6 +1417,165 @@ mod tests {
         assert!(alone.take(&8));
         assert_ne!(place(&alone), was);
         assert_eq!((alone.len(), other.len(), other.get(&8)), (18, 19, Some(&8)));
+    }
+
+    // Entries taken out of a tree together leave the map that taking them one at a time leaves, and a tree of the
+    // same rules: few of many, most of them, all of them, and keys the tree has not among them. Another tree that
+    // shares its nodes keeps what it held, and a tree nobody else holds is changed as it is.
+    #[test]
+    fn entries_taken_together_leave_what_taking_each_leaves_and_what_others_hold() {
+        let mut draw = numbers(23);
+        for (size, one_in) in [(0, 2), (1, 1), (1, 2), (40, 3), (700, 1), (3_000, 2), (3_000, 10), (3_000, 500)] {
+            // Every other number is a key of the tree, so half of what is asked for is not there.
+            let mut tree: Tree<u64, u64> = Tree::from_sorted((0..size).map(|n| (n * 2, n)));
+            let mut model: BTreeMap<u64, u64> = (0..size).map(|n| (n * 2, n)).collect();
+            let other = tree.clone();
+            let gone: Vec<u64> = (0..size * 2).filter(|_| draw(one_in) == 0).collect();
+            let had = gone.iter().filter(|key| model.remove(key).is_some()).count();
+            assert_eq!(tree.take_each(&gone), had, "{size} entries, one in {one_in}");
+            assert_eq!(tree.len(), model.len());
+            shape(&tree);
+            assert!(tree.iter().map(|(k, v)| (*k, *v)).eq(model.iter().map(|(k, v)| (*k, *v))));
+            for (at, (key, value)) in model.iter().enumerate().step_by(7) {
+                assert_eq!((tree.get(key), tree.nth(at), tree.rank(key)), (Some(value), Some((key, value)), at));
+            }
+            assert_eq!(tree.root.is_none(), model.is_empty());
+            // One put together by taking each is as tall, and holds no more nodes than twice as many.
+            let mut each = other.clone();
+            for key in &gone {
+                each.take(key);
+            }
+            let ((tall, leaves), (as_tall, as_many)) = (shape(&tree), shape(&each));
+            assert!(tall <= as_tall && leaves <= as_many * 2, "{size} entries, one in {one_in}");
+            // What the other tree held is there still.
+            assert_eq!(other.len(), usize::try_from(size).expect("a size"));
+            assert!(other.iter().map(|(k, v)| (*k, *v)).eq((0..size).map(|n| (n * 2, n))));
+        }
+        let place = |tree: &Tree<u64, u64>| Arc::as_ptr(tree.root.as_ref().expect("a root"));
+        let mut alone: Tree<u64, u64> = Tree::from_sorted((0..20).map(|n| (n, n)));
+        let was = place(&alone);
+        assert_eq!(alone.take_each(&[3, 4, 11]), 3);
+        assert_eq!(place(&alone), was);
+        assert_eq!(alone.take_each(&[]), 0);
+        assert_eq!((alone.len(), alone.get(&4), alone.get(&5)), (17, None, Some(&5)));
+        // A tree that shares its nodes makes none again for keys it has not, and for one it has those on the way to it.
+        let mut tree: Tree<u64, u64> = Tree::from_sorted((0..3_000).map(|n| (n * 2, n)));
+        let other = tree.clone();
+        assert_eq!(tree.take_each(&[1, 301, 5_999]), 0);
+        assert_eq!(nodes(&tree), nodes(&other));
+        assert_eq!(tree.take_each(&[1, 300, 5_999]), 1);
+        let (now, before) = (nodes(&tree), nodes(&other));
+        assert_eq!(now.iter().filter(|node| before.contains(node)).count(), before.len() - shape(&other).0 - 1);
+        assert_eq!((tree.len(), other.len(), tree.get(&300), other.get(&300)), (2_999, 3_000, None, Some(&150)));
+    }
+
+    // Values changed where they are leave the map the same changes make, under the keys they had, in a tree of the
+    // same nodes: those `holds` names are each changed once, with their key, and no other is. A tree nobody else
+    // holds is changed as it is. Of one that shares its nodes with another, the nodes a changed value is in are made
+    // again, the others stay shared, and the other tree keeps what it held.
+    #[test]
+    fn values_changed_where_they_are_leave_what_others_hold_and_make_again_only_the_nodes_they_are_in() {
+        fn changed(asked: &dyn Fn(u64) -> bool, size: u64) -> impl Iterator<Item = (u64, u64)> + '_ {
+            (0..size).map(move |n| (n, if asked(n) { n + 1_000_000 } else { n }))
+        }
+        let size = 5_000;
+        let whole = || Tree::from_sorted((0..size).map(|n| (n, n)));
+        let (some, one): (&dyn Fn(u64) -> bool, &dyn Fn(u64) -> bool) = (&|n| n % 7 == 3, &|n| n == 4_321);
+        for asked in [some, one, &|_| true, &|_| false] {
+            let adds = || Adds { asked, by: 1_000_000, own: 0, made: 0 };
+            let count = (0..size).filter(|n| asked(*n)).count();
+            // Alone: the nodes are the ones it had.
+            let mut alone: Tree<u64, u64> = whole();
+            let (were, mut change) = (nodes(&alone), adds());
+            assert_eq!(alone.change(None, &mut change), count > 0);
+            assert_eq!((change.own, change.made), (count, 0));
+            assert!(alone.iter().map(|(k, v)| (*k, *v)).eq(changed(asked, size)));
+            assert_eq!(nodes(&alone), were);
+            shape(&alone);
+            // Shared: the other keeps what it had, and shares every node no changed value is in.
+            let mut tree: Tree<u64, u64> = whole();
+            let (other, mut change) = (tree.clone(), adds());
+            assert_eq!(tree.change(None, &mut change), count > 0);
+            assert_eq!((change.own, change.made), (0, count));
+            assert!(tree.iter().map(|(k, v)| (*k, *v)).eq(changed(asked, size)));
+            assert!(other.iter().map(|(k, v)| (*k, *v)).eq((0..size).map(|n| (n, n))));
+            shape(&tree);
+            let (now, before) = (nodes(&tree), nodes(&other));
+            let kept = now.iter().filter(|node| before.contains(node)).count();
+            match count {
+                0 => assert_eq!(kept, before.len(), "nothing changed, and nothing made again"),
+                1 => assert_eq!(kept, before.len() - shape(&tree).0 - 1, "the nodes on the way to one value"),
+                _ => assert_eq!(kept, 0, "a value changed in every leaf"),
+            }
+            // The nodes made again are its own, and the others are the other's too: each value is changed where it
+            // is or made again by which of them its leaf is.
+            let (were, mut change) = (nodes(&tree), Adds { asked: &|_| true, by: 0, own: 0, made: 0 });
+            assert!(tree.change(None, &mut change));
+            assert_eq!(change.own + change.made, usize::try_from(size).expect("a size"));
+            match count {
+                0 => assert_eq!(change.own, 0),
+                1 => assert!(change.own > 0 && change.made > 0, "{} and {}", change.own, change.made),
+                _ => assert_eq!(change.made, 0),
+            }
+            assert!(other.iter().map(|(k, v)| (*k, *v)).eq((0..size).map(|n| (n, n))));
+            // Its own again once the other is gone: the next change makes no node.
+            drop(other);
+            let (were, mut change) = (if count > 1 { were } else { nodes(&tree) }, adds());
+            tree.change(None, &mut change);
+            assert_eq!((change.own, change.made), (count, 0));
+            assert_eq!(nodes(&tree), were);
+        }
+    }
+
+    #[test]
+    fn values_of_keys_changed_together_are_those_keys_values_and_only_the_nodes_on_the_way_are_gone_into() {
+        let size = 5_000_u64;
+        // Every other number is a key, so half of what is asked for is not there.
+        let whole = || Tree::from_sorted((0..size).map(|n| (n * 2, n)));
+        let every = || Adds { asked: &|_| true, by: 1_000_000, own: 0, made: 0 };
+        let spread = |step: usize| (0..size * 2 + 10).step_by(step).collect::<Vec<u64>>();
+        let few = vec![0, 2, 3, 4_000, 4_002, 9_998, 9_999, 20_000];
+        for keys in [few, vec![], vec![4_321], vec![4_322], spread(1), spread(2), spread(63), spread(64), spread(130)] {
+            let there = |key: u64| key.is_multiple_of(2) && key < size * 2 && keys.binary_search(&key).is_ok();
+            let count = keys.iter().filter(|key| there(**key)).count();
+            let changed = || (0..size).map(|n| (n * 2, if there(n * 2) { n + 1_000_000 } else { n }));
+            // Alone: the values of the keys change where they are, and no other value is given.
+            let mut alone: Tree<u64, u64> = whole();
+            let (were, mut change) = (nodes(&alone), every());
+            assert_eq!(alone.change(Some(&keys), &mut change), count > 0, "{keys:?}");
+            assert_eq!((change.own, change.made), (count, 0), "{keys:?}");
+            assert!(alone.iter().map(|(k, v)| (*k, *v)).eq(changed()), "{keys:?}");
+            assert_eq!(nodes(&alone), were);
+            shape(&alone);
+            // Shared: the other keeps what it had, and only the nodes on the way to a key that is there are made
+            // again.
+            let mut tree: Tree<u64, u64> = whole();
+            let (other, mut change) = (tree.clone(), every());
+            assert_eq!(tree.change(Some(&keys), &mut change), count > 0, "{keys:?}");
+            assert_eq!((change.own, change.made), (0, count), "{keys:?}");
+            assert!(tree.iter().map(|(k, v)| (*k, *v)).eq(changed()), "{keys:?}");
+            assert!(other.iter().map(|(k, v)| (*k, *v)).eq((0..size).map(|n| (n * 2, n))));
+            let (now, before, depth) = (nodes(&tree), nodes(&other), shape(&tree).0);
+            let kept = now.iter().filter(|node| before.contains(node)).count();
+            match count {
+                0 => assert_eq!(kept, before.len(), "nothing changed, and nothing made again"),
+                1 => assert_eq!(kept, before.len() - depth - 1, "the nodes on the way to one value"),
+                _ => assert!(kept < before.len() - depth - 1, "{keys:?}"),
+            }
+            // The same keys again: the nodes made are its own, so their values change where they are, and a key
+            // beside them in a node the other still holds is made again.
+            let mut change = every();
+            tree.change(Some(&keys), &mut change);
+            assert_eq!((change.own, change.made), (count, 0), "{keys:?}");
+            if count == 1 {
+                let (beside, mut change) = ([0, 4_322], every());
+                assert!(tree.change(Some(&beside), &mut change));
+                assert_eq!((change.own, change.made), (1, 1));
+            }
+            assert!(other.iter().map(|(k, v)| (*k, *v)).eq((0..size).map(|n| (n * 2, n))));
+        }
+        let mut none: Tree<u64, u64> = Tree::default();
+        assert!(!none.change(Some(&[1, 2]), &mut every()));
     }
 
     // A tree cut in parts that are joined again, some of them left out and others put between, is the map of what was

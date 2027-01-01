@@ -232,8 +232,9 @@ struct Shell {
 /// What the world keeps of what its windows were sent and what changed since.
 #[derive(Default)]
 pub(crate) struct Surface {
-    /// What the last change changed, by name, in the order the names were first set.
-    pub(crate) last_changed: Changes,
+    /// The names the last change changed, in the order they were first changed (`Surface::changed`). What they hold is
+    /// in the state, and is not kept here too: a collection nothing else holds is one a forget clears where it is.
+    pub(crate) last_changed: Vec<Arc<str>>,
     pub(crate) last_fields: Vec<Arc<str>>,
     pub(crate) last_flows: Vec<Arc<str>>,
     pub(crate) last_effect: Arc<str>,
@@ -281,6 +282,22 @@ pub(crate) struct Surface {
     lasting: Map<flow::WindowKey, Lasting>,
     /// The totals of flows, kept past a change and brought to what it wrote.
     totals: Totals,
+}
+
+impl Surface {
+    /// The names a change changed are the ones said of the last change, each once, in the order it was first changed:
+    /// after those of the commits a call sent on before it, when they are one change to the people watching
+    /// (`carrying`), and in their place when not.
+    pub(crate) fn changed(&mut self, names: impl IntoIterator<Item = Arc<str>>, carrying: bool) {
+        if !carrying {
+            self.last_changed.clear();
+        }
+        for name in names {
+            if !self.last_changed.contains(&name) {
+                self.last_changed.push(name);
+            }
+        }
+    }
 }
 
 /// The rows of a flow or a total a window's own change reached: the name, and of rows it scrolled, those worked out.
@@ -1281,8 +1298,22 @@ impl World {
 
     /// What the last change changed, said in the shell of the patches.
     pub(crate) fn note_session(&mut self, effect: &str) {
-        let names: Vec<Arc<str>> = self.surf.last_changed.iter().map(|(name, _)| name.clone()).collect();
+        let names = self.surf.last_changed.clone();
         self.note_changed(effect, &names);
+    }
+
+    /// The last event, which the clock made, as the change the windows are told of next: the names it changed, and
+    /// under `skelpy dev` its name and what it costs. No person called it, and no value from before it is said.
+    pub(crate) fn note_clock_event(&mut self, changed: Vec<Arc<str>>) {
+        self.surf.changed(changed, self.carrying);
+        self.surf.cause_caller = None;
+        self.surf.cause_before = Vec::new();
+        let Some(event) = self.st.log.last() else { return };
+        if self.dev.causes {
+            self.surf.last_patch_bytes = codec::size(&event.writes).unwrap_or(0);
+        }
+        let name = event.name.clone();
+        self.note_session(&name);
     }
 
     // What a change changed, said in the shell of the patches: the names that are no flow and no collection, the flows,
@@ -2187,5 +2218,23 @@ mod tests {
             world.close(&name);
             assert!(world.surf.held.is_empty());
         }
+    }
+
+    // The names the last change changed are kept each once, in the order they came. A change that goes on from the
+    // one before is one change with it, and any other starts from none.
+    #[test]
+    fn the_names_a_change_changed_are_kept_each_once_and_with_those_of_the_change_it_goes_on_from() {
+        let names = |names: &[&str]| -> Vec<Arc<str>> { names.iter().map(|name| Arc::from(*name)).collect() };
+        let mut surf = Surface::default();
+        surf.changed(names(&["b", "a", "b"]), false);
+        assert_eq!(surf.last_changed, names(&["b", "a"]));
+        surf.changed(names(&["c", "a", "c"]), true);
+        assert_eq!(surf.last_changed, names(&["b", "a", "c"]));
+        surf.changed(names(&["d"]), false);
+        assert_eq!(surf.last_changed, names(&["d"]));
+        surf.changed([], true);
+        assert_eq!(surf.last_changed, names(&["d"]));
+        surf.changed([], false);
+        assert_eq!(surf.last_changed, names(&[]));
     }
 }

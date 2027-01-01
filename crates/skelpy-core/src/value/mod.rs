@@ -365,6 +365,11 @@ impl Value {
 
     // Whether a value is of a kind that holds others, or bytes of any length.
     fn holds_values(&self) -> bool {
+        self.holds_others() || matches!(self, Value::Locked(_) | Value::Func(_) | Value::Bytes(_) | Value::Text(_))
+    }
+
+    // Whether a value is of a kind that holds other values, which `map_changed` looks into.
+    fn holds_others(&self) -> bool {
         matches!(
             self,
             Value::Rec(_)
@@ -377,10 +382,6 @@ impl Value {
                 | Value::Ok(_)
                 | Value::Err(_)
                 | Value::Personal(_)
-                | Value::Locked(_)
-                | Value::Func(_)
-                | Value::Bytes(_)
-                | Value::Text(_)
         )
     }
 
@@ -586,6 +587,54 @@ impl Value {
                 }))
             }),
             _ => None,
+        }
+    }
+
+    /// Each value `rule` gives another for becomes that other: this value itself, and every value it holds, however
+    /// deep. What is put in a value's place is not looked into. Whether one changed. The value is read once: what
+    /// nothing else holds is changed in its own memory, and what something else holds too is made again only where
+    /// a value in it changes (`made_all`), so the other keeps what it had and what does not change stays shared. A
+    /// map, a set, and a tag are made again as `map_changed` makes them.
+    #[inline]
+    pub fn change_all(&mut self, rule: &impl Fn(&Value) -> Option<Value>) -> bool {
+        match rule(self) {
+            Some(next) => {
+                *self = next;
+                true
+            }
+            // Most values hold no other, and are done with here.
+            None => self.holds_others() && self.change_held(rule),
+        }
+    }
+
+    // What `change_all` does to the values this one holds.
+    fn change_held(&mut self, rule: &impl Fn(&Value) -> Option<Value>) -> bool {
+        let each = |values: &mut [Value]| values.iter_mut().fold(false, |any, value| value.change_all(rule) | any);
+        let own = match self {
+            Value::List(items) => return items.change(None, rule),
+            Value::Rec(rec) => rec.change_own(each),
+            Value::Tuple(items) => Arc::get_mut(items).map(each),
+            Value::Some(inner) | Value::Ok(inner) | Value::Err(inner) => {
+                Arc::get_mut(inner).map(|inner| inner.change_all(rule))
+            }
+            Value::Personal(personal) => Arc::get_mut(personal).map(|personal| personal.value.change_all(rule)),
+            _ => None,
+        };
+        own.unwrap_or_else(|| {
+            let made = self.map_changed(&mut |child| child.made_all(rule));
+            made.map(|made| *self = made).is_some()
+        })
+    }
+
+    /// The value made of this one with each value `rule` gives another for as that other, as `change_all` changes
+    /// it, and none when nothing in it changes. This value keeps what it holds, and the one made shares with it what
+    /// does not change.
+    #[inline]
+    #[must_use]
+    pub fn made_all(&self, rule: &impl Fn(&Value) -> Option<Value>) -> Option<Value> {
+        match rule(self) {
+            None if self.holds_others() => self.map_changed(&mut |child| child.made_all(rule)),
+            made => made,
         }
     }
 
@@ -895,18 +944,33 @@ impl Value {
         Some(Value::Tag(found.into()))
     }
 
+    // What each byte is as a hex digit, in small letters or capitals, and sixteen for a byte that is none.
+    const HEX: [u8; 256] = {
+        let mut digits = [16; 256];
+        let mut at: u8 = 0;
+        while at < 16 {
+            digits[b"0123456789abcdef"[at as usize] as usize] = at;
+            digits[b"0123456789ABCDEF"[at as usize] as usize] = at;
+            at += 1;
+        }
+        digits
+    };
+
     /// The `Id` that 32 hex digits write, in small letters or capitals, or none for a text that is not them.
     #[must_use]
     pub fn id_of_hex(text: &str) -> Option<Value> {
         if text.len() != 32 {
             return None;
         }
-        let digit = |byte: u8| char::from(byte).to_digit(16);
         let mut bytes = [0; 16];
+        let mut all = 0;
         for (byte, pair) in bytes.iter_mut().zip(text.as_bytes().chunks_exact(2)) {
-            *byte = u8::try_from(digit(pair[0])? * 16 + digit(pair[1])?).ok()?;
+            let (high, low) = (Self::HEX[usize::from(pair[0])], Self::HEX[usize::from(pair[1])]);
+            *byte = high << 4 | low & 15;
+            all |= high | low;
         }
-        Some(Value::Id(bytes))
+        // No digit is above fifteen, and what is no digit is.
+        (all < 16).then_some(Value::Id(bytes))
     }
 
     /// The `Id` that a uuid writes, `8-4-4-4-12` hex digits, or none for a text that is not one.
@@ -1116,6 +1180,21 @@ mod tests {
         let id = Value::id_of_hex("0123456789ABCDEF0123456789abcdef").unwrap();
         assert_eq!(id.key(), "0123456789abcdef0123456789abcdef");
         assert_eq!(Value::id_of_hex("0123"), None);
+        // Every byte is read back from how it is written.
+        for byte in 0..=u8::MAX {
+            let id = Value::Id([byte; 16]);
+            assert_eq!(Value::id_of_hex(&id.key()), Some(id));
+        }
+        // What is no digit makes it no `Id`, wherever it stands: the signs beside the digits and the letters in the
+        // order of the bytes, and a letter of two bytes.
+        for wrong in ["g", "G", "/", ":", "@", "`", " ", "-"] {
+            for at in [0, 1, 16, 30, 31] {
+                let mut text = id.key();
+                text.replace_range(at..=at, wrong);
+                assert_eq!(Value::id_of_hex(&text), None, "{text}");
+            }
+        }
+        assert_eq!(Value::id_of_hex("0123456789abcdef0123456789abcd\u{e9}"), None);
         assert_eq!(Value::Id([0xff; 16]).short().as_deref(), Some("ZZZZ-ZZZZ"));
         assert_eq!(Value::Id([0; 16]).short().as_deref(), Some("0000-0000"));
     }
@@ -1155,5 +1234,27 @@ mod tests {
         // Two keys that become one are one, with what was last in their order.
         let joined = both.map_changed(&mut |child| matches!(child, Value::Int(_)).then_some(Value::Int(5)));
         assert_eq!(joined.map(|joined| joined.show()).as_deref(), Some("[5: b]"));
+    }
+
+    // A record keeps how deep it is once asked. One changed in its own memory is as deep as what it holds now, as a
+    // record made of the same values says: deeper or less deep, the record that holds the value and the one around it.
+    #[test]
+    fn a_record_changed_where_it_is_is_as_deep_as_what_it_holds_now() {
+        let rec = |held: Value| Value::Rec(Rec::named(vec![("n", Value::Int(1)), ("held", held)]));
+        let lists = || Value::List(vec![Value::List(vec![Value::text("deep")].into())].into());
+        let places = |value: &Value| match (value, value.field("held")) {
+            (Value::Rec(outer), Some(Value::Rec(inner))) => (outer.addr(), inner.addr()),
+            other => panic!("{other:?}"),
+        };
+        let mut value = rec(rec(Value::Int(7)));
+        let (was, at) = (value.depth(), places(&value));
+        assert!(value.change_all(&|held| (*held == Value::Int(7)).then(lists)));
+        assert_eq!((value.depth(), places(&value)), (rec(rec(lists())).depth(), at));
+        assert_eq!(value.depth(), was + 2);
+        assert!(value.change_all(&|held| matches!(held, Value::List(_)).then_some(Value::Int(7))));
+        assert_eq!((value.depth(), places(&value)), (was, at));
+        // Nothing changed: it is what it was, and says so.
+        assert!(!value.change_all(&|held| (*held == Value::Int(9)).then_some(Value::Int(0))));
+        assert_eq!((value.depth(), places(&value)), (was, at));
     }
 }

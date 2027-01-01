@@ -263,23 +263,32 @@ impl Rec {
     /// is: changed in its own memory when nothing else holds it.
     #[must_use]
     pub fn with_taken(mut self, places: &[usize], given: &mut [Value]) -> Rec {
-        let mut change = |rec: &mut ThinArc<Head, Value>| {
-            rec.with_arc_mut(|rec| {
-                let Some(own) = triomphe::Arc::get_mut(rec) else { return false };
-                own.header_mut().depth = Depth::default();
-                let values = own.slice_mut();
-                places.iter().zip(&mut *given).for_each(|(at, value)| values[*at] = std::mem::take(value));
-                for value in values.iter_mut().filter(|value| matches!(value, Value::Personal(_))) {
-                    *value = value.reveal().clone();
-                }
-                true
-            })
+        let mut take = |values: &mut [Value]| {
+            places.iter().zip(&mut *given).for_each(|(at, value)| values[*at] = std::mem::take(value));
+            for value in values.iter_mut().filter(|value| matches!(value, Value::Personal(_))) {
+                *value = value.reveal().clone();
+            }
+            true
         };
-        if !change(&mut self.0) {
+        if self.change_own(&mut take).is_none() {
             self = self.with_values(self.values().iter().cloned());
-            change(&mut self.0);
+            self.change_own(&mut take);
         }
         self
+    }
+
+    /// The values of the record given to `change`, to be changed where they are, when nothing else holds the record:
+    /// what `change` says of whether one changed. None when something else holds the record too, which is then left
+    /// as it is.
+    pub fn change_own(&mut self, change: impl FnOnce(&mut [Value]) -> bool) -> Option<bool> {
+        self.0.with_arc_mut(|rec| {
+            let own = triomphe::Arc::get_mut(rec)?;
+            let any = change(own.slice_mut());
+            if any {
+                own.header_mut().depth = Depth::default();
+            }
+            Some(any)
+        })
     }
 
     /// The same fields with another type: the record itself when it already has it.

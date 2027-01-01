@@ -338,6 +338,16 @@ impl State {
         }
     }
 
+    /// Where the event of a number is among those held in memory, when it is one of them. They follow one another, so
+    /// it is that many after the first; were one ever missing between them, it is looked for.
+    pub(crate) fn event_at(&self, seq: i64) -> Option<usize> {
+        let after = usize::try_from(seq.checked_sub(self.log.first()?.seq)?).ok()?;
+        match self.log.get(after) {
+            Some(event) if event.seq == seq => Some(after),
+            _ => self.log.binary_search_by_key(&seq, |event| event.seq).ok(),
+        }
+    }
+
     /// What was found of the names as they are read is found again: the state or the copy changed.
     pub(crate) fn unsee(&mut self) {
         self.views.iter_mut().for_each(|view| *view = std::cell::OnceCell::new());
@@ -996,4 +1006,34 @@ pub fn gate_id(name: &str) -> Value {
     let mut id = [0u8; 16];
     id.copy_from_slice(&digest[..16]);
     Value::Id(id)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use skelpy_core::check::compile::compile;
+    use skelpy_core::syntax::parser::parse;
+
+    // An event held in memory is found by its number, where it is among them: the events follow one another, and were
+    // one missing between them it would be found all the same. One that is not held is found nowhere.
+    #[test]
+    fn an_event_in_memory_is_found_by_its_number() {
+        let source = "shared n = 0\n\neffect inc() {\n  allow anyone\n  n <- n + 1\n}\n";
+        let prog = compile(parse(source, None).expect("it parses")).expect("it compiles");
+        let mut world = World::new(Arc::new(prog), Ids::Seeded(1));
+        world.session("w", None);
+        for _ in 0..6 {
+            assert!(world.call("inc", "w", Vec::new(), None).ok());
+        }
+        let found = |world: &World| [0, 1, 2, 3, 4, 5, 6, 7].map(|seq| world.st.event_at(seq));
+        assert_eq!(found(&world), [None, Some(0), Some(1), Some(2), Some(3), Some(4), Some(5), None]);
+        // The first two are let go of: those left are found where they are now.
+        world.st.log.drain(..2);
+        assert_eq!(found(&world), [None, None, None, Some(0), Some(1), Some(2), Some(3), None]);
+        // One is missing between them.
+        world.st.log.remove(1);
+        assert_eq!(found(&world), [None, None, None, Some(0), None, Some(1), Some(2), None]);
+        world.st.log.clear();
+        assert_eq!(found(&world), [None; 8]);
+    }
 }

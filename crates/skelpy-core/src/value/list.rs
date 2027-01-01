@@ -8,7 +8,7 @@
 
 use super::Value;
 use super::order::{SortKey, sort_key};
-use super::tree::{Cursor, Tree};
+use super::tree::{Changer, Cursor, Tree};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock, PoisonError, Weak};
 
@@ -238,6 +238,13 @@ struct Inner {
 }
 
 impl Inner {
+    // Whether an index of a field or of an order was made of the list, which a change of its rows is to keep right.
+    fn indexed_beside(&self) -> bool {
+        let made = |lock: Option<bool>| lock.unwrap_or(false);
+        made(self.fields.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()))
+            || made(self.orders.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()))
+    }
+
     // Whether no index was made of the list: of its keys, of a field, or of an order.
     fn plain(&self) -> bool {
         self.index.get().is_none() && self.fields.get().is_none() && self.orders.get().is_none()
@@ -254,7 +261,117 @@ fn field_key(row: &Value, field: &str) -> Option<RowKey> {
 
 // An index of the keys of a list after a change: a row's key taken away, and one put in.
 fn carried_keys(index: &Index, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Index {
-    let (gone, came) = (gone.and_then(RowKey::of_row), came.and_then(RowKey::of_row));
+    moved_key(index, number, gone.and_then(RowKey::of_row), came.and_then(RowKey::of_row))
+}
+
+// The indexes of the orders a list was asked in after the row of a number changed: its place taken away, and one put
+// in. A row ranked where it was, as most that change are, leaves an order as it is.
+fn carry_orders(orders: &mut [OrderIndex], number: u64, gone: Option<&Value>, came: Option<&Value>) {
+    for order in orders {
+        let (was, now) = (gone.map(|row| order.ranked(row)), came.map(|row| order.ranked(row)));
+        if was.is_some() && was == now {
+            continue;
+        }
+        if let Some(was) = was {
+            order.by = order.by.remove(&(was, number));
+        }
+        if let Some(now) = now {
+            order.by = order.by.insert((now, number), ());
+        }
+    }
+}
+
+// The indexes of the fields a list was asked by after the row of a number changed: its key taken away, and one put in.
+fn carry_fields(fields: &mut Fields, number: u64, gone: Option<&Value>, came: Option<&Value>) {
+    for (field, index) in fields {
+        let (was, now) = (gone.map(|row| field_key(row, field)), came.map(|row| field_key(row, field)));
+        // The rows under the key the row left and the key it came to are no longer what they were.
+        let change = next_mark();
+        for key in was.iter().chain(now.iter()) {
+            index.marks = index.marks.insert(*key, change);
+        }
+        // A row whose field holds what it held stays under its key, the row written in its place.
+        if let Some(was) = was
+            && now != Some(was)
+            && let Some(under) = index.by.get(&was)
+        {
+            let rows = under.rows.remove(&number);
+            index.by = if rows.is_empty() {
+                index.by.remove(&was)
+            } else {
+                index.by.insert(was, Under { mixed: under.mixed && rows.len() > 1, rows })
+            };
+        }
+        if let (Some(now), Some(row)) = (now, came) {
+            let under = match index.by.get(&now) {
+                Some(under) => under.with(field, number, row),
+                None => Under { rows: Tree::new().insert(number, row.clone()), mixed: false },
+            };
+            index.by = index.by.insert(now, under);
+        }
+    }
+}
+
+// What changes the rows of a list by a rule (`List::change`), and what its indexes are carried by after: when the
+// list has its index of keys, the rows found by another key once changed, the number of each with the key it had and
+// the one it has; and when it has an index of a field or of an order, each row that changed, as it was and as it is.
+struct Rows<'a, R> {
+    rule: &'a R,
+    keyed: bool,
+    moved: Vec<(u64, Option<RowKey>, Option<RowKey>)>,
+    beside: bool,
+    changed: Vec<(u64, Value, Value)>,
+}
+
+impl<R: Fn(&Value) -> Option<Value>> Rows<'_, R> {
+    // Whether the rule changes what a row's key is read from (`RowKey::of_row`): the row itself, or the `id` of a
+    // record. The keys of a row are worked out when this says so, and of one changed where it is the key it had is
+    // read before it changes.
+    fn rekeys(&self, row: &Value) -> bool {
+        match row {
+            Value::Rec(_) => {
+                (self.rule)(row).is_some() || row.field("id").is_some_and(|id| id.made_all(self.rule).is_some())
+            }
+            other => other.made_all(self.rule).is_some(),
+        }
+    }
+
+    fn keys(&mut self, number: u64, before: Option<RowKey>, after: Option<RowKey>) {
+        if before != after {
+            self.moved.push((number, before, after));
+        }
+    }
+}
+
+impl<R: Fn(&Value) -> Option<Value>> Changer<u64, Value> for Rows<'_, R> {
+    fn own(&mut self, number: &u64, row: &mut Value) -> bool {
+        // What the row was is kept for the indexes beside, so another is made of it, in its place.
+        if self.beside {
+            let next = self.made(number, row);
+            return next.map(|next| *row = next).is_some();
+        }
+        let before = (self.keyed && self.rekeys(row)).then(|| RowKey::of_row(row));
+        let any = row.change_all(self.rule);
+        if let Some(before) = before {
+            self.keys(*number, before, RowKey::of_row(row));
+        }
+        any
+    }
+
+    fn made(&mut self, number: &u64, row: &Value) -> Option<Value> {
+        let next = row.made_all(self.rule)?;
+        if self.keyed && self.rekeys(row) {
+            self.keys(*number, RowKey::of_row(row), RowKey::of_row(&next));
+        }
+        if self.beside {
+            self.changed.push((*number, row.clone(), next.clone()));
+        }
+        Some(next)
+    }
+}
+
+// An index of the keys of a list after the row of a number went from one key to another.
+fn moved_key(index: &Index, number: u64, gone: Option<RowKey>, came: Option<RowKey>) -> Index {
     // A row written again under the key it had, as most writes are, leaves the index as it was.
     if gone.is_some() && gone == came {
         return index.clone();
@@ -354,31 +471,14 @@ impl List {
             .collect()
     }
 
-    // The indexes of orders after a change, when this list has any: a row's place taken away, and one put in.
+    // The indexes of orders after a change, when this list has any (`carry_orders`).
     fn carried_orders(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Vec<OrderIndex>> {
-        let orders = self.0.orders.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut orders = self.0.orders.get()?.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if orders.is_empty() {
             return None;
         }
-        Some(
-            orders
-                .iter()
-                .map(|order| {
-                    let (was, now) = (gone.map(|row| order.ranked(row)), came.map(|row| order.ranked(row)));
-                    if was.is_some() && was == now {
-                        return order.clone();
-                    }
-                    let mut by = order.by.clone();
-                    if let Some(was) = was {
-                        by = by.remove(&(was, number));
-                    }
-                    if let Some(now) = now {
-                        by = by.insert((now, number), ());
-                    }
-                    OrderIndex { by, ..order.clone() }
-                })
-                .collect(),
-        )
+        carry_orders(&mut orders, number, gone, came);
+        Some(orders)
     }
 
     /// The rows whose field holds a key, with those whose field is not one key and any whose field shares its hash, which
@@ -582,47 +682,14 @@ impl List {
         Some(Stamp { keyed: mark(Some(wanted)), loose: mark(None) })
     }
 
-    // The indexes of fields after a change, when this list has any: a row's key taken away, and one put in.
+    // The indexes of fields after a change, when this list has any (`carry_fields`).
     fn carried_fields(&self, number: u64, gone: Option<&Value>, came: Option<&Value>) -> Option<Fields> {
-        let fields = self.0.fields.get()?.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut fields = self.0.fields.get()?.lock().unwrap_or_else(PoisonError::into_inner).clone();
         if fields.is_empty() {
             return None;
         }
-        Some(
-            fields
-                .iter()
-                .map(|(field, index)| {
-                    let (was, now) = (gone.map(|row| field_key(row, field)), came.map(|row| field_key(row, field)));
-                    // The rows under the key the row left and the key it came to are no longer what they were.
-                    let change = next_mark();
-                    let mut marks = index.marks.clone();
-                    for key in was.iter().chain(now.iter()) {
-                        marks = marks.insert(*key, change);
-                    }
-                    let mut by = index.by.clone();
-                    // A row whose field holds what it held stays under its key, the row written in its place.
-                    if let Some(was) = was
-                        && now != Some(was)
-                        && let Some(under) = by.get(&was)
-                    {
-                        let rows = under.rows.remove(&number);
-                        by = if rows.is_empty() {
-                            by.remove(&was)
-                        } else {
-                            by.insert(was, Under { mixed: under.mixed && rows.len() > 1, rows })
-                        };
-                    }
-                    if let (Some(now), Some(row)) = (now, came) {
-                        let under = match by.get(&now) {
-                            Some(under) => under.with(field, number, row),
-                            None => Under { rows: Tree::new().insert(number, row.clone()), mixed: false },
-                        };
-                        by = by.insert(now, under);
-                    }
-                    (field.clone(), FieldIndex { by, marks, made: index.made })
-                })
-                .collect(),
-        )
+        carry_fields(&mut fields, number, gone, came);
+        Some(fields)
     }
 
     /// How many values it holds.
@@ -713,21 +780,15 @@ impl List {
         }))
     }
 
-    // The rows an index has under a key that answer to it, in their order.
-    fn under<'a>(&'a self, index: &'a Index, wanted: RowKey, key: &'a Value) -> impl Iterator<Item = Slot> + 'a {
-        let mut from = 0;
-        std::iter::from_fn(move || {
-            loop {
-                let ((held, number), ()) = index.from(&(wanted, from))?;
-                if *held != wanted {
-                    return None;
-                }
-                from = number + 1;
-                if self.0.rows.get(number).is_some_and(|row| same_row(row, key)) {
-                    return Some(Slot(*number));
-                }
-            }
-        })
+    // The numbers of the rows an index has under a key, in their order, given to `each` while it says to go on: the
+    // index is gone down once for them all. A row under a key may answer to another that is kept as it is.
+    fn under(index: &Index, wanted: RowKey, mut each: impl FnMut(u64) -> bool) {
+        index.each_from(&(wanted, 0), |(held, number), ()| *held == wanted && each(*number));
+    }
+
+    // Whether the row of a number answers to a key.
+    fn answers(&self, number: u64, key: &Value) -> bool {
+        self.0.rows.get(&number).is_some_and(|row| same_row(row, key))
     }
 
     /// The first row that answers to a key.
@@ -755,21 +816,56 @@ impl List {
         if let Some(wanted) = RowKey::of(key)
             && let Some(index) = self.index(write)
         {
-            return (self.under(index, wanted, key).next(), if made { 0 } else { self.len() });
+            let mut first = None;
+            Self::under(index, wanted, |number| {
+                first = self.answers(number, key).then_some(Slot(number));
+                first.is_none()
+            });
+            return (first, if made { 0 } else { self.len() });
         }
         let at = self.0.rows.iter().position(|(_, row)| same_row(row, key));
         (at.and_then(|at| self.slot_at(at)), at.map_or(self.len(), |at| at + 1))
     }
 
-    /// Every row that answers to a key, in their order.
+    /// Every row that answers to one of these keys, with the place among them of the key it answers to, the rows in
+    /// their order. The index of the list is gone through in the order of its keys, and the rows it names are then
+    /// read in theirs: many keys are found without going from one end of the list to the other for each. A key the
+    /// index holds no rows by, and the keys of a list with no index, are found by reading every row once.
     #[must_use]
-    pub fn find_all(&self, key: &Value) -> Vec<Slot> {
-        if let Some(wanted) = RowKey::of(key)
-            && let Some(index) = self.index(true)
-        {
-            return self.under(index, wanted, key).collect();
+    pub fn find_each(&self, keys: &[Value]) -> Vec<(Slot, usize)> {
+        let (mut wanted, mut read): (Vec<(RowKey, usize)>, Vec<usize>) = (Vec::new(), Vec::new());
+        let keyed = self.index(true).is_some();
+        for (at, key) in keys.iter().enumerate() {
+            match RowKey::of(key).filter(|_| keyed) {
+                Some(key) => wanted.push((key, at)),
+                None => read.push(at),
+            }
         }
-        self.0.rows.iter().filter(|(_, row)| same_row(row, key)).map(|(number, _)| Slot(*number)).collect()
+        let mut found: Vec<(Slot, usize)> = Vec::with_capacity(wanted.len());
+        if let Some(index) = self.0.index.get().filter(|_| !wanted.is_empty()) {
+            wanted.sort_unstable();
+            let mut under: Vec<(u64, usize)> = Vec::with_capacity(wanted.len());
+            for (key, at) in wanted {
+                Self::under(index, key, |number| {
+                    under.push((number, at));
+                    true
+                });
+            }
+            under.sort_unstable();
+            found.extend(
+                under.into_iter().filter(|(number, at)| self.answers(*number, &keys[*at])).map(|(n, at)| (Slot(n), at)),
+            );
+        }
+        if !read.is_empty() {
+            let indexed = !found.is_empty();
+            for (number, row) in &self.0.rows {
+                found.extend(read.iter().filter(|at| same_row(row, &keys[**at])).map(|at| (Slot(*number), *at)));
+            }
+            if indexed {
+                found.sort_unstable();
+            }
+        }
+        found
     }
 
     /// The row in a slot.
@@ -857,16 +953,12 @@ impl List {
     /// read in each order, as before. Where no index of a field or of an order was made of the list, a list nothing
     /// else holds is changed where it is, and of one that is shared the rows are put in a copy of its own that shares
     /// with it what holds none of them, so a node of the list is made again once however many of its rows change, as
-    /// when what a log holds of people is sealed or opened, or a person is forgotten; with one of those indexes each
-    /// row costs its path, as it does replaced alone.
+    /// when what a log holds of people is sealed or opened; with one of those indexes each row costs its path, as it
+    /// does replaced alone. Rows changed by a rule where they are, as when a person is forgotten, go through `change`,
+    /// which carries those indexes too.
     #[must_use]
     pub fn set_each(self, changed: Vec<(Slot, Value)>) -> List {
-        let made = |lock: Option<bool>| lock.unwrap_or(false);
-        let by_field =
-            made(self.0.fields.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()));
-        let in_order =
-            made(self.0.orders.get().map(|by| !by.lock().unwrap_or_else(PoisonError::into_inner).is_empty()));
-        if by_field || in_order {
+        if self.0.indexed_beside() {
             return changed.into_iter().fold(self, |list, (slot, value)| list.set(slot, value));
         }
         let (mut rows, mut index, walked) = match Arc::try_unwrap(self.0) {
@@ -882,6 +974,60 @@ impl List {
         let list = List::with_indexes(rows, index, None, None);
         list.0.walked.store(walked, Ordering::Relaxed);
         list
+    }
+    /// The rows in these slots changed by a rule, or every row when no slots are given: each row `rule` gives another
+    /// for becomes that other, and so does each value in a row, however deep (`Value::change_all`): whether one
+    /// changed. The slots are given in their order and each once, and the list is gone down once for them all: no
+    /// other row is read, and a slot with no row is passed over. The rows of a list nothing else holds are changed
+    /// where they are, and of one something else holds too, which keeps what it had, the nodes a row changes in are
+    /// made again and the others stay shared. A row found by another key once it is changed is found by it, and
+    /// the indexes of the fields and of the orders the list was asked by are carried for each row that changed, as
+    /// `set` carries them for one: a row ranked where it was leaves an order as it is.
+    pub fn change(&mut self, slots: Option<&[Slot]>, rule: &impl Fn(&Value) -> Option<Value>) -> bool {
+        let numbers: Option<Vec<u64>> = slots.map(|slots| slots.iter().map(|slot| slot.0).collect());
+        let (keyed, beside) = (self.0.index.get().is_some(), self.0.indexed_beside());
+        let mut rows = Rows { rule, keyed, moved: Vec::new(), beside, changed: Vec::new() };
+        let rekeyed = |index: &Index, moved: Vec<(u64, Option<RowKey>, Option<RowKey>)>| {
+            moved.into_iter().fold(index.clone(), |index, (number, gone, came)| moved_key(&index, number, gone, came))
+        };
+        let carry = |fields: Option<&mut Fields>, orders: Option<&mut Vec<OrderIndex>>, rows: &Rows<_>| {
+            let (mut fields, mut orders) = (fields, orders);
+            for (number, was, now) in &rows.changed {
+                if let Some(fields) = fields.as_deref_mut() {
+                    carry_fields(fields, *number, Some(was), Some(now));
+                }
+                if let Some(orders) = orders.as_deref_mut() {
+                    carry_orders(orders, *number, Some(was), Some(now));
+                }
+            }
+        };
+        if let Some(own) = Arc::get_mut(&mut self.0) {
+            let any = own.rows.change(numbers.as_deref(), &mut rows);
+            let fields = own.fields.get_mut().map(|fields| fields.get_mut().unwrap_or_else(PoisonError::into_inner));
+            let orders = own.orders.get_mut().map(|orders| orders.get_mut().unwrap_or_else(PoisonError::into_inner));
+            carry(fields, orders, &rows);
+            if !rows.moved.is_empty()
+                && let Some(index) = own.index.get_mut()
+            {
+                *index = rekeyed(index, rows.moved);
+            }
+            return any;
+        }
+        let mut made = self.0.rows.clone();
+        let any = made.change(numbers.as_deref(), &mut rows);
+        if any {
+            let walked = self.0.walked.load(Ordering::Relaxed);
+            let fields = self.0.fields.get().map(|fields| fields.lock().unwrap_or_else(PoisonError::into_inner));
+            let orders = self.0.orders.get().map(|orders| orders.lock().unwrap_or_else(PoisonError::into_inner));
+            // An index of a field or of an order that was asked for and holds nothing is not carried.
+            let mut fields = fields.map(|held| held.clone()).filter(|fields| !fields.is_empty());
+            let mut orders = orders.map(|held| held.clone()).filter(|orders| !orders.is_empty());
+            carry(fields.as_mut(), orders.as_mut(), &rows);
+            let index = self.0.index.get().map(|index| rekeyed(index, rows.moved));
+            *self = List::with_indexes(made, index, fields, orders);
+            self.0.walked.store(walked, Ordering::Relaxed);
+        }
+        any
     }
 
     /// This list with the value at a place replaced, where it has one: one nothing else holds, and that no index was made
@@ -1265,26 +1411,172 @@ mod tests {
         }
     }
 
+    // Every row of a list that answers to a key.
+    fn answering(list: &List, key: &Value) -> Vec<Slot> {
+        list.find_each(std::slice::from_ref(key)).into_iter().map(|(slot, _)| slot).collect()
+    }
+
+    // A list of 500 rows. One no index was made of, as a list read from bytes is; one asked for a row by its key alone,
+    // as most lists of a state are, which has the index of its keys; and one asked by a field and in an order too,
+    // which has an index of each.
+    fn made((keyed, indexed): (bool, bool)) -> List {
+        let list: List = (0..500).map(|n| row(n, n % 7)).collect();
+        if keyed {
+            assert!(list.find(&Value::Int(3)).is_some() && list.find(&Value::Int(4)).is_some());
+        }
+        if indexed {
+            assert_eq!(list.found("n", &Value::Int(3)).rows.len(), 71);
+            assert_eq!(list.in_order("n", &[], false, 0, 2).len(), 2);
+        }
+        assert_eq!(list.0.index.get().is_some(), keyed);
+        assert_eq!((list.0.fields.get().is_some(), list.0.orders.get().is_some()), (indexed, indexed));
+        list
+    }
+
+    // Rows changed where they are are the rows replaced one by one: in their slots, found by their keys and by a
+    // field, whichever indexes were made of the list, whether all of them change, some, one, or none. Each row asked
+    // for is changed once. A list something else holds keeps what it had, and the one changed shares with it what no
+    // changed row is in. A list nothing else holds is changed in its own memory, whichever indexes were made of it.
+    // A row changed to another key is found by it, and no more by the one it had.
+    #[test]
+    fn rows_changed_where_they_are_are_the_rows_replaced_one_by_one() {
+        let id = |row: &Value| match row.field("id") {
+            Some(Value::Int(id)) => *id,
+            _ => panic!("a row"),
+        };
+        let place = |list: &List, run: usize| list.runs().nth(run).map(<[Value]>::as_ptr);
+        for kind in [(false, false), (true, false), (true, true)] {
+            let (keyed, indexed) = kind;
+            let before = made(kind).to_vec();
+            for step in [1, 3, 100, 499, 1_000] {
+                let asked = |row: &Value| matches!(row, Value::Rec(_)) && id(row) % step == step - 1;
+                let count = before.iter().filter(|row| asked(row)).count();
+                let mut list = made(kind);
+                let other = list.clone();
+                let mut one_by_one = list.clone();
+                for (at, held) in before.iter().enumerate().filter(|(_, row)| asked(row)) {
+                    one_by_one = one_by_one.set(one_by_one.slot_at(at).expect("a slot"), row(id(held), 9));
+                }
+                assert_eq!(
+                    list.change(None, &|held| asked(held).then(|| row(id(held), 9))),
+                    count > 0,
+                    "one in {step}"
+                );
+                assert_eq!(list, one_by_one);
+                assert_eq!(other.to_vec(), before);
+                assert_eq!(list.changes_from(&other, 500).map(|rows| rows.len()), Some(count));
+                assert_eq!(list.0.index.get().is_some(), keyed);
+                assert_eq!((list.0.fields.get().is_some(), list.0.orders.get().is_some()), (indexed, indexed));
+                assert_eq!(list.found("n", &Value::Int(9)).rows.len(), count);
+                assert_eq!(list.in_order("n", &[], true, 0, 500), one_by_one.in_order("n", &[], true, 0, 500));
+                for at in [0, 1, 250, 499] {
+                    assert_eq!(list.slot_at(at), other.slot_at(at));
+                    let key = Value::Int(i64::try_from(at).expect("a number"));
+                    assert_eq!(list.find(&key), other.find(&key));
+                }
+                // The first rows are in a node of their own: made again when one of them changed, and shared if not.
+                let first = before.iter().take(8).any(asked);
+                assert_eq!(place(&list, 0) == place(&other, 0), !first, "one in {step}");
+                // The same rows by their slots, and a rule that changes every row it is given: no other row is
+                // given to it. A slot whose row is gone is passed over.
+                let every = |held: &Value| matches!(held, Value::Rec(_)).then(|| row(id(held), 9));
+                let mut named = made(kind);
+                let was = place(&named, 0);
+                let slots: Vec<Slot> = named.rows().filter(|(_, row)| asked(row)).map(|(slot, _)| slot).collect();
+                assert_eq!(named.change(Some(&slots), &every), count > 0, "one in {step}");
+                assert_eq!(named, one_by_one);
+                assert_eq!(named.changes_from(&other, 500).map(|rows| rows.len()), Some(count));
+                assert_eq!(named.0.index.get().is_some(), keyed);
+                assert_eq!((named.0.fields.get().is_some(), named.0.orders.get().is_some()), (indexed, indexed));
+                assert_eq!(named.found("n", &Value::Int(9)).rows.len(), count);
+                assert_eq!(named.in_order("n", &[], true, 0, 500), one_by_one.in_order("n", &[], true, 0, 500));
+                // Nothing else holds it: its rows change in their own memory, whichever indexes were made of it.
+                assert_eq!(place(&named, 0), was, "one in {step}");
+                if let Some(gone) = slots.first() {
+                    let mut without = made(kind).remove(*gone);
+                    assert_eq!(without.change(Some(&slots), &every), count > 1, "one in {step}");
+                    assert_eq!(without, one_by_one.remove(*gone));
+                }
+            }
+            // Its own memory, when nothing else holds the list.
+            let mut alone = made(kind);
+            let (was, slot) = (place(&alone, 0), alone.slot_at(7).expect("a slot"));
+            let of = |asked: i64, next: i64| {
+                move |held: &Value| (matches!(held, Value::Rec(_)) && id(held) == asked).then(|| row(next, 5))
+            };
+            assert!(alone.change(None, &of(7, 7)));
+            assert_eq!((place(&alone, 0), alone.0.index.get().is_some()), (was, keyed));
+            assert_eq!((alone.0.fields.get().is_some(), alone.0.orders.get().is_some()), (indexed, indexed));
+            // The row left the rows its field was found with, and is one of those it is found with now.
+            let with = |n: i64| alone.found("n", &Value::Int(n)).rows.len();
+            assert_eq!((with(0), with(5)), (71, 72));
+            assert_eq!((alone.len(), alone.get(7), alone.get(8)), (500, Some(&row(7, 5)), Some(&before[8])));
+            assert_eq!(alone.find(&Value::Int(7)), Some(slot));
+            assert!(!alone.change(None, &of(900, 900)));
+            assert_eq!(place(&alone, 0), was);
+            // Another key, in a list of its own and then in one something else holds.
+            assert!(alone.change(None, &of(7, 900)));
+            assert_eq!((alone.find(&Value::Int(7)), alone.find(&Value::Int(900))), (None, Some(slot)));
+            let other = alone.clone();
+            assert!(alone.change(None, &of(900, 7)));
+            assert_eq!((alone.find(&Value::Int(7)), alone.find(&Value::Int(900))), (Some(slot), None));
+            assert_eq!((other.find(&Value::Int(7)), other.find(&Value::Int(900))), (None, Some(slot)));
+            // A value in a row that the row is found by: once it is changed, the row is found by the one it has.
+            let inside = |was: i64, now: i64| move |held: &Value| (*held == Value::Int(was)).then_some(Value::Int(now));
+            let slot = alone.slot_at(250).expect("a slot");
+            assert!(alone.change(None, &inside(250, 901)));
+            assert_eq!((alone.find(&Value::Int(250)), alone.find(&Value::Int(901))), (None, Some(slot)));
+            let other = alone.clone();
+            assert!(alone.change(None, &inside(901, 250)));
+            assert_eq!((alone.find(&Value::Int(250)), alone.find(&Value::Int(901))), (Some(slot), None));
+            assert_eq!((other.find(&Value::Int(250)), other.find(&Value::Int(901))), (None, Some(slot)));
+        }
+    }
+
+    // Keys found together are the keys found one by one: every row that answers to one of them, with which of them
+    // it answers to, the rows in their order, whatever order the keys are given in. A key given twice is answered
+    // twice, and one no row has, by none. So it is in a long list, through the index of its keys, and in a short one,
+    // which has none; and for a key that is no one key, as a whole row is, which is found by reading the rows.
+    #[test]
+    fn keys_found_together_are_the_keys_found_one_by_one() {
+        for long in [false, true] {
+            let count = if long { 300 } else { 20 };
+            let ending = count - 1;
+            let mut rows: Vec<Value> = (0..count).map(|n| row(n, n % 7)).collect();
+            // Two more rows answer to 7, one of them by being it; and a row answers to a text.
+            rows.extend([row(7, 1), Value::Int(7), row(12, 3)]);
+            rows.push(Value::Rec(Rec::sorted(vec![("id".into(), Value::text("seven")), ("n".into(), Value::Int(0))])));
+            let list: List = rows.into_iter().collect();
+            assert_eq!(list.len() < super::SMALL, !long);
+            let int = Value::Int;
+            let sets: [Vec<Value>; 5] = [
+                vec![int(ending), int(7), int(900), int(12), int(7), Value::text("seven"), Value::text("7")],
+                vec![row(5, 5), int(ending), Value::None, row(7, 1), int(0)],
+                (0..=ending).rev().map(int).collect(),
+                vec![row(5, 5), Value::List(List::default())],
+                Vec::new(),
+            ];
+            for keys in &sets {
+                let mut one_by_one: Vec<(Slot, usize)> = Vec::new();
+                for (at, key) in keys.iter().enumerate() {
+                    one_by_one.extend(list.rows().filter(|(_, row)| same_row(row, key)).map(|(slot, _)| (slot, at)));
+                }
+                one_by_one.sort_unstable();
+                assert_eq!(list.find_each(keys), one_by_one, "{long}, {keys:?}");
+            }
+            // Three rows answer to 7 and two to 12, each for each time the key is given; none to what no row is.
+            let found = list.find_each(&sets[0]);
+            let count = |at: usize| found.iter().filter(|(_, of)| *of == at).count();
+            assert_eq!([0, 1, 2, 3, 4, 5, 6].map(count), [1, 3, 0, 2, 3, 1, 0]);
+            // A long list asked for keys makes its index at once, as one a write asks does.
+            assert_eq!(list.0.index.get().is_some(), long);
+        }
+    }
+
     // Rows replaced together are in their slots, found by their keys and by a field, and leave the list they were
     // replaced in as it was, whether few of them change or most.
     #[test]
     fn rows_replaced_together_are_the_rows_replaced_one_by_one() {
-        // One no index was made of, as a list read from bytes is; one asked for a row by its key alone, as most lists of
-        // a state are, which has the index of its keys; and one asked by a field and in an order too, which has an
-        // index of each.
-        let made = |(keyed, indexed): (bool, bool)| {
-            let list: List = (0..500).map(|n| row(n, n % 7)).collect();
-            if keyed {
-                assert!(list.find(&Value::Int(3)).is_some() && list.find(&Value::Int(4)).is_some());
-            }
-            if indexed {
-                assert_eq!(list.found("n", &Value::Int(3)).rows.len(), 71);
-                assert_eq!(list.in_order("n", &[], false, 0, 2).len(), 2);
-            }
-            assert_eq!(list.0.index.get().is_some(), keyed);
-            assert_eq!((list.0.fields.get().is_some(), list.0.orders.get().is_some()), (indexed, indexed));
-            list
-        };
         for kind in [(false, false), (true, false), (true, true)] {
             let (keyed, indexed) = kind;
             let before = made(kind).to_vec();
@@ -1334,7 +1626,7 @@ mod tests {
                 let together = list.clone().set_each(twice);
                 assert!((0..many).all(|at| together.to_vec()[at] == row(0, 2)));
                 assert_eq!(together.to_vec()[many..], before[many..]);
-                assert_eq!(together.find_all(&Value::Int(0)).len(), many);
+                assert_eq!(answering(&together, &Value::Int(0)).len(), many);
                 assert!(together.find(&Value::Int(1)).is_none() && together.find(&Value::Int(499)).is_some());
             }
             assert_eq!(list.to_vec(), before);
@@ -1397,7 +1689,7 @@ mod tests {
             let place = model.iter().position(|row| same_row(row, &key));
             assert_eq!(found.map(|slot| list.place(slot)), place, "step {step}");
             // Those of one key are found together, and none of the others is read once there is an index.
-            let all: Vec<usize> = list.find_all(&key).into_iter().map(|slot| list.place(slot)).collect();
+            let all: Vec<usize> = answering(&list, &key).into_iter().map(|slot| list.place(slot)).collect();
             let scan = model.iter().enumerate().filter(|(_, row)| same_row(row, &key)).map(|(at, _)| at);
             assert!(all.iter().copied().eq(scan), "step {step}");
             assert_eq!(list.look_for(&key), (found, 0), "step {step}");
@@ -1665,7 +1957,7 @@ mod tests {
         for at in (0..held.len()).step_by(17) {
             let slot = list.slot_at(at).expect("a slot");
             assert_eq!((list.place(slot), list.row(slot)), (at, again.get(at)));
-            assert_eq!(list.find_all(&held[at]).first().copied(), again.find(&held[at]).map(|_| slot));
+            assert_eq!(answering(&list, &held[at]).first().copied(), again.find(&held[at]).map(|_| slot));
         }
     }
 

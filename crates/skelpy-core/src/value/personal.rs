@@ -1,6 +1,7 @@
 //! A person's values: marked with whose they are as the state keeps them, cleared at the end of their day or by
 //! `forget`, found by their person wherever they are, and sealed for a window that is not theirs.
 
+use super::list::{List, Slot};
 use super::{Personal, Rec, Value};
 use crate::map::Map;
 use std::sync::Arc;
@@ -215,32 +216,47 @@ pub fn day_after(now: i64, keep: i64) -> i64 {
     (now + keep + DAY - 1).div_euclid(DAY) * DAY
 }
 
-/// The value with each person's value whose day has ended by `now` forgotten.
+/// Each person's value whose day has ended by `now` forgotten, in a value and in what it holds, where it is
+/// (`forgetting`).
+pub fn clear_ended(value: &mut Value, now: i64) {
+    value.change_all(&forgetting(|personal| ended(personal, now)));
+}
+
+/// The value made of one with each person's value whose day has ended by `now` forgotten, and none when it holds no
+/// such value (`forgetting`).
 #[must_use]
-pub fn clear_ended(value: Value, now: i64) -> Value {
-    ended(&value, now).unwrap_or(value)
+pub fn ended_cleared(value: &Value, now: i64) -> Option<Value> {
+    value.made_all(&forgetting(|personal| ended(personal, now)))
 }
 
-fn ended(value: &Value, now: i64) -> Option<Value> {
-    match value {
-        Value::Personal(personal) if personal.until.is_some_and(|day| day <= now) => Some(Value::Forgotten),
-        other => other.map_changed(&mut |child| ended(child, now)),
-    }
+fn ended(personal: &Personal, now: i64) -> bool {
+    personal.until.is_some_and(|day| day <= now)
 }
 
-/// The value with each of a person's values forgotten.
+/// Each of a person's values forgotten, in a value and in what it holds, where it is (`forgetting`).
+pub fn redact(value: &mut Value, person: &Value) {
+    value.change_all(&forgetting(|personal| is_of(&personal.subject, person)));
+}
+
+/// The rows of a list in these slots cleared of a person as `redact` clears a value, the slots in their order and
+/// each once: no other row of the list is read (`List::change`).
+pub fn redact_at(list: &mut List, slots: &[Slot], person: &Value) {
+    list.change(Some(slots), &forgetting(|personal| is_of(&personal.subject, person)));
+}
+
+/// The value made of one with each of a person's values forgotten, and none when it holds nothing of theirs
+/// (`forgetting`).
 #[must_use]
-pub fn redact(value: Value, person: &Value) -> Value {
-    redacted(&value, person).unwrap_or(value)
+pub fn redacted(value: &Value, person: &Value) -> Option<Value> {
+    value.made_all(&forgetting(|personal| is_of(&personal.subject, person)))
 }
 
-fn redacted(value: &Value, person: &Value) -> Option<Value> {
-    match value {
-        Value::Personal(personal) if is_of(&personal.subject, person) => Some(Value::Forgotten),
-        // What holds no other value, as most of what a row holds, is nobody's.
-        Value::Id(_) | Value::Int(_) | Value::Text(_) | Value::Bool(_) | Value::None | Value::Time(_) => None,
-        other => other.map_changed(&mut |child| redacted(child, person)),
-    }
+// What puts `forgotten` in the place of each person's value `gone` names: the rule a value is changed by where it is
+// (`Value::change_all`) or another is made of it by (`Value::made_all`). Either reads the value once. What nothing
+// else holds is changed in its own memory, and what something else holds too is made again only where one of those
+// values is in it, so clearing one person from many rows copies the rows that are theirs, and no other.
+fn forgetting(gone: impl Fn(&Personal) -> bool) -> impl Fn(&Value) -> Option<Value> {
+    move |held| matches!(held, Value::Personal(personal) if gone(personal)).then_some(Value::Forgotten)
 }
 
 /// The people whose values a value holds, each once, in the order they are first found.
@@ -521,10 +537,158 @@ mod tests {
         );
         // Sealed again, it keeps its day.
         assert_eq!(seal_value(sealed.clone(), &marks, Some(now + DAY)), sealed);
-        assert_eq!(clear_ended(sealed.clone(), 5 * DAY).items()[0].field("text"), Some(&Value::Forgotten));
+        let mut cleared = sealed.clone();
+        clear_ended(&mut cleared, 5 * DAY - 1);
+        assert_eq!(cleared, sealed, "its day has not ended");
+        clear_ended(&mut cleared, 5 * DAY);
+        assert_eq!(cleared.items()[0].field("text"), Some(&Value::Forgotten));
         assert_eq!(subjects(&sealed), vec![Value::Id(ANNA)]);
-        assert_eq!(redact(sealed.clone(), &Value::Id(BRUNO)), sealed);
-        assert_eq!(redact(sealed, &Value::Id(ANNA)).items()[0].field("text"), Some(&Value::Forgotten));
+        let mut without = sealed.clone();
+        redact(&mut without, &Value::Id(BRUNO));
+        assert_eq!(without, sealed);
+        redact(&mut without, &Value::Id(ANNA));
+        assert_eq!(without.items()[0].field("text"), Some(&Value::Forgotten));
+        assert_eq!(sealed.items()[0].field("text"), Some(text), "what another holds is as it was");
+    }
+
+    // A person's values are cleared wherever a value holds them, in a list, a record, a tuple, a map, a tag, `some`,
+    // `ok`, `err`, and under another person's value, one in another, and nothing else changes. What
+    // something else holds too keeps what it had. What nothing else holds is cleared in its own memory, and of what
+    // is made again the parts nothing was cleared in are shared still.
+    #[test]
+    fn a_person_is_cleared_from_every_kind_of_value_where_it_is_and_what_others_hold_stays() {
+        use crate::value::Held;
+        use crate::value::key::{Key, map_of};
+        type Holder = Box<dyn Fn(Value) -> Value>;
+        fn of(person: [u8; 16], value: Value) -> Value {
+            Value::Personal(Arc::new(Personal { subject: Value::Id(person), value, until: None, readers: Vec::new() }))
+        }
+        fn rec(fields: Vec<(&str, Value)>) -> Value {
+            Value::Rec(Rec::named(fields))
+        }
+        let key = |value: Value| Key::of(value).expect("a key");
+        let holders: Vec<(&str, Holder)> = vec![
+            ("a list", Box::new(|held| Value::List(vec![Value::Int(1), held, Value::Int(3)].into()))),
+            ("a record", Box::new(|held| rec(vec![("a", Value::Int(1)), ("b", held), ("c", Value::text("c"))]))),
+            ("a tuple", Box::new(|held| Value::Tuple(vec![Value::Int(1), held].into()))),
+            ("a map", Box::new(move |held| Value::Map(map_of(vec![(key(Value::Int(1)), held)])))),
+            ("a tag", Box::new(|held| Value::Held(Held::new("Kept".into(), vec![Value::Int(1), held].into_iter())))),
+            ("some", Box::new(|held| Value::Some(Arc::new(held)))),
+            ("ok", Box::new(|held| Value::Ok(Arc::new(held)))),
+            ("err", Box::new(|held| Value::Err(Arc::new(held)))),
+            ("another's", Box::new(|held| of(BRUNO, held))),
+        ];
+        let (hers, his) = (|| of(ANNA, Value::text("hers")), || of(BRUNO, Value::text("his")));
+        for (outer, outside) in &holders {
+            for (inner, inside) in &holders {
+                let with = |held: Value| outside(Value::List(vec![inside(held), inside(his())].into()));
+                let mut value = with(hers());
+                let other = value.clone();
+                redact(&mut value, &Value::Id(ANNA));
+                assert_eq!(value, with(Value::Forgotten), "{inner} in a list in {outer}");
+                assert_eq!(other, with(hers()), "{inner} in a list in {outer}, held by another");
+                let mut alone = with(hers());
+                redact(&mut alone, &Value::Id(ANNA));
+                assert_eq!(alone, with(Value::Forgotten), "{inner} in a list in {outer}, held by nothing else");
+                redact(&mut alone, &Value::Id([7; 16]));
+                assert_eq!(alone, with(Value::Forgotten), "nobody's, and nothing changes");
+            }
+        }
+        // Her value itself, and one that is of two people.
+        let mut value = hers();
+        redact(&mut value, &Value::Id(ANNA));
+        assert_eq!(value, Value::Forgotten);
+        let both = Value::List(vec![Value::Id(ANNA), Value::Id(BRUNO)].into());
+        let mut shared = Value::Personal(Arc::new(Personal {
+            subject: both,
+            value: Value::text("theirs"),
+            until: None,
+            readers: Vec::new(),
+        }));
+        redact(&mut shared, &Value::Id(BRUNO));
+        assert_eq!(shared, Value::Forgotten);
+        // In its own memory: the records of a value nothing else holds are the ones they were.
+        let addr = |value: Option<&Value>| match value {
+            Some(Value::Rec(rec)) => rec.addr(),
+            other => panic!("{other:?}"),
+        };
+        let rows = |value: &Value| value.field("rows").expect("the rows").items().to_vec();
+        let whole = || {
+            let row = |held: Value| rec(vec![("id", Value::Int(1)), ("text", held)]);
+            rec(vec![
+                ("kept", rec(vec![("n", Value::Int(1))])),
+                ("rows", Value::List(vec![row(hers()), row(his())].into())),
+            ])
+        };
+        let mut alone = whole();
+        let were = (addr(Some(&alone)), addr(alone.field("kept")), addr(rows(&alone).first()));
+        redact(&mut alone, &Value::Id(ANNA));
+        assert_eq!((addr(Some(&alone)), addr(alone.field("kept")), addr(rows(&alone).first())), were);
+        assert_eq!(rows(&alone)[0].field("text"), Some(&Value::Forgotten));
+        // Held by another: made again down to the row that is cleared, and what nothing was cleared in is shared.
+        let mut value = whole();
+        let other = value.clone();
+        redact(&mut value, &Value::Id(ANNA));
+        assert_eq!(
+            (rows(&value)[0].field("text"), rows(&other)[0].field("text")),
+            (Some(&Value::Forgotten), Some(&hers()))
+        );
+        assert_ne!(addr(Some(&value)), addr(Some(&other)));
+        assert_ne!(addr(rows(&value).first()), addr(rows(&other).first()));
+        assert_eq!(addr(value.field("kept")), addr(other.field("kept")));
+        assert_eq!(addr(rows(&value).get(1)), addr(rows(&other).get(1)));
+    }
+
+    // The rows in the slots given are cleared of a person as the whole list would be, and no other row is read: a row
+    // of theirs in a slot that is not given keeps what it had, and a row in a slot given that holds nothing of theirs
+    // is the row it was. A list nothing else holds is cleared in its own memory, and one that is held too is made
+    // again with the rows nothing was cleared in shared.
+    #[test]
+    fn the_rows_in_the_slots_given_are_cleared_of_a_person_and_no_other_row_is_read() {
+        fn of(person: [u8; 16], text: &str) -> Value {
+            let (subject, value) = (Value::Id(person), Value::text(text));
+            Value::Personal(Arc::new(Personal { subject, value, until: None, readers: Vec::new() }))
+        }
+        let held = |n: i64| match n % 10 {
+            3 => of(ANNA, "hers"),
+            4 => of(BRUNO, "his"),
+            _ => Value::text("plain"),
+        };
+        let row = |n: i64, held: Value| Value::Rec(Rec::named(vec![("id", Value::Int(n)), ("text", held)]));
+        let made = || -> List { (0..200).map(|n| row(n, held(n))).collect() };
+        let addrs = |list: &List| -> Vec<usize> {
+            let addr = |row: &Value| match row {
+                Value::Rec(rec) => rec.addr(),
+                other => panic!("{other:?}"),
+            };
+            list.iter().map(addr).collect()
+        };
+        // Every row of hers but the last, one of his and one of nobody's.
+        let given = |n: &i64| (n % 10 == 3 && *n != 193) || [0, 4].contains(n);
+        let slots = |list: &List| -> Vec<Slot> {
+            (0..200)
+                .filter(given)
+                .map(|n| list.slot_at(usize::try_from(n).expect("a place")).expect("a slot"))
+                .collect()
+        };
+        let cleared = |n: i64| if n % 10 == 3 && n != 193 { Value::Forgotten } else { held(n) };
+        let after: List = (0..200).map(|n| row(n, cleared(n))).collect();
+        let mut alone = made();
+        let (were, at) = (addrs(&alone), slots(&alone));
+        redact_at(&mut alone, &at, &Value::Id(ANNA));
+        assert_eq!((&alone, addrs(&alone)), (&after, were));
+        // Held by another too: that one keeps what it had, and shares each row nothing was cleared in.
+        let mut list = made();
+        let (other, at) = (list.clone(), slots(&list));
+        redact_at(&mut list, &at, &Value::Id(ANNA));
+        assert_eq!((&list, &other), (&after, &made()));
+        for (n, (now, was)) in addrs(&list).into_iter().zip(addrs(&other)).enumerate() {
+            assert_eq!(now == was, n % 10 != 3 || n == 193, "row {n}");
+        }
+        // No slot, and nobody the rows hold anything of: the list it was.
+        redact_at(&mut list, &[], &Value::Id(BRUNO));
+        redact_at(&mut list, &at, &Value::Id([7; 16]));
+        assert_eq!(list, after);
     }
 
     #[test]

@@ -494,3 +494,61 @@ fn what_a_test_starts_from_is_there_after_a_stop_of_the_server() {
         "#,
     );
 }
+
+const LOCKERS: &str = "record Locker { id: Id, owner: Id, label: Text, personal code of owner: Text }
+view Door(Locker) { allow anyone id label code }
+shared lockers: List[Locker] = []
+export shared taken = 0
+export flow doors(lockers) as Door limit 9 sort label
+effect take(owner: Id, label: Text, code: Text) {
+  allow anyone
+  let id = Id.new()
+  lockers[id] <- Locker { id: id, owner: owner, label: label, code: code }
+  taken <- taken + 1
+}
+effect leave() {
+  allow anyone
+  forget caller
+}
+";
+
+// A forget another node asked for is an event of the clock here. Under `skelpy dev` the patch of it says its name, what
+// it changed and what its event costs, and no cause: not the effect before it, nor the person who called that one, nor
+// what that one wrote over.
+#[test]
+fn a_forget_another_node_asked_for_says_no_cause_of_the_effect_before_it() {
+    let home = "<skelpy setup screen home>\n  import app\n</skelpy>\n<template>\n  <main><p>{app.taken}</p><i s-for=\"d in app.doors key d.id\">{d.label} {d.code}</i></main>\n</template>\n";
+    let (mut a, b) = two_nodes("node-forget-cause", LOCKERS, &[("Home.skyview", home)]);
+    a.session("dora", None);
+    let away = a.route_of("take", "dora", &[Value::None, Value::text(""), Value::text("")], None).is_some();
+    let (mut holder, mut other) = if away { (b, a) } else { (a, b) };
+    holder.dev.causes = true;
+    let anna = other.session("anna", None);
+    holder.session("bruno", None);
+    holder.snapshot("bruno", true).expect("the screen");
+    let text = |word: &str| Value::text(word);
+    // What a patch says of the change it comes from, and the code of the one locker as this window is sent it.
+    let said = |patch: &Value| -> ([Vec<String>; 3], i64, Option<Value>) {
+        let texts = |of: &str| patch.field(of).unwrap().items().iter().map(Value::show).collect();
+        let Some(Value::Int(bytes)) = patch.field("bytes") else { panic!("{patch:?}") };
+        let doors = patch.field("changed").unwrap().field("doors").unwrap().field("upsert").unwrap();
+        (
+            ["effects", "fields", "flows"].map(texts),
+            *bytes,
+            doors.items().get(0).and_then(|door| door.field("code")).cloned(),
+        )
+    };
+    let names = |of: [&[&str]; 3]| of.map(|names| names.iter().map(|name| (*name).to_string()).collect::<Vec<_>>());
+    assert!(holder.call("take", "bruno", vec![anna, text("north"), text("4471")], None).ok());
+    let told = holder.snapshot("bruno", false).expect("a patch");
+    let (of_take, cost, code) = said(&told);
+    assert_eq!((of_take, code), (names([&["take"], &["taken"], &["doors"]]), Some(Value::Sealed)));
+    let cause = told.field("cause").expect("a person called it");
+    assert_eq!((cause.field("by"), cause.field("changes").unwrap().items().len()), (Some(&text("you")), 1));
+    assert!(other.call("leave", "anna", Vec::new(), None).ok());
+    assert_eq!(handed(&mut other, &mut holder), "done");
+    let told = holder.snapshot("bruno", false).expect("a patch");
+    let (of_forget, its_cost, code) = said(&told);
+    assert_eq!((of_forget, code), (names([&["forget"], &[], &["doors"]]), Some(Value::Forgotten)));
+    assert!(told.field("cause").is_none() && its_cost < cost, "{told:?}");
+}

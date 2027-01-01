@@ -132,12 +132,10 @@ impl Outbox {
     }
 
     /// What a message carries changed where it waits, as a forget clears it: its key, its times, and who sent it stay.
-    pub fn change_args(&mut self, id: JobId, change: &mut impl FnMut(&Value) -> Value) {
+    pub fn change_args(&mut self, id: JobId, change: &mut impl FnMut(&mut Value)) {
         let Some(job) = self.jobs.get_mut(&id) else { return };
         take(&mut self.calls, &call_hash(&job.name, &job.args), id);
-        for arg in job.args.iter_mut().chain(&mut job.else_args).chain(&mut job.then_args) {
-            *arg = change(arg);
-        }
+        job.args.iter_mut().chain(&mut job.else_args).chain(&mut job.then_args).for_each(change);
         put(&mut self.calls, call_hash(&job.name, &job.args), id);
     }
 

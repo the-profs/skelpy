@@ -9,7 +9,7 @@ use super::{Outcome, Thrown, World};
 use skelpy_core::log::event::{Event, PendingJob, logged_write, ran_mark, record};
 use skelpy_core::log::items::is_item_patch;
 use skelpy_core::log::jobs::JobId;
-use skelpy_core::value::personal::{clear_ended, redact};
+use skelpy_core::value::personal::{ended_cleared, redact};
 use skelpy_core::value::time::write_duration;
 use skelpy_core::value::{Rec, Value};
 use skelpy_core::zones::{Zone, next_at};
@@ -59,7 +59,7 @@ impl EveryRun {
     pub(crate) fn redact(&mut self, people: &[Value]) {
         for person in people {
             for arg in &mut self.args {
-                *arg = redact(std::mem::take(arg), person);
+                redact(arg, person);
             }
         }
     }
@@ -543,10 +543,8 @@ impl World {
         let now = self.st.time;
         let mut after: Vec<(usize, Value)> = Vec::new();
         for (at, before) in self.st.shared.iter().enumerate() {
-            let ended = before
-                .any(&|item| matches!(item, Value::Personal(personal) if personal.until.is_some_and(|day| day <= now)));
-            if ended {
-                after.push((at, clear_ended(before.clone(), now)));
+            if let Some(cleared) = ended_cleared(before, now) {
+                after.push((at, cleared));
             }
         }
         if !after.is_empty() {
@@ -611,15 +609,7 @@ impl World {
         }
         self.st.log.push(event);
         self.note_event(Some(&rewritten));
-        let changed: Vec<(Arc<str>, Value)> =
-            rewritten.iter().map(|item| (self.c.shared[item.at].clone(), item.after.clone())).collect();
-        self.surf.last_changed = if self.carrying {
-            super::surface::merged(std::mem::take(&mut self.surf.last_changed), changed)
-        } else {
-            changed
-        };
-        self.surf.cause_caller = None;
-        self.surf.cause_before = Vec::new();
-        self.note_session(name);
+        let changed: Vec<Arc<str>> = rewritten.iter().map(|item| self.c.shared[item.at].clone()).collect();
+        self.note_clock_event(changed);
     }
 }

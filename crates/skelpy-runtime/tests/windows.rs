@@ -761,6 +761,123 @@ effect take(phone: Text) {
     assert!(!format!("{:?}", world.snapshot("bruno", true).unwrap()).contains("333"));
 }
 
+// Under `skelpy dev` a patch says what each value was before the change. Of a change that forgot a person, what it
+// says is cleared of them as the state is, for their own window too; and no value is kept to say it from where no
+// cause is said.
+#[test]
+fn what_a_change_wrote_over_is_cleared_of_the_people_it_forgot_and_kept_under_dev_alone() {
+    let app = "export record Boss { id: Id, name: Text, personal phone of id: Text }
+export shared boss: Option[Boss] = none
+export shared seats = 2
+effect take(phone: Text) {
+  allow anyone
+  boss <- some(Boss { id: caller, name: \"Anna\", phone: phone })
+}
+effect leave() {
+  allow anyone
+  boss <- none
+  seats <- seats + 1
+  forget caller
+}
+";
+    let body = "    <p>{if app.boss is some(one) { one.phone } else { \"none\" }} {app.seats}</p>\n";
+    let mut world = World::new(compiled("before", app, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.dev.causes = true;
+    for name in ["anna", "bruno"] {
+        world.session(name, None);
+        world.snapshot(name, true).unwrap();
+    }
+    // What a patch says each value was and is, by its name, and the patch as it is written.
+    let said = |world: &mut World, name: &str| -> (Vec<(String, Value, Value)>, String) {
+        let patch = world.snapshot(name, false).unwrap();
+        let changes = patch.field("cause").unwrap().field("changes").unwrap().items();
+        let of = |change: &Value, side: &str| change.field(side).unwrap().clone();
+        let each = changes.iter().map(|change| (field_text(change, "name"), of(change, "before"), of(change, "after")));
+        (each.collect(), format!("{patch:?}"))
+    };
+    let phone = |boss: &Value| match boss {
+        Value::Some(boss) => boss.field("phone").cloned(),
+        _ => None,
+    };
+    assert!(world.call("take", "anna", vec![Value::text("333-4455")], None).ok());
+    let (hers, _) = said(&mut world, "anna");
+    let [(name, Value::None, after)] = &hers[..] else { panic!("{hers:?}") };
+    assert_eq!((name.as_str(), phone(after).unwrap().reveal()), ("boss", &Value::text("333-4455")));
+    let (theirs, written) = said(&mut world, "bruno");
+    assert!(phone(&theirs[0].2) == Some(Value::Sealed) && !written.contains("333-4455"), "{written}");
+    // The change that forgets her wrote over her phone: it is said forgotten, to her window as to any other.
+    assert!(world.call("leave", "anna", Vec::new(), None).ok());
+    for window in ["anna", "bruno"] {
+        let (changes, written) = said(&mut world, window);
+        let [(boss, before, Value::None), (seats, Value::Int(2), Value::Int(3))] = &changes[..] else {
+            panic!("{window}: {changes:?}")
+        };
+        assert_eq!((boss.as_str(), seats.as_str()), ("boss", "seats"), "{window}");
+        assert_eq!(phone(before), Some(Value::Forgotten), "{window}");
+        assert!(!written.contains("333-4455"), "{window}: {written}");
+    }
+    // Where no cause is said, nothing is kept to say one from: a window told of a cause again is told of none of the
+    // values that change wrote over.
+    world.dev.causes = false;
+    assert!(world.call("take", "bruno", vec![Value::text("555-0101")], None).ok());
+    world.dev.causes = true;
+    assert_eq!(said(&mut world, "bruno").0, []);
+}
+
+// A forget clears a collection where it is: by then nothing holds its rows but the state, neither what the windows
+// were shown of them nor what is kept of the last change. So no row moves in memory, a person's own as little as the
+// others, whether the person's rows are found one by one or every row is looked at.
+#[test]
+fn a_forget_clears_the_rows_of_a_collection_where_they_are() {
+    let app = "record Note { id: Id, owner: Id, title: Text, personal body of owner: Text }
+view Line(Note) { allow anyone id title body }
+shared notes: List[Note] = []
+export flow lines(notes) as Line limit 9 sort title
+effect write(title: Text, body: Text) {
+  allow anyone
+  let id = Id.new()
+  notes[id] <- Note { id: id, owner: caller, title: title, body: body }
+}
+effect leave() {
+  allow anyone
+  forget caller
+}
+";
+    let body = "    <i s-for=\"n in app.lines key n.id\">{n.title} {n.body}</i>\n";
+    let mut world = World::new(compiled("in-place", app, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    let people = ["anna", "bruno", "carla"];
+    for name in people {
+        world.session(name, None);
+        world.snapshot(name, true).unwrap();
+    }
+    // Two rows of two hundred are the first person's, and half of the others the second's.
+    let of = |n: usize| if n == 50 || n == 150 { "anna" } else { people[1 + n % 2] };
+    for n in 0..200 {
+        assert!(world.call("write", of(n), vec![Value::text(format!("t{n:03}")), Value::text("a line")], None).ok());
+    }
+    for name in people {
+        world.snapshot(name, false).unwrap();
+    }
+    // Where each row is in memory, and how many rows hold a body that was forgotten.
+    let rows = |world: &World| -> (Vec<usize>, usize) {
+        let Some(Value::List(notes)) = world.read("notes") else { panic!("the notes") };
+        let each = notes.rows().map(|(_, row)| (std::ptr::from_ref(row) as usize, row.field("body").cloned()));
+        let (places, bodies): (Vec<usize>, Vec<Option<Value>>) = each.unzip();
+        (places, bodies.iter().filter(|body| **body == Some(Value::Forgotten)).count())
+    };
+    let (places, forgotten) = rows(&world);
+    assert_eq!((places.len(), forgotten), (200, 0));
+    assert!(world.call("leave", "anna", Vec::new(), None).ok());
+    assert_eq!(rows(&world), (places.clone(), 2));
+    for name in people {
+        world.snapshot(name, false).unwrap();
+    }
+    assert!(world.call("leave", "bruno", Vec::new(), None).ok());
+    assert_eq!(rows(&world), (places, 100));
+}
+
 // A person's name that reaches the team of their clinic sorts and filters the rows of a window whose view is the team's
 // alone, and is counted there: the window reads each name it is told of, and one of another clinic is told of no other.
 #[test]

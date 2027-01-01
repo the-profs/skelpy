@@ -4,7 +4,7 @@
 
 use super::queue::{self, Began, Need, Taken};
 use super::scope::Mode;
-use super::surface::{Changes, merged, put};
+use super::surface::{Changes, merged};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Steps, Tell, Thrown, Touched, Turn, World};
 use crate::outside::Fault;
 use skelpy_core::bounds::{GIVEN_BYTES_MOST, JOBS_ASKING_A_DATABASE, JOBS_ASKING_A_SERVICE, JOBS_ASKING_MOST};
@@ -339,12 +339,12 @@ pub(crate) struct Answers {
 }
 
 impl Answers {
-    /// The answers kept for the calls that made no event, which no event clears, each changed as what is a person's in it
-    /// is cleared.
-    pub(crate) fn change(&mut self, change: &impl Fn(&Value) -> Value) {
+    /// The answers kept for the calls that made no event, which no event clears, each changed where it is as what is a
+    /// person's in it is cleared.
+    pub(crate) fn change(&mut self, change: &mut impl FnMut(&mut Value)) {
         for (_, outcome) in self.memo.values_mut() {
             if let Outcome::Done(value) = outcome {
-                *value = change(value);
+                change(value);
             }
         }
     }
@@ -1169,8 +1169,7 @@ impl World {
     // unavailable.
     fn answered_before(&self, key: &str) -> Option<Outcome> {
         let seq = *self.answers.answered.get(key)?;
-        let at = self.st.log.binary_search_by_key(&seq, |event| event.seq).ok();
-        let result = match at {
+        let result = match self.st.event_at(seq) {
             Some(at) => Some(self.st.log[at].result.clone()),
             None => self.stored_result(seq),
         };
@@ -1766,7 +1765,7 @@ impl World {
         }
         if no_event {
             if !self.carrying {
-                self.surf.last_changed = Vec::new();
+                self.surf.changed([], false);
                 self.surf.cause_caller = Some(caller.clone());
                 self.surf.cause_before = Vec::new();
             }
@@ -1808,18 +1807,21 @@ impl World {
             self.answers.answered_at.insert(self.st.seq, (self.st.time, key));
             self.let_go_of_old_answers();
         }
-        // What the windows are sent of it: each name it wrote, and each a forget cleared.
-        let mut changed: Changes =
-            planned.iter().map(|item| (c.shared[item.at].clone(), item.sealed.clone())).collect();
+        // What each value it wrote whole was before it, which only `skelpy dev` says, and so is kept under it alone. The
+        // commits that a call sends on to other effects are one change to the people watching. It is kept before the
+        // people of the commit are forgotten, who are cleared from it as from all the world holds.
+        let wrote_whole = rewritten.iter().filter(|item| self.dev.causes && item.rows.is_none());
+        let prior: Changes = wrote_whole.map(|item| (c.shared[item.at].clone(), item.before.clone())).collect();
+        let carried = if self.carrying { std::mem::take(&mut self.surf.cause_before) } else { Vec::new() };
+        self.surf.cause_before = merged(prior, carried);
+        // What the windows are told changed: each name it wrote, and each a forget cleared.
+        let mut changed: Vec<Arc<str>> = planned.iter().map(|item| c.shared[item.at].clone()).collect();
         if !forgets.is_empty() {
             // What this commit wrote is in the index before the marks of the people are looked up in it.
             self.reindex_live(&rewritten);
             let cleared = self.apply_forgets(&forgets, self.st.seq);
             self.note_cleared(self.st.seq, &cleared);
-            for name in cleared {
-                let value = c.shared_at.get(name.as_str()).map_or(Value::None, |at| self.st.shared[*at].clone());
-                put(&mut changed, &name, value);
-            }
+            changed.extend(cleared.iter().map(|name| name.as_str().into()));
         }
         // Of a commit that forgot, what it sends is what its event holds, cleared of the people.
         let ops: List = match self.st.log.last() {
@@ -1840,19 +1842,7 @@ impl World {
             }
             return Outcome::Failed("unavailable".into());
         }
-        // The commits that a call sends on to other effects are one change to the people watching.
-        let prior: Changes = rewritten
-            .iter()
-            .filter(|item| item.rows.is_none())
-            .map(|item| (c.shared[item.at].clone(), item.before.clone()))
-            .collect();
-        if self.carrying {
-            self.surf.last_changed = merged(std::mem::take(&mut self.surf.last_changed), changed);
-            self.surf.cause_before = merged(prior, std::mem::take(&mut self.surf.cause_before));
-        } else {
-            self.surf.last_changed = changed;
-            self.surf.cause_before = prior;
-        }
+        self.surf.changed(changed, self.carrying);
         self.surf.cause_caller = Some(caller.clone());
         self.surf.last_patch_bytes = bytes;
         // The rows of a root of a domain this commit took away go with it, in events that follow it at once.
@@ -1969,7 +1959,7 @@ impl World {
             self.ended.calls.push(Ending { origin, window: call.as_, asked: call.asked });
         }
         for person in people {
-            self.answers.change(&|value| redact(value.clone(), person));
+            self.answers.change(&mut |value| redact(value, person));
         }
     }
 

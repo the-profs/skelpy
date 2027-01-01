@@ -332,7 +332,8 @@ const FEW: usize = 16;
 // The rows that answer to a key, in their order, found through the index a list keeps of its rows: of a key the index
 // holds rows by, which a person's value and a row with no `id` are not.
 fn answering<'l>(rows: &'l List, key: &'l Value) -> impl Iterator<Item = Slot> + 'l {
-    rows.find_all(key).into_iter().filter(move |slot| rows.row(*slot).is_some_and(|row| Key::of(row) == Key(key)))
+    let found = rows.find_each(std::slice::from_ref(key)).into_iter().map(|(slot, _)| slot);
+    found.filter(move |slot| rows.row(*slot).is_some_and(|row| Key::of(row) == Key(key)))
 }
 
 // The first row that answers to a key: the one the list finds first, read once, but where that is a row a delta does not

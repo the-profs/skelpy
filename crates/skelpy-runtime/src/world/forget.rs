@@ -11,7 +11,7 @@ use skelpy_core::log::items::parts;
 use skelpy_core::map::Map;
 use skelpy_core::value::Value;
 use skelpy_core::value::list::{List, Slot};
-use skelpy_core::value::personal::{clear_ended, holds_personal, redact};
+use skelpy_core::value::personal::{clear_ended, ended_cleared, redact, redact_at, redacted};
 use std::collections::BTreeSet;
 
 /// Whether a person is forgotten: their forget is done, nothing of them is left, and no service or other log is still
@@ -264,11 +264,13 @@ impl World {
     pub(crate) fn apply_forgets(&mut self, ids: &[Value], seq: i64) -> Vec<String> {
         let names = self.marked_names(ids);
         let subjects: Vec<String> = ids.iter().map(Value::key).collect();
+        // What is kept of the rows the windows were shown goes first, and is worked out again once the people are
+        // cleared: a collection nothing but the state holds by then is cleared where it is.
+        self.let_go_of_rows();
         for id in ids {
             self.redact_id(id, seq);
         }
         self.end_calls_of(ids);
-        self.let_go_of_rows();
         // The keys of the people go once the commit is on disk.
         self.keys.drop_people(&subjects);
         self.forgetting.extend(subjects);
@@ -280,16 +282,15 @@ impl World {
     // is kept of the rows of windows.
     pub(crate) fn let_go_of_ended(&mut self) {
         let now = self.st.time;
-        let clear = |value: &Value| clear_ended(value.clone(), now);
         for event in &mut self.st.log {
-            event.change(&clear);
+            event.change(&mut |value| clear_ended(value, now));
         }
         let waiting: Vec<_> = self.st.outbox.iter().map(|(id, _)| id).collect();
         for id in waiting {
-            self.st.outbox.change_args(id, &mut |arg| clear(arg));
+            self.st.outbox.change_args(id, &mut |arg| clear_ended(arg, now));
         }
-        self.st.pending.change_args(&mut |arg| holds_personal(arg).then(|| clear(arg)));
-        self.answers.change(&clear);
+        self.st.pending.change_args(&mut |arg| ended_cleared(arg, now));
+        self.answers.change(&mut |value| clear_ended(value, now));
         self.let_go_of_rows();
     }
 
@@ -297,14 +298,13 @@ impl World {
         let key = id.key();
         let seqs: Vec<i64> = self.st.marks.events(&key).collect();
         // Nothing of theirs is said to be anywhere from here on: the places are cleared below.
-        let places = self.st.marks.forget(&key);
+        let places = self.st.marks.forget(&key, seq);
         let named = |prefix: &'static str| places.iter().filter_map(move |place| place.strip_prefix(prefix));
-        let walk = |value: &Value| redact(value.clone(), id);
         for seq in seqs {
             self.redacted.push(seq);
             // An event the world let go of is on the store alone, sealed with the keys that go.
-            if let Ok(at) = self.st.log.binary_search_by_key(&seq, |event| event.seq) {
-                self.st.log[at].change(&walk);
+            if let Some(at) = self.st.event_at(seq) {
+                self.st.log[at].change(&mut |value| redact(value, id));
             }
         }
         // A place in the state is the collection, and the row after it when the marks sit in a row.
@@ -324,54 +324,70 @@ impl World {
         }
         for (name, rows) in held {
             let Some(&at) = self.c.shared_at.get(name) else { continue };
-            // Taken out of the state, and what was kept of it let go of, so a list nothing else holds is cleared
-            // where it is.
+            // What was kept of it is let go of, so a list nothing else holds is cleared where it is.
             self.st.keyed[at] = None;
-            let value = std::mem::replace(&mut self.st.shared[at], Value::None);
-            self.st.shared[at] = match (value, rows) {
-                (Value::List(list), Some(rows)) => redact_rows(list, &rows, id),
-                (value, _) => redact(value, id),
-            };
+            match rows {
+                Some(rows) => redact_rows(&mut self.st.shared[at], &rows, id),
+                None => redact(&mut self.st.shared[at], id),
+            }
         }
         // A key may hold colons itself, so a message is matched by its whole place, with or without a row after it.
         for place in named("msg:") {
             let ends = place.char_indices().filter(|(_, c)| *c == ':').map(|(at, _)| at).chain([place.len()]);
             for end in ends {
                 for job in self.st.outbox.with_key(&place[..end]) {
-                    self.st.outbox.change_args(job, &mut |arg| walk(arg));
+                    self.st.outbox.change_args(job, &mut |arg| redact(arg, id));
                 }
             }
         }
-        self.st.pending.change_args(&mut |arg| holds_personal(arg).then(|| walk(arg)));
+        self.st.pending.change_args(&mut |arg| redacted(arg, id));
+        // What `skelpy dev` says a change wrote over is what a window would be sent of it from here on.
+        for (_, before) in &mut self.surf.cause_before {
+            redact(before, id);
+        }
         self.st.forget_done.said(&key, seq, false);
         self.st.outbox.take_changes();
     }
 }
 
-/// The rows of a collection the places name cleared of a person, and no other row. A row id may hold a colon itself,
-/// so each stretch of a place that ends at a colon is tried as the id, and the place whole. A row whose id is an
-/// identity is found through the list's index. Every other is found by how its id is shown, all of them in one
-/// reading of the list, however many they are. When a place names no row, the whole list is cleared.
-fn redact_rows(list: List, places: &[&str], id: &Value) -> Value {
-    // A person in a good part of the rows of a list: each row is looked at once, which costs less than finding
-    // theirs one after another does.
-    if places.len().saturating_mul(MANY_OF) >= list.len() {
-        return redact(Value::List(list), id);
+/// The rows of a collection the places name cleared of a person, where they are, and no other row. When the places
+/// are a good part of its rows, or one of them names no row, every row is looked at, and those that hold something of
+/// the person are cleared (`redact`).
+fn redact_rows(held: &mut Value, places: &[&str], id: &Value) {
+    let Some(named) = named_rows(held, places) else { return redact(held, id) };
+    if let Value::List(list) = held {
+        redact_at(list, &named, id);
     }
-    let mut hits: Vec<Slot> = Vec::new();
+}
+
+// The rows of a list the places name, each once, however many places name it. A row id may hold a colon itself, so
+// each stretch of a place that ends at a colon is tried as the id, and the place whole. A row whose id is an identity
+// is found through the list's index. Every other is found by how its id is shown, all of them in one reading of the
+// list, however many they are. None when what is held is no list, when the places are so many of its rows that
+// reading each row costs less than finding theirs one after another does, or when a place names no row.
+fn named_rows(held: &Value, places: &[&str]) -> Option<Vec<Slot>> {
+    let Value::List(list) = held else { return None };
+    if places.len().saturating_mul(MANY_OF) >= list.len() {
+        return None;
+    }
     let mut found = vec![false; places.len()];
     let mut shown: Map<&str, Vec<usize>> = Map::default();
+    let (mut ids, mut of): (Vec<Value>, Vec<usize>) = (Vec::new(), Vec::new());
     for (at, place) in places.iter().enumerate() {
         for stretch in place.match_indices(':').map(|(end, _)| &place[..end]).chain([*place]) {
             match Value::id_of_hex(stretch) {
                 Some(row) => {
-                    let before = hits.len();
-                    hits.extend(list.find_all(&row));
-                    found[at] |= hits.len() > before;
+                    ids.push(row);
+                    of.push(at);
                 }
                 None => shown.entry(stretch).or_default().push(at),
             }
         }
+    }
+    let mut hits: Vec<Slot> = Vec::with_capacity(ids.len());
+    for (slot, id) in list.find_each(&ids) {
+        hits.push(slot);
+        found[of[id]] = true;
     }
     if !shown.is_empty() {
         for (slot, row) in list.rows() {
@@ -383,18 +399,18 @@ fn redact_rows(list: List, places: &[&str], id: &Value) -> Value {
         }
     }
     if found.contains(&false) {
-        return redact(Value::List(list), id);
+        return None;
     }
-    // Each row once, however many places name it: a person may hold as many rows as a list has.
     hits.sort_unstable();
     hits.dedup();
-    let cleared = hits.into_iter().filter_map(|slot| Some((slot, redact(list.row(slot)?.clone(), id)))).collect();
-    Value::List(list.set_each(cleared))
+    Some(hits)
 }
 
 // A person whose places in a list are one in this many of its rows, or more, is cleared from it by reading each row
-// (`redact_rows`): finding a row by its name costs what reading some sixty does.
-const MANY_OF: usize = 64;
+// (`redact_rows`). Reading a row that is not theirs costs a tenth of a microsecond, and finding one of theirs by its
+// name about one: each is somewhere else in memory. Measured, the two cost the same at one row in eight or nine of
+// ten thousand and at one in twelve or thirteen of sixty thousand, so the longer list says the number.
+const MANY_OF: usize = 12;
 
 /// The services a forget asks to delete a person: each that says how, and that the program sends to.
 pub fn erasing_services(prog: &Program) -> impl Iterator<Item = &skelpy_core::syntax::ast::Secret> {
@@ -426,9 +442,9 @@ mod tests {
         let body = |n: usize| if n == 7 || n == 150 { hers("a line of anna") } else { Value::text("a line of anyone") };
         let rows: Vec<Value> = (0..200).map(|n| row(Value::text(format!("row-{n}").as_str()), body(n))).collect();
         let before = rows.clone();
-        let Value::List(cleared) = redact_rows(rows.into(), &["row-7", "row-150"], &Value::Id(ANNA)) else {
-            panic!("a list")
-        };
+        let mut held = Value::List(rows.into());
+        redact_rows(&mut held, &["row-7", "row-150"], &Value::Id(ANNA));
+        let Value::List(cleared) = held else { panic!("a list") };
         for (n, (now, was)) in cleared.iter().zip(&before).enumerate() {
             if n == 7 || n == 150 {
                 assert_eq!(now.field("body"), Some(&Value::Forgotten), "row {n}");
@@ -449,9 +465,9 @@ mod tests {
         };
         let shelves: Vec<Value> = (0..100).map(shelf).collect();
         let place = within.key();
-        let Value::List(cleared) = redact_rows(shelves.into(), &[place.as_str()], &Value::Id(ANNA)) else {
-            panic!("a list")
-        };
+        let mut held = Value::List(shelves.into());
+        redact_rows(&mut held, &[place.as_str()], &Value::Id(ANNA));
+        let Value::List(cleared) = held else { panic!("a list") };
         let bodies: Vec<Value> = cleared
             .iter()
             .filter_map(|shelf| shelf.items().first().and_then(|row| row.field("body").cloned()))
