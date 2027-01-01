@@ -41,6 +41,7 @@ const pieces = {
   e3: ['E3'],
   e4: ['E4'],
   e5: ['E5'], // each piece beside its own kind
+  e6: ['E6'], // screens compiled to JavaScript
   machine: ['J3'],
 }
 
@@ -224,35 +225,37 @@ function storesRaced() {
 
 // The screens side by side, the second part of step E5 (docs/compare.md): the pages of Skelpy beside the same pages
 // written for React, Vue, and Svelte, in one browser. The numbers are those `compare/pages/table.ts --json` writes,
-// each found by its key, and the lines each side wrote.
+// each found by its key, and the lines each side wrote. The first sides are Skelpy's, `ours` of them: Skelpy whole,
+// and the screens step E6 compiles to JavaScript, taken alone on the server of the three.
 const screens = compare.screens
+const ours = (place) => place < screens.ours
 const SCREENS = `${DOCS}/compare.md#the-screens-side-by-side`
 const ofScreen = (program, key) => screens.programs.find((one) => one.program === program).rows.find((row) => row.key === key).values
-const sided = (values, times = 1) => values.map((value, place) => ({ name: screens.sides[place], amount: value * times, me: place === 0 }))
+const sided = (values, times = 1) => values.map((value, place) => ({ name: screens.sides[place], amount: value * times, me: ours(place) }))
 const withUnit = (unit) => (amount) => `${amount.toLocaleString('en')} ${unit}`
 function screenLanes() {
   const written = screens.sides.map((_, place) => Object.values(screens.lines).reduce((sum, lines) => sum + lines[place], 0))
   const [reached, sent, worked] = [ofScreen('booking', 'change_0_last_ms'), ofScreen('teams', 'first_kb'), ofScreen('teams', 'change_1_thread_us')]
-  return `<ol class="bars bars--race" aria-label="Skelpy beside React, Vue, and Svelte: the lines written for three screens, the time from a click to every other window, what a first visit downloads, and the work of a window for one changed row">${[
+  return `<ol class="bars bars--race" aria-label="Skelpy, and Skelpy Front alone, beside React, Vue, and Svelte: the lines written for three screens, the time from a click to every other window, what a first visit downloads, and the work of a window for one changed row">${[
     drawn('The lines written for the screens of three programs, the socket with them', sided(written), `${counted(written[0])} lines, none for the socket`, withUnit('lines')),
-    drawn('From a click in one window to the last of seven others, painted', sided(reached, 1000), `<b>${reached[0]}</b> ms on bookings`),
-    drawn('Everything a first visit downloads', sided(sent), `<b>${sent[0]}</b> KB, the window in them`, withUnit('KB')),
-    drawn('One row changed in a list of a hundred: the main thread of a window that shows it', sided(worked), `<b>${+(worked[0] / 1000).toPrecision(3)}</b> ms of work`),
+    drawn('From a click in one window to the last of seven others, painted', sided(reached, 1000), `<b>${reached[1]}</b> ms on bookings, alone`),
+    drawn('Everything a first visit downloads', sided(sent), `<b>${sent[1]}</b> KB, compiled, alone`, withUnit('KB')),
+    drawn('One row changed in a list of a hundred: the main thread of a window that shows it', sided(worked), `<b>${+(worked[1] / 1000).toPrecision(3)}</b> ms of work alone`),
   ].join('')}</ol>`
 }
 // Every measure of the screens, a table for each program, as the document says them.
 function screensTable() {
-  const head = screens.sides.map((name, place) => `<th scope="col"${place ? '' : ' class="me"'}>${escape(name)}</th>`).join('')
+  const head = screens.sides.map((name, place) => `<th scope="col"${ours(place) ? ' class="me"' : ''}>${escape(name)}</th>`).join('')
   return screens.programs
     .map(({ program, rows }) => {
       const body = rows
-        .map(({ name, values }) => `<tr><th scope="row">${escape(name[0].toUpperCase() + name.slice(1))}</th>${values.map((value, place) => `<td${place ? '' : ' class="me"'}><b>${value == null ? '' : value.toLocaleString('en')}</b></td>`).join('')}</tr>`)
+        .map(({ name, values }) => `<tr><th scope="row">${escape(name[0].toUpperCase() + name.slice(1))}</th>${values.map((value, place) => `<td${ours(place) ? ' class="me"' : ''}><b>${value == null ? '' : value.toLocaleString('en')}</b></td>`).join('')}</tr>`)
         .join('')
       return `<h3 class="races__rest">Every number of ${escape(program)}</h3><div class="scroll"><table class="table table--raced"><thead><tr><th scope="col">Middle of three runs</th>${head}</tr></thead><tbody>${body}</tbody></table></div>`
     })
     .join('')
 }
-const screensFine = `Each line fills in its true share of the longest, the middle of three runs on ${screens.when} in ${screens.browser}. A page of a framework is served by the Node.js port with PostgreSQL and a page of Skelpy by Skelpy, so the time from a click to another window has each server in it.`
+const screensFine = `Each line fills in its true share of the longest, the middle of three runs on ${screens.when} in ${screens.browser}. A page of a framework is served by the Node.js port with PostgreSQL and a page of Skelpy by Skelpy, so the time from a click to another window has each server in it. Skelpy Front alone is the same screens compiled to JavaScript, in a page of that Node.js port, with no Skelpy server: what feeds its screens there is written by hand today, and is in its lines. A Skelpy server still sends the window of before, which is the line of Skelpy, until it serves the compiled screens.`
 function screensRaced() {
   return `${screenLanes()}<p class="fine">${screensFine} <a href="${SCREENS}">The method, how each page is written, and what the three do not do</a>.</p>${screensTable()}<p class="fine">The time of a main thread is the browser's own count of it, with script, style, layout, and paint. The phone is a network of 1.6 Mbit/s and a processor four times slower, as Lighthouse tries a page.</p>`
 }
@@ -271,7 +274,7 @@ function race(piece) {
     return `<div class="ran"><h3>Raced, ${stores.when}</h3><p>The table above is about what comes in the box. This is how fast it runs: the same events written, the same event read, and the same person erased, in each store, with every answer on the disk before it counts. Every number is published, the ones we lose too.</p>${storeLanes()}<p class="fine">${storesFine} <a href="${BASE}performance/#stores">Every number →</a> <a href="${STORES}">How it was measured →</a></p></div>`
   }
   if (piece === 'frontend') {
-    return `<div class="ran"><h3>Raced, ${screens.when}</h3><p>The table above is about what comes in the box. This is how it runs: the same three screens written again for React, Vue, and Svelte, the same 36 actions checked on all four, and one browser. Every number is published, the ones we lose too.</p>${screenLanes()}<p class="fine">${screensFine} <a href="${BASE}performance/#screens">Every number →</a> <a href="${SCREENS}">How it was measured →</a></p></div>`
+    return `<div class="ran"><h3>Raced, ${screens.when}</h3><p>The table above is about what comes in the box. This is how it runs: the same three screens written again for React, Vue, and Svelte, the same 36 actions checked on every page, and one browser. Every number is published, the ones we lose too.</p>${screenLanes()}<p class="fine">${screensFine} <a href="${BASE}performance/#screens">Every number →</a> <a href="${SCREENS}">How it was measured →</a></p></div>`
   }
   const { with: others, race: measures } = compare.pieces[piece]
   return `<div class="soon"><p class="soon__state">Not measured yet</p><div><h3>Speed against ${escape(list(others))}</h3><p>The table above is about what comes in the box. How fast it runs beside the others is a race nobody has run, so there is no number to show you here, and we will not draw one we did not measure. When it is run, on one machine and under one load, this is what gets measured. Every number is published, the ones we lose too.</p><ul class="ticks">${measures.map((what) => `<li>${escape(what)}</li>`).join('')}</ul><p><a href="${BASE}performance/">What is measured today →</a></p></div></div>`
@@ -381,9 +384,11 @@ function data(one) {
     )
     const asked = [...one.body.matchAll(/<details[^>]*><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g)]
     if (asked.length) {
+      // A label of a piece that is not built yet is a mark on the page. Read as text it says so in words.
+      const answered = (answer) => text(answer.replace(/<span class="coming">[^<]*<\/span>/g, '(not built yet)'))
       graph.push({
         '@type': 'FAQPage',
-        mainEntity: asked.map(([, question, answer]) => ({ '@type': 'Question', name: text(question), acceptedAnswer: { '@type': 'Answer', text: text(answer) } })),
+        mainEntity: asked.map(([, question, answer]) => ({ '@type': 'Question', name: text(question), acceptedAnswer: { '@type': 'Answer', text: answered(answer) } })),
       })
     }
   } else {

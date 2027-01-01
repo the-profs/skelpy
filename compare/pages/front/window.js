@@ -46,7 +46,11 @@ export const rows = (as = {}) => {
 // that screen reads, by name, and `done(effect, gave, go)` is told what a call gave, for what the page does then.
 // `orders`, `place` and `address` are what the pages of the frameworks give their socket.
 export function held({ orders, place, address, screen, shows, done = () => {} }) {
-  const says = document.getElementById('says')
+  // What the page says over itself is an element its script makes, as a component of a framework makes its own.
+  const says = document.createElement('p')
+  says.id = 'says'
+  says.setAttribute('role', 'alert')
+  document.body.append(says)
   let page = null
   let drawn = null
   let at

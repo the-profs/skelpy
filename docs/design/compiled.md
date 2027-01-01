@@ -119,16 +119,18 @@ What is not said twice is the language: its syntax, its checker, and its kinds a
 
 Measured as [the comparison](../compare.md#what-a-page-is-asked) measures, on its three programs, alone and with a Skelpy server:
 
-| | Today | Held to | React, Vue, Svelte |
-| --- | ---: | ---: | ---: |
-| A first visit, KB the network carried | 401 to 408 | under 15 | 62, 23 to 25, 18 to 19 |
-| A first visit on a phone, s to the first paint | 2.4 | 0.64 at most | 0.85, 0.66 to 0.68, 0.64 to 0.65 |
-| A click that changes only the page, µs | 72 | 11 at most | 31, 17, 11 |
-| A change another window made, on a small screen, ms of the main thread | 0.69 to 0.73 | 0.67 at most | 0.78 to 0.81, 0.71 to 0.74, 0.57 to 0.67 |
-| The same, a row of a hundred | 1.56 to 1.63 | 1.8 at most | 1.8 to 2.3, 1.8 to 2.1, 2.0 to 2.1 |
-| The memory of a tab over an empty one, MB | 20.5 to 22 | 13 at most | 13.5 to 13.8, 13.5 to 13.9, 12.9 to 13 |
+| | The window, 31 December | Held to | React, Vue, Svelte, 31 December | The compiled screens alone, 1 January | React, Vue, Svelte, 1 January |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| A first visit, KB the network carried | 401 to 408 | under 15 | 62, 23 to 25, 18 to 19 | 7.3 to 7.5 | 62, 23 to 25, 18 to 19 |
+| A first visit on a phone, s to the first paint | 2.4 | 0.64 at most | 0.85, 0.66 to 0.68, 0.64 to 0.65 | 0.57 to 0.60 | 0.85 to 0.88, 0.68, 0.64 to 0.66 |
+| A click that changes only the page, µs | 72 | 11 at most | 31, 17, 11 | 6 | 34, 20, 12 |
+| A change another window made, on a small screen, ms of the main thread | 0.69 to 0.73 | 0.67 at most | 0.78 to 0.81, 0.71 to 0.74, 0.57 to 0.67 | 0.58 to 0.64 | 0.79 to 0.84, 0.79 to 0.82, 0.64 to 0.69 |
+| The same, a row of a hundred | 1.56 to 1.63 | 1.8 at most | 1.8 to 2.3, 1.8 to 2.1, 2.0 to 2.1 | 1.61 and 1.94 | 1.96 and 2.39, 1.92 and 2.21, 2.08 and 2.18 |
+| The memory of a tab over an empty one, MB | 20.5 to 22 | 13 at most | 13.5 to 13.8, 13.5 to 13.9, 12.9 to 13 | 12.3 to 12.5 | 13.3 to 13.7, 13.5 to 13.8, 12.9 to 13.1 |
 
-The numbers of today and of the three others are those of [the comparison](../compare.md#the-numbers-of-the-screens), but the work at a change of today's window, which is as the prototype measured it after [a paint was made to draw what changed](views.md#what-a-paint-draws), beside a Svelte it found at 0.49 to 0.52 ms and 1.49 to 1.53 ms on the same day. The bounds were set before the prototype, which met them with less than a whole window: 5.7 to 6.3 KB, 0.54 to 0.55 s, 0.43 to 0.46 ms, 1.29 to 1.46 ms, and 11.7 to 12.6 MB, alone. They are where the work starts: a bound that is met is pushed until Skelpy is ahead, or what stops it is measured and written.
+The numbers of 31 December are those [the comparison](../compare.md#the-screens-side-by-side) had that day, but the work at a change of the window, which is as the prototype measured it after [a paint was made to draw what changed](views.md#what-a-paint-draws), beside a Svelte it found at 0.49 to 0.52 ms and 1.49 to 1.53 ms on the same day. The bounds were set before the prototype, which met them with less than a whole window: 5.7 to 6.3 KB, 0.54 to 0.55 s, 0.43 to 0.46 ms, 1.29 to 1.46 ms, and 11.7 to 12.6 MB, alone. They are where the work starts: a bound that is met is pushed until Skelpy is ahead, or what stops it is measured and written.
+
+The two columns on the right are the second part measured ([the numbers of the screens](../compare.md#the-numbers-of-the-screens)): the screens `skelpy build` compiles, alone on the server of the three, and the three in the same runs. The compiled screens are ahead of each of the three in every row, but for one change of the six on a small screen, which costs what Svelte's does. Every bound is met but one, in one of two runs: a row changed in a list of a hundred cost 1.94 ms in the runs of the table, over its bound of 1.8, where the three spent 2.18 to 2.39 on the same change, and it cost 1.61 in the runs before them, where the three spent 1.93 to 2.16. The machine differs that much from one run to the next, so the bound is read beside the three of the same run. A page with a Skelpy server is not compiled yet, and the column on the left is still what it is.
 
 It is held to three things that are not numbers as well: the 36 things `compare/pages/check.ts` does show the same in the three browsers, no call gives another value than the evaluator gives, and every screen of `projects/` and `examples/` draws.
 
@@ -137,7 +139,7 @@ It is held to three things that are not numbers as well: the 36 things `compare/
 Each part ends on `main` with its tests, its weight, and its times.
 
 1. **The expressions.** The compiler of an expression and what it computes with, held to the evaluator by the record, by the edges, and by expressions at random, in the three browsers. Its first base is on `main` ([the expressions](#the-expressions)), and the list grows from there.
-2. **The screens.** The compiler of a template, the common piece, and `skelpy build` writing the modules, drawn beside the window of today. It is on `main` ([the screens](#the-screens)) with 10 of the 14 screens of the repository; the four left go to the parts that take what they hold.
+2. **The screens.** The compiler of a template, the common piece, and `skelpy build` writing the modules, drawn beside the window of today. It is on `main` ([the screens](#the-screens)) with 10 of the 14 screens of the repository; the four left go to the parts that take what they hold. The compiled screens of the three programs of the comparison were measured alone beside React, Vue, and Svelte on 1 January 2027 ([what it is held to](#what-it-is-held-to)).
 3. **The connection.** The protocol of a window in JavaScript, and a server that serves the compiled page of its program.
 4. **The reserve.** The evaluator as a module of its own, and an expression given to it.
 5. **The rest of a window.** A dialog, the focus kept through a paint, the window off its network, what an effect tells the window, a text in the language of its reader, an input bound to a number, the rows of a flow moved; each weighed as it is added. The window of today is removed.

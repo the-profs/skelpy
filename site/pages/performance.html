@@ -75,7 +75,7 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
         <h2 class="rise__l">Then we turned the engines up.</h2>
-        <p class="lead rise__b">A stage of the roadmap is called "A fast runtime". Four of its steps are built, and the fourth was a public comparison. The fifth puts each module beside what it replaces: the store is measured, the screens are next. Machine code comes after.</p>
+        <p class="lead rise__b">A stage of the roadmap is called "A fast runtime". Five of its steps are built. The fourth was a public comparison, and the fifth put each module beside what it replaces. It said the screens were too heavy, so the sixth compiles each screen to a small module of JavaScript. Machine code comes after.</p>
       </div>
       <ol class="steps steps--next">
         <li data-lit><i class="node"></i><h3>Persistent collections {{state:e1}}</h3><span class="tag">E1</span><p>A write makes a new version that shares what did not change, so a call that changes one row copies one row. Adding a row to 100,000 took 15 ms. It takes 0.006 ms.</p></li>
@@ -83,6 +83,7 @@
         <li data-lit><i class="node"></i><h3>A disk that never stops the server {{state:e3}}</h3><span class="tag">E3</span><p>Measured first: <code>io_uring</code> is not faster for a log, so it is not built. Built: a log that opens in a fifth less time; checkpoints written while calls go on, so the longest stop went from 248 ms to 10 ms; and commits written over room made ahead of them, so a turn waits a third less for its disk.</p></li>
         <li data-lit><i class="node"></i><h3>The comparison {{state:e4}}</h3><span class="tag">E4</span><p>Three programs written again on three other stacks, and one load for all four. The load found what no bench had: a forget that wrote the log again, messages that each waited for the disk, walks that read every row. All fixed before the numbers below were taken.</p></li>
         <li data-lit><i class="node"></i><h3>Each module beside its own kind {{state:e5}}</h3><span class="tag">E5</span><p>Skelpy Store beside SQLite, PostgreSQL, and KurrentDB is measured. It found a read that took the whole index of its segment, 420 µs where it now takes 5, and a forget that slowed with the square of what a person wrote. Skelpy Front beside React, Vue, and Svelte is measured too. It found a script that every visit downloaded again, 13.6 KB where 1.2 comes now, and a window half a second late on a phone.</p></li>
+        <li data-lit><i class="node"></i><h3>Screens compiled to JavaScript {{state:e6}}</h3><span class="tag">E6</span><p>The compiler writes each screen as a small module of JavaScript, in place of a window that interpreted it. Taken alone beside React, Vue, and Svelte, a first visit downloads 7.3 to 7.5 KB where a page with the window is 403 to 410, and a phone paints it after 0.57 to 0.60 s where it waited 2.5. The server that serves these screens is the part being built.</p></li>
         <li data-lit><i class="node"></i><h3>Machine code {{state:machine}}</h3><span class="tag">J3</span><p>Effects and pures compiled to machine code with Cranelift when a server is built.</p></li>
       </ol>
       <i class="wa wa--l" data-wire="main" style="top:100%"></i>
@@ -128,7 +129,7 @@
       <i class="wa wa--l" data-wire="main" data-cut style="top:0"></i>
       <div class="head head--split ind rise">
         <h2 class="rise__l">One screen. Three frameworks. The same clicks.</h2>
-        <p class="lead rise__b">Skelpy Front beside React, Vue, and Svelte: the same three screens, the same 36 actions checked on all four, and one browser. A screen in Skelpy is the shortest to write, with nothing written for the socket, and a change reaches every other window as soon as with the three. But the window a first visit downloads is the heaviest of the four by far, and it works harder on every change. Those are the two numbers we are chasing.</p>
+        <p class="lead rise__b">Skelpy Front beside React, Vue, and Svelte: the same three screens, the same 36 actions checked on every page, and one browser. The first race said the window a first visit downloads was the heaviest of the four by far, and worked harder on every change. So each screen is now compiled to a small module of JavaScript. Taken alone, on the server of the three, it is the lightest to download, the first to paint on a phone, and the least work at every change. A Skelpy server still sends the window of before: serving the compiled screens is what is being built.</p>
       </div>
       <div class="ind">
         {{screens}}
