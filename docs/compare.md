@@ -274,7 +274,7 @@ Since the tables above were taken, the recheck took a quarter of the work of a c
 
 ## The screens side by side
 
-The second part of step E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026 on [the same machine](#the-machine), again, whole, on 1 January 2027, with a fifth side, the screens that step E6 compiles to JavaScript, taken alone, and twice, whole, on 2 January 2027: when a server `skelpy build` made had come to serve the compiled page of a program whose screens are all compiled, as the three of this comparison are ([with a Skelpy server](design/compiled.md#with-a-skelpy-server)), and again once that page was lighter, its module written with short names, the page kept by the browser, and each message saying only what there is. The numbers below are the last: both columns of Skelpy are the compiled screens, one with a Skelpy server and one alone. This is of one piece again, the screens of Skelpy, which are to be taken alone as Skelpy Front ([a piece at a time](design/pieces.md)), beside three ways a page is written today. The tools are in [`compare/pages/`](../compare/pages).
+The second part of step E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026 on [the same machine](#the-machine), again, whole, on 1 January 2027, with a fifth side, the screens that step E6 compiles to JavaScript, taken alone, and three times, whole, on 2 January 2027: when a server `skelpy build` made had come to serve the compiled page of a program whose screens are all compiled, as the three of this comparison are ([with a Skelpy server](design/compiled.md#with-a-skelpy-server)), again once that page was lighter, its module written with short names, the page kept by the browser, and each message saying only what there is, and a third time once [a list left the rows that stand unread](design/compiled.md#what-a-compiled-screen-is). The numbers below are the last: both columns of Skelpy are the compiled screens, one with a Skelpy server and one alone. This is of one piece again, the screens of Skelpy, which are to be taken alone as Skelpy Front ([a piece at a time](design/pieces.md)), beside three ways a page is written today. The tools are in [`compare/pages/`](../compare/pages).
 
 ### The sides
 
@@ -322,98 +322,98 @@ Each side of each program is measured three times, each time on servers that hol
 
 | | Skelpy | Front | React | Vue | Svelte |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| A first visit: KB the network carried, the first frames of the socket with them | 14.6 | 7.27 | 62 | 23.4 | 18 |
-| of them the page and its styles | 1.75 | 1.3 | 1.31 | 1.31 | 1.31 |
-| of them script | 12.4 | 5.76 | 60.5 | 21.9 | 16.5 |
+| A first visit: KB the network carried, the first frames of the socket with them | 14.8 | 7.36 | 62 | 23.4 | 18 |
+| of them the page and its styles | 1.75 | 1.31 | 1.31 | 1.31 | 1.31 |
+| of them script | 12.6 | 5.84 | 60.5 | 21.9 | 16.5 |
 | of them WebAssembly | 0 | 0 | 0 | 0 | 0 |
 | of them anything else | 0 | 0 | 0 | 0 | 0 |
 | of them the first frames of the socket | 0.471 | 0.211 | 0.211 | 0.211 | 0.211 |
-| A first visit: KB of what was asked for, once unpacked | 35.8 | 15.7 | 226 | 62.7 | 47.4 |
-| A first visit: ms to the first paint of the screen | 48 | 44 | 52 | 40 | 48 |
-| A first visit on a phone: ms to the first paint of the screen | 488 | 572 | 852 | 660 | 624 |
-| A visit again: KB the network carried, the first frames of the socket with them | 0.615 | 0.63 | 0.642 | 0.64 | 0.636 |
-| A visit again: ms to the first paint of the screen | 44 | 36 | 44 | 40 | 48 |
-| A visit again on a phone: ms to the first paint of the screen | 412 | 440 | 440 | 432 | 452 |
-| MB of memory of the tab at its first screen, more than a tab that shows nothing | 13.8 | 12.8 | 13.9 | 13.5 | 13.5 |
-| A click that changes only the page: µs until the page changed | 7 | 5 | 30 | 19 | 9 |
+| A first visit: KB of what was asked for, once unpacked | 35.4 | 15.9 | 226 | 62.7 | 47.4 |
+| A first visit: ms to the first paint of the screen | 48 | 48 | 52 | 48 | 48 |
+| A first visit on a phone: ms to the first paint of the screen | 484 | 576 | 872 | 680 | 632 |
+| A visit again: KB the network carried, the first frames of the socket with them | 0.615 | 0.639 | 0.642 | 0.64 | 0.636 |
+| A visit again: ms to the first paint of the screen | 48 | 36 | 52 | 52 | 48 |
+| A visit again on a phone: ms to the first paint of the screen | 424 | 440 | 452 | 472 | 428 |
+| MB of memory of the tab at its first screen, more than a tab that shows nothing | 13.7 | 12.7 | 13.5 | 13.5 | 13.1 |
+| A click that changes only the page: µs until the page changed | 7 | 5 | 35 | 20 | 14 |
 | a guest books: the seats of a slot, of two: bytes a window is sent | 203 | 119 | 119 | 119 | 119 |
-| a guest books: the seats of a slot, of two: ms from the click until the middle one of the others painted it | 5.25 | 6.03 | 6.27 | 6.93 | 6.06 |
-| a guest books: the seats of a slot, of two: ms from the click until the last of the others painted it | 6.3 | 7.29 | 7.77 | 8.47 | 7.37 |
-| a guest books: the seats of a slot, of two: µs of the main thread of a window | 624 | 560 | 789 | 711 | 601 |
+| a guest books: the seats of a slot, of two: ms from the click until the middle one of the others painted it | 5.67 | 6.42 | 6.66 | 7.21 | 6.26 |
+| a guest books: the seats of a slot, of two: ms from the click until the last of the others painted it | 7.3 | 7.75 | 8.43 | 8.9 | 7.89 |
+| a guest books: the seats of a slot, of two: µs of the main thread of a window | 674 | 589 | 863 | 781 | 642 |
 | a guest cancels: the seats of a slot, of two: bytes a window is sent | 203 | 120 | 120 | 120 | 120 |
-| a guest cancels: the seats of a slot, of two: ms from the click until the middle one of the others painted it | 4.56 | 5.61 | 6.36 | 6.29 | 5.14 |
-| a guest cancels: the seats of a slot, of two: ms from the click until the last of the others painted it | 6.07 | 7.02 | 7.54 | 7.92 | 6.79 |
-| a guest cancels: the seats of a slot, of two: µs of the main thread of a window | 614 | 573 | 788 | 694 | 597 |
+| a guest cancels: the seats of a slot, of two: ms from the click until the middle one of the others painted it | 5.44 | 6 | 6.76 | 6.09 | 5.96 |
+| a guest cancels: the seats of a slot, of two: ms from the click until the last of the others painted it | 7.17 | 7.62 | 8.68 | 7.91 | 7.3 |
+| a guest cancels: the seats of a slot, of two: µs of the main thread of a window | 678 | 596 | 882 | 742 | 648 |
 
 #### teams
 
 | | Skelpy | Front | React | Vue | Svelte |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| A first visit: KB the network carried, the first frames of the socket with them | 14 | 7.53 | 62.4 | 25 | 19 |
+| A first visit: KB the network carried, the first frames of the socket with them | 14.2 | 7.6 | 62.4 | 25 | 19 |
 | of them the page and its styles | 1.64 | 1.26 | 1.25 | 1.26 | 1.25 |
-| of them script | 12.1 | 6.2 | 61 | 23.7 | 17.6 |
+| of them script | 12.3 | 6.28 | 61 | 23.7 | 17.6 |
 | of them WebAssembly | 0 | 0 | 0 | 0 | 0 |
 | of them anything else | 0 | 0 | 0 | 0 | 0 |
 | of them the first frames of the socket | 0.271 | 0.066 | 0.066 | 0.066 | 0.066 |
-| A first visit: KB of what was asked for, once unpacked | 34.4 | 17.2 | 227 | 67.5 | 51 |
-| A first visit: ms to the first paint of the screen | 48 | 48 | 52 | 44 | 48 |
-| A first visit on a phone: ms to the first paint of the screen | 480 | 576 | 848 | 664 | 628 |
-| A visit again: KB the network carried, the first frames of the socket with them | 0.415 | 0.492 | 0.488 | 0.499 | 0.484 |
-| A visit again: ms to the first paint of the screen | 40 | 36 | 48 | 40 | 40 |
-| A visit again on a phone: ms to the first paint of the screen | 404 | 424 | 440 | 456 | 432 |
-| MB of memory of the tab at its first screen, more than a tab that shows nothing | 13.8 | 12.2 | 13.6 | 13.7 | 13 |
-| A screen of a hundred rows: ms from the click until it was painted | 7.6 | 5.7 | 6.7 | 8.95 | 9.15 |
-| A screen of a hundred rows: ms of its main thread | 5.07 | 4.97 | 7.53 | 7.42 | 7.21 |
+| A first visit: KB of what was asked for, once unpacked | 34 | 17.4 | 227 | 67.5 | 51 |
+| A first visit: ms to the first paint of the screen | 44 | 48 | 56 | 48 | 52 |
+| A first visit on a phone: ms to the first paint of the screen | 496 | 592 | 864 | 672 | 640 |
+| A visit again: KB the network carried, the first frames of the socket with them | 0.415 | 0.491 | 0.488 | 0.499 | 0.484 |
+| A visit again: ms to the first paint of the screen | 48 | 48 | 52 | 48 | 48 |
+| A visit again on a phone: ms to the first paint of the screen | 428 | 448 | 460 | 452 | 472 |
+| MB of memory of the tab at its first screen, more than a tab that shows nothing | 13.6 | 12.4 | 13.5 | 13.6 | 13.1 |
+| A screen of a hundred rows: ms from the click until it was painted | 17.5 | 18.2 | 17.3 | 17.8 | 18.3 |
+| A screen of a hundred rows: ms of its main thread | 6.59 | 5.95 | 10.2 | 7.73 | 7.72 |
 | a member adds a project: a row more, of a hundred at most: bytes a window is sent | 253 | 120 | 120 | 120 | 120 |
-| a member adds a project: a row more, of a hundred at most: ms from the click until the middle one of the others painted it | 7.29 | 6.54 | 7.94 | 7.92 | 9.23 |
-| a member adds a project: a row more, of a hundred at most: ms from the click until the last of the others painted it | 9.73 | 9.53 | 11.4 | 9.89 | 11.6 |
-| a member adds a project: a row more, of a hundred at most: µs of the main thread of a window | 1,666 | 1,453 | 1,634 | 1,889 | 1,934 |
+| a member adds a project: a row more, of a hundred at most: ms from the click until the middle one of the others painted it | 8.14 | 8.09 | 10.3 | 9.25 | 9.65 |
+| a member adds a project: a row more, of a hundred at most: ms from the click until the last of the others painted it | 11.2 | 10.5 | 13.5 | 12.2 | 12.3 |
+| a member adds a project: a row more, of a hundred at most: µs of the main thread of a window | 1,804 | 1,552 | 1,991 | 2,002 | 2,118 |
 | a member finishes a project: a row changed, of a hundred: bytes a window is sent | 202 | 119 | 119 | 119 | 119 |
-| a member finishes a project: a row changed, of a hundred: ms from the click until the middle one of the others painted it | 8.72 | 8.83 | 8.47 | 9.41 | 9.03 |
-| a member finishes a project: a row changed, of a hundred: ms from the click until the last of the others painted it | 12 | 12 | 11.7 | 12.5 | 11.7 |
-| a member finishes a project: a row changed, of a hundred: µs of the main thread of a window | 2,040 | 1,812 | 1,773 | 2,118 | 1,915 |
+| a member finishes a project: a row changed, of a hundred: ms from the click until the middle one of the others painted it | 9.34 | 9.1 | 10.6 | 10.5 | 9.37 |
+| a member finishes a project: a row changed, of a hundred: ms from the click until the last of the others painted it | 13.2 | 11.9 | 14.6 | 13.6 | 12.8 |
+| a member finishes a project: a row changed, of a hundred: µs of the main thread of a window | 2,100 | 1,937 | 2,340 | 2,289 | 2,083 |
 
 #### courses
 
 | | Skelpy | Front | React | Vue | Svelte |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| A first visit: KB the network carried, the first frames of the socket with them | 14.6 | 7.43 | 62.1 | 23.6 | 18.2 |
+| A first visit: KB the network carried, the first frames of the socket with them | 14.8 | 7.51 | 62.1 | 23.6 | 18.2 |
 | of them the page and its styles | 1.75 | 1.3 | 1.3 | 1.3 | 1.3 |
-| of them script | 12.3 | 5.75 | 60.4 | 22 | 16.5 |
+| of them script | 12.5 | 5.82 | 60.4 | 22 | 16.5 |
 | of them WebAssembly | 0 | 0 | 0 | 0 | 0 |
 | of them anything else | 0 | 0 | 0 | 0 | 0 |
 | of them the first frames of the socket | 0.548 | 0.391 | 0.391 | 0.391 | 0.391 |
-| A first visit: KB of what was asked for, once unpacked | 36.8 | 16.5 | 226 | 62.9 | 47.9 |
-| A first visit: ms to the first paint of the screen | 48 | 44 | 52 | 48 | 48 |
-| A first visit on a phone: ms to the first paint of the screen | 484 | 572 | 840 | 656 | 632 |
-| A visit again: KB the network carried, the first frames of the socket with them | 0.692 | 0.808 | 0.811 | 0.811 | 0.811 |
-| A visit again: ms to the first paint of the screen | 48 | 36 | 44 | 40 | 40 |
-| A visit again on a phone: ms to the first paint of the screen | 412 | 436 | 436 | 444 | 444 |
-| MB of memory of the tab at its first screen, more than a tab that shows nothing | 13.9 | 12.2 | 13.5 | 13.5 | 13 |
+| A first visit: KB of what was asked for, once unpacked | 36.3 | 16.7 | 226 | 62.9 | 47.9 |
+| A first visit: ms to the first paint of the screen | 48 | 48 | 64 | 48 | 48 |
+| A first visit on a phone: ms to the first paint of the screen | 492 | 580 | 860 | 680 | 644 |
+| A visit again: KB the network carried, the first frames of the socket with them | 0.692 | 0.807 | 0.811 | 0.811 | 0.811 |
+| A visit again: ms to the first paint of the screen | 48 | 48 | 52 | 48 | 48 |
+| A visit again on a phone: ms to the first paint of the screen | 436 | 452 | 468 | 456 | 456 |
+| MB of memory of the tab at its first screen, more than a tab that shows nothing | 14 | 12.6 | 14 | 13.5 | 13.4 |
 | a student enrols: the seats left of a course, of two: bytes a window is sent | 200 | 115 | 115 | 115 | 115 |
-| a student enrols: the seats left of a course, of two: ms from the click until the middle one of the others painted it | 6.39 | 6.89 | 7.5 | 7.64 | 6.59 |
-| a student enrols: the seats left of a course, of two: ms from the click until the last of the others painted it | 7.39 | 8.43 | 9.94 | 9.4 | 8.56 |
-| a student enrols: the seats left of a course, of two: µs of the main thread of a window | 635 | 566 | 749 | 716 | 607 |
+| a student enrols: the seats left of a course, of two: ms from the click until the middle one of the others painted it | 6.85 | 8.3 | 8.22 | 9.08 | 7.44 |
+| a student enrols: the seats left of a course, of two: ms from the click until the last of the others painted it | 8.7 | 10.1 | 10.2 | 10.7 | 9.18 |
+| a student enrols: the seats left of a course, of two: µs of the main thread of a window | 677 | 654 | 794 | 857 | 683 |
 | a student withdraws: the seats left of a course, of two: bytes a window is sent | 200 | 116 | 116 | 116 | 116 |
-| a student withdraws: the seats left of a course, of two: ms from the click until the middle one of the others painted it | 5.76 | 6.36 | 8.12 | 8.17 | 6.28 |
-| a student withdraws: the seats left of a course, of two: ms from the click until the last of the others painted it | 6.99 | 8.59 | 9.5 | 9.44 | 7.89 |
-| a student withdraws: the seats left of a course, of two: µs of the main thread of a window | 625 | 560 | 773 | 740 | 580 |
+| a student withdraws: the seats left of a course, of two: ms from the click until the middle one of the others painted it | 5.9 | 8.12 | 9.41 | 9.07 | 7.63 |
+| a student withdraws: the seats left of a course, of two: ms from the click until the last of the others painted it | 7.15 | 10.3 | 10.5 | 10.4 | 9.41 |
+| a student withdraws: the seats left of a course, of two: µs of the main thread of a window | 673 | 595 | 856 | 871 | 664 |
 
 ### What the numbers of the screens say
 
 - **Both columns of Skelpy are the compiled screens.** `Skelpy` is a page as a server `skelpy build` made sends it: the views compiled to JavaScript, with the connection of Skelpy. `Front` is the same compiled views alone, on the server of the three, in a page written by hand: what comes to who takes Skelpy Front alone. Until 1 January the first column was the window that interprets its screen, a module of WebAssembly of 383 KB: a first visit was 403 to 410 KB, painted on a phone after 2.5 seconds, and a tab held 20 to 22 MB.
-- **A screen of Skelpy is the lightest to download, alone and with its server.** Alone a first visit is 7.3 to 7.5 KB, 5.8 to 6.2 of them its script. With a Skelpy server it is 14 to 14.6 KB, 12.1 to 12.4 of them script, since the connection of Skelpy comes with it, which sends a lost call again, says the server is lost, and keeps what a window set; it was 16 to 16.5 KB before its module was written with short names and carried only what its screens reach. Svelte is sent 18 to 19, Vue 23 to 25, and React 62. Unpacked the two are 16 to 17 KB and 34 to 37, where the three are 47 to 51, 63 to 68, and 226 to 227.
-- **It is painted first on a phone, alone and with its server.** With a Skelpy server a screen is painted after 0.48 to 0.49 seconds: its page opens its socket as it is read, while its module is on its way, where the other four open theirs once their script runs. Alone it is painted after 0.57 to 0.58, where Svelte is painted after 0.62 to 0.63, Vue after 0.66, and React after 0.84 to 0.85. On the machine itself the five are painted in the same frames, 40 to 52 ms after the page is asked for.
-- **A visit again is the port's for the four, and lighter with a Skelpy server.** The four are sent the page and the data the port sends, 0.48 to 0.81 KB, since the script is kept. A Skelpy server sends 0.42 to 0.69 KB, less than each of the four in each of the three programs, by 0.02 to 0.12 KB: the browser keeps its page, and is answered that it did not change in 0.14 KB where a port sends its page again, and its first frames are 0.16 to 0.26 KB more than a port's. It sent 1.2 to 1.4 KB before the browser kept the page. On the machine the five are painted 36 to 48 ms after, and on a phone a Skelpy server's page after 0.40 to 0.41 seconds, where the four take 0.42 to 0.46.
-- **A click that changes only the page takes 5 µs alone and 7 with a Skelpy server**, where Svelte takes 9, Vue 19, and React 30.
-- **Alone a tab holds the least, and with a Skelpy server the most, as React's.** Alone it holds 12.2 to 12.8 MB more than a tab that shows nothing, where Svelte holds 13 to 13.5, Vue 13.5 to 13.7, and React 13.5 to 13.9. With a Skelpy server it holds 13.8 to 13.9.
-- **A compiled screen works the least for a change of a small screen alone, and a little more than Svelte's with a Skelpy server.** One row of a small screen costs its main thread 0.56 to 0.57 ms alone and 0.61 to 0.64 with a Skelpy server, where Svelte spends 0.58 to 0.61, Vue 0.69 to 0.74, and React 0.75 to 0.79. In a list of a hundred rows it is 1.5 to 1.8 ms alone and 1.7 to 2.0 with a Skelpy server, where React spends 1.6 to 1.8, Svelte 1.9, and Vue 1.9 to 2.1: a row more is drawn with the least work by the compiled screens alone, and a row changed by React, by 0.04 ms. Each part of a compiled screen knows what it reads, and a change draws the parts that read it and looks at no other.
-- **A screen of a hundred rows costs its main thread 5.0 ms alone and 5.1 with a Skelpy server**, where Svelte spends 7.2, Vue 7.4, and React 7.5. When it was painted, 5.7 to 9.2 ms after the click, is which frame of the browser it fell in, 16.7 ms apart, and changes from one run to the next.
-- **What a person waits for is shortest with a Skelpy server on a small screen.** From a click in one window until the last of seven others had painted it, `booking` and `courses` take 6.1 to 7.4 ms with a Skelpy server, whose server is Skelpy, and 7.0 to 8.6 with the compiled screens alone and 6.8 to 9.9 with the three, the server of the comparison behind the four: less than each of the four at each of their four changes. On the hundred rows of `teams` it is 9.7 to 12 ms with a Skelpy server, 9.5 to 12 alone, and 9.9 to 12.5 with the three.
+- **A screen of Skelpy is the lightest to download, alone and with its server.** Alone a first visit is 7.4 to 7.6 KB, 5.8 to 6.3 of them its script. With a Skelpy server it is 14.2 to 14.8 KB, 12.3 to 12.6 of them script, since the connection of Skelpy comes with it, which sends a lost call again, says the server is lost, and keeps what a window set; it was 16 to 16.5 KB before its module was written with short names and carried only what its screens reach. Svelte is sent 18 to 19, Vue 23 to 25, and React 62. Unpacked the two are 16 to 17 KB and 34 to 36, where the three are 47 to 51, 63 to 68, and 226 to 227.
+- **It is painted first on a phone, alone and with its server.** With a Skelpy server a screen is painted after 0.48 to 0.50 seconds: its page opens its socket as it is read, while its module is on its way, where the other four open theirs once their script runs. Alone it is painted after 0.58 to 0.59, where Svelte is painted after 0.63 to 0.64, Vue after 0.67 to 0.68, and React after 0.86 to 0.87. On the machine itself the five are painted in the same frames, 44 to 64 ms after the page is asked for.
+- **A visit again is the port's for the four, and lighter with a Skelpy server.** The four are sent the page and the data the port sends, 0.48 to 0.81 KB, since the script is kept. A Skelpy server sends 0.42 to 0.69 KB, less than each of the four in each of the three programs, by 0.02 to 0.12 KB: the browser keeps its page, and is answered that it did not change in 0.14 KB where a port sends its page again, and its first frames are 0.16 to 0.26 KB more than a port's. It sent 1.2 to 1.4 KB before the browser kept the page. On the machine the five are painted 36 to 52 ms after, and on a phone a Skelpy server's page after 0.42 to 0.44 seconds, the first of the five in each program, where the four take 0.43 to 0.47.
+- **A click that changes only the page takes 5 µs alone and 7 with a Skelpy server**, where Svelte takes 14, Vue 20, and React 35.
+- **Alone a tab holds the least, and with a Skelpy server the most, as React's.** Alone it holds 12.4 to 12.7 MB more than a tab that shows nothing, where Svelte holds 13.1 to 13.4, Vue 13.5 to 13.6, and React 13.5 to 14. With a Skelpy server it holds 13.6 to 14: 0.9 MB of what it holds over the same screens alone is the browser's own code that a page with a session and a socket has it run, and no part of the page holds the rest alone ([where it goes](design/compiled.md#with-a-skelpy-server)).
+- **A compiled screen works the least for a change alone, and less than the three for a row more in a long list with a Skelpy server.** One row of a small screen costs its main thread 0.59 to 0.65 ms alone, the least of the five at each of the four changes, and 0.67 to 0.68 with a Skelpy server, where Svelte spends 0.64 to 0.68, Vue 0.74 to 0.87, and React 0.79 to 0.88. In a list of a hundred rows a row more costs 1.55 ms alone and 1.80 with a Skelpy server, where React spends 1.99, Vue 2.00, and Svelte 2.12, and a row changed 1.94 alone and 2.10 with a Skelpy server, where Svelte spends 2.08, Vue 2.29, and React 2.34. Each part of a compiled screen knows what it reads, and a change draws the parts that read it and looks at no other; [a list reads none of the rows that stand](design/compiled.md#what-a-compiled-screen-is), and the session of a page none of those a server did not send. The machine moves these from one whole run to the next by more than the sides differ, React's row changed by 0.57 ms between the two runs of this day, so a side is read beside the others of its run.
+- **A screen of a hundred rows costs its main thread 6.0 ms alone and 6.6 with a Skelpy server**, where Svelte and Vue spend 7.7 and React 10.2. When it was painted, 17 to 18 ms after the click, is which frame of the browser it fell in, 16.7 ms apart, and changes from one run to the next.
+- **What a person waits for is shortest with a Skelpy server on a small screen.** From a click in one window until the last of seven others had painted it, `booking` and `courses` take 7.2 to 8.7 ms with a Skelpy server, whose server is Skelpy, and 7.6 to 10.3 with the compiled screens alone and 7.3 to 10.7 with the three, the server of the comparison behind the four: less than each of the four at each of their four changes. On the hundred rows of `teams` it is 11.2 to 13.2 ms with a Skelpy server, 10.5 to 11.9 alone, and 12.2 to 14.6 with the three.
 - **Alone, a page is 11 lines longer to write than Vue's, and shorter than the other two.** The three pages are 428 lines with what feeds them, where Vue's are 417, Svelte's 442, and React's 553. Of them 225 are the views and the pages they are put in, and 203 the socket, the order of the lists, and the addresses, 63 of which only make what a port says the values a screen reads: what step H1 writes from the program. With a Skelpy server the same screens are 141 lines, and nothing is written for the socket.
 - **A frame of a Skelpy server is most of twice the bytes.** A watching window is sent 200 to 253 bytes for a change, where the JSON of a port is 115 to 120, and the first frames of a visit are 0.16 to 0.26 KB more than a port's for the same reason: a value says the name of each field. They were 244 to 297 bytes and 0.24 to 0.35 KB more before [a message said only what there is](design/compiled.md#with-a-skelpy-server).
 
-Taken alone, the compiled screens of Skelpy Front are ahead of the three in what a browser downloads, in the first paint on a phone, in a click, in the memory of a tab, in the work of a window for a change of a small screen, and in the work to draw a screen of a hundred rows; ahead of Vue and Svelte and level with React in the work for a change in a list of a hundred rows; level with the three in a visit again, which is the port's, and in what a person waits for; and 11 lines longer to write than the shortest of them, until step H1 writes what feeds a screen. With a Skelpy server a page is the shortest to write, does what no page of a framework does ([what a framework's page does not do](#the-sides)), is lighter to download than the three at a first visit and at one again, is the first painted on a phone of the five, is quicker at a click than the three, and is shown soonest to the others on a small screen. It is behind in three things, each with what mends it in [the limits](limits.md#the-screens-beside-others): the memory of a tab, the bytes of a change, and the work of a window for a change of a small screen, 0.02 to 0.05 ms more than Svelte's.
+Taken alone, the compiled screens of Skelpy Front are ahead of the three in what a browser downloads, in the first paint on a phone, in a click, in the memory of a tab, in the work of a window for a change, of a small screen and in a list of a hundred rows, and in the work to draw a screen of a hundred rows; level with the three in a visit again, which is the port's, and in what a person waits for; and 11 lines longer to write than the shortest of them, until step H1 writes what feeds a screen. With a Skelpy server a page is the shortest to write, does what no page of a framework does ([what a framework's page does not do](#the-sides)), is lighter to download than the three at a first visit and at one again, is the first painted on a phone of the five, is quicker at a click than the three, is shown soonest to the others on a small screen, and works less than the three for a row more in a list of a hundred. It is behind in three things, each with what was found of it in [the limits](limits.md#the-screens-beside-others): the memory of a tab, the bytes of a change, and the work of a window for a change of a small screen, up to 0.03 ms more than Svelte's.
 
 ### What the screens changed in Skelpy
 
@@ -423,7 +423,7 @@ Each was found by the tools and changed before the numbers above were taken ([ch
 - **The window was asked for when the script of the page ran.** The page now says it wants it as it is read, with a `preload`, so the module and the script come together.
 - **The window was made for speed, and is made for size.** It was 488 KB on the network and is 381 KB, which a first visit on the phone's network sees as half a second, 3.1 seconds to the first paint where it is 2.45 now. The work of a window for a change is a third to a half more for it, well under a millisecond on these screens, which is counted in the tables above.
 
-What it found and did not change then was changed after, or is being. A window walked its whole screen at each change, and [a paint now draws only what changed](design/views.md#what-a-paint-draws), which the column of Skelpy above counts. The size of the window, the screen sent again at every visit, the time of a click, and the memory of a tab come from a page that interprets its screen, and step E6 compiles the screen instead, which the column of Front counts. The bytes of a frame are left ([limits](limits.md#the-screens-beside-others)).
+What it found and did not change then was changed after, or is being. A window walked its whole screen at each change, and [a paint now draws only what changed](design/views.md#what-a-paint-draws), which the column of Skelpy above counts. The size of the window, the screen sent again at every visit, the time of a click, and the memory of a tab come from a page that interprets its screen, and step E6 compiles the screen instead, which the column of Front counts. A change in a list of a hundred rows had every row asked its key, by the list and by the session of a page, and [neither reads the rows that stand](design/compiled.md#what-a-compiled-screen-is) since. The bytes of a frame are left ([limits](limits.md#the-screens-beside-others)).
 
 ## How to run it again
 
