@@ -264,15 +264,20 @@ write the same bytes and hold the same after every one. What is done again is of
 - **Windows no server is part of**, made from the seed and the same each time: a screen of the tool's own, things its
   person does, and between them each kind of message a server may send, said of what the window holds at that moment
   (`Doing::scene`): the answer of a call it made, a patch that answers what it set, the rows of the flow it moved, its
-  screen whole when it asked for it and when it did not, a presence it holds, a message of no kind, a message cut
-  short, a value as long as a window may set. Some start with what the page before them had set.
+  screen whole when it asked for it and when it did not, a presence it holds, a map or a set by what changed of it, a
+  message of no kind, a message cut short, a value as long as a window may set. Some start with what the page before
+  them had set.
 - **Windows of ten programs** of `examples/` and `projects/`, three of each on a server of the tool's own, doing things
   drawn with the seed; and each of them four times otherwise, its messages dropped, said twice, cut short, and said
   late, its connection lost and opened again, its tab hidden. What a server answers is not the same each time, so these
-  find a difference and are not what a mistake is told by.
+  find a difference and are not what a mistake is told by. A window as its server sent it is done again as the page
+  of its program would: given what reads a map or a set after what changed of it only if the program shows one
+  (`Program::shows_a_table`), as [the module of its page](../docs/design/compiled.md#what-a-page-downloads) holds it
+  only then. A server that sent such a change to the window of another program would leave the two apart.
 - **Deltas**, each with the rows, the map, or the set it leaves the client: the delta a server says of one list made of
   another, that delta of other rows, and deltas no server says, of keys that are not held, of places past the rows, of
-  lists long enough to be taken row by row.
+  lists long enough to be taken row by row. A delta of a map or a set is also given to who has nothing to read one
+  with, whom it must leave nothing.
 - **Pairs of values**, with whether the two are the same value to the client, and **lengths of texts**, with whether a
   window may keep a text that long.
 
@@ -316,7 +321,7 @@ The clock of a page can be stopped and moved, so a wait of five seconds is check
 holds is a sentence, and a function that throws when a page does not show it or a server was not told it: the waits
 of a socket opened again, the hello after a server was lost, each way through the history, a page loaded again with
 what it had set, a call too long for a server, sentences that do not come, a module that does not come, a socket told
-things before the module of the page ran.
+things before the module of the page ran, a set of the state sent as what changed of it.
 
 Then each mistake of `compiled/connection-mistakes.js` is made in the copy of `connect.js` a page reads, and a thing
 must say it: its text in the source, found there once, what takes its place, and the thing that says it. The mistakes

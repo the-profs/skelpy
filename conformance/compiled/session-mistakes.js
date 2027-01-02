@@ -24,6 +24,8 @@ export const mistakes = [
   { what: 'a row placed twice is in both places', from: 'if (slots[slot] === undefined && !placed[row]) {', to: 'if (slots[slot] === undefined) {' },
   { what: 'the other rows do not pass the rows placed', from: '      while (placed[next]) next++\n', to: '' },
   // What a delta leaves of a map or a set.
+  { what: 'a map is read by who was given nothing to read one with', from: 'return entries ? entries(held, delta) : undefined', to: 'return entriesAfter(held, delta)' },
+  { what: 'a session reads no map with what it was given for one', from: 'applyDelta(env.get(key), value, entries)', to: 'applyDelta(env.get(key), value)' },
   { what: 'a key dropped that a map has not is let go of', from: 'if (!found) return undefined\n    entries.splice(at, 1)', to: 'if (found) entries.splice(at, 1)' },
   { what: 'an entry new to a map goes last', from: 'entries.splice(at, found ? 1 : 0, pairs', to: 'entries.splice(found ? at : entries.length, found ? 1 : 0, pairs' },
   { what: 'an entry of a key held is put beside it', from: 'entries.splice(at, found ? 1 : 0, pairs', to: 'entries.splice(at, 0, pairs' },

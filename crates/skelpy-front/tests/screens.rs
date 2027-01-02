@@ -5,7 +5,7 @@ use skelpy_core::check::program::Program;
 use skelpy_core::package::MapTree;
 use skelpy_core::package::read::resolve_program;
 use skelpy_core::syntax::lexer::read_source;
-use skelpy_front::{Left, build, screen};
+use skelpy_front::{Left, Opens, build, screen, served};
 
 // A program of one file and its views, each by its path.
 fn program(source: &str, views: &[(&str, &str)]) -> Program {
@@ -431,4 +431,42 @@ fn the_screens_of_a_program_are_built_with_one_module_of_what_they_reach() {
     for long in ["const when=", "const open=", "const paint="] {
         assert!(!built.common.contains(long), "{long}");
     }
+}
+
+// What reads a map or a set after what changed of it, and the order of keys with it, is in the page of a program of
+// which a window may hold one: some screen reads a shared map or a shared set. A record that holds one is sent
+// whole, what no screen reads is not sent, and the rows of a flow are no map.
+#[test]
+fn what_reads_the_changes_of_a_map_is_in_the_page_of_a_program_that_shows_one() {
+    // The ranks of the kinds of a key, which nothing else of the module reads.
+    const ORDER: &str = "{17:2,18:3,19:4,20:9,21:10,22:11,31:12,32:13,24:14}";
+    const LAMPS: &str = "export record Lamp { shades: Set[Text] }
+export shared shades: Set[Text] = Set.of([\"amber\"])
+export shared prices: Map[Text, Int] = [\"amber\": 3]
+export shared lamp = Lamp { shades: Set.of([\"jade\"]) }
+export shared count = 0
+";
+    let opens = Opens { app: "window.app", says: "window.says", live: "window.live" };
+    let page_of = |template: &str| {
+        let prog = program(LAMPS, &[("Page.skyview", &page("", template))]);
+        let served = served(&prog, opens, |_| "/front.js".to_string());
+        (prog.shows_a_table(), served.unwrap_or_else(|left| panic!("the screen is compiled: {left:?}")).common)
+    };
+    for template in ["<p>{shades.length()}</p>", "<p>{prices.length()}</p>"] {
+        let (shows, module) = page_of(template);
+        assert!(shows, "a screen that draws {template} shows a map or a set");
+        assert!(module.contains(ORDER), "its page reads what changed of one");
+        assert!(module.contains("(window.app,window.says,window.live,"), "and its session is given what reads it");
+    }
+    for template in ["<p>{count}</p>", "<p>{lamp.shades.length()}</p>"] {
+        let (shows, module) = page_of(template);
+        assert!(!shows, "a screen that draws {template} shows no map and no set");
+        assert!(!module.contains(ORDER), "its page does not hold what reads one:\n{module}");
+        assert!(module.contains("(window.app,window.says,window.live)"), "nor is its session given it");
+    }
+    let rows = page("", "  <main><ul><li s-for=\"jar in shelf key jar.id\">{jar.label}</li></ul></main>");
+    let shelf = program(SHELF, &[("Page.skyview", &rows)]);
+    let module = served(&shelf, opens, |_| "/front.js".to_string()).expect("the screen is compiled").common;
+    assert!(!shelf.shows_a_table(), "a screen that draws the rows of a flow shows no map and no set");
+    assert!(!module.contains(ORDER), "its page does not hold what reads one:\n{module}");
 }

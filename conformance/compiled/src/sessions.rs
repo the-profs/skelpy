@@ -230,7 +230,8 @@ fn of_a_page(kept: &[u8], seed: &str) -> Session {
 }
 
 // A window done again by the client's session, from what a page before it had set: each step with what the session
-// gave, wrote, and held after it.
+// gave, wrote, and held after it. It is written as one that reads a map or a set after what changed of it, as the
+// page of a program that shows one does (`entries`): of a window that is not, that is said after.
 fn window(name: &str, seed: &str, kept: &[u8], steps: &[Step], effects: &[String], frames: &mut Frames) -> Json {
     let mut session = of_a_page(kept, seed);
     let mut flows = BTreeSet::new();
@@ -261,7 +262,7 @@ fn window(name: &str, seed: &str, kept: &[u8], steps: &[Step], effects: &[String
         Some(long @ Json::Object(_)) => long,
         _ => json!(hex(kept)),
     };
-    json!({ "name": name, "seed": seed, "kept": before, "steps": steps })
+    json!({ "name": name, "seed": seed, "kept": before, "steps": steps, "entries": true })
 }
 
 type Socket = WebSocketStream<TcpStream>;
@@ -560,7 +561,7 @@ struct Doing<'a> {
 }
 
 // How many kinds of messages `Doing::scene` makes, and which of them are the long ones.
-const SCENES: usize = 27;
+const SCENES: usize = 28;
 const LONG_SCENE: usize = 25;
 // A name the screen of a window made here keeps, which the window never sets.
 const APART: &str = "apart";
@@ -763,6 +764,7 @@ impl<'a> Doing<'a> {
             }
             24 => self.presence(draw),
             LONG_SCENE => self.long(draw),
+            26 => self.tables_changed(draw),
             _ => self.whole_unasked(draw),
         }
     }
@@ -906,6 +908,11 @@ impl<'a> Doing<'a> {
         if draw.below(2) == 0 {
             self.does(patch(vec![("changed", named(vec![("made".to_string(), Value::Int(1))]))]));
         }
+        // The connection is lost before its screen comes whole: its next hello says that it holds none.
+        if self.moves % 2 == 0 {
+            self.does(Step::Closed);
+            self.does(Step::Opened(self.path(), Vec::new(), vec!["en".to_string()]));
+        }
     }
 
     // A value the window set, and what a server says of it before and after it answers that: what it says before is
@@ -973,6 +980,21 @@ impl<'a> Doing<'a> {
         }
         if let Some(whole) = self.whole() {
             self.does(whole);
+        }
+    }
+
+    // A map or a set of the state: said whole, and then by what changed of it, which a window reads with what the
+    // page of a program that shows one gives its session.
+    fn tables_changed(&mut self, draw: &mut Draw) {
+        let keys = |from: usize| (from..from + 3).filter_map(|at| key::Key::of(Value::Int(int(at))));
+        let map = |from: usize| Value::Map(key::map_of(keys(from).map(|key| (key, text("held"))).collect()));
+        let set = |from: usize| Value::Set(key::set_of(keys(from).collect()));
+        let moved = 1 + draw.below(2);
+        let (name, before, after) =
+            if draw.below(2) == 0 { ("made map", map(0), map(moved)) } else { ("made set", set(0), set(moved)) };
+        self.does(patch(vec![("changed", named(vec![(name.to_string(), before.clone())]))]));
+        if let Some(delta) = entry_delta(&before, &after) {
+            self.does(patch(vec![("changed", named(vec![(name.to_string(), delta)]))]));
         }
     }
 
@@ -1050,6 +1072,10 @@ impl<'a> Doing<'a> {
         if draw.below(2) == 0 {
             self.does(patch(vec![("scrolls", named(Vec::new()))]));
         }
+        // And the person moves it once more, to where the server then puts it: that is not the end of its rows.
+        let there = self.session.offset(&flow).max(0) + 1;
+        self.does(Step::Move(flow.clone(), there));
+        self.does(patch(vec![("turn", Value::Int(self.moves)), ("scrolls", at(there))]));
     }
 
     // The screen whole says what this window holds of a presence: setting that is nothing new, until the server says
@@ -1606,7 +1632,12 @@ pub(crate) fn sessions(root: &Path, scratch: &Path, seed: u32) -> Result<(Json, 
         let effects: Vec<String> = prog.effects().map(|effect| effect.name.clone()).collect();
         for (nth, (window_seed, did)) in recorded?.iter().enumerate() {
             steps += did.len();
-            windows.push(window(&format!("{name}, window {nth}"), window_seed, &[], did, &effects, &mut frames));
+            // What a server sent, and nothing made here among it: the page of the program is given what reads a map
+            // or a set only if the program shows one, and so is the window that does this again. Its server then
+            // sent it what changed of none, or the two are apart.
+            let mut written = window(&format!("{name}, window {nth}"), window_seed, &[], did, &effects, &mut frames);
+            written["entries"] = json!(prog.shows_a_table());
+            windows.push(written);
             for other in 0..4 {
                 // The last starts with what a page loaded before it had set.
                 let kept = if other == 3 { kept_before(did) } else { Vec::new() };

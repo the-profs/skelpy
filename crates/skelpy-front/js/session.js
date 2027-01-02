@@ -210,8 +210,10 @@ const orderOf = (a, b) => {
 }
 
 // A map or a set after a delta of it (value/delta.rs, `apply_entry_delta`): the keys of `drop` gone, each entry of
-// `upsert` in the place of the one of its key, or where its key goes among the others.
-const entriesAfter = (held, delta) => {
+// `upsert` in the place of the one of its key, or where its key goes among the others. A session is given it by the
+// page of a program of which a window may hold a map or a set (`Program::shows_a_table`): the module of any other
+// page does not hold it, nor the order of keys above, which nothing else reads.
+export const entriesAfter = (held, delta) => {
   const entries = [...held.entries]
   const keyFrom = (value) => {
     const key = value instanceof Personal ? value.value : value
@@ -251,9 +253,10 @@ const entriesAfter = (held, delta) => {
 // Whether a value is a delta.
 const isDelta = (value) => isRec(value) && value.k === 'delta'
 // What a window holds after a delta of it (value/delta.rs, `apply_delta`): nothing when the delta is not of what is
-// held, and whoever holds it asks for it whole.
-export const applyDelta = (held, delta) => {
-  if (held instanceof Entries) return entriesAfter(held, delta)
+// held, and whoever holds it asks for it whole. A map or a set is read by `entries`, and is as a delta that is not
+// of what is held to who was given none.
+export const applyDelta = (held, delta, entries) => {
+  if (held instanceof Entries) return entries ? entries(held, delta) : undefined
   return Array.isArray(held) ? rowsAfter(held, delta) : undefined
 }
 
@@ -280,8 +283,9 @@ const sizeOf = (value, most) => {
 }
 
 // A session, with what a page loaded again by a new version kept of what the window had set, and a seed of its own
-// for the ids of its calls, which no other window's share.
-export const session = (keptBytes, seed) => {
+// for the ids of its calls, which no other window's share; and with what reads a map or a set after a delta of it
+// (`entriesAfter`), when a window of the program may hold one.
+export const session = (keptBytes, seed, entries) => {
   // The window's values: its locals, its fields, its flows, and its texts.
   const env = new Map()
   let seq = 0
@@ -456,7 +460,7 @@ export const session = (keptBytes, seed) => {
         flows.delete(key)
         starts.delete(key)
       } else if (isDelta(value)) {
-        const next = env.has(key) ? applyDelta(env.get(key), value) : undefined
+        const next = env.has(key) ? applyDelta(env.get(key), value, entries) : undefined
         if (next === undefined) return false
         env.set(key, next)
       } else env.set(key, value)

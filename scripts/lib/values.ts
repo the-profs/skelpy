@@ -16,7 +16,9 @@ export type Value =
   | { t: "personal"; subject: Value; v: Value; until?: bigint }
   | { t: "forgotten" }
   | { t: "sealed" }
-  | { t: "locked"; subject: Value; sealed: Uint8Array; until?: bigint };
+  | { t: "locked"; subject: Value; sealed: Uint8Array; until?: bigint }
+  | { t: "map"; entries: [Value, Value][] }
+  | { t: "set"; xs: Value[] };
 
 export const NONE: Value = { t: "none" };
 export const vint = (n: number | bigint): Value => ({ t: "int", n: BigInt(n) });
@@ -111,6 +113,14 @@ export function encode(value: Value): Uint8Array {
         write(v.subject);
         u32(v.sealed.length);
         return void out.push(...v.sealed);
+      case "map":
+        out.push(26);
+        u32(v.entries.length);
+        return v.entries.forEach(([key, held]) => (write(key), write(held)));
+      case "set":
+        out.push(27);
+        u32(v.xs.length);
+        return v.xs.forEach(write);
     }
   };
   write(value);
@@ -200,6 +210,16 @@ export function decode(bytes: Uint8Array): Value {
       case 16: {
         const until = i64();
         return { t: "locked", until, subject: read(), sealed: raw(u32()) };
+      }
+      case 26: {
+        const entries: [Value, Value][] = [];
+        for (let n = u32(); n > 0; n--) entries.push([read(), read()]);
+        return { t: "map", entries };
+      }
+      case 27: {
+        const xs: Value[] = [];
+        for (let n = u32(); n > 0; n--) xs.push(read());
+        return { t: "set", xs };
       }
       default:
         throw new Error(`a kind of value that is not one: ${kind}`);

@@ -416,7 +416,7 @@ fn a_program_with_a_screen_that_is_not_compiled_is_served_the_window_of_today_wh
 #[test]
 fn the_compiled_page_is_no_larger_than_it_was_made() {
     const PAGE_MOST: usize = 470;
-    const FRONT_MOST: usize = 10_650;
+    const FRONT_MOST: usize = 9_880;
     const SCREEN_MOST: usize = 370;
     let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
     let html = text(port, "/");

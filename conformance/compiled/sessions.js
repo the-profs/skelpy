@@ -4,8 +4,9 @@
 // written the same bytes and to hold the same values as the client's did. And the rows, the maps, and the sets a
 // delta leaves are to be those it leaves the client.
 
-import { applyDelta, equal, session } from './runtime/session.js'
+import { applyDelta, entriesAfter, equal, session } from './runtime/session.js'
 import { decode, encode, hex, unhex } from './runtime/codec.js'
+import { Entries } from './runtime/kinds.js'
 
 // FNV-1a of bytes, 32 bits, from the sum of those before them.
 const FNV = 0x811c9dc5
@@ -78,7 +79,8 @@ const again = (window, frames) => {
   // What the page before had set: its bytes, or of a long text under `made` how long it is.
   const long = () => encode(Object.assign(Object.create(null), { made: value(window.kept) }))
   const kept = typeof window.kept === 'string' ? unhex(window.kept) : long()
-  const s = session(kept, window.seed)
+  // What reads a map or a set after what changed of it is given as the page of the window's program is given it.
+  const s = session(kept, window.seed, window.entries ? entriesAfter : undefined)
   let held = new Map()
   for (const [at, [step, after]] of window.steps.entries()) {
     const [what, ...given] = step
@@ -152,16 +154,22 @@ const again = (window, frames) => {
   return apart
 }
 
-// What a delta leaves of what is held: the bytes of it, or nothing where it is not of what is held.
+// What a delta leaves of what is held: the bytes of it, or nothing where it is not of what is held. And of a map or
+// a set it leaves nothing to who was not given what reads one, who then asks for the value whole.
 const after = ([held, delta, left]) => {
   let mine
+  let bare = false
   try {
-    const next = applyDelta(value(held), value(delta))
+    const [has, by] = [value(held), value(delta)]
+    const next = applyDelta(has, by, entriesAfter)
     mine = next === undefined ? null : hex(encode(next))
+    bare = has instanceof Entries && applyDelta(has, by) !== undefined
   } catch (stop) {
     mine = `stopped: ${stop.message}`
   }
-  return mine === left ? [] : [`a delta leaves ${mine}\n  and the client ${left}\n  of ${held}\n  by ${delta}`]
+  const apart = mine === left ? [] : [`a delta leaves ${mine}\n  and the client ${left}\n  of ${held}\n  by ${delta}`]
+  if (bare) apart.push(`a delta of a map or a set is read by who was given nothing to read one with\n  of ${held}`)
+  return apart
 }
 
 // Whether two values are the same value, as the client says of them.

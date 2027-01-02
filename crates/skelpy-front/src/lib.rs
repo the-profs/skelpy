@@ -145,15 +145,31 @@ pub struct Served {
     pub screens: Vec<(String, String)>,
 }
 
-/// The screens of a program compiled for a page of a Skelpy server. `starts` is what the page does as its module is
-/// read, which opens its window (`connect`, in `js/connect.js`); `address` gives the address of that module, from the
-/// module itself, so a server can name it by what it holds and a browser keeps it for as long as it is that one.
+/// Where the page of a server holds what its window opens on, each as the JavaScript of the page says it. A name
+/// that stands alone in the module of the page is the module's own, and is written shorter: what the page holds is
+/// said as the browser's own holds it, `window.name`.
+#[derive(Clone, Copy, Debug)]
+pub struct Opens<'a> {
+    /// The element the screen is drawn in.
+    pub app: &'a str,
+    /// The element the sentences Skelpy says of its own are said in.
+    pub says: &'a str,
+    /// The socket of the window, which the page opened as it was read.
+    pub live: &'a str,
+}
+
+/// The screens of a program compiled for a page of a Skelpy server. As its module is read the page opens its window
+/// on what `opens` names (`connect`, in `js/connect.js`); `address` gives the address of that module, from the module
+/// itself, so a server can name it by what it holds and a browser keeps it for as long as it is that one.
+///
+/// The module holds what the program reaches and no more. What reads a map or a set after what changed of it is in
+/// the page of a program of which a window may hold one (`Program::shows_a_table`), and in no other.
 ///
 /// # Errors
 ///
 /// When a screen holds what is not compiled, each such screen with what: the page of such a program is the window's
 /// of today, whole, until the compiler takes what its screens hold.
-pub fn served(prog: &Program, starts: &str, address: impl FnOnce(&str) -> String) -> Result<Served, LeftScreens> {
+pub fn served(prog: &Program, opens: Opens, address: impl FnOnce(&str) -> String) -> Result<Served, LeftScreens> {
     // The address is of what the module holds, which is what the screens import of it: they are compiled before it
     // is known, and their first line, which says it, is written again after.
     const HELD: &str = "front";
@@ -162,8 +178,10 @@ pub fn served(prog: &Program, starts: &str, address: impl FnOnce(&str) -> String
         return Err(left);
     }
     let wanted: BTreeSet<&str> = compiled.iter().flat_map(|(_, module)| module.imports.iter().copied()).collect();
+    let entries = if prog.shows_a_table() { ", entriesAfter" } else { "" };
+    let starts = format!("connect({}, {}, {}{entries})\n", opens.app, opens.says, opens.live);
     // The page runs the module and its screens import from it: it gives what they take, and nothing to anyone else.
-    let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, starts], &wanted, link::Gives::Wanted);
+    let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, &starts], &wanted, link::Gives::Wanted);
     let address = address(&common);
     let (held, said) = (js::text(HELD), js::text(&address));
     let screens = compiled

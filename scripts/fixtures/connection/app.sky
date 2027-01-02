@@ -42,6 +42,15 @@ export effect seek(wind: Text) {
   sought <- wind
 }
 
+// The winds that blew, which the screen of the winds shows: a set of the state, of which a window is sent what
+// changed and not the whole.
+export shared blown: Set[Text] = Set.of(["mistral"])
+
+export effect blow(wind: Text) {
+  allow anyone
+  blown <- blown.with(wind)
+}
+
 // The window is told where its focus goes, what it saves, and where it goes itself.
 export effect find() {
   allow anyone

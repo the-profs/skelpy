@@ -51,6 +51,7 @@ const WENT = 'where a person went while the server is lost is asked when it is b
 const NOMODULE = 'a screen whose module does not come leaves the page taking what comes after'
 const OPEN = 'the window is told which effects still wait to be delivered'
 const EARLYSOCKET = 'a socket that opened before the module of the page came is heard from its start'
+const ENTRIES = 'a set of the state that changes is sent as what changed of it, which the page reads'
 
 export const mistakes = [
   // The places of a window, and the history of the browser.
@@ -103,7 +104,8 @@ export const mistakes = [
   { what: 'a byte over 127 is kept as another', from: '(letter) => letter.charCodeAt(0))', to: '(letter) => letter.charCodeAt(0) & 127)', said: KEPT },
   { what: 'a browser that keeps nothing stops the page as it opens', from: '  } catch {\n    return new Uint8Array()\n  }', to: '  } catch (stop) {\n    throw stop\n  }', said: NOSTORE },
   { what: 'a browser that keeps nothing stops the page as it is loaded again', from: '  } catch {\n    // Nothing is kept.\n  }', to: '  } catch (stop) {\n    throw stop\n  }', said: NOSTORE },
-  { what: 'a page loaded again is given nothing', from: "session(takeKept(), seed.join(''))", to: "session(new Uint8Array(), seed.join(''))", said: KEPT },
+  { what: 'a page loaded again is given nothing', from: "session(takeKept(), seed.join(''), entries)", to: "session(new Uint8Array(), seed.join(''), entries)", said: KEPT },
+  { what: 'a session is given nothing to read a set with', from: "session(takeKept(), seed.join(''), entries)", to: "session(takeKept(), seed.join(''))", said: ENTRIES },
   { what: 'nothing is kept as the page is loaded again', from: '        keepFor(first)\n', to: '', said: KEPT },
   { what: 'the page the server asks to load again stays', from: 'return location.reload()', to: 'return', said: KEPT },
   // The ids of its calls, and the calls.

@@ -1,5 +1,5 @@
 <skelpy setup screen>
-  import app { sought }
+  import app { blow, blown, sought }
   presence calm = ""
 </skelpy>
 
@@ -7,6 +7,9 @@
   <main>
     <h2>Winds</h2>
     <p class="sought">{sought}</p>
+    <p class="blown">{blown.length()}</p>
+    <p s-if='blown.has("bora")' class="bora">the bora blew</p>
+    <button type="button" @click='blow("bora")'>Blow</button>
     <label>Calm <input s-model="calm" /></label>
     <button type="button" @click="back">Back</button>
     <button type="button" @click="go Rack">Rack</button>

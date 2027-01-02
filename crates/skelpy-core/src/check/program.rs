@@ -435,6 +435,15 @@ impl Program {
         ))
     }
 
+    /// Whether a window of the program may hold a map or a set of the state, of which it is then sent what changed
+    /// where it is sent any other value whole: some screen reads a shared name whose kind is a map or a set, or is not
+    /// known. The page of a program that shows none does not carry what reads such a change.
+    #[must_use]
+    pub fn shows_a_table(&self) -> bool {
+        let table = |name: &str| self.kept.get(name).is_none_or(|kind| matches!(kind.name.as_str(), "Map" | "Set"));
+        self.reads.values().flat_map(Ordered::keys).any(|name| self.shared.contains(name) && table(name))
+    }
+
     /// Whether a window may read a time zone: a `Zoned` or a `Zone` is in what the program keeps or an effect takes,
     /// which a window may be sent, or an expression that is not of the server alone gives one.
     #[must_use]

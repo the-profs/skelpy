@@ -154,7 +154,9 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
   await page.route(/\/front\.[0-9a-f]+\.js$/, async (route) => {
     if (win.slow.has("front")) await new Promise<void>((go) => win.waiting.set("front", go));
     if (joined) return route.continue();
-    await route.fulfill({ contentType: "text/javascript", body: "import { connect } from '/sources/connect.js'\nconnect(document.getElementById('app'), document.getElementById('skelpy-says'), window.skelpyLive)\n" });
+    // The program shows a set, so its page gives its session what reads one after what changed of it.
+    const starts = "connect(document.getElementById('app'), document.getElementById('skelpy-says'), window.skelpyLive, entriesAfter)";
+    await route.fulfill({ contentType: "text/javascript", body: `import { connect } from '/sources/connect.js'\nimport { entriesAfter } from '/sources/session.js'\n${starts}\n` });
   });
   // Joined, a screen is the module its server gives, and a version a thing makes up, which no server has, is the
   // module the server gave of that screen before.
@@ -293,6 +295,21 @@ const things: Thing[] = [
       if (id(mine).split("-")[0] === id(theirs).split("-")[0]) return "two windows make their ids from one seed";
       if (text(field(mine, "field")) !== "") return "a call no one typed is named by an input";
       return (await one.page.getByLabel("Kite").inputValue()) === "" ? null : "the form is not cleared as its call commits";
+    },
+  ],
+  [
+    "a set of the state that changes is sent as what changed of it, which the page reads",
+    async (browser) => {
+      const [one, other] = [await window(browser, "/Winds"), await window(browser, "/Winds")];
+      if ((await other.page.locator(".blown").textContent()) !== "1") return "the set is not drawn";
+      await one.page.getByRole("button", { name: "Blow" }).click();
+      if (!(await until(async () => (await other.page.locator(".bora").count()) === 1))) return "another window is not drawn what was put in the set";
+      if ((await other.page.locator(".blown").textContent()) !== "2") return "the set is not drawn as it is after";
+      // It was sent the wind that blew and not the winds, and read it: it asked for nothing whole.
+      const changed = got(other, "patch").map((patch) => field(field(patch, "changed") ?? list([]), "blown"));
+      const deltas = changed.filter((value): value is Value => value !== undefined);
+      if (deltas.length !== 1 || kindOf(deltas[0]!) !== "delta") return "the set is not sent as what changed of it";
+      return sent(other, "hello").length === 1 ? null : "the page asked for its screen whole";
     },
   ],
   [
