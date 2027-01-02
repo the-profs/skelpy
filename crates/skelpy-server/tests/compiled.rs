@@ -43,6 +43,44 @@ const SHELF: &str = "<skelpy setup screen>
   </main>
 </template>
 ";
+// A program that shows the rows of a flow and a set of the state: its page holds the whole of the session, with what
+// reads the changes of each.
+const CELLAR: &str = "record Jar {
+  id: Id
+  holds: Text
+}
+
+view JarCard(Jar) {
+  allow anyone
+  id
+  holds
+}
+
+shared jars: List[Jar] = []
+export flow shelf(jars) as JarCard limit 50 sort holds
+export shared kinds: Set[Text] = Set.of([\"jam\"])
+
+export effect put(holds: Text) {
+  allow anyone
+  let id = Id.new()
+  jars[id] <- Jar { id: id, holds: holds }
+  kinds <- kinds.with(holds)
+}
+";
+const RACKS: &str = "<skelpy setup screen home>
+  import app { kinds, shelf }
+</skelpy>
+
+<template>
+  <main>
+    <h1>Cellar</h1>
+    <p>{kinds.length()} kinds</p>
+    <ul>
+      <li s-for=\"jar in shelf key jar.id\">{jar.holds}</li>
+    </ul>
+  </main>
+</template>
+";
 // A screen that holds what is not compiled yet.
 const LARDER: &str = "<skelpy setup screen>
 </skelpy>
@@ -543,11 +581,14 @@ fn a_program_with_a_screen_that_is_not_compiled_is_served_the_window_of_today_wh
 // What a first visit downloads of the compiled page of a small program, as a browser takes it: a bound a little over
 // what each is. Code that makes one larger fails this, and is then weighed against what it gives. The page and a
 // screen name the module of the page by the hash of what it holds, whose digits compress to a few bytes more or
-// fewer from one module to the next, which their bounds leave room for.
+// fewer from one module to the next, which their bounds leave room for. The module of a page holds what reads the
+// changes of rows, and of a map or a set, only for a program that shows one: the small program shows none, and the
+// module of one that shows both is the whole of it, with a bound of its own.
 #[test]
 fn the_compiled_page_is_no_larger_than_it_was_made() {
     const PAGE_MOST: usize = 470;
-    const FRONT_MOST: usize = 10_030;
+    const FRONT_MOST: usize = 9_230;
+    const WHOLE_MOST: usize = 11_600;
     const SCREEN_MOST: usize = 370;
     let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
     let html = text(port, "/");
@@ -559,5 +600,10 @@ fn the_compiled_page_is_no_larger_than_it_was_made() {
     assert!(page <= PAGE_MOST, "{all}: the page is over {PAGE_MOST}");
     assert!(module <= FRONT_MOST, "{all}: the module of the page is over {FRONT_MOST}");
     assert!(home <= SCREEN_MOST, "{all}: the module of a screen is over {SCREEN_MOST}");
+    let _ = std::fs::remove_dir_all(&dir);
+    let (port, dir) = served(CELLAR, &[("Home", RACKS)], built());
+    let whole = get(port, named(&text(port, "/"), "<script type=\"module\" src=\""), "br").2.len();
+    assert!(module < whole, "a page that shows no rows is {module} bytes and one that shows them {whole}");
+    assert!(whole <= WHOLE_MOST, "the module of a page that shows rows and a set is {whole} bytes, over {WHOLE_MOST}");
     let _ = std::fs::remove_dir_all(&dir);
 }

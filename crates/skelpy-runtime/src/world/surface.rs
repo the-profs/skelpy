@@ -1695,8 +1695,8 @@ impl World {
             let entries = entry_delta(held, value);
             // The page of a program carries what reads this only when the program says a window may be sent it.
             debug_assert!(
-                entries.is_none() || self.prog.shows_a_table(),
-                "a window is sent what changed of {name}, a map or a set the program is not known to show"
+                if entries.is_some() { self.prog.shows_a_table() } else { self.prog.shows_rows() },
+                "a window is sent what changed of {name}, which the program is not known to show"
             );
             let delta = entries.unwrap_or_else(|| row_delta(Some(held), value));
             if self.surf.on {

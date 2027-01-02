@@ -39,7 +39,11 @@ export const mistakes = [
   { what: 'the rows a delta of a few places stay where they were', from: '  if (moved === undefined) return rows\n  return placedAt(', to: '  return rows\n  return placedAt(' },
   // What a delta leaves of a map or a set.
   { what: 'a map is read by who was given nothing to read one with', from: 'return entries ? entries(held, delta) : undefined', to: 'return entriesAfter(held, delta)' },
-  { what: 'a session reads no map with what it was given for one', from: 'applyDelta(env.get(key), value, entries)', to: 'applyDelta(env.get(key), value)' },
+  { what: 'a session reads no map with what it was given for one', from: 'applyDelta(env.get(key), value, rows, entries)', to: 'applyDelta(env.get(key), value, rows)' },
+  // What a delta leaves of rows, to who was given what reads them and to who was not.
+  { what: 'rows are read by who was given nothing to read them with', from: 'return rows && Array.isArray(held) ? rows(held, delta) : undefined', to: 'return Array.isArray(held) ? rowsAfter(held, delta) : undefined' },
+  { what: 'a session reads no rows with what it was given for them', from: 'applyDelta(env.get(key), value, rows, entries)', to: 'applyDelta(env.get(key), value, undefined, entries)' },
+  { what: 'what is no list is read as rows', from: 'return rows && Array.isArray(held) ? rows(held, delta) : undefined', to: 'return rows ? rows(held, delta) : undefined' },
   { what: 'a key dropped that a map has not is let go of', from: 'if (!found) return undefined\n    entries.splice(at, 1)', to: 'if (found) entries.splice(at, 1)' },
   { what: 'an entry new to a map goes last', from: 'entries.splice(at, found ? 1 : 0, pairs', to: 'entries.splice(found ? at : entries.length, found ? 1 : 0, pairs' },
   { what: 'an entry of a key held is put beside it', from: 'entries.splice(at, found ? 1 : 0, pairs', to: 'entries.splice(at, 0, pairs' },

@@ -162,8 +162,9 @@ pub struct Opens<'a> {
 /// on what `opens` names (`connect`, in `js/connect.js`); `address` gives the address of that module, from the module
 /// itself, so a server can name it by what it holds and a browser keeps it for as long as it is that one.
 ///
-/// The module holds what the program reaches and no more. What reads a map or a set after what changed of it is in
-/// the page of a program of which a window may hold one (`Program::shows_a_table`), and in no other.
+/// The module holds what the program reaches and no more. What reads the rows of a flow after what changed of them,
+/// and what reads a map or a set, is each in the page of a program of which a window may hold one
+/// (`Program::shows_rows`, `Program::shows_a_table`), and in no other.
 ///
 /// # Errors
 ///
@@ -178,8 +179,13 @@ pub fn served(prog: &Program, opens: Opens, address: impl FnOnce(&str) -> String
         return Err(left);
     }
     let wanted: BTreeSet<&str> = compiled.iter().flat_map(|(_, module)| module.imports.iter().copied()).collect();
-    let entries = if prog.shows_a_table() { ", entriesAfter" } else { "" };
-    let starts = format!("connect({}, {}, {}{entries})\n", opens.app, opens.says, opens.live);
+    let reads = match (prog.shows_rows(), prog.shows_a_table()) {
+        (false, false) => "",
+        (true, false) => ", rowsAfter",
+        (false, true) => ", 0, entriesAfter",
+        (true, true) => ", rowsAfter, entriesAfter",
+    };
+    let starts = format!("connect({}, {}, {}{reads})\n", opens.app, opens.says, opens.live);
     // The page runs the module and its screens import from it: it gives what they take, and nothing to anyone else.
     let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, &starts], &wanted, link::Gives::Wanted);
     let address = address(&common);

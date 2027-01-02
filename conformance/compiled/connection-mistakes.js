@@ -52,6 +52,7 @@ const NOMODULE = 'a screen whose module does not come leaves the page taking wha
 const OPEN = 'the window is told which effects still wait to be delivered'
 const EARLYSOCKET = 'a socket that opened before the module of the page came is heard from its start'
 const ENTRIES = 'a set of the state that changes is sent as what changed of it, which the page reads'
+const ROWS = 'the rows of a flow that change are sent as what changed of them, which the page reads'
 const VERSION = 'a socket opened again says the version of the page in its address, as the first did'
 
 export const mistakes = [
@@ -105,8 +106,10 @@ export const mistakes = [
   { what: 'a byte over 127 is kept as another', from: '(letter) => letter.charCodeAt(0))', to: '(letter) => letter.charCodeAt(0) & 127)', said: KEPT },
   { what: 'a browser that keeps nothing stops the page as it opens', from: '  } catch {\n    return new Uint8Array()\n  }', to: '  } catch (stop) {\n    throw stop\n  }', said: NOSTORE },
   { what: 'a browser that keeps nothing stops the page as it is loaded again', from: '  } catch {\n    // Nothing is kept.\n  }', to: '  } catch (stop) {\n    throw stop\n  }', said: NOSTORE },
-  { what: 'a page loaded again is given nothing', from: "session(takeKept(), seed.join(''), entries)", to: "session(new Uint8Array(), seed.join(''), entries)", said: KEPT },
-  { what: 'a session is given nothing to read a set with', from: "session(takeKept(), seed.join(''), entries)", to: "session(takeKept(), seed.join(''))", said: ENTRIES },
+  { what: 'a page loaded again is given nothing', from: "session(takeKept(), seed.join(''), rows, entries)", to: "session(new Uint8Array(), seed.join(''), rows, entries)", said: KEPT },
+  { what: 'a session is given nothing to read a set with', from: "session(takeKept(), seed.join(''), rows, entries)", to: "session(takeKept(), seed.join(''), rows)", said: ENTRIES },
+  { what: 'a session is given nothing to read rows with', from: "session(takeKept(), seed.join(''), rows, entries)", to: "session(takeKept(), seed.join(''), undefined, entries)", said: ROWS },
+  { what: 'a session is given what reads rows and what reads a set the other way round', from: "session(takeKept(), seed.join(''), rows, entries)", to: "session(takeKept(), seed.join(''), entries, rows)", said: ROWS },
   { what: 'nothing is kept as the page is loaded again', from: '        keepFor(first)\n', to: '', said: KEPT },
   { what: 'the page the server asks to load again stays', from: 'return location.reload()', to: 'return', said: KEPT },
   // The ids of its calls, and the calls.

@@ -119,13 +119,13 @@ const boundTo = (app, name) => {
 
 // The window of a page of a Skelpy server, in `app`, which says over the page in `says`; `says` names where the
 // sentences Skelpy says of its own are, in each language. `live` is the socket of the window, which the page opened
-// as it was read, before this module was there, and which kept what it was told meanwhile, in `came`. `entries`
-// reads a map or a set after what changed of it (`entriesAfter`, in session.js), in the page of a program that
-// shows one.
-export const connect = (app, says, live, entries) => {
+// as it was read, before this module was there, and which kept what it was told meanwhile, in `came`. `rows` reads
+// the rows of a flow after what changed of them, and `entries` a map or a set (`rowsAfter` and `entriesAfter`, in
+// session.js), each in the page of a program that shows one.
+export const connect = (app, says, live, rows, entries) => {
   // A seed of its own for the ids of its calls, and what a page loaded again kept for it.
   const seed = [...crypto.getRandomValues(new Uint8Array(16))].map((byte) => byte.toString(16).padStart(2, '0'))
-  const s = session(takeKept(), seed.join(''), entries)
+  const s = session(takeKept(), seed.join(''), rows, entries)
   const at = places()
   let socket = null
   let failures = 0

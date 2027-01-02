@@ -127,8 +127,10 @@ const fewAfter = (held, index, gone, upsert, moved, at) => {
 
 // The rows a window holds after a delta of them (value/delta.rs, `apply_delta`): nothing when the delta is not of
 // what is held, as it drops or places a row that is not there. One of a few rows of a long list costs those rows;
-// any other reads each row held once (`apply_whole`).
-const rowsAfter = (held, delta) => {
+// any other reads each row held once (`apply_whole`). A session is given it by the page of a program of which a
+// window may hold the rows of a flow (`Program::shows_rows`): the module of any other page does not hold it, nor
+// what finds and places a row above, which nothing else reads.
+export const rowsAfter = (held, delta) => {
   const gone = itemsOf(delta.drop)
   const upsert = itemsOf(delta.upsert)
   const order = delta.order
@@ -303,11 +305,11 @@ export const entriesAfter = (held, delta) => {
 // Whether a value is a delta.
 const isDelta = (value) => isRec(value) && value.k === 'delta'
 // What a window holds after a delta of it (value/delta.rs, `apply_delta`): nothing when the delta is not of what is
-// held, and whoever holds it asks for it whole. A map or a set is read by `entries`, and is as a delta that is not
-// of what is held to who was given none.
-export const applyDelta = (held, delta, entries) => {
+// held, and whoever holds it asks for it whole. Rows are read by `rows` and a map or a set by `entries`, and each is
+// as a delta that is not of what is held to who was given none.
+export const applyDelta = (held, delta, rows, entries) => {
   if (held instanceof Entries) return entries ? entries(held, delta) : undefined
-  return Array.isArray(held) ? rowsAfter(held, delta) : undefined
+  return rows && Array.isArray(held) ? rows(held, delta) : undefined
 }
 
 // A record of a message, its fields in the order of their names, as the server reads and writes its own.
@@ -333,9 +335,9 @@ const sizeOf = (value, most) => {
 }
 
 // A session, with what a page loaded again by a new version kept of what the window had set, and a seed of its own
-// for the ids of its calls, which no other window's share; and with what reads a map or a set after a delta of it
-// (`entriesAfter`), when a window of the program may hold one.
-export const session = (keptBytes, seed, entries) => {
+// for the ids of its calls, which no other window's share; and with what reads the rows of a flow after a delta of
+// them (`rowsAfter`), and a map or a set (`entriesAfter`), when a window of the program may hold one.
+export const session = (keptBytes, seed, rows, entries) => {
   // The window's values: its locals, its fields, its flows, and its texts.
   const env = new Map()
   let seq = 0
@@ -524,7 +526,7 @@ export const session = (keptBytes, seed, entries) => {
         flows.delete(key)
         starts.delete(key)
       } else if (isDelta(value)) {
-        const next = env.has(key) ? applyDelta(env.get(key), value, entries) : undefined
+        const next = env.has(key) ? applyDelta(env.get(key), value, rows, entries) : undefined
         if (next === undefined) return false
         env.set(key, next)
       } else env.set(key, value)

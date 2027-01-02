@@ -175,9 +175,10 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
   await page.route(/\/front\.[0-9a-f]+\.js$/, async (route) => {
     if (win.slow.has("front")) await new Promise<void>((go) => win.waiting.set("front", go));
     if (joined) return route.continue();
-    // The program shows a set, so its page gives its session what reads one after what changed of it.
-    const starts = "connect(document.getElementById('app'), document.getElementById('skelpy-says'), window.skelpyLive, entriesAfter)";
-    await route.fulfill({ contentType: "text/javascript", body: `import { connect } from '/sources/connect.js'\nimport { entriesAfter } from '/sources/session.js'\n${starts}\n` });
+    // The program shows the rows of a flow and a set, so its page gives its session what reads each after what
+    // changed of it.
+    const starts = "connect(document.getElementById('app'), document.getElementById('skelpy-says'), window.skelpyLive, rowsAfter, entriesAfter)";
+    await route.fulfill({ contentType: "text/javascript", body: `import { connect } from '/sources/connect.js'\nimport { entriesAfter, rowsAfter } from '/sources/session.js'\n${starts}\n` });
   });
   // Joined, a screen is the module its server gives, and a version a thing makes up, which no server has, is the
   // module the server gave of that screen before.
@@ -342,6 +343,20 @@ const things: Thing[] = [
       const changed = got(other, "patch").map((patch) => field(field(patch, "changed") ?? list([]), "blown"));
       const deltas = changed.filter((value): value is Value => value !== undefined);
       if (deltas.length !== 1 || kindOf(deltas[0]!) !== "delta") return "the set is not sent as what changed of it";
+      return sent(other, "hello").length === 1 ? null : "the page asked for its screen whole";
+    },
+  ],
+  [
+    "the rows of a flow that change are sent as what changed of them, which the page reads",
+    async (browser) => {
+      const [one, other] = [await window(browser, "/"), await window(browser, "/")];
+      const name = await add(one);
+      const drawn = async () => (await other.page.locator("li .name", { hasText: name }).count()) === 1;
+      if (!(await until(drawn))) return "another window is not drawn the row that came";
+      // It was sent the row that came and not the rows, and read it: it asked for nothing whole.
+      const changed = got(other, "patch").map((patch) => field(field(patch, "changed") ?? list([]), "rack"));
+      const deltas = changed.filter((value): value is Value => value !== undefined);
+      if (deltas.length !== 1 || kindOf(deltas[0]!) !== "delta") return "the rows are not sent as what changed of them";
       return sent(other, "hello").length === 1 ? null : "the page asked for its screen whole";
     },
   ],

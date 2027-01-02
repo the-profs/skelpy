@@ -230,8 +230,9 @@ fn of_a_page(kept: &[u8], seed: &str) -> Session {
 }
 
 // A window done again by the client's session, from what a page before it had set: each step with what the session
-// gave, wrote, and held after it. It is written as one that reads a map or a set after what changed of it, as the
-// page of a program that shows one does (`entries`): of a window that is not, that is said after.
+// gave, wrote, and held after it. It is written as one that reads the rows of a flow after what changed of them, and
+// a map or a set, as the page of a program that shows one does (`rows`, `entries`): of a window that is not, that
+// is said after.
 fn window(name: &str, seed: &str, kept: &[u8], steps: &[Step], effects: &[String], frames: &mut Frames) -> Json {
     let mut session = of_a_page(kept, seed);
     let mut flows = BTreeSet::new();
@@ -262,7 +263,7 @@ fn window(name: &str, seed: &str, kept: &[u8], steps: &[Step], effects: &[String
         Some(long @ Json::Object(_)) => long,
         _ => json!(hex(kept)),
     };
-    json!({ "name": name, "seed": seed, "kept": before, "steps": steps, "entries": true })
+    json!({ "name": name, "seed": seed, "kept": before, "steps": steps, "rows": true, "entries": true })
 }
 
 type Socket = WebSocketStream<TcpStream>;
@@ -561,7 +562,7 @@ struct Doing<'a> {
 }
 
 // How many kinds of messages `Doing::scene` makes, and which of them are the long ones.
-const SCENES: usize = 28;
+const SCENES: usize = 29;
 const LONG_SCENE: usize = 25;
 // A name the screen of a window made here keeps, which the window never sets.
 const APART: &str = "apart";
@@ -769,6 +770,7 @@ impl<'a> Doing<'a> {
             24 => self.presence(draw),
             LONG_SCENE => self.long(draw),
             26 => self.tables_changed(draw),
+            27 => self.rows_changed(draw),
             _ => self.whole_unasked(draw),
         }
     }
@@ -1000,6 +1002,22 @@ impl<'a> Doing<'a> {
         if let Some(delta) = entry_delta(&before, &after) {
             self.does(patch(vec![("changed", named(vec![(name.to_string(), delta)]))]));
         }
+    }
+
+    // The rows of a flow: said whole, and then by what changed of them, a row that came, one that went, or one said
+    // again, which a window reads with what the page of a program that shows rows gives its session.
+    fn rows_changed(&mut self, draw: &mut Draw) {
+        let row = |at: usize, said: &str| record(vec![("id", Value::Int(int(at))), ("said", text(said))]);
+        let held = |from: usize, to: usize| list((from..to).map(|at| row(at, "held")).collect());
+        let before = held(0, 4);
+        let after = match draw.below(3) {
+            0 => held(0, 5),
+            1 => held(1, 4),
+            _ => list((0..4).map(|at| row(at, if at == 2 { "said again" } else { "held" })).collect()),
+        };
+        let delta = row_delta(Some(&before), &after);
+        self.does(patch(vec![("changed", named(vec![("made rows".to_string(), before)]))]));
+        self.does(patch(vec![("changed", named(vec![("made rows".to_string(), delta)]))]));
     }
 
     // The rows of draws: said, said whole so that the others are drawn no more, and drawn no more one by one.
@@ -1506,8 +1524,9 @@ fn chains(draw: &mut Draw, most: usize) -> Vec<Json> {
 }
 
 // Lists of rows, maps, and sets, each with a delta of it and what that leaves the client: the delta a server says
-// of one made of the other, that delta of others, and deltas no server says, of keys that are not held or said
-// twice, of places that are none, said twice, or past the rows, and of entries that are none.
+// of one made of the other, that delta of others and of what is no rows at all, and deltas no server says, of keys
+// that are not held or said twice, of places that are none, said twice, or past the rows, and of entries that are
+// none.
 fn deltas(draw: &mut Draw, most: usize) -> Vec<Json> {
     let mut out = Vec::new();
     let mut keep = |held: &Value, delta: &Value| {
@@ -1518,8 +1537,10 @@ fn deltas(draw: &mut Draw, most: usize) -> Vec<Json> {
         let (before, after) = (few_rows(draw), few_rows(draw));
         let delta = row_delta(Some(&before), &after);
         keep(&before, &delta);
-        // The same delta of other rows, which it may not be of.
+        // The same delta of other rows, which it may not be of, and of a text, a record, or nothing, which it never is.
         keep(&few_rows(draw), &delta);
+        let no_rows = [text("rows"), named(vec![("id".to_string(), Value::Int(1))]), Value::None];
+        keep(&no_rows[nth % 3], &delta);
         keep(&before, &bent(draw, &before));
         if nth % 8 == 0 {
             let before = many_rows(draw);
@@ -1714,10 +1735,11 @@ pub(crate) fn sessions(root: &Path, scratch: &Path, seed: u32) -> Result<(Json, 
         let effects: Vec<String> = prog.effects().map(|effect| effect.name.clone()).collect();
         for (nth, (window_seed, did)) in recorded?.iter().enumerate() {
             steps += did.len();
-            // What a server sent, and nothing made here among it: the page of the program is given what reads a map
-            // or a set only if the program shows one, and so is the window that does this again. Its server then
-            // sent it what changed of none, or the two are apart.
+            // What a server sent, and nothing made here among it: the page of the program is given what reads the
+            // rows of a flow, and what reads a map or a set, only if the program shows one, and so is the window
+            // that does this again. Its server then sent it what changed of none, or the two are apart.
             let mut written = window(&format!("{name}, window {nth}"), window_seed, &[], did, &effects, &mut frames);
+            written["rows"] = json!(prog.shows_rows());
             written["entries"] = json!(prog.shows_a_table());
             windows.push(written);
             for other in 0..4 {

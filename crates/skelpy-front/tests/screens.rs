@@ -456,7 +456,7 @@ export shared count = 0
         let (shows, module) = page_of(template);
         assert!(shows, "a screen that draws {template} shows a map or a set");
         assert!(module.contains(ORDER), "its page reads what changed of one");
-        assert!(module.contains("(window.app,window.says,window.live,"), "and its session is given what reads it");
+        assert!(module.contains("(window.app,window.says,window.live,0,"), "and its session is given what reads it");
     }
     for template in ["<p>{count}</p>", "<p>{lamp.shades.length()}</p>"] {
         let (shows, module) = page_of(template);
@@ -469,4 +469,46 @@ export shared count = 0
     let module = served(&shelf, opens, |_| "/front.js".to_string()).expect("the screen is compiled").common;
     assert!(!shelf.shows_a_table(), "a screen that draws the rows of a flow shows no map and no set");
     assert!(!module.contains(ORDER), "its page does not hold what reads one:\n{module}");
+}
+
+#[test]
+fn what_reads_the_changes_of_rows_is_in_the_page_of_a_program_that_shows_the_rows_of_a_flow() {
+    // The order a delta gives its rows, which nothing else of the module reads.
+    const ORDER: &str = ".order";
+    let opens = Opens { app: "window.app", says: "window.says", live: "window.live" };
+    let page_of = |template: &str| {
+        let prog = program(SHELF, &[("Page.skyview", &page("", template))]);
+        let served = served(&prog, opens, |_| "/front.js".to_string());
+        (prog.shows_rows(), served.unwrap_or_else(|left| panic!("the screen is compiled: {left:?}")).common)
+    };
+    let rows = "  <main><ul><li s-for=\"jar in shelf key jar.id\">{jar.label}</li></ul></main>";
+    let (shows, module) = page_of(rows);
+    assert!(shows, "a screen that draws the rows of a flow shows them");
+    assert!(module.contains(ORDER), "its page reads what changed of them");
+    let given =
+        module.rsplit_once("(window.app,window.says,window.live,").expect("its session is given what reads them");
+    let given = given.1.split_once(')').expect("a call that ends").0;
+    assert!(!given.contains(','), "and nothing for a map or a set: {given}");
+    let (shows, module) = page_of("  <main><p>{count} jars</p></main>");
+    assert!(!shows, "a screen that draws a value shows the rows of no flow");
+    assert!(!module.contains(ORDER), "its page does not hold what reads them:\n{module}");
+    assert!(module.contains("(window.app,window.says,window.live)"), "nor is its session given it");
+    // The page of a program that shows rows and a set gives its session each where the session takes it: what reads
+    // rows, which starts with the rows a delta drops, and then what reads a map or a set, which starts with the
+    // entries held.
+    let kinds = format!("{SHELF}export shared kinds: Set[Text] = Set.of([\"jam\"])\n");
+    let both = format!(
+        "  <main><p>{{kinds.length()}}</p>\n{}</main>",
+        rows.trim_start_matches("  <main>").trim_end_matches("</main>")
+    );
+    let prog = program(&kinds, &[("Page.skyview", &page("", &both))]);
+    let module = served(&prog, opens, |_| "/front.js".to_string()).expect("the screen is compiled").common;
+    let given = module.rsplit_once("(window.app,window.says,window.live,").expect("its session is given the two");
+    let (first, second) = given.1.split_once(')').and_then(|call| call.0.split_once(',')).expect("two things");
+    let starts = |name: &str| {
+        let written = module.split_once(&format!("\nlet {name}=")).map(|found| found.1.lines().next().unwrap_or(""));
+        written.unwrap_or_else(|| panic!("{name} is written in the module")).to_string()
+    };
+    assert!(starts(first).contains(".drop"), "what reads rows is given first: {}", starts(first));
+    assert!(starts(second).contains(".entries"), "and what reads a map or a set after it: {}", starts(second));
 }

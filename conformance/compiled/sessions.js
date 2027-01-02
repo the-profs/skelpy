@@ -4,7 +4,7 @@
 // written the same bytes and to hold the same values as the client's did. And the rows, the maps, and the sets a
 // delta leaves are to be those it leaves the client.
 
-import { applyDelta, entriesAfter, equal, session } from './runtime/session.js'
+import { applyDelta, entriesAfter, equal, rowsAfter, session } from './runtime/session.js'
 import { decode, encode, hex, unhex } from './runtime/codec.js'
 import { Entries } from './runtime/kinds.js'
 
@@ -79,8 +79,9 @@ const again = (window, frames) => {
   // What the page before had set: its bytes, or of a long text under `made` how long it is.
   const long = () => encode(Object.assign(Object.create(null), { made: value(window.kept) }))
   const kept = typeof window.kept === 'string' ? unhex(window.kept) : long()
-  // What reads a map or a set after what changed of it is given as the page of the window's program is given it.
-  const s = session(kept, window.seed, window.entries ? entriesAfter : undefined)
+  // What reads the rows of a flow after what changed of them, and what reads a map or a set, is each given as the
+  // page of the window's program is given it.
+  const s = session(kept, window.seed, window.rows ? rowsAfter : undefined, window.entries ? entriesAfter : undefined)
   let held = new Map()
   for (const [at, [step, after]] of window.steps.entries()) {
     const [what, ...given] = step
@@ -154,21 +155,22 @@ const again = (window, frames) => {
   return apart
 }
 
-// What a delta leaves of what is held: the bytes of it, or nothing where it is not of what is held. And of a map or
-// a set it leaves nothing to who was not given what reads one, who then asks for the value whole.
+// What a delta leaves of what is held: the bytes of it, or nothing where it is not of what is held. And it leaves
+// nothing to who was not given what reads one of its kind, rows or a map or a set, who then asks for the value whole.
 const after = ([held, delta, left]) => {
   let mine
   let bare = false
   try {
     const [has, by] = [value(held), value(delta)]
-    const next = applyDelta(has, by, entriesAfter)
+    const next = applyDelta(has, by, rowsAfter, entriesAfter)
     mine = next === undefined ? null : hex(encode(next))
-    bare = has instanceof Entries && applyDelta(has, by) !== undefined
+    const other = has instanceof Entries ? applyDelta(has, by, rowsAfter) : applyDelta(has, by, undefined, entriesAfter)
+    bare = other !== undefined
   } catch (stop) {
     mine = `stopped: ${stop.message}`
   }
   const apart = mine === left ? [] : [`a delta leaves ${mine}\n  and the client ${left}\n  of ${held}\n  by ${delta}`]
-  if (bare) apart.push(`a delta of a map or a set is read by who was given nothing to read one with\n  of ${held}`)
+  if (bare) apart.push(`a delta is read by who was given nothing to read one of its kind with\n  of ${held}`)
   return apart
 }
 
@@ -181,11 +183,11 @@ const chained = ([held, steps]) => {
     let has = value(held)
     for (const [nth, [delta, left]] of steps.entries()) {
       const by = value(delta)
-      const next = applyDelta(has, by, entriesAfter)
+      const next = applyDelta(has, by, rowsAfter)
       const mine = next === undefined ? null : hex(encode(next))
       const of = `\n  and the client ${left}\n  of ${hex(encode(has))}\n  by ${delta}`
       if (mine !== left) return [`delta ${nth} of those taken one after the other leaves ${mine}${of}`]
-      const again = applyDelta(has, by, entriesAfter)
+      const again = applyDelta(has, by, rowsAfter)
       const twice = again === undefined ? null : hex(encode(again))
       if (twice !== left) return [`delta ${nth} taken a second time into the same rows leaves ${twice}${of}`]
       if (next !== undefined) has = next
@@ -204,9 +206,11 @@ const fewRead = () => {
   const row = (id) => Object.create(null, { id: { get: () => (read.add(id), id), enumerable: true } })
   const sent = (id, said) => Object.assign(Object.create(null), { id, said })
   const delta = (fields) => Object.assign(Object.create(null), { k: 'delta', ...fields })
-  const first = applyDelta(Array.from({ length: 64 }, (_, id) => row(id)), delta({ upsert: [sent(5, 'again')] }))
+  const rows = Array.from({ length: 64 }, (_, id) => row(id))
+  const first = applyDelta(rows, delta({ upsert: [sent(5, 'again')] }), rowsAfter)
   read.clear()
-  const second = first && applyDelta(first, delta({ drop: [7], upsert: [sent(100, 'new')], place: [100], at: [3] }))
+  const moved = delta({ drop: [7], upsert: [sent(100, 'new')], place: [100], at: [3] })
+  const second = first && applyDelta(first, moved, rowsAfter)
   const reads = read.size
   if (!first || !second) return ['a delta of a few rows of sixty-four is not of them']
   // The row that came is at its place, the fourth, and the row sent before it is one place further for it.

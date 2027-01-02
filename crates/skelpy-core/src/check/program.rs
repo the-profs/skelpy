@@ -444,6 +444,13 @@ impl Program {
         self.reads.values().flat_map(Ordered::keys).any(|name| self.shared.contains(name) && table(name))
     }
 
+    /// Whether a window of the program may hold the rows of a flow, of which it is then sent what changed: some screen
+    /// reads a flow. The page of a program that shows none does not carry what reads such a change.
+    #[must_use]
+    pub fn shows_rows(&self) -> bool {
+        self.reads.values().flat_map(Ordered::keys).any(|name| self.flows.contains(name))
+    }
+
     /// Whether a window may read a time zone: a `Zoned` or a `Zone` is in what the program keeps or an effect takes,
     /// which a window may be sent, or an expression that is not of the server alone gives one.
     #[must_use]
