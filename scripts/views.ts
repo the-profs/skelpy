@@ -101,7 +101,7 @@ try {
       throw new DOMException("the page may keep nothing", "SecurityError");
     };
   });
-  await nina.routeWebSocket(/\/live$/, (socket) => {
+  await nina.routeWebSocket(/\/live(\?\w*)?$/, (socket) => {
     const server = socket.connectToServer();
     const adds = new Set<string>();
     socket.onMessage((data) => {

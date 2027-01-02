@@ -319,9 +319,10 @@ of it, each on a log of its own, and opens pages of them. Two things of a page p
 
 The clock of a page can be stopped and moved, so a wait of five seconds is checked at once. Each thing the script
 holds is a sentence, and a function that throws when a page does not show it or a server was not told it: the waits
-of a socket opened again, the hello after a server was lost, each way through the history, a page loaded again with
-what it had set, a call too long for a server, sentences that do not come, a module that does not come, a socket told
-things before the module of the page ran, a set of the state sent as what changed of it.
+of a socket opened again, which says the version of its page as the first did, the hello after a server was lost,
+each way through the history, a page loaded again with what it had set, a call too long for a server, sentences that
+do not come, a module that does not come, a socket told things before the module of the page ran, a set of the state
+sent as what changed of it.
 
 Then each mistake of `compiled/connection-mistakes.js` is made in the copy of `connect.js` a page reads, and a thing
 must say it: its text in the source, found there once, what takes its place, and the thing that says it. The mistakes
@@ -426,5 +427,8 @@ that ports that code, whose *Done when* waits on it. A program each test loads i
 
 The checks in a browser, in `scripts/` and each project, run whichever build `SKELPY_BIN` names, or the one
 `cargo build --release -p skelpy` writes: `update.ts` among them, which builds each version of a program
-with `skelpy build` and runs it on one log, as a new version takes the place of the running one. That a built server
+with `skelpy build` and runs it on one log, as a new version takes the place of the running one. Each version
+is of a compiled page, which a browser keeps: it holds that a visit again is sent no byte of the page, that a visit
+after a new version is sent the new page and loads no other first, that a page of the version before a person goes
+back to is loaded again, and that the module of a page of another version loads the page again, once. That a built server
 keeps its log across a restart is checked by the release, on each system (`scripts/release/`).

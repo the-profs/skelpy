@@ -92,9 +92,10 @@ type Said = { by: "page" | "server"; value: Value };
 type Win = {
   page: Page;
   context: BrowserContext;
-  // Each message that passed, in its order, and how many sockets the page opened.
+  // Each message that passed, in its order, and how many sockets the page opened, each at which address.
   said: Said[];
   sockets: number;
+  opened: string[];
   // The server is not there: a socket that opens is closed at once.
   away: boolean;
   // What the server says is kept back, until it is let go.
@@ -145,7 +146,7 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
   const { url, mistake, joined } = now();
   const context = await browser.newContext({ locale: "en-GB" });
   const page = await context.newPage();
-  const win: Win = { page, context, said: [], sockets: 0, away: false, holding: false, kept: [], lost: () => false, asked: [], logged: [], problems: [], slow: new Set(), waiting: new Map(), now: null };
+  const win: Win = { page, context, said: [], sockets: 0, opened: [], away: false, holding: false, kept: [], lost: () => false, asked: [], logged: [], problems: [], slow: new Set(), waiting: new Map(), now: null };
   page.on("pageerror", (err) => win.problems.push(err.message));
   page.on("console", (msg) => win.logged.push([msg.type(), msg.text()]));
   page.on("request", (request) => win.asked.push(new URL(request.url()).pathname));
@@ -175,8 +176,9 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
     const source = readFileSync(join(sources, name), "utf8");
     return route.fulfill({ contentType: "text/javascript", body: mistake && name === MISTAKEN ? source.replace(mistake.from, () => mistake.to) : source });
   });
-  await page.routeWebSocket(/\/live$/, (ws) => {
+  await page.routeWebSocket(/\/live(\?\w*)?$/, (ws) => {
     win.sockets += 1;
+    win.opened.push(ws.url());
     if (win.away) return void ws.close();
     const server = ws.connectToServer();
     win.now = { ws, server };
@@ -630,6 +632,18 @@ const things: Thing[] = [
       await cut(win);
       await until(() => false, 80);
       return again(300, sockets + 2);
+    },
+  ],
+  [
+    "a socket opened again says the version of the page in its address, as the first did",
+    async (browser) => {
+      const win = await window(browser, "/", { clock: true });
+      await cut(win);
+      await win.page.clock.runFor(310);
+      if (!(await until(() => win.sockets === 2, 1500))) return "no socket is opened again";
+      const [first, second] = win.opened.map((url) => new URL(url).search);
+      if (!/^\?[0-9a-f]{16}$/.test(first ?? "")) return `the socket of the page is opened at ${win.opened[0]}`;
+      return second === first ? null : `the socket is opened again at ${win.opened[1]}`;
     },
   ],
   [

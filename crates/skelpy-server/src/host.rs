@@ -110,6 +110,9 @@ struct Window {
     missed: bool,
     waiting: VecDeque<Received>,
     greeted: bool,
+    /// The version of its page, when its socket said it in its address, as a page of compiled screens does: such a
+    /// window is not told the version, and says none in its hello.
+    page: Option<String>,
     /// Where its browser is: the address of the screen it was last sent whole, and how many were behind it.
     at: (String, usize),
     /// The calls of its that ran on other nodes, by their ids, each with its node and who made it, until the window says
@@ -692,8 +695,9 @@ impl Host {
         let built = self.opts.embedded;
         let sheets = self.sheets();
         let compiled = if built { Compiled::of(prog) } else { None };
+        // The version of a page of compiled screens is of the page before its version is written in it.
         let html = match &compiled {
-            Some(compiled) => compiled.html(prog, &sheets, None),
+            Some(compiled) => compiled.html(prog, &sheets, None, ""),
             None => page::page_html(prog, &sheets),
         };
         let styles: Vec<&str> = sheets.iter().map(|sheet| sheet.text.as_str()).collect();
@@ -704,17 +708,19 @@ impl Host {
             styles.join("\0")
         ));
         let packed = |text: String| if built { Packed::of(text.as_bytes()) } else { Packed::plain(text) };
-        let at = match &compiled {
-            Some(compiled) => prog
-                .screens
-                .keys()
-                .map(|screen| (screen.to_string(), packed(compiled.html(prog, &sheets, Some(screen)))))
-                .collect(),
-            None => Vec::new(),
+        // A page of compiled screens says its version with its socket, and is kept by the browser, which asks about
+        // it with a tag of its bytes.
+        let (html, at) = match &compiled {
+            Some(compiled) => {
+                let kept = |screen| packed(compiled.html(prog, &sheets, screen, &version)).tagged();
+                let at = prog.screens.keys().map(|screen| (screen.to_string(), kept(Some(screen)))).collect();
+                (kept(None), at)
+            }
+            None => (packed(html), Vec::new()),
         };
         let page = Arc::new(Page {
             of: prog.clone(),
-            html: packed(html),
+            html,
             at,
             compiled,
             version,
@@ -742,7 +748,7 @@ impl Host {
     }
 
     /// A window opened on a socket of a device: its name, bound to the device's person.
-    pub(crate) fn open(&mut self, line: Line, token: String, address: String) -> Arc<str> {
+    pub(crate) fn open(&mut self, line: Line, token: String, address: String, page: Option<String>) -> Arc<str> {
         self.opened += 1;
         let name: Arc<str> = format!("window-{}", self.opened).into();
         self.world.bind(&name, &token);
@@ -754,6 +760,7 @@ impl Host {
             missed: false,
             waiting: VecDeque::new(),
             greeted: false,
+            page,
             at: Default::default(),
             away: Map::default(),
         };
@@ -972,10 +979,18 @@ impl Host {
     // (docs/design/updates.md); else it opens where its address says, if it may, with what it had set there, and is
     // sent its screen whole, or what changed since the commit it was last sent when what it holds is of this program,
     // this log, and this person. One whose tab is hidden is not there for the others.
+    //
+    // Which version its page is, a window says in its hello once it was told, with its first screen; and the socket
+    // of a page that holds its version said it in its address, before the window was told anything, so a page a
+    // browser kept from before this version is loaded again too.
     fn hello(&mut self, name: &Arc<str>, msg: &Value) -> Result<(), Thrown> {
         let page = self.page();
         let page = page.version.as_str();
-        let said = text(msg, "page");
+        let held = self.windows.get(&**name).and_then(|window| window.page.clone());
+        let said = match text(msg, "page") {
+            "" => held.as_deref().unwrap_or(""),
+            said => said,
+        };
         if !said.is_empty() && said != page {
             self.send(name, &record(vec![("k", Value::text("reload"))]));
             return Ok(());
@@ -1029,7 +1044,8 @@ impl Host {
             self.world.reconnect(name, cursor)?
         } else {
             let snapshot = self.world.snapshot(name, true)?;
-            with(with(snapshot, "page", Value::text(page)), "drawn", Value::text(drawn.as_str()))
+            let snapshot = if held.is_some() { snapshot } else { with(snapshot, "page", Value::text(page)) };
+            with(snapshot, "drawn", Value::text(drawn.as_str()))
         };
         self.send(name, &first);
         if !opened {

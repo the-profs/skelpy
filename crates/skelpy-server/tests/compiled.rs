@@ -84,9 +84,14 @@ fn unbrotli(packed: &[u8]) -> Vec<u8> {
 
 // The screen a window is sent first, whole.
 fn first_screen(port: u16, path: Option<&str>) -> Value {
+    first_frame(port, "/live", path)
+}
+
+// What a window whose socket is opened at an address is sent first.
+fn first_frame(port: u16, socket: &str, path: Option<&str>) -> Value {
     let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
     runtime.block_on(async {
-        let mut window = Window::connect(port, None, None).await;
+        let mut window = Window::connect_at(port, socket, None, None).await;
         let said = match (hello(), path) {
             (Value::Rec(said), Some(path)) => {
                 let mut fields: Vec<_> = said.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
@@ -118,12 +123,18 @@ fn a_built_server_serves_the_compiled_page_with_each_module_at_an_address_of_wha
     assert!(html.ends_with(&format!("<script type=\"module\" src=\"{front}\"></script>")), "{html}");
     assert!(!html.contains("/runtime."), "{html}");
     // The socket of the window is opened as the page is read, before its module is there, and keeps what it is told
-    // until then: the one script written in the page, ahead of all it asks for.
-    let early = "<script>(skelpyLive=new WebSocket(location.origin.replace(\"http\",\"ws\")+\"/live\")).binaryType=\"arraybuffer\";\
-                 skelpyLive.onopen=skelpyLive.onmessage=skelpyLive.onclose=e=>(skelpyLive.came??=[]).push(e)</script>";
+    // until then: the one script written in the page, ahead of all it asks for. Its address says the version of the
+    // page.
+    let version = named(&html, "+\"/live?");
+    assert!(version.len() == 16 && version.bytes().all(|digit| digit.is_ascii_hexdigit()), "{version}");
+    let early = format!(
+        "<script>(skelpyLive=new WebSocket(location.origin.replace(\"http\",\"ws\")+\"/live?{version}\"))\
+         .binaryType=\"arraybuffer\";skelpyLive.onopen=skelpyLive.onmessage=skelpyLive.onclose=\
+         e=>(skelpyLive.came??=[]).push(e)</script>"
+    );
     assert_eq!(html.matches("<script>").count(), 1, "{html}");
-    assert!(html.contains(early), "{html}");
-    assert!(html.find(early) < html.find("<link").or(html.find("<style")), "{html}");
+    assert!(html.contains(&early), "{html}");
+    assert!(html.find(&early) < html.find("<link").or(html.find("<style")), "{html}");
     assert!(html.contains("<div id=\"app\"></div><p id=\"skelpy-says\" role=\"alert\" data-from=\"/says/"), "{html}");
 
     let (status, head, module) = get(port, front, "identity");
@@ -160,10 +171,131 @@ fn a_built_server_serves_the_compiled_page_with_each_module_at_an_address_of_wha
     assert_eq!(unpacked, module);
 
     // A module of another version is not there, and is not answered with the page, which is no script.
-    for gone in ["/front.0000000000000000.js", "/front.js", "/screens/Home.0000000000000000.js", "/screens/Home.js"] {
+    for gone in ["/screens/Home.0000000000000000.js", "/screens/Home.js", "/says/0000000000000000/en.json"] {
         assert_eq!(get(port, gone, "identity").0, 404, "{gone}");
     }
-    assert_eq!(get(port, "/says/0000000000000000/en.json", "identity").0, 404);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// The headers of an answer that say how it is kept, and its tag.
+fn kept(head: &str) -> (&str, &str) {
+    let of = |name: &str| head.lines().find_map(|line| line.strip_prefix(name)).unwrap_or("");
+    (of("cache-control: "), of("etag: "))
+}
+
+// A browser keeps the page of compiled screens and asks at each visit whether it changed, with the tag of what it
+// holds: it is told that it has not, and is not sent the page again. The bytes of each encoding have their own tag,
+// as each address has its own page; and a device that is given its cookie is sent the page with it.
+#[test]
+fn a_browser_keeps_the_compiled_page_and_is_not_sent_it_again_while_it_is_the_same() {
+    let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
+    let asked = |path: &str, headers: &[(&str, &str)]| request(port, "GET", path, headers, b"");
+    let me = ("cookie", "skelpy=0123456789abcdef0123456789abcdef");
+    // The page as it is first sent: kept by the browser alone, asked about before each use, with a tag of its bytes.
+    let (status, head, page) = asked("/", &[("accept-encoding", "br")]);
+    let (how, tag) = kept(&head);
+    assert_eq!((status, how), (200, "private,no-cache"), "{head}");
+    assert!(tag.len() == 14 && tag.starts_with('"') && tag.ends_with('"'), "{head}");
+    assert!(head.contains("set-cookie: skelpy=") && !head.contains("no-store"), "{head}");
+    for held in [tag.to_string(), format!("W/{tag}"), format!("\"other\", {tag}"), "*".to_string()] {
+        // The browser that holds it, and has its cookie, is told it is the same: no byte of it, and how it is kept.
+        let (status, head, body) = asked("/", &[("accept-encoding", "br"), me, ("if-none-match", &held)]);
+        assert_eq!((status, body.len()), (304, 0), "{held}: {head}");
+        assert_eq!(kept(&head), ("private,no-cache", tag), "{held}: {head}");
+        assert!(head.contains("vary: accept-encoding"), "{head}");
+        assert!(!head.contains("content-encoding") && !head.contains("set-cookie"), "{head}");
+    }
+    // A device with no cookie is given one, and the page with it, though its browser holds the page.
+    let (status, head, body) = asked("/", &[("accept-encoding", "br"), ("if-none-match", tag)]);
+    assert_eq!((status, body.as_slice()), (200, page.as_slice()), "{head}");
+    assert!(head.contains("set-cookie: skelpy="), "{head}");
+    // What is held is another thing: a tag of no page, and the tag of the page in another encoding, which is other
+    // bytes.
+    let (_, plain, _) = asked("/", &[("accept-encoding", "identity"), me]);
+    let (_, zipped, _) = asked("/", &[("accept-encoding", "gzip"), me]);
+    let (plain, zipped) = (kept(&plain).1, kept(&zipped).1);
+    assert!(plain != tag && zipped != tag && plain != zipped, "{tag}, {plain}, {zipped}");
+    for other in ["\"000000000000\"", plain, zipped, ""] {
+        let (status, head, body) = asked("/", &[("accept-encoding", "br"), me, ("if-none-match", other)]);
+        assert_eq!((status, body.as_slice()), (200, page.as_slice()), "{other}: {head}");
+        assert_eq!(kept(&head).1, tag, "{head}");
+    }
+    assert_eq!(asked("/", &[("accept-encoding", "identity"), me, ("if-none-match", plain)]).0, 304);
+    // The page at the address of a screen asks for that screen's module, so it is another page with its own tag.
+    let (_, shelf, _) = asked("/shelf", &[("accept-encoding", "br"), me]);
+    let shelf = kept(&shelf).1;
+    assert!(shelf.len() == 14 && shelf != tag, "{shelf}");
+    assert_eq!(asked("/shelf", &[("accept-encoding", "br"), me, ("if-none-match", tag)]).0, 200);
+    assert_eq!(asked("/shelf", &[("accept-encoding", "br"), me, ("if-none-match", shelf)]).0, 304);
+    // `/account`, and the page of the window that interprets its screens, are kept by no cache and have no tag.
+    let (_, account, _) = asked("/account", &[me]);
+    assert_eq!(kept(&account), ("no-store", ""), "{account}");
+    let _ = std::fs::remove_dir_all(&dir);
+    for opts in [Options::default(), built()] {
+        let views = [("Home", HOME), ("Shelf", SHELF), ("Larder", LARDER)];
+        let (port, dir) = served(PANTRY, if opts.embedded { &views } else { &views[..2] }, opts);
+        let (status, head, _) = request(port, "GET", "/", &[me, ("if-none-match", "*")], b"");
+        assert_eq!((status, kept(&head)), (200, ("no-store", "")), "{head}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
+// The socket of the compiled page says the version of its page in its address. A window whose socket said the
+// version of this page is not told it; one whose socket said another is of a page a browser kept from before this
+// version, and is told to load its page again before anything else; and a window whose socket said none is told the
+// version with its first screen, and says it in each hello after. The module of a page of another version, which
+// such a page names when the browser no longer holds it, loads the page again too.
+#[test]
+fn a_page_says_its_version_with_its_socket_and_one_of_another_version_is_loaded_again() {
+    let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
+    let html = text(port, "/");
+    let version = named(&html, "+\"/live?");
+    // Every address of the program is the same version of the page.
+    assert_eq!(named(&text(port, "/shelf"), "+\"/live?"), version);
+    let told = first_frame(port, "/live", None);
+    assert_eq!((said(&told, "k"), said(&told, "page")), ("snap", version));
+    let known = first_frame(port, &format!("/live?{version}"), None);
+    assert_eq!((said(&known, "k"), said(&known, "page"), said(&known, "screen")), ("snap", "", "Home"));
+    for other in ["0000000000000000", &version[..15], &format!("{version}0"), &"9".repeat(4000)] {
+        let stale = first_frame(port, &format!("/live?{other}"), None);
+        assert_eq!(said(&stale, "k"), "reload", "{other}: {stale:?}");
+    }
+    // A window that was told the version says it, whatever its socket said.
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    let with_page = |said: &str| {
+        let Value::Rec(hello) = hello() else { panic!("a hello is a record") };
+        let mut fields: Vec<_> = hello.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+        fields.push(("page".into(), Value::text(said)));
+        Value::Rec(skelpy_core::value::Rec::sorted(fields))
+    };
+    for (socket, says, answered) in [
+        ("/live".to_string(), version, "snap"),
+        ("/live".to_string(), "0000000000000000", "reload"),
+        (format!("/live?{version}"), "0000000000000000", "reload"),
+    ] {
+        let first = runtime.block_on(async {
+            let mut window = Window::connect_at(port, &socket, None, None).await;
+            window.send(with_page(says)).await;
+            window.next().await.expect("an answer")
+        });
+        assert_eq!(said(&first, "k"), answered, "{socket}, {says}");
+    }
+
+    // The module of a page of another version loads its page again, once for its address, and is not kept.
+    let front = named(&html, "<script type=\"module\" src=\"");
+    for stale in ["/front.0000000000000000.js", "/front.1.js"] {
+        let (status, head, module) = get(port, stale, "br");
+        assert_eq!(status, 200, "{stale}");
+        assert!(head.contains("content-type: text/javascript") && head.contains("cache-control: no-store"), "{head}");
+        assert!(head.contains("x-content-type-options: nosniff") && !head.contains("content-encoding"), "{head}");
+        let module = String::from_utf8(module).expect("text");
+        assert!(module.contains("location.reload()") && module.contains("import.meta.url"), "{module}");
+        assert_ne!(module, text(port, front));
+    }
+    // What names no version is no module of a page, and neither is another file whose name begins so.
+    for other in ["/front.js", "/front.0000000000000000.css", "/front.0000000000000000.JS"] {
+        assert_eq!(get(port, other, "br").0, 404, "{other}");
+    }
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -278,7 +410,6 @@ fn a_built_server_sends_its_page_and_its_stylesheet_compressed_and_dev_as_they_a
     let html = text(port, "/");
     let (_, head, packed) = get(port, "/", "br");
     assert!(head.contains("content-encoding: br") && head.contains("vary: accept-encoding"), "{head}");
-    assert!(head.contains("cache-control: no-store"), "{head}");
     assert_eq!(unbrotli(&packed), html.as_bytes());
     let sheet = text(port, page::SHEET);
     let (_, head, packed) = get(port, page::SHEET, "br");

@@ -11,8 +11,8 @@ use crate::host::{Ended, Handle};
 use crate::live;
 use crate::nodes::copies_in;
 use crate::page::{
-    self, ACCOUNT_BYTES, ACCOUNT_PAGE, OPERATOR_BYTES, PAGE_HEADERS, asset_headers, cookie_token, same_origin,
-    session_cookie,
+    self, ACCOUNT_BYTES, ACCOUNT_PAGE, KEPT_ASKED, KEPT_PAGE_HEADERS, OPERATOR_BYTES, PAGE_HEADERS, PAGE_SAID,
+    asset_headers, cookie_token, same_origin, session_cookie,
 };
 use http_body_util::Full;
 use hyper::body::{Bytes, Incoming};
@@ -302,7 +302,18 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
             return packed_answer(req, &sheet, &[("content-type", "text/css"), ("cache-control", "no-store")]);
         }
         Some(Held::Module(module, kind)) => return kept_answer(req, &module, kind),
-        // A module of another version, which a page read before this one may still name: not the page.
+        // The module of a page of another version, which a page names that a browser kept and showed without asking:
+        // that page is loaded again.
+        Some(Held::Nothing) if compiled::is_front(&path) => {
+            let stale = Response::new(Full::new(Bytes::from_static(compiled::STALE_FRONT.as_bytes())));
+            let headers = [
+                ("content-type", "text/javascript"),
+                ("cache-control", "no-store"),
+                ("x-content-type-options", "nosniff"),
+            ];
+            return with_headers(stale, &headers);
+        }
+        // Another module of another version, which a page read before this one may still name: not the page.
         Some(Held::Nothing) => return text(StatusCode::NOT_FOUND, "not found"),
         Some(Held::Page(html)) => html,
         None => return stopped(),
@@ -393,6 +404,9 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
         return text(StatusCode::BAD_REQUEST, "upgrade failed");
     };
     let cookie = fresh.then(|| session_cookie(&token, secure(shared, req)));
+    // The version of the page, which the socket of a page that holds it says after the `?` of its address; no more
+    // of it is kept than a version is long.
+    let page = req.uri().query().filter(|said| !said.is_empty()).map(|said| said.chars().take(PAGE_SAID).collect());
     let upgrading = hyper::upgrade::on(req);
     let handle = core.handle.clone();
     let slow = shared.opts.slow;
@@ -404,7 +418,7 @@ async fn live_socket(shared: &Arc<Shared>, req: &mut Request<Incoming>, peer: So
         let config =
             WebSocketConfig::default().max_message_size(Some(MESSAGE_BYTES)).max_frame_size(Some(MESSAGE_BYTES));
         let ws = WebSocketStream::from_raw_socket(TokioIo::new(upgraded), Role::Server, Some(config)).await;
-        live::run(ws, handle, token, address, slow).await;
+        live::run(ws, handle, token, address, page, slow).await;
     });
     let mut answer = Response::new(Full::new(Bytes::new()));
     *answer.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
@@ -998,8 +1012,7 @@ fn kept_answer(req: &Request<Incoming>, file: &Packed, kind: &'static str) -> An
 
 // What a server holds compressed, in the encoding the one who asks takes.
 fn packed_answer(req: &Request<Incoming>, file: &Packed, headers: &[(&'static str, &'static str)]) -> Answer {
-    let accepted = req.headers().get("accept-encoding").and_then(|value| value.to_str().ok()).unwrap_or("");
-    let (bytes, encoding) = file.taken(accepted);
+    let (bytes, encoding, _) = file.taken(header(req, "accept-encoding").unwrap_or(""));
     let mut answer = with_headers(Response::new(Full::new(bytes)), headers);
     if file.encoded() {
         answer.headers_mut().insert("vary", HeaderValue::from_static("accept-encoding"));
@@ -1017,8 +1030,28 @@ fn with_headers(mut answer: Answer, headers: &[(&'static str, &'static str)]) ->
     answer
 }
 
+// A page, with its cookie for a device that is new. A page that has tags is kept by the browser, which says the tag
+// of what it holds when it asks again, `If-None-Match`: one that holds these bytes is told so, 304, and is not sent
+// them. A device that is given its cookie is sent the page with it, whatever it holds.
 fn page_answer(req: &Request<Incoming>, html: &Packed, cookie: Option<String>) -> Answer {
-    let mut answer = packed_answer(req, html, &PAGE_HEADERS);
+    let (_, _, tag) = html.taken(header(req, "accept-encoding").unwrap_or(""));
+    let holds = |tag: &HeaderValue| {
+        let named = |held: &str| held == "*" || held.strip_prefix("W/").unwrap_or(held).as_bytes() == tag.as_bytes();
+        header(req, "if-none-match").is_some_and(|held| held.split(',').any(|held| named(held.trim())))
+    };
+    let mut answer = match tag {
+        Some(tag) if cookie.is_none() && holds(tag) => {
+            let mut answer = with_headers(Response::new(Full::new(Bytes::new())), &[("cache-control", KEPT_ASKED)]);
+            *answer.status_mut() = StatusCode::NOT_MODIFIED;
+            answer.headers_mut().insert("vary", HeaderValue::from_static("accept-encoding"));
+            answer
+        }
+        Some(_) => packed_answer(req, html, &KEPT_PAGE_HEADERS),
+        None => packed_answer(req, html, &PAGE_HEADERS),
+    };
+    if let Some(tag) = tag {
+        answer.headers_mut().insert("etag", tag.clone());
+    }
     if let Some(cookie) = cookie.and_then(|cookie| HeaderValue::from_str(&cookie).ok()) {
         answer.headers_mut().insert("set-cookie", cookie);
     }

@@ -289,7 +289,12 @@ impl Window {
 
     /// The socket of a window opened, which has not said where it is.
     pub async fn connect(port: u16, token: Option<&str>, reads: Option<u32>) -> Window {
-        let mut request = format!("ws://127.0.0.1:{port}/live").into_client_request().expect("a request");
+        Window::connect_at(port, "/live", token, reads).await
+    }
+
+    /// The socket of a window opened at an address, as a page opens it that says its version after the `?` of it.
+    pub async fn connect_at(port: u16, at: &str, token: Option<&str>, reads: Option<u32>) -> Window {
+        let mut request = format!("ws://127.0.0.1:{port}{at}").into_client_request().expect("a request");
         let headers = request.headers_mut();
         headers.insert("origin", format!("http://127.0.0.1:{port}").parse().expect("an origin"));
         if let Some(token) = token {

@@ -161,13 +161,14 @@ pub(crate) async fn run(
     handle: Handle,
     token: String,
     address: String,
+    page: Option<String>,
     slow: bool,
 ) {
     let _counted = Counted::new();
     let (sink, mut stream) = ws.split();
     let (line, frames) = Line::new();
     let state = line.state.clone();
-    let Some(name) = handle.ask(move |host| host.open(line, token, address)).await else { return };
+    let Some(name) = handle.ask(move |host| host.open(line, token, address, page)).await else { return };
     let writer = Writer { sink, state: state.clone(), handle: handle.clone(), name: name.clone() };
     let mut writing =
         tokio::spawn(async move { if slow { writer.write_slowly(frames).await } else { writer.write(frames).await } });

@@ -92,16 +92,31 @@ pub fn takes(accepted: &str, encoding: &str) -> bool {
     weight(encoding).or_else(|| weight("*")).is_some_and(|q| q > 0.0)
 }
 
-/// The headers of a page of the server, the program's or `/account`: never kept by a cache, never drawn inside another
-/// site's frame, where a click meant for that site could press a button of this one, and never read as another kind.
-pub const PAGE_HEADERS: [(&str, &str); 6] = [
-    ("content-type", "text/html; charset=utf-8"),
-    ("cache-control", "no-store"),
-    ("content-security-policy", "frame-ancestors 'none'"),
-    ("x-frame-options", "DENY"),
-    ("x-content-type-options", "nosniff"),
-    ("referrer-policy", "same-origin"),
-];
+// The headers of a page of the server: never drawn inside another site's frame, where a click meant for that site
+// could press a button of this one, never read as another kind, and kept as `kept` says.
+const fn page_headers(kept: &'static str) -> [(&'static str, &'static str); 6] {
+    [
+        ("content-type", "text/html; charset=utf-8"),
+        ("cache-control", kept),
+        ("content-security-policy", "frame-ancestors 'none'"),
+        ("x-frame-options", "DENY"),
+        ("x-content-type-options", "nosniff"),
+        ("referrer-policy", "same-origin"),
+    ]
+}
+
+/// The headers of a page of the server that no cache keeps: `/account`, and the page of the window that interprets
+/// its screens, which does not say which version it is until it was told.
+pub const PAGE_HEADERS: [(&str, &str); 6] = page_headers("no-store");
+
+/// How the page of compiled screens is kept: by the browser it was sent to and by no cache between, as the answer to
+/// a new device carries its cookie; and asked about before each use, so a visit is never of a page of another
+/// version.
+pub const KEPT_ASKED: &str = "private,no-cache";
+
+/// The headers of the page of compiled screens, which is the same bytes for every device and says its version with
+/// its socket: a browser keeps it, and asks at each visit whether it changed.
+pub const KEPT_PAGE_HEADERS: [(&str, &str); 6] = page_headers(KEPT_ASKED);
 
 /// What each kind of file a view imports is served as.
 #[must_use]
@@ -201,11 +216,22 @@ pub fn page_html(prog: &Program, sheets: &[Sheet]) -> String {
 /// there: the socket keeps what it is told meanwhile for the module (crates/skelpy-front/js/connect.js), so the
 /// first screen waits for the module alone, and not for a connection made after the module came. It is the one
 /// script written in the page: a policy that lists the scripts a page may run says it by its hash.
+///
+/// The address of the socket says `version`, the version of the page, after a `?`, and the socket opened again is
+/// opened at the same address: a browser keeps the page, and shows one it kept from before a new version without
+/// asking when a person goes back to it, so the server is told which page it is before anything else is said.
 #[must_use]
-pub fn compiled_html(prog: &Program, sheets: &[Sheet], front: &str, says: &str, preload: &str) -> String {
+pub fn compiled_html(
+    prog: &Program,
+    sheets: &[Sheet],
+    front: &str,
+    says: &str,
+    preload: &str,
+    version: &str,
+) -> String {
     let (lang, title, fonts, links) = head(prog, sheets);
     format!(
-        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title><script>(skelpyLive=new WebSocket(location.origin.replace(\"http\",\"ws\")+\"{LIVE}\")).binaryType=\"arraybuffer\";skelpyLive.onopen=skelpyLive.onmessage=skelpyLive.onclose=e=>(skelpyLive.came??=[]).push(e)</script>{preload}{fonts}<style>@layer skelpy {{\n{SAYS_STYLE}\n}}</style>{links}<div id=\"app\"></div><p id=\"skelpy-says\" role=\"alert\" data-from=\"{says}\"></p><script type=\"module\" src=\"{front}\"></script>"
+        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title><script>(skelpyLive=new WebSocket(location.origin.replace(\"http\",\"ws\")+\"{LIVE}?{version}\")).binaryType=\"arraybuffer\";skelpyLive.onopen=skelpyLive.onmessage=skelpyLive.onclose=e=>(skelpyLive.came??=[]).push(e)</script>{preload}{fonts}<style>@layer skelpy {{\n{SAYS_STYLE}\n}}</style>{links}<div id=\"app\"></div><p id=\"skelpy-says\" role=\"alert\" data-from=\"{says}\"></p><script type=\"module\" src=\"{front}\"></script>"
     )
 }
 
@@ -340,6 +366,10 @@ pub fn rebound(host: Option<&str>, known: Option<&str>) -> bool {
 pub fn cookie_token(cookie: Option<&str>) -> Option<&str> {
     cookie?.split(';').filter_map(|part| part.trim().strip_prefix("skelpy=")).find(|token| is_token(token))
 }
+
+/// How much is kept of what the address of a socket says the version of its page is: more than a version is long, so
+/// what is longer is still another.
+pub const PAGE_SAID: usize = 32;
 
 /// The first 16 hex digits of the SHA-256 of a text: a version a window says it was drawn with.
 #[must_use]

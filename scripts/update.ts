@@ -2,6 +2,10 @@
 // connects again to the new version, is sent its screen whole, the new view, and keeps what was typed in it; a
 // version whose page changed, a stylesheet added, has the window load the page again, still with what was typed;
 // and a version that would lose something of the log is refused, and the window stays with the one that runs.
+//
+// And the page as a browser keeps it (docs/design/compiled.md, "With a Skelpy server"): a visit again asks whether the
+// page changed and is not sent it; a page kept from the version before, which a browser shows without asking when a
+// person goes back to it, is loaded again; and so is one that names a module of the page the browser holds no more.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page } from "playwright";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
@@ -71,10 +75,10 @@ try {
   await page.getByLabel("Note").fill("half a thought");
   await page.locator("p.said", { hasText: "half a thought" }).waitFor({ timeout: 5000 });
   // A mark on the page that a page loaded again does not have.
-  const mark = () => page.evaluate(() => ((window as unknown as { marked?: boolean }).marked = true));
-  const marked = () => page.evaluate(() => (window as unknown as { marked?: boolean }).marked === true);
+  const mark = (on = page) => on.evaluate(() => ((window as unknown as { marked?: boolean }).marked = true));
+  const marked = (on = page) => on.evaluate(() => (window as unknown as { marked?: boolean }).marked === true);
   await mark();
-  const shows = (selector: string, text: string) => page.locator(selector, { hasText: text }).waitFor({ timeout: 8000 }).then(() => true, () => false);
+  const shows = (selector: string, text: string, on = page) => on.locator(selector, { hasText: text }).waitFor({ timeout: 8000 }).then(() => true, () => false);
 
   // A version that would lose the count is refused, and the window stays as it was.
   const losing = version((files) => {
@@ -103,6 +107,56 @@ try {
   if (third) throw new Error(`the third version did not take over: ${third}`);
   report.check("a window whose page changed loads it again", (await shows("p.new", "A third version")) && !(await marked()));
   report.check("and keeps what was typed", (await page.getByLabel("Note").inputValue()) === "half a thought" && (await shows("p.said", "half a thought")));
+
+  // The browser kept the page: another visit asks whether it changed, and is told it did not, with no byte of it.
+  // Each of two browsers, so what one asks the other does not keep.
+  const [visitor, later]: Page[] = [await (await browser.newContext()).newPage(), await (await browser.newContext()).newPage()];
+  for (const one of [visitor, later]) one.on("pageerror", (err) => problems.push(err.message));
+  // Whether the page came whole a browser says in one of two ways: no byte of an answer's body came, or what the
+  // network carried for the page, as the page's own timing counts it, is less than the page.
+  const sent = async (on: Page, text: string) => {
+    const answer = await on.goto(`http://localhost:${port}/`);
+    const drawn = await shows("p.new", text, on);
+    const bytes = (await answer?.request().sizes())?.responseBodySize ?? -1;
+    const [carried, page] = await on.evaluate(() => {
+      const [timed] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
+      return [timed?.transferSize ?? 0, timed?.encodedBodySize ?? 0];
+    });
+    return { whole: bytes !== 0 && carried! >= page!, drawn, said: `a body of ${bytes} bytes, ${carried} carried for a page of ${page}` };
+  };
+  const [first, again] = [await sent(visitor, "A third version"), await sent(visitor, "A third version")];
+  await sent(later, "A third version");
+  report.check(`a first visit is sent the page (${first.said})`, first.whole && first.drawn);
+  report.check(`a visit again is not sent the page, which the browser kept (${again.said})`, !again.whole && again.drawn);
+
+  for (const one of [visitor, later]) await one.goto("about:blank");
+  const slanted = version((files) => {
+    files["Home.skyview"] = files["Home.skyview"]!.replace("    <h1>Notes</h1>\n", "    <h1>Notes</h1>\n    <p class=\"new\">A fourth version</p>\n").replace("  local draft", "  style \"fourth.css\"\n  local draft");
+  }, { "fourth.css": "p.new { font-style: italic; }\n" });
+  const fourth = await serve(slanted, true);
+  if (fourth) throw new Error(`the fourth version did not take over: ${fourth}`);
+  const slants = (on: Page) => on.evaluate(() => getComputedStyle(document.querySelector("p.new")!).fontStyle === "italic");
+  // A visit asks whether the page it kept changed, and it did: it is sent the new page, and loads no other first.
+  let loads = 0;
+  later.on("request", (asked) => void (asked.isNavigationRequest() && asked.frame() === later.mainFrame() && loads++));
+  const fresh = await sent(later, "A fourth version");
+  report.check(`a visit after a new version is sent the new page, and not shown the one the browser kept (${fresh.said})`, fresh.whole && fresh.drawn && (await slants(later)) && loads === 1);
+  // A page kept from the version before is shown without asking when a person goes back to it: its socket says which
+  // version it is, and it is loaded again, so what it shows is the new page, with the stylesheet that page names.
+  await visitor.goBack();
+  report.check("a page kept from the version before, gone back to, is loaded again", (await shows("p.new", "A fourth version", visitor)) && (await slants(visitor)));
+
+  // The module of the page of another version, which a page the browser kept names when the browser holds the
+  // module no more, loads the page again, once for its address.
+  const stale = () => visitor.evaluate(() => void import("/front.0000000000000000.js" as string)).catch(() => {});
+  await mark(visitor);
+  await stale();
+  const loaded = await visitor.waitForFunction(() => (window as unknown as { marked?: boolean }).marked !== true, undefined, { timeout: 8000 }).then(() => true, () => false);
+  report.check("the module of a page of another version loads the page again", loaded && (await shows("p.new", "A fourth version", visitor)));
+  await mark(visitor);
+  await stale();
+  await new Promise((done) => setTimeout(done, 500));
+  report.check("and not a second time, when the page that came is the same", await marked(visitor));
   report.check("the console stays clean", problems.length === 0);
   for (const problem of problems) console.log(`  ${problem}`);
   await browser.close();

@@ -52,6 +52,7 @@ const NOMODULE = 'a screen whose module does not come leaves the page taking wha
 const OPEN = 'the window is told which effects still wait to be delivered'
 const EARLYSOCKET = 'a socket that opened before the module of the page came is heard from its start'
 const ENTRIES = 'a set of the state that changes is sent as what changed of it, which the page reads'
+const VERSION = 'a socket opened again says the version of the page in its address, as the first did'
 
 export const mistakes = [
   // The places of a window, and the history of the browser.
@@ -178,6 +179,7 @@ export const mistakes = [
   { what: 'a socket opened again gives its messages in another form', from: "    ws.binaryType = 'arraybuffer'\n", to: '', said: LOSTCALL },
   { what: 'the waits go on from the last after a socket opened', from: '        failures = 0\n', to: '', said: REOPEN },
   { what: 'a socket opened again says nothing', from: '        socket = ws\n        hello()', to: '        socket = ws', said: REOPEN },
+  { what: 'a socket opened again does not say the version of its page', from: 'new WebSocket(live.url)', to: "new WebSocket(live.url.split('?')[0])", said: VERSION },
   { what: 'each wait is the first', from: '2 ** failures++', to: '2 ** failures', said: REOPEN },
   { what: 'the first wait is half of it', from: 'Math.min(200 * 2 **', to: 'Math.min(100 * 2 **', said: REOPEN },
   { what: 'the waits grow past five seconds', from: ', 5000)', to: ', 50000)', said: REOPEN },

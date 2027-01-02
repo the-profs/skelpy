@@ -25,7 +25,7 @@ try {
     const page = await context.newPage();
     page.on("pageerror", (err) => problems.push(err.message));
     page.on("console", (msg) => msg.type() === "error" && problems.push(msg.text()));
-    await page.routeWebSocket(/\/live$/, (route) => {
+    await page.routeWebSocket(/\/live(\?\w*)?$/, (route) => {
       if (down) return void route.close();
       socket = route;
       const server = route.connectToServer();
