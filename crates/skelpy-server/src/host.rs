@@ -984,6 +984,9 @@ impl Host {
         let base = flag(msg, "base");
         let drawn = self.drawn_by(name);
         self.world.arrive(name, flag(msg, "hidden"));
+        if flag(msg, "modules") {
+            self.world.has_modules(name);
+        }
         if let Some(Value::List(languages)) = msg.field("languages") {
             let languages: Vec<String> = languages
                 .iter()

@@ -148,6 +148,9 @@ struct Held {
     again: Vec<Again>,
     /// What its last frame said besides values: none before it was sent one.
     beside: Option<Beside>,
+    /// Whether it has the modules of its screens, as it said when it arrived: it draws from them, and a screen sent
+    /// whole says neither its nodes nor the pures it runs.
+    modules: bool,
 }
 
 impl Held {
@@ -500,6 +503,12 @@ impl World {
     /// Nothing a window holds is known, as when it is gone, or connects again.
     pub(crate) fn let_go_of(&mut self, session: &str) {
         self.surf.held.remove(session);
+    }
+
+    /// A window that arrived said it has the modules of its screens (docs/spec/protocols.md, "What a window sends"):
+    /// until it arrives again, a screen it is sent whole says its values, and not what it is drawn with.
+    pub fn has_modules(&mut self, session: &str) {
+        self.held(session).modules = true;
     }
 
     // Where a window is.
@@ -1215,9 +1224,12 @@ impl World {
             let told = self.c.window.screens.get(&on.name).map_or(&[][..], |screen| screen.told.as_slice());
             body.push(("tells".into(), Value::List(told.iter().map(|name| Value::text(&**name)).collect())));
         }
-        let (nodes, pures) = self.nodes_of(on);
-        body.push(("ui".into(), nodes));
-        body.push(("pures".into(), pures));
+        // A window that has the module of the screen draws from it.
+        if !self.surf.held.get(session).is_some_and(|held| held.modules) {
+            let (nodes, pures) = self.nodes_of(on);
+            body.push(("ui".into(), nodes));
+            body.push(("pures".into(), pures));
+        }
     }
 
     // The nodes of a screen and the pures it runs, made once for the windows it is sent whole.

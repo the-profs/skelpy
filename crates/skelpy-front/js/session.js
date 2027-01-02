@@ -379,7 +379,7 @@ export const session = (keptBytes, seed) => {
   // The window asks for its screen whole, where the server has it.
   const askWhole = () => {
     asked = true
-    send(record({ k: 'hello', seq: 0, base: false, hidden, languages, kept: giveKept() }))
+    send(record({ k: 'hello', seq: 0, base: false, hidden, languages, kept: giveKept(), modules: true }))
   }
   // A message the program answers, with how many values the window set before it, when it did since it last said,
   // and which of them the server is not told; and with the answers the window heard since it last said so, while
@@ -615,7 +615,7 @@ export const session = (keptBytes, seed) => {
       const base = hasView && !asked
       const trailed = [...trail]
       const held = { seq, base, hidden, path, trail: trailed, languages, kept, scrolls, drawn, page: pageVersion }
-      send(record({ k: 'hello', ...held }))
+      send(record({ k: 'hello', ...held, modules: true }))
       // The rows of a move the server did not answer are not here, whether or not it was told of it.
       for (const [flow, turn] of [...moving].sort((a, b) => a[1] - b[1])) sayMove(flow, turn)
       for (const call of [...pending]) dispatch(call)

@@ -10,7 +10,7 @@
 use crate::edges::{self, Draw};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value as Json, json};
-use skelpy_client::session::{Happened, Session};
+use skelpy_client::session::{Draws, Happened, Session};
 use skelpy_core::bounds::{MESSAGE_BYTES, WINDOW_VALUE_MOST};
 use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
@@ -222,10 +222,17 @@ fn flows_of(step: &Step, into: &mut BTreeSet<String>) {
     }
 }
 
+// The client's session as the one of a page of compiled screens is: it has the modules of its screens, and says so.
+fn of_a_page(kept: &[u8], seed: &str) -> Session {
+    let mut session = Session::new(kept, seed);
+    session.draws = Draws::Modules;
+    session
+}
+
 // A window done again by the client's session, from what a page before it had set: each step with what the session
 // gave, wrote, and held after it.
 fn window(name: &str, seed: &str, kept: &[u8], steps: &[Step], effects: &[String], frames: &mut Frames) -> Json {
-    let mut session = Session::new(kept, seed);
+    let mut session = of_a_page(kept, seed);
     let mut flows = BTreeSet::new();
     let steps: Vec<Json> = steps
         .iter()
@@ -469,7 +476,7 @@ async fn recorded(
         let token = if at == 2 { Some(windows[0].token.clone()) } else { None };
         let (ws, token) = socket(port, token.as_deref()).await?;
         let seed = format!("w{seed:08x}{at}");
-        let session = Session::new(&[], &seed);
+        let session = of_a_page(&[], &seed);
         let mut window = Window {
             ws: Some(ws),
             token,
@@ -562,8 +569,8 @@ impl<'a> Doing<'a> {
     fn new(effects: &'a [String], kept: &[u8], seed: &str) -> Doing<'a> {
         Doing {
             effects,
-            session: Session::new(kept, seed),
-            truth: Session::new(&[], seed),
+            session: of_a_page(kept, seed),
+            truth: of_a_page(&[], seed),
             out: Vec::new(),
             here: None,
             there: None,

@@ -130,7 +130,7 @@ the clock ran, as one that had run its 100 ms, sends what the clock wrote in a `
 
 | `k` | Fields | What it asks |
 | --- | --- | --- |
-| `hello` | `seq`, `base`, `hidden`, `path`, `trail`, `languages`, `kept`, `scrolls`, `drawn`, `page` | To be where it was: the last commit it was sent, whether it has a screen drawn, whether its tab is hidden, its address and the addresses before it, the languages of its browser, the values of `keeps` that are no longer as its screen starts them, where it moved the rows of each flow, and the versions it was drawn with |
+| `hello` | `seq`, `base`, `hidden`, `path`, `trail`, `languages`, `kept`, `scrolls`, `drawn`, `page`, `modules` | To be where it was: the last commit it was sent, whether it has a screen drawn, whether its tab is hidden, its address and the addresses before it, the languages of its browser, the values of `keeps` that are no longer as its screen starts them, where it moved the rows of each flow, the versions it was drawn with, and whether it has the modules of its screens |
 | `suspend` | | Nothing while its tab is hidden, and to be out of the `presence` of the others |
 | `resume` | `seq` | What changed while it was hidden, and nothing when nothing did |
 | `go` | `name`, `args`, `in` | To open a screen, in an organisation when it says one |
@@ -147,6 +147,12 @@ screen, what it sends is not run, and it is not there for the others. What chang
 run, and what the window holds besides is not known: it says none of it. A window whose tab is hidden when it connects
 says so, and is answered as any other, and is then sent nothing until its `resume`. After a `hello` it sends again each
 `scroll` and each `call` that was not answered.
+
+A window that draws its screens from their [modules](../design/compiled.md#with-a-skelpy-server) says `modules: true`
+in each `hello`: every `snap` it is sent until its next `hello` leaves out `ui` and `pures`, which the module of the
+screen holds, and says all the rest. Any server answers so, whichever page it serves itself, as the page may be one
+another server sent. A window that says nothing of it, as the window of today and a client that is not a browser, is
+sent both.
 
 Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
 
@@ -183,8 +189,8 @@ effect made it; `scrolls`, where the rows start of each flow the window moved, a
 which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
 `own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, whether
 its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` of a program without texts says the `language` of its `sky.json`, when that says one. A `snap` adds `path`, the window's
-address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; `ui`, the screen's nodes; `pures`, the pures
-the screen runs; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
+address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; `ui`, the screen's nodes, and `pures`, the pures
+the screen runs, for a window that did not say it has the `modules` of its screens; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
 when the server has sent the window none of it since its `hello`, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,
 order?}`, and nothing when they did not; a window's own patch, after it typed or scrolled, says the flows whose rows or

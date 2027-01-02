@@ -356,6 +356,38 @@ fn a_built_server_compresses_a_text_a_view_imports_once_and_dev_sends_it_as_it_i
     }
 }
 
+// A window that says it has the modules of its screens is sent what its screen holds and not what it is drawn with, by
+// a built server and by `skelpy dev` alike, as the page may be one another server sent: each `hello` says it again.
+#[test]
+fn a_window_that_says_it_has_the_modules_of_its_screens_is_sent_neither_the_nodes_nor_the_pures() {
+    let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+    for opts in [built(), Options::default()] {
+        let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], opts);
+        let with = |modules: Option<bool>| {
+            let Value::Rec(said) = hello() else { unreachable!() };
+            let mut fields: Vec<_> = said.iter().map(|(name, value)| (name.clone(), value.clone())).collect();
+            fields.extend(modules.map(|has| ("modules".into(), Value::Bool(has))));
+            Value::Rec(skelpy_core::value::Rec::sorted(fields))
+        };
+        runtime.block_on(async {
+            let mut window = Window::connect(port, None, None).await;
+            let mut sent = Vec::new();
+            for modules in [Some(true), None, Some(true), Some(false)] {
+                window.send(with(modules)).await;
+                let screen = window.next().await.expect("its screen");
+                assert_eq!((said(&screen, "k"), said(&screen, "screen")), ("snap", "Home"));
+                let drawn_with = (screen.field("ui").is_some(), screen.field("pures").is_some());
+                assert_eq!(drawn_with, (modules != Some(true), modules != Some(true)), "{modules:?}: {screen:?}");
+                assert!(matches!(screen.field("env"), Some(Value::Rec(_))), "{screen:?}");
+                sent.push(skelpy_core::value::codec::encode(&screen).expect("bytes").len());
+            }
+            assert!(sent[0] == sent[2] && sent[1] == sent[3], "{sent:?}");
+            assert!(sent[0] * 2 < sent[1], "a screen of a few values is mostly what it is drawn with: {sent:?}");
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}
+
 #[test]
 fn a_program_with_a_screen_that_is_not_compiled_is_served_the_window_of_today_whole() {
     let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF), ("Larder", LARDER)], built());

@@ -275,6 +275,10 @@ and a window no server is part of, a delta, a pair, or a length must say it. Eac
 (`compiled/session-mistaken.js`): a mistake can leave a session going round for ever, or holding more with each round,
 and that process is ended and the mistake said, where the script itself could not say anything.
 
+The session of a page says in each `hello` that it has the modules of its screens, and the client's says it when it is
+told so, so the tool tells every session it makes that it has them (`of_a_page`): the bytes of a `hello` are then the
+same, and the servers of the ten programs send their windows no nodes, as they send a page.
+
 A rule added to the session is added to `Doing::scene` as a message that comes to it, with a mistake in
 `compiled/session-mistakes.js` for it. `SKELPY_SEED`, eight digits of hexadecimal, makes the windows of another seed.
 

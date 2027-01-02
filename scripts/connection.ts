@@ -234,6 +234,11 @@ const things: Thing[] = [
       if (items(field(hello, "trail")).length !== 0) return "a page opened fresh says a trail";
       if (JSON.stringify(items(field(hello, "languages")).map(text)) !== JSON.stringify(languages)) return "the languages are not the browser's";
       if (JSON.stringify(field(hello, "hidden")) !== JSON.stringify(vbool(false))) return "a page that is shown says it is hidden";
+      // It has the modules of its screens, says so, and is sent what its screen holds and not what it is drawn with.
+      if (JSON.stringify(field(hello, "modules")) !== JSON.stringify(vbool(true))) return "the page does not say it has the modules of its screens";
+      const snap = got(win, "snap")[0];
+      if (!snap || field(snap, "env") === undefined) return "the page is sent no screen";
+      if (field(snap, "ui") !== undefined || field(snap, "pures") !== undefined) return "the page is sent the nodes of a screen it has the module of";
       if (win.sockets !== 1) return `${win.sockets} sockets`;
       if ((await heading(win)) !== "Rack") return "the screen is not drawn";
       const state = await kept(win);

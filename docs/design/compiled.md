@@ -101,9 +101,9 @@ A compiled screen knows nothing of where its values come from. A host gives them
 
 With Skelpy Back, what stands between the compiled screens and the socket is the session, `crates/skelpy-front/js/session.js`. It holds what the server sent of the screen, what the window set that the server has not answered yet, the calls on their way with their ids, and where the window of each flow is. It is given the bytes that came and the things the person did, writes the bytes to send, and says what happened: a screen to draw, values that changed, an answer, an address. It opens no socket and draws nothing, so it is the same in a browser, in Node, and under a proof.
 
-It is the `Session` of `crates/skelpy-client` said again in JavaScript, rule by rule, and not a second design of it: the same message is to make the same bytes in both, so a server cannot tell a page from a client that is no browser, and a case of the protocol holds both. This is the second reader of the protocol that [what it costs](#what-it-costs) counts.
+It is the `Session` of `crates/skelpy-client` said again in JavaScript, rule by rule, and not a second design of it: the same message is to make the same bytes in both, and a case of the protocol holds both. One thing a page says is its own: it draws from the modules of its screens and says so in its hello, to be sent no nodes ([with a Skelpy server](#with-a-skelpy-server)); a client says it when it is told it has them (`Draws::Modules`), as the proof tells it, and is sent what it draws with when it is not. This is the second reader of the protocol that [what it costs](#what-it-costs) counts.
 
-**The proof** is `scripts/sessions.ts`, which CI runs in Chromium, Firefox, and WebKit ([the compiled session](../../conformance/README.md#the-compiled-session)). The client's session is what the other is held to. A tool has it do things and be sent messages, and writes each step with the bytes the session sent and all it held after; the session of a page does each step again and must have written the same bytes and hold the same. On 1 January 2027 that is about 13,000 steps of 158 windows, 8 of them made from a seed with each kind of message a server may send and 150 of ten programs of the repository on servers, as they went and with their messages dropped, said twice, cut short, and said late; 7,500 deltas, each with the rows, the map, or the set it leaves; and 1,515 pairs of values, with whether they are the same value. Then 141 mistakes are made on purpose in the session, one for each rule it keeps, and each must be said by what is the same on every run, the windows no server is part of, the deltas, and the pairs.
+**The proof** is `scripts/sessions.ts`, which CI runs in Chromium, Firefox, and WebKit ([the compiled session](../../conformance/README.md#the-compiled-session)). The client's session is what the other is held to. A tool has it do things and be sent messages, and writes each step with the bytes the session sent and all it held after; the session of a page does each step again and must have written the same bytes and hold the same. On 1 January 2027 that is about 13,000 steps of 158 windows, 8 of them made from a seed with each kind of message a server may send and 150 of ten programs of the repository on servers, as they went and with their messages dropped, said twice, cut short, and said late; 7,500 deltas, each with the rows, the map, or the set it leaves; and 1,515 pairs of values, with whether they are the same value. Then 144 mistakes are made on purpose in the session, one for each rule it keeps, and each must be said by what is the same on every run, the windows no server is part of, the deltas, and the pairs.
 
 The proof found a defect on the side it was not looking at. The client said a name twice in the `kept` of its hello, as the page before had set it and as the window set it since; the server took the second, and the first was counted against what a window may say it had set. It says each name once now, as the window holds it.
 
@@ -144,27 +144,30 @@ Each address holds the hash of what is at it, so a browser keeps it for a year a
 
 **What it weighs.** For the three programs of the comparison, as a browser takes them with Brotli: the page is 0.46 KB (1 KB as written) under a head of 0.41 KB; the module of the page is 12.5 to 12.8 KB (41.2 to 41.7 KB as written), where alone it is 3.9 to 4.3 KB, so the session, the bytes of a value, and the connection are 8.5 KB of it; and a screen is 0.8 to 1.1 KB. `crates/skelpy-server/tests/compiled.rs` holds a small program to a bound a little over what its page, its module, and a screen weigh: code that makes one larger fails the test, and is weighed against what it gives.
 
-**Measured once so far**, `booking`, one round, in Chromium, in the night of 1 January 2027, beside the compiled screens alone and Svelte in the same run:
+**A compiled page is sent no screen.** The nodes of a screen and the pures it runs are in its module, so a page that draws from the modules says `modules: true` in its hello, and each screen it is sent whole says what the screen holds and leaves the two out ([what a window sends](../spec/protocols.md#what-a-window-sends)). It is the window that says it, and a server does not go by the page it serves: a compiled page another server sent, Skelpy Front alone, may speak to any Skelpy server, `skelpy dev` too, and a client that is no browser is sent what it draws with, as before. On `booking` the first frames of the socket went from 8.8 KB to 0.56 KB, at the first visit and at each one after.
+
+**Measured twice so far**, `booking`, one round each, in Chromium, beside the compiled screens alone and Svelte in the same run: in the night of 1 January 2027, when the first frames still held the screen, and on 2 January, when they did not. The second:
 
 | | With a Skelpy server | The compiled screens alone | Svelte |
 | --- | ---: | ---: | ---: |
-| A first visit, KB the network carried | 24.7 | 7.3 | 18 |
+| A first visit, KB the network carried | 16.5 | 7.3 | 18 |
 | of them the page and its styles | 1.7 | 1.3 | 1.3 |
 | of them script | 14.2 | 5.8 | 16.5 |
-| of them the first frames of the socket | 8.8 | 0.2 | 0.2 |
-| A first visit on a phone, ms to the first paint | 552 | 580 | 640 |
-| A visit again, KB the network carried | 9.6 | 0.64 | 0.64 |
-| A click that changes only the page, µs | 8 | 5 | 12 |
-| The memory of a tab over an empty one, MB | 15 | 12.1 | 14.1 |
+| of them the first frames of the socket | 0.56 | 0.2 | 0.2 |
+| A first visit on a phone, ms to the first paint | 508 | 588 | 656 |
+| A visit again, KB the network carried | 1.35 | 0.63 | 0.64 |
+| A visit again on a phone, ms to the first paint | 416 | 448 | 468 |
+| A click that changes only the page, µs | 13 | 6 | 12 |
+| The memory of a tab over an empty one, MB | 13.7 | 12.5 | 12.3 |
 
-The window of today carried 403 to 410 KB and painted at 2.5 s on the same phone. The first paint is ahead of both, and a click ahead of Svelte's; the weight, the visit again, and the memory are not, and the bound of 15 KB is not met yet. What stands between:
+The window of today carried 403 to 410 KB and painted at 2.5 s on the same phone, and the first measure, with the screen in the frames, carried 24.7 KB at a first visit and 9.6 KB at each one after. The first paint is ahead of both sides, at a first visit and at one again, and the first visit is lighter than Svelte's; it is not lighter than the compiled screens alone, a visit again is twice theirs, and the bounds of 15 KB, of 11 µs for a click, and of 13 MB are not met yet. What stands between:
 
-- **The first frames hold the screen** as the window of today reads it, its nodes and the pures it runs, which the page has already as a module: 8.8 KB here at every visit. A compiled page says so in its hello and is sent its values alone ([the parts](#the-parts)). It is built next, out of the order of the parts, since it is most of what a visit still carries.
-- **The module names what it holds by the names of its sources.** A pass that gives them short names took about a fifth off the module when it was tried. The linker reads JavaScript as its words and no further, and such a pass must tell a name of the module from a field of a value; it is weighed once the frames are gone.
-- **The head of the page** is 0.41 KB of the 0.88 KB a page is on the network, and the page with its styles 1.7 KB where a port's are 1.3: a Skelpy server says that no cache keeps the page and no frame of another site shows it, and gives the device the cookie that makes it a person, which a port does not. Those are kept, and what of the head can go is looked at with the visit again.
+- **The module names what it holds by the names of its sources.** A pass that gives them short names took about a fifth off the module when it was tried, which is what the first visit is over its bound by. The linker reads JavaScript as its words and no further, and such a pass must tell a name of the module from a field of a value. It is built next.
+- **The first frames are 0.56 KB where a port's are 0.2**, for the same rows: a frame of Skelpy names each field of each row and says each number in eight bytes, which is [the bytes of a value](../foundation-roadmap.md), the step after this one.
+- **The head of the page** is 0.41 KB of the 0.88 KB a page is on the network, and the page with its styles 1.7 KB where a port's are 1.3: a Skelpy server says that no cache keeps the page and no frame of another site shows it, and gives the device the cookie that makes it a person, which a port does not. Those are kept, and what of the head can go is looked at with the names.
+- **A click that changes only the page** took 8 to 13 µs in the three rounds run so far, where the same screen alone took 5 to 6: with a server the session stands between the click and the screen, and what it does at a value the server does not read is looked at with the names too.
 
-The [screens side by side](../compare.md#the-screens-side-by-side) are measured again whole, with every side and three rounds, once the first frame carries no screen.
-
+The [screens side by side](../compare.md#the-screens-side-by-side) are measured again whole, with every side and three rounds, now that the first frame carries no screen.
 ## The engine as a reserve
 
 The reserve is the evaluator and the bytes of a value, compiled to WebAssembly, with no painter and no session. Beside the module of a screen that needs it, the build writes the expressions the compiled code does not compute and the pures they reach. The compiled part gives the engine the values the expression reads and draws what it answers.
@@ -211,7 +214,7 @@ Each part ends on `main` with its tests, its weight, and its times.
 3. **The connection.** The protocol of a window in JavaScript, and a server that serves the compiled page of its program. It is on `main`: the session, which is the protocol with no socket in it, held to the client's step by step ([the session](#the-session)); the socket and the history of a browser around it ([the connection](#the-connection)); and the built server that serves the compiled page, with every browser script of the repository run on it ([with a Skelpy server](#with-a-skelpy-server)).
 4. **The reserve.** The evaluator as a module of its own, and an expression given to it.
 5. **The rest of a window.** A dialog, the focus kept through a paint, the window off its network, what an effect tells the window, a text in the language of its reader, an input bound to a number, the rows of a flow moved; each weighed as it is added. The window of today is removed.
-6. **With Skelpy Back.** A compiled page says so in its `hello` and is sent no nodes and no pures. It is built right after the third part, before the reserve: it is most of what a visit with a server still carries.
+6. **With Skelpy Back.** A compiled page says so in its `hello` and is sent no nodes and no pures. It was built right after the third part, before the reserve, as most of what a visit with a server still carried, and is on `main` ([with a Skelpy server](#with-a-skelpy-server)); the names of the module, the head of the page, and a click with a server follow it.
 7. **Measured again.** The screens side by side, run again whole, with the documents and the site.
 
 ## What was left

@@ -25,6 +25,16 @@ pub struct Told {
     pub forgotten: bool,
 }
 
+/// What a window draws its screens with.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Draws {
+    /// The view and the pures a server sends it with each screen.
+    #[default]
+    Nodes,
+    /// The modules of its screens, which it has: it says so each time it arrives, and is sent neither.
+    Modules,
+}
+
 /// How the window stands with the server.
 #[derive(Default)]
 struct Link {
@@ -118,6 +128,8 @@ pub struct Session {
     pub ui: Value,
     /// The pures the window previews, as the last snapshot sent them.
     pub pures: Value,
+    /// What the window draws its screens with: the view above, until it is told the window has their modules.
+    pub draws: Draws,
     /// What the server says of the window.
     pub told: Told,
     /// The window lost the server.
@@ -248,6 +260,7 @@ impl Session {
             env: Map::default(),
             ui: Value::List(Vec::new().into()),
             pures: Value::None,
+            draws: Draws::Nodes,
             told: Told::default(),
             offline: false,
             cost: Cost::default(),
@@ -358,8 +371,7 @@ impl Session {
     fn ask_whole(&mut self) {
         self.link.asked = true;
         let kept = self.give_kept();
-        let hello = record(vec![
-            ("k", Value::text("hello")),
+        let hello = self.hello(vec![
             ("seq", Value::Int(0)),
             ("base", Value::Bool(false)),
             ("hidden", Value::Bool(self.link.hidden)),
@@ -367,6 +379,15 @@ impl Session {
             ("kept", kept),
         ]);
         self.send(&hello);
+    }
+
+    // A hello that says these things, and that the window has the modules of its screens, when it has.
+    fn hello(&self, mut said: Vec<(&'static str, Value)>) -> Value {
+        said.push(("k", Value::text("hello")));
+        if self.draws == Draws::Modules {
+            said.push(("modules", Value::Bool(true)));
+        }
+        record(said)
     }
 
     /// The connection opened: the window says where it is, whether it is hidden, which languages its person prefers,
@@ -380,8 +401,7 @@ impl Session {
         self.heard.splice(0..0, self.said_heard.drain(..));
         let kept = self.give_kept();
         let scrolls = self.flows.iter().map(|(flow, at)| (Arc::from(flow.as_str()), Value::Int(*at))).collect();
-        let hello = record(vec![
-            ("k", Value::text("hello")),
+        let hello = self.hello(vec![
             ("seq", Value::Int(self.seq)),
             ("base", Value::Bool(self.has_view && !self.link.asked)),
             ("hidden", Value::Bool(self.link.hidden)),
@@ -1222,6 +1242,26 @@ mod tests {
         // Put before where it was asked to be, it shows the last of its rows.
         receive(&mut session, vec![("k", Value::text("patch")), ("turn", Value::Int(2)), ("scrolls", at(15))]);
         assert_eq!((session.offset("all"), session.ended("all")), (15, true));
+    }
+
+    // A window that draws its screens from their modules says so each time it arrives, when it connects and when it asks
+    // for its screen whole, and is sent no nodes then; one that draws the nodes it is sent says nothing of it.
+    #[test]
+    fn a_window_that_has_the_modules_of_its_screens_says_so_in_each_hello_and_no_other_does() {
+        for modules in [true, false] {
+            let mut session = Session::new(&[], "s");
+            session.draws = if modules { Draws::Modules } else { Draws::Nodes };
+            session.opened("/", &[], &[]);
+            receive(&mut session, vec![("k", Value::text("snap")), ("screen", Value::text("Shelf"))]);
+            // A patch of another screen than the one it shows: it asks for that one whole.
+            receive(&mut session, vec![("k", Value::text("patch")), ("screen", Value::text("Jar"))]);
+            let said: Vec<Value> = session.take_sent().iter().map(|bytes| codec::decode(bytes).unwrap()).collect();
+            let hellos: Vec<&Value> = said.iter().filter(|one| text_of(one.field("k")) == "hello").collect();
+            assert_eq!(hellos.len(), 2, "{said:?}");
+            for hello in hellos {
+                assert_eq!(hello.field("modules"), modules.then_some(&Value::Bool(true)), "{hello:?}");
+            }
+        }
     }
 
     #[test]

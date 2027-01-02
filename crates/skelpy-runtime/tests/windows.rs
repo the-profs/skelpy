@@ -650,6 +650,34 @@ fn puts(world: &mut World, rows: &[(&str, &str)]) {
     }
 }
 
+// A window that has the modules of its screens draws from them: a screen it is sent whole says its values, and neither
+// its nodes nor the pures it runs, until it arrives again and does not say so.
+#[test]
+fn a_window_that_has_the_modules_of_its_screens_is_sent_no_nodes_and_no_pures() {
+    let body = "    <p s-for=\"r in app.by_day('mon') key r.id\">{r.title}</p>";
+    let mut world = World::new(compiled("modules", SLOTS, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    puts(&mut world, &[("a", "mon")]);
+    // What a frame says besides: each name, with the bytes of what it says of it.
+    let besides = |frame: &Value| -> Vec<(String, Vec<u8>)> {
+        let Value::Rec(said) = frame else { panic!("{frame:?}") };
+        let rest = said.iter().filter(|(name, _)| !matches!(&***name, "ui" | "pures"));
+        rest.map(|(name, value)| (name.to_string(), skelpy_core::value::codec::encode(value).unwrap())).collect()
+    };
+    let whole = world.snapshot("w", true).unwrap();
+    assert!(whole.field("ui").is_some() && whole.field("pures").is_some(), "{whole:?}");
+    world.arrive("w", false);
+    world.has_modules("w");
+    let values = world.snapshot("w", true).unwrap();
+    assert!(values.field("ui").is_none() && values.field("pures").is_none(), "{values:?}");
+    assert_eq!(besides(&values), besides(&whole), "and all it says besides is what the other is sent");
+    let again = world.snapshot("w", true).unwrap();
+    assert!(again.field("ui").is_none() && again.field("pures").is_none(), "as is each it is sent after: {again:?}");
+    world.arrive("w", false);
+    assert!(world.snapshot("w", true).unwrap().field("ui").is_some(), "a window that arrives says it each time");
+}
+
 #[test]
 fn a_flow_drawn_with_other_arguments_has_rows_of_its_own_for_each() {
     let body = "    <p s-for=\"r in app.by_day('mon') key r.id\">{r.title}</p>\n    <p s-for=\"r in app.by_day('tue') key r.id\">{r.title}</p>\n    <b s-for=\"r in app.by_day('mon') key r.id\">{r.title}</b>\n";
