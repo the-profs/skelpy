@@ -146,28 +146,29 @@ Each address holds the hash of what is at it, so a browser keeps it for a year a
 
 **A compiled page is sent no screen.** The nodes of a screen and the pures it runs are in its module, so a page that draws from the modules says `modules: true` in its hello, and each screen it is sent whole says what the screen holds and leaves the two out ([what a window sends](../spec/protocols.md#what-a-window-sends)). It is the window that says it, and a server does not go by the page it serves: a compiled page another server sent, Skelpy Front alone, may speak to any Skelpy server, `skelpy dev` too, and a client that is no browser is sent what it draws with, as before. On `booking` the first frames of the socket went from 8.8 KB to 0.56 KB, at the first visit and at each one after.
 
-**Measured twice so far**, `booking`, one round each, in Chromium, beside the compiled screens alone and Svelte in the same run: in the night of 1 January 2027, when the first frames still held the screen, and on 2 January, when they did not. The second:
+**Measured whole** on 2 January 2027, with the five sides and the three rounds of [the screens side by side](../compare.md#the-screens-side-by-side), in Chromium. For its three programs, each number the middle of three:
 
 | | With a Skelpy server | The compiled screens alone | Svelte |
 | --- | ---: | ---: | ---: |
-| A first visit, KB the network carried | 16.5 | 7.3 | 18 |
-| of them the page and its styles | 1.7 | 1.3 | 1.3 |
-| of them script | 14.2 | 5.8 | 16.5 |
-| of them the first frames of the socket | 0.56 | 0.2 | 0.2 |
-| A first visit on a phone, ms to the first paint | 508 | 588 | 656 |
-| A visit again, KB the network carried | 1.35 | 0.63 | 0.64 |
-| A visit again on a phone, ms to the first paint | 416 | 448 | 468 |
-| A click that changes only the page, µs | 13 | 6 | 12 |
-| The memory of a tab over an empty one, MB | 13.7 | 12.5 | 12.3 |
+| A first visit, KB the network carried | 16 to 16.5 | 7.3 to 7.5 | 18 to 19 |
+| of them the page and its styles | 1.6 to 1.7 | 1.3 | 1.3 |
+| of them script | 14 to 14.2 | 5.8 to 6.2 | 16.5 to 17.6 |
+| of them the first frames of the socket | 0.36 to 0.64 | 0.07 to 0.39 | 0.07 to 0.39 |
+| A first visit on a phone, ms to the first paint | 480 to 504 | 572 to 588 | 624 to 640 |
+| A visit again, KB the network carried | 1.15 to 1.42 | 0.49 to 0.81 | 0.48 to 0.81 |
+| A visit again on a phone, ms to the first paint | 412 to 424 | 440 to 472 | 428 to 448 |
+| A click that changes only the page, µs | 6 | 5 | 11 |
+| The memory of a tab over an empty one, MB | 13.7 to 14 | 12.3 to 12.9 | 12.9 to 13.7 |
+| A change another window made, on a small screen, ms of the main thread | 0.62 to 0.64 | 0.57 to 0.59 | 0.58 to 0.65 |
+| The same, in a list of a hundred rows | 1.7 to 2.1 | 1.6 to 1.9 | 1.9 to 2.0 |
 
-The window of today carried 403 to 410 KB and painted at 2.5 s on the same phone, and the first measure, with the screen in the frames, carried 24.7 KB at a first visit and 9.6 KB at each one after. The first paint is ahead of both sides, at a first visit and at one again, and the first visit is lighter than Svelte's; it is not lighter than the compiled screens alone, a visit again is twice theirs, and the bounds of 15 KB, of 11 µs for a click, and of 13 MB are not met yet. What stands between:
+The window of today carried 403 to 410 KB and painted at 2.5 s on the same phone, and while the first frames still held the screen a first visit of `booking` carried 24.7 KB and each one after 9.6 KB. With a Skelpy server the first paint on a phone is ahead of every side, at a first visit and at one again, a click is level with the compiled screens alone and ahead of the three, and the first visit is lighter than Svelte's. Of [what it is held to](#what-it-is-held-to), the bounds of the first paint, of a click, and of a change are met with a server, and two are not: the first visit is over 15 KB, and a tab holds more than 13 MB. A visit again is 0.6 to 0.7 KB more than a port's, and a first visit twice that of the compiled screens alone. What stands between:
 
-- **The module names what it holds by the names of its sources.** A pass that gives them short names took about a fifth off the module when it was tried, which is what the first visit is over its bound by. The linker reads JavaScript as its words and no further, and such a pass must tell a name of the module from a field of a value. It is built next.
-- **The first frames are 0.56 KB where a port's are 0.2**, for the same rows: a frame of Skelpy names each field of each row and says each number in eight bytes, which is [the bytes of a value](../foundation-roadmap.md), the step after this one.
-- **The head of the page** is 0.41 KB of the 0.88 KB a page is on the network, and the page with its styles 1.7 KB where a port's are 1.3: a Skelpy server says that no cache keeps the page and no frame of another site shows it, and gives the device the cookie that makes it a person, which a port does not. Those are kept, and what of the head can go is looked at with the names.
-- **A click that changes only the page** took 8 to 13 µs in the three rounds run so far, where the same screen alone took 5 to 6: with a server the session stands between the click and the screen, and what it does at a value the server does not read is looked at with the names too.
+- **The module names what it holds by the names of its sources.** A pass that gives them short names is built next. The linker reads JavaScript as its words and no further, so such a pass must tell a name of the module from a field of a value by the words around it.
+- **The first frames are 0.36 to 0.64 KB where a port's are 0.07 to 0.39**, for the same rows: a frame of Skelpy names each field of each row and says each number in eight bytes, which is [the bytes of a value](../foundation-roadmap.md), the step after this one.
+- **The head of the page** is 0.41 KB of the 0.88 KB a page is on the network, and the page with its styles 1.6 to 1.7 KB where a port's are 1.3: a Skelpy server says that no cache keeps the page and no frame of another site shows it, and gives the device the cookie that makes it a person, which a port does not. Those are kept, and what of the head can go is looked at with the names.
+- **A tab holds 13.7 to 14 MB over an empty one**, where the compiled screens alone hold 12.3 to 12.9 and the three 12.9 to 13.7: what the session, the bytes of a value, and the connection are, and what a session keeps of each value it was told. Where it goes is measured after the names.
 
-The [screens side by side](../compare.md#the-screens-side-by-side) are measured again whole, with every side and three rounds, now that the first frame carries no screen.
 ## The engine as a reserve
 
 The reserve is the evaluator and the bytes of a value, compiled to WebAssembly, with no painter and no session. Beside the module of a screen that needs it, the build writes the expressions the compiled code does not compute and the pures they reach. The compiled part gives the engine the values the expression reads and draws what it answers.
@@ -201,7 +202,7 @@ Measured as [the comparison](../compare.md#what-a-page-is-asked) measures, on it
 
 The numbers of 31 December are those [the comparison](../compare.md#the-screens-side-by-side) had that day, but the work at a change of the window, which is as the prototype measured it after [a paint was made to draw what changed](views.md#what-a-paint-draws), beside a Svelte it found at 0.49 to 0.52 ms and 1.49 to 1.53 ms on the same day. The bounds were set before the prototype, which met them with less than a whole window: 5.7 to 6.3 KB, 0.54 to 0.55 s, 0.43 to 0.46 ms, 1.29 to 1.46 ms, and 11.7 to 12.6 MB, alone. They are where the work starts: a bound that is met is pushed until Skelpy is ahead, or what stops it is measured and written.
 
-The two columns on the right are the second part measured ([the numbers of the screens](../compare.md#the-numbers-of-the-screens)): the screens `skelpy build` compiles, alone on the server of the three, and the three in the same runs. The compiled screens are ahead of each of the three in every row, but for one change of the six on a small screen, which costs what Svelte's does. Every bound is met but one, in one of two runs: a row changed in a list of a hundred cost 1.94 ms in the runs of the table, over its bound of 1.8, where the three spent 2.18 to 2.39 on the same change, and it cost 1.61 in the runs before them, where the three spent 1.93 to 2.16. The machine differs that much from one run to the next, so the bound is read beside the three of the same run. The column on the left is the window a Skelpy server served until 1 January. A built server serves the compiled page since then, measured so far on one program in one round ([with a Skelpy server](#with-a-skelpy-server)).
+The two columns on the right are the second part measured ([the numbers of the screens](../compare.md#the-numbers-of-the-screens)): the screens `skelpy build` compiles, alone on the server of the three, and the three in the same runs. The compiled screens are ahead of each of the three in every row, but for one change of the six on a small screen, which costs what Svelte's does. Every bound is met but one, in one of two runs: a row changed in a list of a hundred cost 1.94 ms in the runs of the table, over its bound of 1.8, where the three spent 2.18 to 2.39 on the same change, and it cost 1.61 in the runs before them, where the three spent 1.93 to 2.16. The machine differs that much from one run to the next, so the bound is read beside the three of the same run. The column on the left is the window a Skelpy server served until 1 January. A built server serves the compiled page since then, measured whole on 2 January ([with a Skelpy server](#with-a-skelpy-server)): with a server the bounds of the first paint, of a click, and of a change on a small screen are met, a row changed in a list of a hundred cost 2.13 ms in runs where it cost 1.93 alone and 2.05 to 2.25 with the three, and the first visit, 16 to 16.5 KB, and the memory of a tab, 13.7 to 14 MB, are over theirs.
 
 It is held to three things that are not numbers as well: the 36 things `compare/pages/check.ts` does show the same in the three browsers, no call gives another value than the evaluator gives, and every screen of `projects/` and `examples/` draws.
 
@@ -214,7 +215,7 @@ Each part ends on `main` with its tests, its weight, and its times.
 3. **The connection.** The protocol of a window in JavaScript, and a server that serves the compiled page of its program. It is on `main`: the session, which is the protocol with no socket in it, held to the client's step by step ([the session](#the-session)); the socket and the history of a browser around it ([the connection](#the-connection)); and the built server that serves the compiled page, with every browser script of the repository run on it ([with a Skelpy server](#with-a-skelpy-server)).
 4. **The reserve.** The evaluator as a module of its own, and an expression given to it.
 5. **The rest of a window.** A dialog, the focus kept through a paint, the window off its network, what an effect tells the window, a text in the language of its reader, an input bound to a number, the rows of a flow moved; each weighed as it is added. The window of today is removed.
-6. **With Skelpy Back.** A compiled page says so in its `hello` and is sent no nodes and no pures. It was built right after the third part, before the reserve, as most of what a visit with a server still carried, and is on `main` ([with a Skelpy server](#with-a-skelpy-server)); the names of the module, the head of the page, and a click with a server follow it.
+6. **With Skelpy Back.** A compiled page says so in its `hello` and is sent no nodes and no pures. It was built right after the third part, before the reserve, as most of what a visit with a server still carried, and is on `main`, measured whole on 2 January 2027 ([with a Skelpy server](#with-a-skelpy-server)); the names of the module, the head of the page, and the memory of a tab follow it.
 7. **Measured again.** The screens side by side, run again whole, with the documents and the site.
 
 ## What was left

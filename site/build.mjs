@@ -226,7 +226,8 @@ function storesRaced() {
 // The screens side by side, the second part of step E5 (docs/compare.md): the pages of Skelpy beside the same pages
 // written for React, Vue, and Svelte, in one browser. The numbers are those `compare/pages/table.ts --json` writes,
 // each found by its key, and the lines each side wrote. The first sides are Skelpy's, `ours` of them: Skelpy whole,
-// and the screens step E6 compiles to JavaScript, taken alone on the server of the three.
+// the screens step E6 compiles to JavaScript as a Skelpy server sends them, and the same screens taken alone on the
+// server of the three.
 const screens = compare.screens
 const ours = (place) => place < screens.ours
 const SCREENS = `${DOCS}/compare.md#the-screens-side-by-side`
@@ -238,8 +239,8 @@ function screenLanes() {
   const [reached, sent, worked] = [ofScreen('booking', 'change_0_last_ms'), ofScreen('teams', 'first_kb'), ofScreen('teams', 'change_1_thread_us')]
   return `<ol class="bars bars--race" aria-label="Skelpy, and Skelpy Front alone, beside React, Vue, and Svelte: the lines written for three screens, the time from a click to every other window, what a first visit downloads, and the work of a window for one changed row">${[
     drawn('The lines written for the screens of three programs, the socket with them', sided(written), `${counted(written[0])} lines, none for the socket`, withUnit('lines')),
-    drawn('From a click in one window to the last of seven others, painted', sided(reached, 1000), `<b>${reached[1]}</b> ms on bookings, alone`),
-    drawn('Everything a first visit downloads', sided(sent), `<b>${sent[1]}</b> KB, compiled, alone`, withUnit('KB')),
+    drawn('From a click in one window to the last of seven others, painted', sided(reached, 1000), `<b>${reached[0]}</b> ms on bookings, with its server`),
+    drawn('Everything a first visit downloads', sided(sent), `<b>${sent[1]}</b> KB alone, ${sent[0]} with its server`, withUnit('KB')),
     drawn('One row changed in a list of a hundred: the main thread of a window that shows it', sided(worked), `<b>${+(worked[1] / 1000).toPrecision(3)}</b> ms of work alone`),
   ].join('')}</ol>`
 }
@@ -255,7 +256,7 @@ function screensTable() {
     })
     .join('')
 }
-const screensFine = `Each line fills in its true share of the longest, the middle of three runs on ${screens.when} in ${screens.browser}. A page of a framework is served by the Node.js port with PostgreSQL and a page of Skelpy by Skelpy, so the time from a click to another window has each server in it. Skelpy Front alone is the same screens compiled to JavaScript, in a page of that Node.js port, with no Skelpy server: what feeds its screens there is written by hand today, and is in its lines. A Skelpy server still sends the window of before, which is the line of Skelpy, until it serves the compiled screens.`
+const screensFine = `Each line fills in its true share of the longest, the middle of three runs on ${screens.when} in ${screens.browser}. A page of a framework is served by the Node.js port with PostgreSQL and a page of Skelpy by Skelpy, so the time from a click to another window has each server in it. Skelpy Front alone is the same screens compiled to JavaScript, in a page of that Node.js port, with no Skelpy server: what feeds its screens there is written by hand today, and is in its lines. The line of Skelpy is the same compiled screens as a server that <code>skelpy build</code> makes sends them, with the connection of Skelpy in the page.`
 function screensRaced() {
   return `${screenLanes()}<p class="fine">${screensFine} <a href="${SCREENS}">The method, how each page is written, and what the three do not do</a>.</p>${screensTable()}<p class="fine">The time of a main thread is the browser's own count of it, with script, style, layout, and paint. The phone is a network of 1.6 Mbit/s and a processor four times slower, as Lighthouse tries a page.</p>`
 }
