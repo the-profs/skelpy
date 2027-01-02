@@ -164,6 +164,14 @@ run, and what the window holds besides is not known: it says none of it. A windo
 says so, and is answered as any other, and is then sent nothing until its `resume`. After a `hello` it sends again each
 `scroll` and each `call` that was not answered.
 
+A `hello` says of its fields only those the window has something of, and a server reads one that says nothing of a
+field as none of it: a `seq` of zero, a `base`, a `hidden`, or a `modules` that is not so, and a `trail`, `languages`,
+`kept`, `scrolls`, `drawn`, or `page` that holds nothing are left out. Its `path` is said whatever it is, the first
+address as well, since a `hello` with no `path` asks for no place: the window stays where the server has it. The
+`hello` of a page that opens a program at its first address is so its kind, its `path`, the languages of its browser,
+and that it has the modules of its screens: 75 bytes from a browser of one language, where one that said every field
+was 183.
+
 A window that draws its screens from their [modules](../design/compiled.md#with-a-skelpy-server) says `modules: true`
 in each `hello`: every `snap` it is sent until its next `hello` leaves out `ui` and `pures`, which the module of the
 screen holds, and says all the rest. Any server answers so, whichever page it serves itself, as the page may be one
@@ -203,7 +211,7 @@ the window said, when it did since the frame before; under `skelpy dev`, `bytes`
 `slow`, whether the server is `--slow`, and `fields`, `flows`, and `effects`, what the last commit changed and which
 effect made it; `scrolls`, where the rows start of each flow the window moved, and `starts`, of a flow `from end` it did not,
 which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
-`own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, whether
+`own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, when
 its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` of a program without texts says the `language` of its `sky.json`, when that says one. A `snap` adds `path`, the window's
 address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; `ui`, the screen's nodes, and `pures`, the pures
 the screen runs, for a window that did not say it has the `modules` of its screens; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
@@ -234,7 +242,14 @@ of that draw the patch does not say.
 What the window says of a value it set is newer than what a frame says of it until one says its `turn` in `set`. A window
 that is sent a patch that is not of what it holds, one of another screen, or a delta of a name it holds nothing of or that
 drops or places a row or an entry that is not there, takes none of it: it asks for its screen whole, with a `hello` of
-`seq` 0 and no `path`, and reads no patch until that comes.
+no `seq` and no `path`, and reads no patch until that comes.
+
+A frame of a screen leaves out what there is none of, and a window reads one that says nothing of a field as none of
+it: `open` when no effect of the person is, `forgotten` when the person is not, `scrolls` and `starts` when the window
+moved no rows, `keeps` and `tells` when the screen keeps nothing or the server reads none of it, and `changed` when
+nothing did. So a `patch` that says nothing changed is its kind, its `screen`, and its `seq`, 51 bytes and the name
+of the screen, where one that said each of them empty was 111; it is worked out once for the windows it is sent to,
+and each is sent it as its own, of its screen and of where it put its rows.
 
 ### The nodes of a screen
 

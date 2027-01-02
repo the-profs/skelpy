@@ -265,8 +265,9 @@ write the same bytes and hold the same after every one. What is done again is of
   person does, and between them each kind of message a server may send, said of what the window holds at that moment
   (`Doing::scene`): the answer of a call it made, a patch that answers what it set, the rows of the flow it moved, its
   screen whole when it asked for it and when it did not, a presence it holds, a map or a set by what changed of it, a
-  message of no kind, a message cut short, a value as long as a window may set. Some start with what the page before
-  them had set.
+  message of no kind, a message cut short, a value as long as a window may set, a frame that says nothing of what is
+  open, of its person forgotten, or of what changed. Some start with what the page before them had set, and one opens
+  at no address.
 - **Windows of ten programs** of `examples/` and `projects/`, three of each on a server of the tool's own, doing things
   drawn with the seed; and each of them four times otherwise, its messages dropped, said twice, cut short, and said
   late, its connection lost and opened again, its tab hidden. What a server answers is not the same each time, so these

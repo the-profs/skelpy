@@ -119,6 +119,11 @@ fn rows(world: &World) -> Vec<(String, i64)> {
     items.iter().map(|row| (field_text(row, "label"), field_int(row, "n"))).collect()
 }
 
+// What a patch says changed of a name: nothing when it says nothing changed, which it says by leaving it out.
+fn changed<'a>(patch: &'a Value, name: &str) -> Option<&'a Value> {
+    patch.field("changed")?.field(name)
+}
+
 fn field_text(row: &Value, name: &str) -> String {
     match row.field(name) {
         Some(Value::Text(text)) => text.to_string(),
@@ -713,7 +718,7 @@ fn a_flow_drawn_in_each_row_of_another_has_the_rows_of_each_and_lets_go_of_those
     // A window that scrolls the rows of one row moves those alone.
     world.set_scroll("w", &tue, 1).unwrap();
     let patch = world.snapshot("w", false).unwrap();
-    assert!(patch.field("changed").unwrap().field(&mon).is_none());
+    assert!(changed(&patch, &mon).is_none());
     let gone = world.read("slots").unwrap().items().iter().next().unwrap().field("id").unwrap().clone();
     assert!(world.call("take_out", "w", vec![gone], None).ok());
     let patch = world.snapshot("w", false).unwrap();
@@ -733,8 +738,8 @@ fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
     }
     puts(&mut world, &[("a", "mon")]);
     let sent = world.fanout(|world| ["w", "x"].map(|name| world.snapshot(name, false).unwrap()));
-    assert!(sent[0].field("changed").unwrap().field("mine").is_some());
-    assert!(sent[1].field("changed").unwrap().field("mine").is_none(), "{:?}", sent[1]);
+    assert!(changed(&sent[0], "mine").is_some());
+    assert!(changed(&sent[1], "mine").is_none(), "{:?}", sent[1]);
 }
 
 // What a screen keeps starts on the server, from what the window that comes to it may read: the arguments of the screen,
@@ -1121,7 +1126,7 @@ fn a_change_a_window_is_not_shown_sends_it_nothing() {
     let [w, _] = put(&mut dev, "x");
     let w = w.unwrap();
     assert_eq!(w.field("effects"), Some(&Value::List([Value::text("put")].into_iter().collect())));
-    assert!(w.field("changed").unwrap().field("mine").is_none() && w.field("cause").is_some());
+    assert!(changed(&w, "mine").is_none() && w.field("cause").is_some());
 }
 
 #[test]
@@ -1438,7 +1443,7 @@ fn a_hidden_window_is_sent_what_it_missed_whoever_changed_it_and_whatever_it_was
     world.snapshot("w", false).unwrap();
     // What the window holds of the rows after a patch, which says them whole, as a delta of what it held, or not at all.
     let take = |held: &mut Value, patch: &Value| {
-        if let Some(sent) = patch.field("env").or(patch.field("changed")).unwrap().field("all") {
+        if let Some(sent) = patch.field("env").or(patch.field("changed")).and_then(|said| said.field("all")) {
             *held = if is_delta(sent) { apply_delta(held, sent).unwrap() } else { sent.clone() };
         }
     };
@@ -1503,9 +1508,9 @@ fn a_table_is_written_sent_and_kept_by_its_entries() {
     let names = ["prices", "open"];
     let windows = ["w", "x", "y"];
     let take = |held: &mut [Value; 2], patch: &Value| {
-        let said = patch.field("env").or(patch.field("changed")).unwrap();
+        let said = patch.field("env").or(patch.field("changed"));
         for (held, name) in held.iter_mut().zip(names) {
-            if let Some(sent) = said.field(name) {
+            if let Some(sent) = said.and_then(|said| said.field(name)) {
                 *held = if is_delta(sent) { apply_delta(held, sent).unwrap() } else { sent.clone() };
             }
         }
@@ -2241,4 +2246,117 @@ export effect leave(id: Id) {{
     assert!(world.call("leave", "anna", vec![member], None).ok());
     let sent = world.snapshot("anna", false).unwrap();
     assert_eq!(sent.field("env").and_then(|env| env.field("all")).map(|rows| rows.items().len()), Some(0));
+}
+
+// A patch of nothing is worked out once for the windows it is sent to, and each is sent it as its own: of its screen,
+// and of where it put its rows.
+#[test]
+fn a_patch_that_says_nothing_changed_is_each_window_s_own_of_its_screen_and_of_where_it_put_its_rows() {
+    let view =
+        |word: &str| format!("<skelpy setup screen>\n</skelpy>\n<template>\n  <main>{word}</main>\n</template>\n");
+    let (home, room) = (view("home"), view("room"));
+    let app = "shared n = 0\nexport effect wait() {\n  allow anyone\n}\n";
+    for causes in [true, false] {
+        let mut world = World::new(compiled_views("apart", app, &[("Home", &home), ("Room", &room)]), Ids::Seeded(5));
+        world.logs.echo = false;
+        world.dev.causes = causes;
+        for name in ["w", "x", "y"] {
+            world.session(name, None);
+        }
+        assert!(world.go("x", "Room", Vec::new(), true, None).unwrap());
+        for name in ["w", "x"] {
+            world.snapshot(name, true).unwrap();
+        }
+        assert!(world.call("wait", "y", vec![], None).ok());
+        // Under `skelpy dev` each window is told of each commit; otherwise a window is asked what it was not told.
+        let sent = world.fanout(|world| {
+            ["w", "x"].map(|name| {
+                if causes { world.news(name).unwrap().unwrap() } else { world.snapshot(name, false).unwrap() }
+            })
+        });
+        assert_eq!([field_text(&sent[0], "screen"), field_text(&sent[1], "screen")], ["Home", "Room"], "{sent:?}");
+        assert!(
+            sent.iter().all(|sent| sent.field("k") == Some(&Value::text("patch")) && sent.field("changed").is_none())
+        );
+    }
+    // Of two windows of a screen, the one that put its rows somewhere is told where they are, and the other is not.
+    let rows =
+        page("    <p s-for=\"r in app.all key r.id\">{r.title}</p>\n").replace("  presence typing = false\n", "");
+    let mut world = World::new(
+        compiled("placed", &format!("{SLOTS}export effect wait() {{\n  allow anyone\n}}\n"), &rows),
+        Ids::Seeded(5),
+    );
+    world.logs.echo = false;
+    for name in ["w", "x", "y"] {
+        world.session(name, None);
+    }
+    puts(&mut world, &[("a", "mon"), ("b", "tue")]);
+    for name in ["w", "x"] {
+        world.snapshot(name, true).unwrap();
+    }
+    // As one that connects again says where it had put them, before it is sent them from there.
+    world.scrolled_to("w", &[("all".into(), 1)]);
+    assert!(world.call("wait", "y", vec![], None).ok());
+    let sent = world.fanout(|world| ["w", "x"].map(|name| world.snapshot(name, false).unwrap()));
+    assert_eq!(sent[0].field("scrolls").and_then(|at| at.field("all")), Some(&Value::Int(1)), "{sent:?}");
+    assert!(sent[1].field("scrolls").is_none(), "{sent:?}");
+}
+
+// A frame of a screen says of the window and of its person only what there is to say: the effects whose messages are not
+// delivered yet, that the person was forgotten, and what the server reads of what the window keeps. It leaves out each
+// there is none of, which a window reads as none.
+#[test]
+fn a_frame_says_what_is_open_what_it_tells_and_that_its_person_was_forgotten_and_leaves_out_what_there_is_none_of() {
+    let app = "export shared rung = 0
+export effect plan() {
+  allow anyone
+  let once = Id.new()
+  after 15.min ring() key once else nothing
+}
+effect ring() {
+  allow caller == clock
+  rung <- rung + 1
+}
+export effect leave() {
+  allow anyone
+  forget caller
+}
+";
+    let view = |keeps: &str| {
+        format!(
+            "<skelpy setup screen>\n  import app\n{keeps}</skelpy>\n\n<template>\n  <main>{{app.rung}}</main>\n</template>\n"
+        )
+    };
+    // What the first screen keeps the server reads nothing of, and the other's presence it does.
+    let (home, room) = (view("  local draft = \"\"\n"), view("  presence typing = false\n"));
+    let mut world = World::new(compiled_views("said", app, &[("Home", &home), ("Room", &room)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    // A clock that stands still, so what is due later stays to be delivered.
+    world.start_clock(|| 1_766_488_320_000);
+    for name in ["w", "x"] {
+        world.session(name, None);
+    }
+    let beside = ["open", "forgotten", "tells", "scrolls", "starts"];
+    let says = |frame: &Value| beside.iter().filter(|name| frame.field(name).is_some()).copied().collect::<Vec<_>>();
+    let list = |names: &[&str]| Value::List(names.iter().map(|name| Value::text(*name)).collect());
+    let none: [&str; 0] = [];
+    for name in ["w", "x"] {
+        assert_eq!(says(&world.snapshot(name, true).unwrap()), none);
+    }
+    // The message of `plan` waits a quarter of an hour: the effect is open for the person who called it, and no other.
+    assert!(world.call("plan", "w", vec![], None).ok());
+    let [w, x] = ["w", "x"].map(|name| world.snapshot(name, false).unwrap());
+    assert_eq!((says(&w), w.field("open")), (vec!["open"], Some(&list(&["plan"]))));
+    assert_eq!(says(&x), none);
+    assert_eq!(world.snapshot("w", true).unwrap().field("open"), Some(&list(&["plan"])));
+    // A screen that keeps a presence tells it.
+    assert!(world.go("x", "Room", Vec::new(), true, None).unwrap());
+    let whole = world.snapshot("x", true).unwrap();
+    assert_eq!((says(&whole), whole.field("tells")), (vec!["tells"], Some(&list(&["typing"]))));
+    // A person forgotten is told so, in the patch and in the screen whole, and another is told nothing of it.
+    assert!(world.call("leave", "w", vec![], None).ok());
+    let [w, x] = ["w", "x"].map(|name| world.snapshot(name, false).unwrap());
+    assert_eq!(w.field("forgotten"), Some(&Value::Bool(true)));
+    assert_eq!(says(&x), none);
+    assert_eq!(world.snapshot("w", true).unwrap().field("forgotten"), Some(&Value::Bool(true)));
 }

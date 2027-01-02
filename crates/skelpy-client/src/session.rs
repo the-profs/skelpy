@@ -381,8 +381,22 @@ impl Session {
         self.send(&hello);
     }
 
-    // A hello that says these things, and that the window has the modules of its screens, when it has.
+    // A hello that says these things, and that the window has the modules of its screens, when it has. It leaves out
+    // what a server reads the same of a hello that says nothing of it: a number that is zero, a flag that is not
+    // set, and a text, a list, or a record that holds nothing. Where the window is it says whatever it is, since a
+    // hello that names no place asks for none.
     fn hello(&self, mut said: Vec<(&'static str, Value)>) -> Value {
+        said.retain(|(name, value)| {
+            *name == "path"
+                || !match value {
+                    Value::Int(number) => *number == 0,
+                    Value::Bool(set) => !set,
+                    Value::Text(text) => text.is_empty(),
+                    Value::List(items) => items.is_empty(),
+                    Value::Rec(fields) => fields.is_empty(),
+                    _ => false,
+                }
+        });
         said.push(("k", Value::text("hello")));
         if self.draws == Draws::Modules {
             said.push(("modules", Value::Bool(true)));
@@ -593,9 +607,7 @@ impl Session {
             self.pures = msg.field("pures").cloned().unwrap_or(Value::None);
             self.has_view = true;
             happened.push(Happened::Snapshot);
-        } else if let Some(Value::Rec(changed)) = msg.field("changed")
-            && !self.take_changes(changed, msg)
-        {
+        } else if !self.take_changes(msg) {
             let line = "skelpy: a patch was not of what the window holds, and it asks for its screen whole".to_string();
             happened.push(Happened::Log { level: "warn", line });
             self.ask_whole();
@@ -613,15 +625,12 @@ impl Session {
             self.language = language.to_string();
             happened.push(Happened::Language(self.language.clone()));
         }
-        if let Some(Value::List(open)) = msg.field("open") {
-            self.calls.open = open
-                .iter()
-                .filter_map(|item| if let Value::Text(text) = item { Some(text.to_string()) } else { None })
-                .collect();
-        }
-        if let Some(Value::Bool(flag)) = msg.field("forgotten") {
-            self.told.forgotten = *flag;
-        }
+        // A frame that says nothing of what is open has none open, and one that says nothing of the person being
+        // forgotten is of a person who is not.
+        let open = msg.field("open").map(Value::items).into_iter().flatten();
+        self.calls.open =
+            open.filter_map(|item| if let Value::Text(text) = item { Some(text.to_string()) } else { None }).collect();
+        self.told.forgotten = matches!(msg.field("forgotten"), Some(Value::Bool(true)));
         self.take_scrolls(msg);
         happened.push(Happened::Changed);
     }
@@ -662,7 +671,13 @@ impl Session {
 
     // The values of a patch, but those the window set since it was made: false when what it says changed is not of what
     // the window holds.
-    fn take_changes(&mut self, changed: &Rec, msg: &Value) -> bool {
+    fn take_changes(&mut self, msg: &Value) -> bool {
+        // A patch that says nothing of what changed changed nothing, and may still say what is drawn no more.
+        let none = Rec::empty();
+        let changed = match msg.field("changed") {
+            Some(Value::Rec(changed)) => changed,
+            _ => &none,
+        };
         // Of these draws the patch says every row there is, so any other the window holds is drawn no more.
         for draw in msg.field("whole").map(Value::items).into_iter().flatten().map(|draw| text_of(Some(draw))) {
             let kept = |name: &str| {
@@ -1304,5 +1319,82 @@ mod tests {
         let why = sentence("unavailable", "en");
         assert_eq!(session.calls.refusal("save", &[]), Value::None);
         assert_eq!(session.says.take().as_deref(), Some(why));
+    }
+
+    // A hello said each thing a window holds also when it held none of it, 183 bytes from a window just opened.
+    #[test]
+    fn a_hello_leaves_out_what_the_window_holds_nothing_of_and_says_the_rest() {
+        let hello = |session: &mut Session| -> Value {
+            let said: Vec<Value> = session.take_sent().iter().map(|bytes| codec::decode(bytes).unwrap()).collect();
+            said.into_iter().find(|one| text_of(one.field("k")) == "hello").expect("a hello")
+        };
+        let mut session = Session::new(&[], "s");
+        // Where it is is said whatever it is: a hello that names no place asks for none.
+        session.opened("", &[], &[]);
+        assert_eq!(hello(&mut session), record(vec![("k", Value::text("hello")), ("path", Value::text(""))]));
+        let rows = |at: i64| Value::Rec(Rec::named(vec![("rows", Value::Int(at))]));
+        let note = |text: &str| Value::Rec(Rec::named(vec![("note", Value::text(text))]));
+        let names = |name: &str| Value::List(vec![Value::text(name)].into());
+        receive(
+            &mut session,
+            vec![
+                ("k", Value::text("snap")),
+                ("screen", Value::text("Shelf")),
+                ("seq", Value::Int(7)),
+                ("drawn", Value::text("d1")),
+                ("page", Value::text("p1")),
+                ("keeps", names("note")),
+                ("env", note("")),
+                ("scrolls", rows(3)),
+            ],
+        );
+        session.assign("note", Value::text("milk"));
+        session.visible(false);
+        session.closed();
+        session.take_sent();
+        session.opened("/jar", &["/".to_string()], &["it".to_string()]);
+        let said = vec![
+            ("k", Value::text("hello")),
+            ("seq", Value::Int(7)),
+            ("base", Value::Bool(true)),
+            ("hidden", Value::Bool(true)),
+            ("path", Value::text("/jar")),
+            ("trail", names("/")),
+            ("languages", names("it")),
+            ("kept", note("milk")),
+            ("scrolls", rows(3)),
+            ("drawn", Value::text("d1")),
+            ("page", Value::text("p1")),
+        ];
+        assert_eq!(hello(&mut session), record(said));
+        // A window that asks for its screen whole says what it set, and nothing of where it is.
+        receive(&mut session, vec![("k", Value::text("patch")), ("screen", Value::text("Jar"))]);
+        let asked = vec![
+            ("k", Value::text("hello")),
+            ("hidden", Value::Bool(true)),
+            ("languages", names("it")),
+            ("kept", note("milk")),
+        ];
+        assert_eq!(hello(&mut session), record(asked));
+    }
+
+    // Every frame of a screen said what was open and whether the person was forgotten, 28 bytes of each that said
+    // neither was so.
+    #[test]
+    fn a_frame_that_says_nothing_of_what_is_open_of_a_person_forgotten_or_of_what_changed_is_of_none() {
+        let mut session = Session::new(&[], "s");
+        session.opened("/", &[], &[]);
+        let shelf = || vec![("k", Value::text("patch")), ("screen", Value::text("Shelf"))];
+        let rows = Value::Rec(Rec::named(vec![("rows=a", Value::Int(1)), ("count", Value::Int(1))]));
+        receive(&mut session, vec![("k", Value::text("snap")), ("screen", Value::text("Shelf")), ("env", rows)]);
+        let open = Value::List(vec![Value::text("restock")].into());
+        receive(&mut session, [shelf(), vec![("open", open), ("forgotten", Value::Bool(true))]].concat());
+        assert!(session.calls.open.contains("restock") && session.told.forgotten);
+        receive(&mut session, shelf());
+        assert!(session.calls.open.is_empty() && !session.told.forgotten);
+        // A patch that says nothing changed may say which rows are drawn no more.
+        assert!(session.env.contains_key("rows=a"));
+        receive(&mut session, [shelf(), vec![("whole", Value::List(vec![Value::text("rows")].into()))]].concat());
+        assert!(!session.env.contains_key("rows=a") && session.env.contains_key("count"));
     }
 }

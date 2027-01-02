@@ -604,7 +604,8 @@ impl<'a> Doing<'a> {
             }
             match text_in(&said, "k") {
                 "call" => self.ids.push(text_in(&said, "id").to_string()),
-                "hello" if said.field("base") == Some(&Value::Bool(false)) => self.asked = true,
+                // A hello that does not say the window has a screen drawn asks for one whole.
+                "hello" if said.field("base") != Some(&Value::Bool(true)) => self.asked = true,
                 _ => {}
             }
         }
@@ -711,7 +712,9 @@ impl<'a> Doing<'a> {
             }
             12 => Step::Visible(draw.below(2) == 0),
             13 => Step::Closed,
-            14 | 15 => Step::Opened(self.path(), Vec::new(), vec!["en".to_string()]),
+            14 => Step::Opened(self.path(), Vec::new(), vec!["en".to_string()]),
+            // At no address, which a hello says too.
+            15 => Step::Opened(String::new(), Vec::new(), vec!["en".to_string()]),
             _ => Step::Heard,
         }
     }
@@ -750,17 +753,18 @@ impl<'a> Doing<'a> {
                     many => self.effects[draw.below(many)].clone(),
                 };
                 self.does(patch(vec![("open", list(vec![text(&effect), Value::Int(3)]))]));
+                // A frame that says nothing of them says that none is open.
                 if draw.below(2) == 0 {
-                    self.does(patch(vec![("open", list(Vec::new()))]));
+                    self.does(patch(Vec::new()));
                 }
             }
             23 => {
-                let forgotten = Value::Bool(draw.below(2) == 0);
-                self.does(patch(vec![
-                    ("forgotten", forgotten),
-                    ("slow", Value::Bool(true)),
-                    ("bytes", Value::Int(120)),
-                ]));
+                // The window's person was forgotten, and is not in a frame that says nothing of it.
+                let more = vec![("slow", Value::Bool(true)), ("bytes", Value::Int(120))];
+                self.does(patch([vec![("forgotten", Value::Bool(true))], more.clone()].concat()));
+                if draw.below(2) == 0 {
+                    self.does(patch(more));
+                }
             }
             24 => self.presence(draw),
             LONG_SCENE => self.long(draw),
@@ -1086,7 +1090,7 @@ impl<'a> Doing<'a> {
         // By its screen whole, or by a patch that answers all it set.
         let whole = if draw.below(2) == 0 { self.shown(vec![("own", own.clone())]) } else { None };
         let set = ("set", Value::Int(1000));
-        self.does(whole.unwrap_or_else(|| patch(vec![("changed", named(Vec::new())), ("own", own), set])));
+        self.does(whole.unwrap_or_else(|| patch(vec![("own", own), set])));
         self.does(Step::Assign(name.clone(), Value::Bool(false)));
         match draw.below(4) {
             0 => {

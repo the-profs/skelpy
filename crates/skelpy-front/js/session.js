@@ -380,10 +380,22 @@ export const session = (keptBytes, seed, entries) => {
   }
   // A name whose value the screen no longer starts with.
   const noteChanged = (name) => changed.includes(name) || changed.push(name)
+  // A hello, and that the window has the modules of its screens. It leaves out what a server reads the same of a
+  // hello that says nothing of it: a number that is zero, a flag that is not set, and a text, a list, or a record
+  // that holds nothing. Where the window is it says whatever it is, since a hello that names no place asks for none.
+  const hello = (said, path) => {
+    const fields = { k: 'hello', modules: true }
+    if (path !== undefined) fields.path = path
+    for (const name of Object.keys(said)) {
+      const value = said[name]
+      if (value && (typeof value !== 'object' || Object.keys(value).length > 0)) fields[name] = value
+    }
+    send(record(fields))
+  }
   // The window asks for its screen whole, where the server has it.
   const askWhole = () => {
     asked = true
-    send(record({ k: 'hello', seq: 0, base: false, hidden, languages, kept: giveKept(), modules: true }))
+    hello({ hidden, languages, kept: giveKept() })
   }
   // A message the program answers, with how many values the window set before it, when it did since it last said,
   // and which of them the server is not told; and with the answers the window heard since it last said so, while
@@ -438,7 +450,9 @@ export const session = (keptBytes, seed, entries) => {
   }
   // The values of a patch, but those the window set since it was made: false when what it says changed is not of
   // what the window holds.
-  const takeChanges = (news, msg) => {
+  const takeChanges = (msg) => {
+    // A patch that says nothing of what changed changed nothing, and may still say what is drawn no more.
+    const news = isRec(msg.changed) ? msg.changed : record({})
     // Of these draws the patch says every row there is, so any other the window holds is drawn no more.
     for (const draw of itemsOf(msg.whole).map(textOf)) {
       const gone = (name) => name.startsWith(draw) && name[draw.length] === '=' && news[name] === undefined
@@ -534,7 +548,7 @@ export const session = (keptBytes, seed, entries) => {
       takeValues(msg)
       hasView = true
       happened.push(['snapshot', screen])
-    } else if (isRec(msg.changed) && !takeChanges(msg.changed, msg)) {
+    } else if (!takeChanges(msg)) {
       const asks = 'skelpy: a patch was not of what the window holds, and it asks for its screen whole'
       happened.push(['log', 'warn', asks])
       askWhole()
@@ -551,8 +565,10 @@ export const session = (keptBytes, seed, entries) => {
       s.language = msg.language
       happened.push(['language', s.language])
     }
-    if (Array.isArray(msg.open)) s.open = new Set(msg.open.filter((name) => typeof name === 'string'))
-    if (typeof msg.forgotten === 'boolean') s.forgotten = msg.forgotten
+    // A frame that says nothing of what is open has none open, and one that says nothing of the person being
+    // forgotten is of a person who is not.
+    s.open = new Set(itemsOf(msg.open).filter((name) => typeof name === 'string'))
+    s.forgotten = msg.forgotten === true
     takeScrolls(msg)
     happened.push(['changed'])
   }
@@ -618,8 +634,7 @@ export const session = (keptBytes, seed, entries) => {
       const scrolls = record(Object.fromEntries(flows))
       const base = hasView && !asked
       const trailed = [...trail]
-      const held = { seq, base, hidden, path, trail: trailed, languages, kept, scrolls, drawn, page: pageVersion }
-      send(record({ k: 'hello', ...held, modules: true }))
+      hello({ seq, base, hidden, trail: trailed, languages, kept, scrolls, drawn, page: pageVersion }, path)
       // The rows of a move the server did not answer are not here, whether or not it was told of it.
       for (const [flow, turn] of [...moving].sort((a, b) => a[1] - b[1])) sayMove(flow, turn)
       for (const call of [...pending]) dispatch(call)

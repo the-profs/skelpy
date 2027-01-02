@@ -1222,7 +1222,9 @@ impl World {
         if let Some(names) = self.prog.windows.get(&on.name).filter(|names| !names.is_empty()) {
             body.push(("keeps".into(), Value::List(names.keys().map(Value::text).collect())));
             let told = self.c.window.screens.get(&on.name).map_or(&[][..], |screen| screen.told.as_slice());
-            body.push(("tells".into(), Value::List(told.iter().map(|name| Value::text(&**name)).collect())));
+            if !told.is_empty() {
+                body.push(("tells".into(), Value::List(told.iter().map(|name| Value::text(&**name)).collect())));
+            }
         }
         // A window that has the module of the screen draws from it.
         if !self.surf.held.get(session).is_some_and(|held| held.modules) {
@@ -1403,8 +1405,11 @@ impl World {
         let starts = self.surf.held.get(session).map_or(&none, |held| &held.starts);
         let moved = self.st.sessions.get(session).map_or(&none, |state| &state.scroll);
         let at = |name: &Arc<str>, at: i64| (name.clone(), Value::Int(at));
-        let scrolls = moved.iter().map(|(name, asked)| at(name, starts.get(name).copied().unwrap_or(*asked)));
-        body.push(("scrolls".into(), rec(scrolls.collect())));
+        let scrolls: Changes =
+            moved.iter().map(|(name, asked)| at(name, starts.get(name).copied().unwrap_or(*asked))).collect();
+        if !scrolls.is_empty() {
+            body.push(("scrolls".into(), rec(scrolls)));
+        }
         let last: Changes = starts
             .iter()
             .filter(|(name, _)| !moved.contains_key(*name))
@@ -1425,8 +1430,8 @@ impl World {
     }
 
     fn scroll_key(&self, session: &str) -> String {
-        let at = self.st.sessions.get(session).map(|state| state.scroll.clone()).unwrap_or_default();
-        at.iter().map(|(name, at)| format!("{name}={at}")).collect::<Vec<_>>().join(",")
+        let Some(state) = self.st.sessions.get(session) else { return String::new() };
+        state.scroll.iter().map(|(name, at)| format!("{name}={at}")).collect::<Vec<_>>().join(",")
     }
 
     fn shell(&mut self) -> Shell {
@@ -1450,16 +1455,24 @@ impl World {
         shell
     }
 
-    // What every frame of a screen says besides its values.
+    // What every frame of a screen says besides its values. A frame leaves out what there is nothing of: the effects
+    // of the window's person that are open, that the person was forgotten, where the window moved its flows, which
+    // of its values the server reads, and what changed. A window reads a frame that says nothing of one as none of it,
+    // so a patch of nothing is its kind, its screen, and how far the log is.
     fn shell_of(&mut self, session: &str, on: &On, kind: &str) -> Vec<(Arc<str>, Value)> {
         let state = self.st.sessions.get(session);
         let mut body: Vec<(Arc<str>, Value)> = vec![
             ("k".into(), Value::text(kind)),
             ("screen".into(), Value::text(&*on.name)),
             ("seq".into(), Value::Int(state.map_or(0, |state| state.cursor))),
-            ("open".into(), self.open_list(session)),
-            ("forgotten".into(), Value::Bool(self.caller_forgotten(session))),
         ];
+        let open = self.open_list(session);
+        if !open.items().is_empty() {
+            body.push(("open".into(), open));
+        }
+        if self.caller_forgotten(session) {
+            body.push(("forgotten".into(), Value::Bool(true)));
+        }
         if self.dev.causes {
             let shell = self.shell();
             body.extend([
@@ -1492,7 +1505,9 @@ impl World {
         if !whole.is_empty() {
             body.push(("whole".into(), texts(whole)));
         }
-        body.push(("changed".into(), changed));
+        if !matches!(&changed, Value::Rec(changed) if changed.is_empty()) {
+            body.push(("changed".into(), changed));
+        }
     }
 
     // Who called the effect a patch comes from, as this window is told it, or none when no cause is said.
@@ -1531,7 +1546,8 @@ impl World {
         ])
     }
 
-    // A patch windows share, as one of them is sent it: the same for those that are told the rest the same.
+    // A patch windows share, as one of them is sent it: the same for those that are told the rest the same, which is
+    // all a frame says beside what changed. The patch of nothing is one for every screen, so the screen is of the rest.
     fn envelope(&mut self, session: &str, on: &On, patch: &Shared) -> Value {
         let by = self.caused_by(session).unwrap_or_default();
         let open: Vec<String> = self.open_list(session).items().iter().map(Value::show).collect();
@@ -1539,7 +1555,9 @@ impl World {
         let set = held.and_then(|held| held.set).map(|set| set.turn);
         let starts = held.map(|held| &held.starts).filter(|starts| !starts.is_empty());
         let rest = format!(
-            "{set:?}\0{}\0{}\0{}\0{by}",
+            "{}\0{}\0{set:?}\0{}\0{}\0{}\0{by}",
+            on.name,
+            self.scroll_key(session),
             starts.map(|starts| format!("{starts:?}")).unwrap_or_default(),
             open.join(","),
             u8::from(self.caller_forgotten(session)),
