@@ -294,10 +294,12 @@ fn start(command: &mut Command, port: u16) -> Result<Server, String> {
 fn serves(what: &str, command: &mut Command) -> Result<(), String> {
     let port = free_port();
     let _server = start(command, port).map_err(|why| format!("{what} did not serve its page: {why}"))?;
-    // The page says where its client is: a script at an address with the hash of its bytes.
+    // The page says where its client is, a compiled one or the one that interprets: a script at an address with the
+    // hash of its bytes.
     let page = get(port, "/")?;
     let page = String::from_utf8_lossy(&page.body);
-    let script = page.split("<script src=\"").nth(1).and_then(|rest| rest.split('"').next());
+    let tags = page.split("<script").skip(1).filter_map(|rest| rest.split('>').next());
+    let script = tags.filter_map(|tag| tag.split("src=\"").nth(1)).find_map(|rest| rest.split('"').next());
     let script = script.ok_or_else(|| format!("{what} serves a page that names no client"))?;
     let runtime = get(port, script)?;
     let script = runtime.headers.iter().any(|(name, kind)| name == "content-type" && kind == "text/javascript");
