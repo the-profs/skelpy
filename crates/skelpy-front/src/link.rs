@@ -14,6 +14,7 @@
 //! does not see it.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -117,6 +118,7 @@ const BROWSERS: &[&str] = &[
     "DataView",
     "Element",
     "Error",
+    "FinalizationRegistry",
     "HTMLTitleElement",
     "Infinity",
     "Map",
@@ -125,6 +127,7 @@ const BROWSERS: &[&str] = &[
     "Object",
     "Promise",
     "RegExp",
+    "Response",
     "Set",
     "String",
     "Symbol",
@@ -133,6 +136,7 @@ const BROWSERS: &[&str] = &[
     "URL",
     "Uint8Array",
     "WeakMap",
+    "WebAssembly",
     "WebSocket",
     "addEventListener",
     "atob",
@@ -435,9 +439,35 @@ struct Item<'s> {
     tokens: Vec<Token<'s>>,
 }
 
+/// What stops a computation (`js/values.js`), which is given first why it does.
+const STOPS: &str = "bail";
+
+// The words of a module without why each of its computations stops: a page is on its guard for a stop and says nothing
+// of it, and who reads why, the checks, runs the sources.
+fn unsaid(tokens: Vec<Token<'_>>) -> Vec<Token<'_>> {
+    let mut out: Vec<Token> = Vec::with_capacity(tokens.len());
+    let mut tokens = tokens.into_iter();
+    while let Some(mut token) = tokens.next() {
+        if token.kind == Kind::Text && matches!(out[..], [.., Token { text: STOPS, .. }, Token { text: "(", .. }]) {
+            // A template is its pieces and what is between them.
+            let mut open = usize::from(is_open(&token));
+            while open > 0
+                && let Some(piece) = tokens.next()
+            {
+                if piece.kind == Kind::Text {
+                    open = open + usize::from(is_open(&piece)) - usize::from(piece.text.starts_with('}'));
+                }
+            }
+            token = Token { kind: Kind::Word, text: "0", first: false };
+        }
+        out.push(token);
+    }
+    out
+}
+
 // A module as the things it says at its top, each from a word that starts a line outside every bracket to the next.
 fn items(source: &str) -> Vec<Item<'_>> {
-    let tokens = read(source);
+    let tokens = unsaid(read(source));
     let mut out: Vec<Vec<Token>> = Vec::new();
     let mut open = 0usize;
     for token in tokens {
@@ -724,10 +754,25 @@ pub(crate) enum Gives {
     Wanted,
 }
 
+/// A module that was joined, as the page of a module joined after it holds it: what that one reaches of what it gives
+/// is taken from it, by its address, and is not held twice.
+#[derive(Clone, Copy)]
+pub(crate) struct Beside<'a> {
+    pub(crate) address: &'a str,
+    pub(crate) module: &'a Linked,
+}
+
+/// Modules joined to one: what it says, and the names of what it gives.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Linked {
+    pub(crate) text: String,
+    pub(crate) gives: BTreeSet<String>,
+}
+
 /// The modules joined to one that holds what `wanted` names and what that reaches, in the order the modules are
 /// given in, which is the order a browser reads them in when each imports the ones before it. What it gives, it gives
-/// by the name the module that gave it said.
-pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>, gives: Gives) -> String {
+/// by the name the module that gave it said, and what it reaches of what one beside it gives it takes from that one.
+pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>, gives: Gives, beside: Option<Beside>) -> Linked {
     let all: Vec<Item> = modules.iter().flat_map(|module| items(module)).collect();
     let named: BTreeMap<&str, usize> = all
         .iter()
@@ -742,12 +787,19 @@ pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>, gives: Gives) -> S
     let mut kept = vec![false; all.len()];
     let mut reach: Vec<usize> = wanted.iter().filter_map(|name| named.get(name).copied()).collect();
     reach.extend(all.iter().enumerate().filter(|(_, item)| item.said == Said::Done).map(|(at, _)| at));
+    let mut taken: BTreeSet<&str> = BTreeSet::new();
     while let Some(at) = reach.pop() {
         if std::mem::replace(&mut kept[at], true) {
             continue;
         }
-        let reads = read_by(&all[at], &stood[at]);
-        reach.extend(reads.filter_map(|name| named.get(name).copied()).filter(|read| !kept[*read]));
+        for name in read_by(&all[at], &stood[at]) {
+            let Some(read) = named.get(name) else { continue };
+            if beside.is_some_and(|beside| beside.module.gives.contains(name)) {
+                taken.insert(name);
+            } else if !kept[*read] {
+                reach.push(*read);
+            }
+        }
     }
     let held: Vec<(&Item, &[Option<Stands>])> = all
         .iter()
@@ -758,6 +810,16 @@ pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>, gives: Gives) -> S
         .collect();
     let short = shorter(&held);
     let mut out = String::new();
+    // A name as it is given or taken, and the short one it has here.
+    let brief = |name: &str, join: &dyn Fn(&str, &str) -> String| match short.get(name) {
+        Some(brief) if brief != name => join(brief, name),
+        _ => name.to_string(),
+    };
+    if let Some(beside) = beside.filter(|_| !taken.is_empty()) {
+        let imports: Vec<String> =
+            taken.iter().map(|name| brief(name, &|brief, name| format!("{name} as {brief}"))).collect();
+        let _ = writeln!(out, "import{{{}}}from{}", imports.join(","), crate::js::text(beside.address));
+    }
     let mut exports = Vec::new();
     for (item, stood) in &held {
         written(&renamed(&item.tokens, stood, &short), &mut out);
@@ -770,17 +832,10 @@ pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>, gives: Gives) -> S
     }
     // What is given is given by the name the module that gave it said, which who imports it says.
     exports.sort_unstable();
-    let exports: Vec<String> = exports
-        .iter()
-        .map(|name| match short.get(name) {
-            Some(brief) if brief != name => format!("{brief} as {name}"),
-            _ => (*name).to_string(),
-        })
-        .collect();
-    out.push_str("export{");
-    out.push_str(&exports.join(","));
-    out.push_str("}\n");
-    out
+    let said: Vec<String> =
+        exports.iter().map(|name| brief(name, &|brief, name| format!("{brief} as {name}"))).collect();
+    let _ = writeln!(out, "export{{{}}}", said.join(","));
+    Linked { text: out, gives: exports.into_iter().map(str::to_string).collect() }
 }
 
 #[cfg(test)]
@@ -861,6 +916,20 @@ mod tests {
     }
 
     #[test]
+    fn why_a_computation_stops_is_not_written() {
+        let source = "export const bail = (why, halts) => why\n\
+             export const a = (x) => x || bail('a text', true)\n\
+             export const b = (x) => bail(`at ${x ? `in ${x}` : 1} of ${x}`)\n\
+             export const c = (x) => bail(x.y, 'kept') + x.bail + bail\n\
+             export const d = 'bail'.concat('kept', ('kept'))\n";
+        let joined = link(&[source], &BTreeSet::from(["a", "b", "c", "d"]), Gives::Wanted, None).text;
+        for (written, times) in [("(0,!0)", 1), ("(0)", 1), (".y,'kept')", 1), ("'bail'.concat('kept',('kept'))", 1)] {
+            assert_eq!(joined.matches(written).count(), times, "{written} in {joined}");
+        }
+        assert!(!joined.contains('`') && !joined.contains("a text"), "{joined}");
+    }
+
+    #[test]
     fn a_module_is_what_it_says_at_its_top() {
         let said: Vec<Said> = items("import { a, b } from './x.js'\n// one\nexport const c = (x) => {\n  return a(x)\n}\nconst d = [\n  1,\n]\nexport class E {\n  f() {}\n}\nfunction g() {}\nd.push(2)\n")
             .into_iter()
@@ -885,18 +954,33 @@ mod tests {
         let two = "import { b } from './one.js'\nconst c = { unused: b() }\nexport const d = () => c.unused\nexport const e = 5\n";
         let wanted = BTreeSet::from(["d"]);
         assert_eq!(
-            link(&[one, two], &wanted, Gives::Held),
+            link(&[one, two], &wanted, Gives::Held, None).text,
             "let a=1\nlet b=()=>a\nlet c={unused:b()}\nlet d=()=>c.unused\nexport{a,b,d}\n"
         );
         // To a module whose importers are known it gives what they take, and holds the rest for itself.
         assert_eq!(
-            link(&[one, two], &wanted, Gives::Wanted),
+            link(&[one, two], &wanted, Gives::Wanted, None).text,
             "let a=1\nlet b=()=>a\nlet c={unused:b()}\nlet d=()=>c.unused\nexport{d}\n"
         );
     }
 
+    // What one beside it gives is taken from that one, by the name it gives it and the short one it has here, and
+    // neither it nor what it alone reaches is held again; what that one holds and does not give is held here too.
+    #[test]
+    fn a_module_takes_from_the_one_beside_it_what_that_one_gives() {
+        let one = "export const first = 1\nexport const second = () => first\nexport const third = 3\n";
+        let two = "import { first, second, third } from './one.js'\nexport const last = () => second() + second() + third + first\n";
+        let page = link(&[one], &BTreeSet::from(["second"]), Gives::Wanted, None);
+        assert_eq!(page.text, "let a=1\nlet b=()=>a\nexport{b as second}\n");
+        let beside = Some(Beside { address: "./page.js", module: &page });
+        assert_eq!(
+            link(&[one, two], &BTreeSet::from(["last"]), Gives::Wanted, beside).text,
+            "import{second as b}from\"./page.js\"\nlet a=1\nlet c=3\nlet d=()=>b()+b()+c+a\nexport{d as last}\n"
+        );
+    }
+
     fn joined(source: &str, wanted: &[&str]) -> String {
-        link(&[source], &wanted.iter().copied().collect(), Gives::Held)
+        link(&[source], &wanted.iter().copied().collect(), Gives::Held, None).text
     }
 
     // A name is given the shorter name the more it is said; a field keeps its own, after a point, before a colon,
@@ -1105,7 +1189,7 @@ export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
     fn each_name_written_short_is_one_the_sources_bind() {
         let mut given: BTreeSet<&str> = BTreeSet::new();
         let mut held: BTreeSet<&str> = BTreeSet::new();
-        for source in [KINDS, VALUES, crate::CODEC, FRONT, crate::SESSION, crate::CONNECT] {
+        for source in [KINDS, VALUES, crate::CODEC, FRONT, crate::SESSION, crate::CONNECT, crate::ENGINE_JS] {
             for item in items(source).iter().filter(|item| !matches!(item.said, Said::Import(_))) {
                 let stood = standing(&item.tokens);
                 held.extend(bound(&item.tokens, &stood));
@@ -1119,15 +1203,16 @@ export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
         let unbound: Vec<&&str> = given.difference(&held).collect();
         assert!(unbound.is_empty(), "no module binds {unbound:?}: a name of the browser's is said in BROWSERS");
         // And each name said of the browser is one the sources read: the list says what they use, and no more.
-        let read: BTreeSet<&str> = [KINDS, VALUES, crate::CODEC, FRONT, crate::SESSION, crate::CONNECT]
-            .iter()
-            .flat_map(|source| items(source))
-            .flat_map(|item| {
-                let stood = standing(&item.tokens);
-                let names = item.tokens.iter().zip(stood).filter(|(_, stands)| *stands == Some(Stands::Name));
-                names.map(|(token, _)| token.text).collect::<Vec<_>>()
-            })
-            .collect();
+        let read: BTreeSet<&str> =
+            [KINDS, VALUES, crate::CODEC, FRONT, crate::SESSION, crate::CONNECT, crate::ENGINE_JS]
+                .iter()
+                .flat_map(|source| items(source))
+                .flat_map(|item| {
+                    let stood = standing(&item.tokens);
+                    let names = item.tokens.iter().zip(stood).filter(|(_, stands)| *stands == Some(Stands::Name));
+                    names.map(|(token, _)| token.text).collect::<Vec<_>>()
+                })
+                .collect();
         let unread: Vec<&&str> =
             BROWSERS.iter().filter(|name| !read.contains(**name) && !held.contains(**name)).collect();
         assert!(unread.is_empty(), "no source reads {unread:?}");
@@ -1155,6 +1240,7 @@ export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
             ("codec.js", crate::CODEC),
             ("session.js", crate::SESSION),
             ("connect.js", crate::CONNECT),
+            ("engine.js", crate::ENGINE_JS),
         ];
         let mut tops: BTreeMap<&str, &str> = BTreeMap::new();
         for (file, source) in modules {
@@ -1207,7 +1293,7 @@ export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
                 _ => None,
             })
             .collect();
-        let joined = link(&[KINDS, VALUES, FRONT], &all, Gives::Held);
+        let joined = link(&[KINDS, VALUES, FRONT], &all, Gives::Held, None).text;
         assert!(!joined.contains("import"), "a joined module imports nothing");
         assert!(!joined.contains("//") || joined.contains("http://"), "no comment is left");
         assert!(joined.len() * 2 < KINDS.len() + VALUES.len() + FRONT.len() * 2);

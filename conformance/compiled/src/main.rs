@@ -307,9 +307,11 @@ fn screens(file: &Path, out: &Path, runtime: &str) -> Result<(), String> {
     };
     std::fs::create_dir_all(out).map_err(|err| format!("{}: {err}", out.display()))?;
     for name in prog.screens.keys() {
-        if let Ok(module) = skelpy_front::screen(&prog, name, runtime) {
-            let path = out.join(format!("{name}.js"));
-            std::fs::write(&path, module).map_err(|err| format!("{}: {err}", path.display()))?;
+        let Ok(screen) = skelpy_front::screen(&prog, name, runtime) else { continue };
+        let files = [(format!("{name}.js"), Some(screen.module)), (format!("{name}.e.js"), screen.reserve)];
+        for (file, text) in files {
+            let (path, Some(text)) = (out.join(file), text) else { continue };
+            std::fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))?;
         }
     }
     Ok(())

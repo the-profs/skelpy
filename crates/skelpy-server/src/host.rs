@@ -701,7 +701,7 @@ impl Host {
             None => page::page_html(prog, &sheets),
         };
         let styles: Vec<&str> = sheets.iter().map(|sheet| sheet.text.as_str()).collect();
-        let version = digest(&format!(
+        let version = digest(format!(
             "{}\0{}\0{html}\0{}",
             skelpy_core::VERSION,
             if built && compiled.is_none() { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
@@ -739,12 +739,12 @@ impl Host {
         let decided = match &self.decided {
             Some((held, decided)) if Arc::ptr_eq(held, prog) => decided.clone(),
             _ => {
-                let decided = digest(&skelpy_core::check::decided::decided(prog));
+                let decided = digest(skelpy_core::check::decided::decided(prog));
                 self.decided = Some((prog.clone(), decided.clone()));
                 decided
             }
         };
-        digest(&format!("{decided}\0{}\0{}", self.world.log_name(), self.world.session(name, None).key()))
+        digest(format!("{decided}\0{}\0{}", self.world.log_name(), self.world.session(name, None).key()))
     }
 
     /// A window opened on a socket of a device: its name, bound to the device's person.

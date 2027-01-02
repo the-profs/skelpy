@@ -13,19 +13,20 @@
 //! among them is one test of a number. The first bit says that what is bound around the block may be another value:
 //! the row of a list that came again, what a condition found.
 //!
-//! A part computes as an expression does (`expr`), so an expression that is not compiled makes the screen one that is
-//! not compiled, said with its line and its reason (`Left`), until a screen keeps the evaluator for those.
+//! A part computes as an expression does (`expr`), and what the page does not compute of it is asked of the engine,
+//! which is given those expressions beside the screen (`reserve`). What only the window of today does, a dialog, a
+//! widget, makes the screen one that is not compiled, said with its line and its reason (`Left`).
 
-use crate::expr::{Body, Compiler, From, Made, Reads, Why, no, shows};
+use crate::expr::{Asks, Body, Compiler, From, Made, Reads, Why, no};
 use crate::js;
+use crate::reserve::Written;
 use skelpy_core::check::draws::Draws;
 use skelpy_core::check::program::Program;
-use skelpy_core::check::types::TyKind;
 use skelpy_core::syntax::ast::{
     Action, Attr, El, Expr, ForHead, ModelKind, On, OwnValue, Part, Screen, StmtKind, Ui, UiKind,
 };
 use skelpy_core::syntax::view::ADDRESSES;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write;
 
 /// What of a screen is not compiled, and why, by the line of the view that writes it.
@@ -114,6 +115,8 @@ impl Block {
 struct Inner {
     function: String,
     mask: u32,
+    // Whether the key of a row may stop.
+    halts: bool,
 }
 
 struct Writer<'p> {
@@ -126,15 +129,19 @@ struct Writer<'p> {
     // How many variables hold a row, and how many an own value.
     rows: usize,
     owns: usize,
+    // How many blocks are around what is written, the one of the screen itself not counted.
+    inside: usize,
 }
 
 /// The most things a screen reads of its window that have a bit each: those after share the last.
 const BITS: usize = 30;
 
-/// A module as it was written, and the names it imports of what it is drawn with.
+/// A module as it was written, the names it imports of what it is drawn with, and what it gives the engine:
+/// none for a screen that asks it nothing.
 pub(crate) struct Module {
     pub(crate) text: String,
     pub(crate) imports: BTreeSet<&'static str>,
+    pub(crate) reserve: Option<Written>,
 }
 
 /// A screen as a module of JavaScript, which imports what it is drawn with. It exports
@@ -149,10 +156,11 @@ pub(crate) fn screen<'p>(prog: &'p Program, screen: &'p Screen, from: From) -> R
         templates: Vec::new(),
         left: Vec::new(),
         rows: 0,
+        inside: 0,
         owns: 0,
     };
     let starts = writer.starts(screen);
-    let mut block = Block::new(Body::of_screen(Vec::new(), BTreeSet::new(), 0));
+    let mut block = Block::new(Body::of_screen(Vec::new(), BTreeMap::new(), 0));
     let mut nodes = writer.children(&screen.ui, &mut Vec::new(), &mut block, false, false);
     if nodes.is_empty() {
         nodes.push(Node::Anchor);
@@ -170,7 +178,8 @@ pub(crate) fn screen<'p>(prog: &'p Program, screen: &'p Screen, from: From) -> R
     let _ = writeln!(module, "export const params=[{}]", names(&mut screen.params.iter().map(|param| &*param.name)));
     let _ = writeln!(module, "export const starts={starts}");
     let _ = writeln!(module, "export const draw={draw}");
-    Ok(Module { text: module, imports: writer.cx.imports() })
+    let imports = writer.cx.imports();
+    Ok(Module { text: module, imports, reserve: writer.cx.reserve.written(prog) })
 }
 
 impl<'p> Writer<'p> {
@@ -187,17 +196,35 @@ impl<'p> Writer<'p> {
         self.left.push(Left { line, what: what.into() });
     }
 
-    // An expression of the screen was written: its JavaScript, the bits a change of which reaches it, and the steps
-    // counted when it is entered. None when it is not compiled, which is said.
-    fn end(&mut self, block: &mut Block, made: Made, line: u32) -> Option<(String, u32, u64)> {
-        let (reads, steps) = block.body.read();
+    // A part of the screen starts, drawn with its block: what it reads from here, and whether it may stop, is its own.
+    fn begin(&mut self, block: &mut Block) {
+        block.body.begin();
+        self.cx.may_halt();
+        self.cx.at_once = self.inside == 0;
+    }
+
+    // What is asked when something happens starts, and not as the block is drawn.
+    fn begin_later(&mut self, block: &mut Block) {
+        self.begin(block);
+        self.cx.at_once = false;
+    }
+
+    // A part of the screen was written: its JavaScript, and the bits a change of which reaches it. None when it is not
+    // compiled, which is said.
+    fn end(&mut self, block: &mut Block, made: Made, line: u32) -> Option<(String, u32)> {
+        let reads = block.body.read();
         match made {
-            Ok(js) => Some((js, self.reached(block, &reads), steps)),
+            Ok(js) => Some((js, self.reached(block, &reads))),
             Err(Why(why)) => {
                 self.leave(line, why);
                 None
             }
         }
+    }
+
+    // What a part does, kept from what stops it where something may.
+    fn guarded(&mut self, done: &str) -> String {
+        if self.cx.may_halt() { format!("try{{{done}}}catch(x){{w.x(x)}}") } else { done.to_string() }
     }
 
     // The bits a change of which reaches what read these. What reads nothing that changes is drawn with the first
@@ -223,8 +250,8 @@ impl<'p> Writer<'p> {
             let (StmtKind::Local { name, expr, .. } | StmtKind::Presence { name, expr, .. }) = &stmt.kind else {
                 continue;
             };
-            let mut body = Body::of_screen(Vec::new(), BTreeSet::new(), 0);
-            match self.cx.ex(expr, &mut body) {
+            let mut body = Body::of_screen(Vec::new(), BTreeMap::new(), 0);
+            match self.cx.asked_by_screen(expr, Asks::Value, &mut body) {
                 Ok(value) if body.declared.is_empty() => fields.push(format!("{}:(e,w)=>{value}", js::text(name))),
                 Ok(value) => {
                     let held = body.declared.join(",");
@@ -325,7 +352,7 @@ impl<'p> Writer<'p> {
             match &node.kind {
                 UiKind::Given { owns, children, .. } => {
                     for own in owns {
-                        self.own(own, node.span.line, block);
+                        self.own(own, block);
                     }
                     self.flat(children, block, into);
                 }
@@ -335,48 +362,52 @@ impl<'p> Writer<'p> {
     }
 
     // An own value of one instance of a component, or of the screen: a variable of the block the instance is drawn
-    // in, which starts as its expression says once, when the block is made, and stays while the block does.
-    fn own(&mut self, own: &'p OwnValue, line: u32, block: &mut Block) {
+    // in, which starts as its expression says once, when the block is made, and stays while the block does. One that
+    // the engine may be asked for starts when the block is drawn, before what reads it: a block made before the engine
+    // is there is drawn again once it is.
+    fn own(&mut self, own: &'p OwnValue, block: &mut Block) {
         let held = format!("o{}", self.owns);
         self.owns += 1;
-        block.body.begin();
-        let made = self.cx.ex(&own.expr, &mut block.body);
-        if let Some((value, _, steps)) = self.end(block, made, line) {
-            let cost = self.cx.value("cost");
-            let _ = writeln!(block.made, "try{{{cost}({steps});{held}={value}}}catch(x){{w.x(x)}}");
+        self.begin(block);
+        let made = self.cx.asked_by_screen(&own.expr, Asks::Value, &mut block.body);
+        let late = self.cx.may_stop();
+        let guarded = made.as_ref().ok().map(|value| self.guarded(&format!("{held}={value}")));
+        let (into, unless) =
+            if late { (&mut block.drawn, format!("if({held}===undefined)")) } else { (&mut block.made, String::new()) };
+        if let Some(guarded) = guarded {
+            let _ = writeln!(into, "{unless}{guarded}");
         }
+        let made = made.map_err(|Why(why)| Why(format!("what {} starts as: {why}", own.name)));
+        self.end(block, made, own.expr.span.line);
         block.owned.push(held.clone());
-        block.body.own(&own.name, &held);
+        block.body.own(&own.name, &held, late);
     }
 
-    // How a page shows the value of a hole, which is of its kind and never an `Option`, since a text shows a value:
-    // what is given to `S` after the value, nothing for the kinds `shown` shows. None for a kind a page is not
-    // compiled to show.
-    fn shower(&mut self, hole: &Expr) -> Option<String> {
-        let by = shows(&self.cx.ty(hole)?.kind)?;
-        Some(self.cx.by(by))
-    }
-
-    // A text with holes: each value as a page shows it (`S`, in `front.js`), one after the other, and what is
-    // written between two holes as one text, however many parts it came in.
+    // A text with holes: each value as a page shows it, one after the other, and what is written between two holes as
+    // one text, however many parts it came in.
     fn shown(&mut self, parts: &[Part], body: &mut Body) -> Made {
         let (mut pieces, mut written) = (Vec::new(), String::new());
+        // Whether one of the first two pieces is a text whatever it holds: what is put after it is put after a text.
+        let mut texts = false;
         for part in parts {
             match part {
                 Part::Lit(text) => written.push_str(text),
                 Part::Expr(hole) => {
-                    let Some(by) = self.shower(hole) else {
-                        return no("a hole that shows a value of this kind");
-                    };
                     if !written.is_empty() {
+                        texts |= pieces.len() < 2;
                         pieces.push(js::text(&std::mem::take(&mut written)));
                     }
-                    pieces.push(format!("{}({}{by})", self.cx.front("S"), self.cx.ex(hole, body)?));
+                    pieces.push(self.cx.asked_by_screen(hole, Asks::Shown, body)?);
                 }
             }
         }
         if !written.is_empty() || pieces.is_empty() {
+            texts |= pieces.len() < 2;
             pieces.push(js::text(&written));
+        }
+        // Two numbers one after the other are their digits, and not their sum.
+        if !texts && pieces.len() > 1 {
+            pieces.insert(0, js::text(""));
         }
         Ok(pieces.join("+"))
     }
@@ -384,17 +415,14 @@ impl<'p> Writer<'p> {
     // A text node that a part writes.
     fn text(&mut self, parts: &[Part], line: u32, path: &[usize], block: &mut Block, named: bool) {
         let node = block.need(path);
-        block.body.begin();
+        self.begin(block);
         let made = self.shown(parts, &mut block.body);
-        let Some((text, mask, steps)) = self.end(block, made, line) else { return };
-        let (last, cost) = (block.last(), self.cx.value("cost"));
+        let Some((text, mask)) = self.end(block, made, line) else { return };
+        let last = block.last();
         // A heading or a title the page is named by says that it changed.
         let told = if named { format!(",{}()", self.cx.front("named")) } else { String::new() };
-        let _ = writeln!(
-            block.drawn,
-            "if(d&{})try{{{cost}({steps});(t={text})!=={last}&&({node}.data={last}=t{told})}}catch(x){{w.x(x)}}",
-            mask.cast_signed()
-        );
+        let part = self.guarded(&format!("(t={text})!=={last}&&({node}.data={last}=t{told})"));
+        let _ = writeln!(block.drawn, "if(d&{}){part}", mask.cast_signed());
     }
 
     // An element: its node in the template, with the attributes that never change, and what changes written into the
@@ -452,34 +480,21 @@ impl<'p> Writer<'p> {
         let node = block.need(path);
         let name = attr.name.as_str();
         let address = ADDRESSES.iter().any(|one| one.eq_ignore_ascii_case(name));
-        block.body.begin();
+        self.begin(block);
         let made = (|| {
             let text = match attr.parts.as_slice() {
+                // An attribute of ARIA says `true` or `false`; any other is there or not.
                 [Part::Expr(given)] if attr.bound => {
-                    let Some(by) = self.shower(given) else {
-                        return no(format!("the attribute {name} given a value of this kind"));
-                    };
-                    let value = self.cx.ex(given, &mut block.body)?;
-                    // An attribute of ARIA says `true` or `false`; any other is there or not.
-                    let aria = match (name.starts_with("aria-"), by.is_empty()) {
-                        (true, _) => ",1",
-                        (false, true) => "",
-                        (false, false) => ",0",
-                    };
-                    format!("{}({value}{aria}{by})", self.cx.front("G"))
+                    self.cx.asked_by_screen(given, Asks::Given { aria: name.starts_with("aria-") }, &mut block.body)?
                 }
                 parts => self.shown(parts, &mut block.body)?,
             };
             Ok(if address { format!("{}({text})", self.cx.front("U")) } else { text })
         })();
-        let Some((text, mask, steps)) = self.end(block, made, attr.span.line) else { return };
-        let (last, cost, set) = (block.last(), self.cx.value("cost"), self.cx.front("A"));
-        let _ = writeln!(
-            block.drawn,
-            "if(d&{})try{{{cost}({steps});(t={text})!=={last}&&{set}({node},{},{last}=t)}}catch(x){{w.x(x)}}",
-            mask.cast_signed(),
-            js::text(name)
-        );
+        let Some((text, mask)) = self.end(block, made, attr.span.line) else { return };
+        let (last, set) = (block.last(), self.cx.front("A"));
+        let part = self.guarded(&format!("(t={text})!=={last}&&{set}({node},{},{last}=t)", js::text(name)));
+        let _ = writeln!(block.drawn, "if(d&{}){part}", mask.cast_signed());
     }
 
     // What an element does on an event: a function the page calls when the event passes through the element
@@ -491,19 +506,20 @@ impl<'p> Writer<'p> {
         }
         let node = block.need(path);
         let names = block.body.scope.len();
-        block.body.begin();
+        self.begin_later(block);
         let made = (|| {
             // An event with `when` does nothing while its condition does not hold.
             let when = match &on.when {
-                Some(cond) => format!("if(!{})return;", self.cx.condition(cond, &mut block.body)?),
+                Some(cond) => {
+                    format!("if(!{})return;", self.cx.asked_by_screen(cond, Asks::Bound, &mut block.body)?)
+                }
                 None => String::new(),
             };
             Ok(format!("{when}{}", self.action(&on.action, &node, event == "input", block)?))
         })();
         block.body.scope.truncate(names);
-        if let Some((done, _, steps)) = self.end(block, made, on.span.line) {
-            let cost = self.cx.value("cost");
-            let _ = writeln!(block.made, "{node}.${event}=()=>{{{cost}({steps});{done}}}");
+        if let Some((done, _)) = self.end(block, made, on.span.line) {
+            let _ = writeln!(block.made, "{node}.${event}=()=>{{{done}}}");
         }
     }
 
@@ -511,18 +527,18 @@ impl<'p> Writer<'p> {
     fn action(&mut self, action: &'p Action, node: &str, typed: bool, block: &mut Block) -> Made {
         match action {
             Action::Call { name, args, .. } => {
-                let args = self.cx.all(args, &mut block.body)?;
+                let args = self.values(args, block)?;
                 // A call made as a person types says so, which lets the one before it go.
                 Ok(format!("w.c({},[{args}],{node}{})", js::text(name), if typed { ",1" } else { "" }))
             }
             Action::Assign { name, expr, .. } => {
-                let value = self.cx.ex(expr, &mut block.body)?;
+                let value = self.cx.asked_by_screen(expr, Asks::Value, &mut block.body)?;
                 self.set(name, &value, block)
             }
             Action::Go { name, args, in_, .. } => {
-                let args = self.cx.all(args, &mut block.body)?;
+                let args = self.values(args, block)?;
                 let within = match in_ {
-                    Some(place) => format!(",{}", self.cx.ex(place, &mut block.body)?),
+                    Some(place) => format!(",{}", self.cx.asked_by_screen(place, Asks::Value, &mut block.body)?),
                     None => String::new(),
                 };
                 Ok(format!("w.g({},[{args}]{within})", js::text(name)))
@@ -531,11 +547,18 @@ impl<'p> Writer<'p> {
         }
     }
 
+    // The values an action gives, one after the other.
+    fn values(&mut self, args: &[Expr], block: &mut Block) -> Made {
+        let made: Result<Vec<String>, Why> =
+            args.iter().map(|arg| self.cx.asked_by_screen(arg, Asks::Value, &mut block.body)).collect();
+        Ok(made?.join(","))
+    }
+
     // A value given to a name: to an own value, which is a variable, and the window draws again what reads it; or
     // to a value the window keeps, which the window is told.
     fn set(&mut self, name: &str, value: &str, block: &Block) -> Made {
         match block.body.scope.iter().rev().find(|(known, _)| known == name) {
-            Some((_, held)) if block.body.owns().contains(held) => {
+            Some((_, held)) if block.body.owns().contains_key(held) => {
                 let bit = self.bit(&format!("${held}"));
                 Ok(format!("({held}={value},w.d({}))", bit.cast_signed()))
             }
@@ -557,15 +580,12 @@ impl<'p> Writer<'p> {
             }
             Err(Why(why)) => self.leave(line, why),
         }
-        block.body.begin();
+        self.begin(block);
         let made = self.cx.name(name, &mut block.body);
-        let Some((value, mask, _)) = self.end(block, made, line) else { return };
+        let Some((value, mask)) = self.end(block, made, line) else { return };
         let (shown, control) = (self.cx.front("S"), self.cx.front("C"));
-        let _ = writeln!(
-            block.drawn,
-            "if(d&{})try{{{control}({node},{shown}({value}))}}catch(x){{w.x(x)}}",
-            mask.cast_signed()
-        );
+        let part = self.guarded(&format!("{control}({node},{shown}({value}))"));
+        let _ = writeln!(block.drawn, "if(d&{}){part}", mask.cast_signed());
     }
 
     // An element with `s-form`: a call made inside it is made once at a time, and when it commits each input inside
@@ -573,17 +593,15 @@ impl<'p> Writer<'p> {
     fn form(&mut self, el: &'p El, line: u32, path: &[usize], block: &mut Block) {
         let node = block.need(path);
         let mut resets = Vec::new();
-        let mut steps = 0;
         for (name, init) in el.resets.iter().flatten() {
-            block.body.begin();
-            let made = self.cx.ex(init, &mut block.body).and_then(|value| self.set(name, &value, block));
-            if let Some((reset, _, counted)) = self.end(block, made, line) {
-                resets.push(reset);
-                steps += counted;
-            }
+            self.begin_later(block);
+            let made = self
+                .cx
+                .asked_by_screen(init, Asks::Value, &mut block.body)
+                .and_then(|value| self.set(name, &value, block));
+            resets.extend(self.end(block, made, line).map(|(reset, _)| reset));
         }
-        let cost = self.cx.value("cost");
-        let _ = writeln!(block.made, "{node}.$form=()=>{{{cost}({steps});{}}}", resets.join(";"));
+        let _ = writeln!(block.made, "{node}.$form=()=>{{{}}}", resets.join(";"));
     }
 
     // An `s-if`: the condition is a part, and each side a block that is made when the condition turns to it.
@@ -600,23 +618,26 @@ impl<'p> Writer<'p> {
         named: bool,
     ) {
         let known = block.body.scope.len();
-        block.body.begin();
-        let made = self.cx.condition(cond, &mut block.body);
+        self.begin(block);
+        let made = self.cx.asked_by_screen(cond, Asks::Bound, &mut block.body);
         // What the condition found is bound in the side that is drawn when it holds.
         let binds = block.body.scope.len() > known;
         let asked = self.end(block, made, line);
+        let halts = self.cx.may_halt();
         let then = self.inner(then, None, block, svg, named);
         block.body.scope.truncate(known);
         let other = self.inner(els, None, block, svg, named);
-        let Some((asked, mask, steps)) = asked else { return };
+        let Some((asked, mask)) = asked else { return };
         let (held, last) = (block.part(), block.last());
-        let (cost, when) = (self.cx.value("cost"), self.cx.front("when"));
+        let when = self.cx.front("when");
         let _ = writeln!(block.made, "const {held}={when}({parent},{before},{},{})", then.function, other.function);
         // The side that is drawn is drawn again with what changed, and with what the condition found when it was
         // asked again.
         let (all, mask) = ((mask | then.mask | other.mask).cast_signed(), mask.cast_signed());
         let with = if binds { format!("d&{mask}?d|1:d") } else { "d".to_string() };
-        let asked = format!("{}try{{{cost}({steps});{last}={asked}}}catch(x){{w.x(x)}}", only(all, mask));
+        let asked = format!("{last}={asked}");
+        let asked = if halts { format!("try{{{asked}}}catch(x){{w.x(x)}}") } else { format!("{asked};") };
+        let asked = format!("{}{asked}", only(all, mask));
         let _ = writeln!(block.drawn, "if(d&{all}){{{asked}{held}({last},{with})}}");
     }
 
@@ -633,12 +654,9 @@ impl<'p> Writer<'p> {
         named: bool,
     ) {
         let line = node.span.line;
-        block.body.begin();
+        self.begin(block);
         let made = match &head.source {
-            Some(source) if self.cx.is(source, |kind| matches!(kind, TyKind::List(_))) => {
-                self.cx.ex(source, &mut block.body)
-            }
-            Some(_) => no("an `s-for` over what is no list"),
+            Some(source) => self.cx.asked_by_screen(source, Asks::Rows, &mut block.body),
             // The rows of a flow, which the window holds by a name.
             None => match self.draws.at(node) {
                 Some(draw) if head.args.is_empty() && draw.by.is_empty() => {
@@ -649,15 +667,21 @@ impl<'p> Writer<'p> {
             },
         };
         let list = self.end(block, made, line);
+        let halts = self.cx.may_halt();
         let row = self.inner(children, Some((&head.item, head.key.as_ref(), line)), block, svg, named);
-        let Some((list, mask, steps)) = list else { return };
+        let Some((list, mask)) = list else { return };
         let (part, value) = (block.part(), block.last());
-        let (cost, each) = (self.cx.value("cost"), self.cx.front("each"));
+        let each = self.cx.front("each");
         let inside = row.mask.cast_signed();
         let _ = writeln!(block.made, "const {part}={each}({parent},{before},{},{inside})", row.function);
         let (all, mask) = ((mask | row.mask).cast_signed(), mask.cast_signed());
-        let list = format!("{}try{{{cost}({steps});{value}={list}}}catch(x){{w.x(x)}}", only(all, mask));
-        let _ = writeln!(block.drawn, "if(d&{all}){{{list}try{{{part}({value},d)}}catch(x){{w.x(x)}}}}");
+        let list = format!("{value}={list}");
+        let list = if halts { format!("try{{{list}}}catch(x){{w.x(x)}}") } else { format!("{list};") };
+        let list = format!("{}{list}", only(all, mask));
+        // The keys of the rows are worked out as the list is drawn.
+        let drawn = format!("{part}({value},d)");
+        let drawn = if row.halts { format!("try{{{drawn}}}catch(x){{w.x(x)}}") } else { drawn };
+        let _ = writeln!(block.drawn, "if(d&{all}){{{list}{drawn}}}");
     }
 
     // A block inside another: a side of an `s-if`, or, with the name of each row and the key, a row of an `s-for`,
@@ -680,22 +704,33 @@ impl<'p> Writer<'p> {
         });
         // A name bound before the block is bound outside it.
         let mut block = Block::new(Body::of_screen(scope, around.body.owns().clone(), around.body.next()));
+        self.inside += 1;
         let mut nodes = self.children(ui, &mut Vec::new(), &mut block, svg, named);
+        self.inside -= 1;
         if nodes.is_empty() {
             if row.is_none() {
-                return Inner { function: "null".to_string(), mask: 0 };
+                return Inner { function: "null".to_string(), mask: 0, halts: false };
             }
             // A row that draws nothing still has its place among the rows.
             nodes.push(Node::Anchor);
         }
-        // The key of a row, which reads the row and what is bound around it.
+        // The key of a row, which reads the row and what is bound around it, in a function beside the one that draws
+        // the row: what it binds itself is its own.
+        let mut halts = false;
         let key = match row {
             Some((_, Some(key), line)) => {
-                block.body.begin();
-                let made = self.cx.ex(key, &mut block.body);
-                self.end(&mut block, made, line).map(|(key, _, steps)| {
-                    let (cost, of) = (self.cx.value("cost"), self.cx.front("K"));
-                    format!("({})=>({cost}({steps}),{of}({key}))", held.as_deref().unwrap_or_default())
+                self.begin_later(&mut block);
+                let known = block.body.declared.len();
+                let made = self.cx.asked_by_screen(key, Asks::Key, &mut block.body);
+                halts = self.cx.may_halt();
+                let binds = block.body.declared.split_off(known).join(",");
+                self.end(&mut block, made, line).map(|(key, _)| {
+                    let row = held.as_deref().unwrap_or_default();
+                    if binds.is_empty() {
+                        format!("({row})=>{key}")
+                    } else {
+                        format!("({row})=>{{let {binds};return {key}}}")
+                    }
                 })
             }
             _ => None,
@@ -714,7 +749,7 @@ impl<'p> Writer<'p> {
             (Some(_), None) => format!("{function},0"),
             (None, _) => function,
         };
-        Inner { function, mask }
+        Inner { function, mask, halts }
     }
 
     // The function that makes a block: it copies the template, finds the nodes, runs what runs once, draws the block

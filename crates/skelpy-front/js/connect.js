@@ -283,8 +283,8 @@ export const connect = (app, says, live, rows, entries) => {
         } catch {
           // An address that does not decode names an element as it is written, or none.
         }
-        const there = document.getElementById(part) || document.getElementById(decoded)
-        if (there) there.scrollIntoView()
+        const target = document.getElementById(part) || document.getElementById(decoded)
+        if (target) target.scrollIntoView()
         landing = false
       }
     } else if (changed) w.take(held(touched))

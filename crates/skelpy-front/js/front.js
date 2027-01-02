@@ -4,7 +4,7 @@
 // made and let go, an event heard once for the page, the calls on their way. It knows nothing of where the values
 // come from: a host gives them (`show`, `take`) and is asked what a window cannot do alone (`call`, `go`, `back`,
 // `set`). The page of an application is such a host, and so is the connection to a Skelpy server.
-import { Engine, bail, begin, shown } from './values.js'
+import { Engine, bail, begin, cost, shown, there } from './values.js'
 import { FORGOTTEN, Id, SEALED, Some, Tag, Tuple } from './kinds.js'
 
 // A template read from its HTML, which the compiler writes only for nodes a browser reads as written. One node at
@@ -44,10 +44,7 @@ export const Y = (nodes, svg) => {
 // was forgotten, and what is another person's, as nothing, and the others as a program shows them. Of the kinds the
 // compiler takes in a hole, none of which may be missing; any other is the evaluator's. `show` is how a value of the
 // kind of the hole is shown, when it is none of those `shown` shows.
-export const S = (v, show = shown) => {
-  if (v === SEALED || v === FORGOTTEN) return ''
-  return typeof v === 'bigint' ? String(v) : show(v)
-}
+export const S = (v, show = shown) => (v === SEALED || v === FORGOTTEN ? '' : show(v))
 
 // What an attribute given a value holds, or null when it is not there: a Bool sets it or takes it away, and an
 // attribute of ARIA says `true` or `false`.
@@ -90,6 +87,56 @@ export const K = (v) => {
   if (v instanceof Tag) return v.name
   if (v instanceof Tuple) return v.values.map(K).join('\u0001')
   return bail('a key of this kind')
+}
+
+// What gives the engine what the screen of a window asks it (`more`, in the module of the screen), once it came: the
+// screen is then drawn again, with what it waited for. One that does not come is asked for again the next time. What
+// this gives does again what a person did on an element that waits for the engine, where the element is still there
+// once the engine is, or says that it could not be done.
+const coming = (w) => {
+  const of = w.of
+  w.comes ||= of
+    .more()
+    .then((reserve) => reserve.load(reserve.given))
+    .then(
+      (ask) => {
+        if (w.of !== of) return
+        w.ask = ask
+        w.d(-1)
+      },
+      (stop) => {
+        if (w.of === of) w.comes = null
+        console.error(stop)
+      },
+    )
+  const { comes } = w
+  return (el, again) => comes.then(() => el.isConnected && (w.ask ? again() : w.say(w.sentence('unavailable'))))
+}
+// An expression of a screen that may stop as the page works it out, `work`, in so many steps, or that the page does
+// not compute at all, `work` being 0: the engine is asked it then, by its place among those the screen gives the
+// engine, with the values of the names bound around it. Until the engine is there the part keeps what it showed.
+export const V = (w, work, steps, at, ...bound) => {
+  w.binds = null
+  if (work) {
+    try {
+      cost(steps)
+      return work()
+    } catch (stop) {
+      if (!(stop instanceof Engine) || stop.halts) throw stop
+    }
+  }
+  for (const held of bound) there(held)
+  const { ask } = w
+  if (!ask) return bail('the engine, which is on its way', coming(w))
+  const value = ask(w, at, ...bound)
+  w.binds = ask.b
+  return value === undefined ? bail(ask.s, true) : value
+}
+// A condition that binds what it finds, which is given to `binds` when it is the engine that found it.
+export const W = (w, binds, ...of) => {
+  const holds = V(w, ...of)
+  if (w.binds) binds(w.binds)
+  return holds
 }
 
 const NONE = Object.freeze([])
@@ -301,6 +348,8 @@ export const open = (app, host = {}, says = null) => {
   let doing = 0
   // The names of the values the window keeps itself: what its screen was opened with, and its locals.
   let kept = new Set()
+  // Whether one of its locals waits for what it starts from.
+  let late = false
   // A form is put back to what it starts with: each value is told again, also one that is what it was.
   let again = false
   // The calls on their way, and what was said of the last calls: which was refused, and why.
@@ -338,11 +387,29 @@ export const open = (app, host = {}, says = null) => {
     window.scrollTo(0, 0)
   }
 
+  // A value the window keeps starts as its screen says, from what the window holds by then, those before it too:
+  // unless it was given, as by a server, where it started. One whose start stops is not there, and one that starts
+  // from what is not there yet starts once it is.
+  const fill = () => {
+    const { starts } = w.of
+    late = false
+    for (const name in starts) {
+      if (name in e) continue
+      try {
+        e[name] = starts[name](e, w)
+        dirty |= bit(`=${name}`)
+      } catch (stop) {
+        w.x(stop)
+        late ||= !!stop.halts
+      }
+    }
+  }
   const paint = () => {
     while (dirty !== 0 && block) {
+      begin()
+      if (late) fill()
       const d = dirty
       dirty = 0
-      begin()
       block.p(d)
     }
     if (renamed) entitle()
@@ -382,12 +449,17 @@ export const open = (app, host = {}, says = null) => {
   // again what it holds.
   const reset = (form) => {
     for (const input of form.querySelectorAll('input, textarea, select')) input.$given = undefined
-    again = true
+    does(form, '$form', true)
+  }
+  // What an element does, as an event or as a form that is cleared: once the engine is there, where it waits for it.
+  const does = (el, what, clears) => {
+    again = !!clears
     try {
       begin()
-      form.$form()
+      el[what]()
     } catch (stop) {
       w.x(stop)
+      if (stop.halts?.call) stop.halts(el, () => does(el, what, clears))
     } finally {
       again = false
     }
@@ -410,9 +482,7 @@ export const open = (app, host = {}, says = null) => {
     // other stop is a mistake of the page, and is one.
     x(stop) {
       if (!(stop instanceof Engine)) throw stop
-      w.stops.push(stop.why)
     },
-    stops: [],
     // Whether a call of an effect that was given these first is on its way, or, of any call of it, whether the
     // host says that one is.
     q: (name, first) =>
@@ -480,8 +550,9 @@ export const open = (app, host = {}, says = null) => {
       for (const name of names) dirty |= bit(`?${name}`)
       if (doing === 0) paint()
     },
-    // The window says a text over its page, or nothing more.
+    // The window says a text over its page, or nothing more, and what it says of its own.
     say,
+    sentence,
 
     // A screen is drawn in place of the one before: the module of the screen, what it is opened with, and what it
     // shows, by name. At another place the values of the window start again. `arrived` says that the person came here
@@ -497,17 +568,10 @@ export const open = (app, host = {}, says = null) => {
       bits = new Map(module.reads.map((what, at) => [what, 1 << Math.min(at + 1, 31)]))
       module.params.forEach((name, at) => at < args.length && (e[name] = args[at]))
       for (const name in values) w.give(name, values[name])
-      // A value the window keeps starts as its screen says, from what the window holds by then, those before it
-      // too: unless it was given, as by a server, where it started. One whose start stops is not there.
+      w.of = module
+      w.ask = w.comes = null
       begin()
-      for (const name in module.starts) {
-        if (name in e) continue
-        try {
-          e[name] = module.starts[name](e, w)
-        } catch (stop) {
-          w.x(stop)
-        }
-      }
+      fill()
       kept = new Set([...module.params, ...Object.keys(module.starts)])
       dirty = 0
       return once(() => {
@@ -559,15 +623,9 @@ export const open = (app, host = {}, says = null) => {
     once(() => {
       let handled = false
       for (const el of path) {
-        const does = el[`$${event}`]
-        if (!does) continue
+        if (!el[`$${event}`]) continue
         handled ||= event === 'click' || event === 'enter'
-        begin()
-        try {
-          does()
-        } catch (stop) {
-          w.x(stop)
-        }
+        does(el, `$${event}`)
       }
       if (handled) ev.preventDefault()
     })

@@ -447,6 +447,45 @@ fn build_writes_each_screen_it_compiles_as_a_module_beside_what_the_modules_are_
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[test]
+fn build_says_what_a_screen_asks_the_engine_and_writes_the_engine_beside_it() {
+    let dir = std::env::temp_dir().join(format!("skelpy-build-asks-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).expect("a folder");
+    let home = |name: &str| {
+        let setup = format!("<skelpy setup screen>\n  import tally {{ {name} }}\n</skelpy>\n\n");
+        let view = format!("{setup}<template>\n  <main>\n    <p>now {{{name}}}</p>\n  </main>\n</template>\n");
+        std::fs::write(dir.join("Home.skyview"), view).expect("the view");
+    };
+    std::fs::write(dir.join("sky.json"), r#"{ "name": "tally", "version": "0.1.0", "main": "tally.sky" }"#)
+        .expect("written");
+    std::fs::write(dir.join("tally.sky"), "export shared count = 3\nexport shared rate = 0.22\n").expect("written");
+    home("rate");
+    let (ok, said, why) = skelpy_in(&dir, &["build", ".", "--host"]);
+    assert!(ok, "{why}");
+    let rest = said.split_once('\n').expect("a line").1;
+    assert_eq!(rest, "Home asks the engine: line 7, a hole of the kind `Decimal`\n");
+    let built = |name: &str| dir.join("dist").join(name).exists();
+    assert!(built("screens/Home.js") && built("screens/Home.e.js") && built("engine.js") && built("engine.wasm"));
+    // One that asks it nothing has none beside it: what an earlier build wrote and this one does not is taken away, a
+    // screen that is gone too, and a file no build writes stays.
+    home("count");
+    for (path, kept) in [
+        ("screens/Gone.js", false),
+        ("runtime.0123456789ab.js", false),
+        ("screens/notes.txt", true),
+        ("engine.md", true),
+    ] {
+        std::fs::write(dir.join("dist").join(path), if kept { "kept" } else { "gone" }).expect("written");
+    }
+    let (ok, said, why) = skelpy_in(&dir, &["build", ".", "--host"]);
+    assert!(ok && said.lines().count() == 1, "{said}{why}");
+    assert!(built("screens/Home.js") && !built("screens/Home.e.js") && !built("engine.js") && !built("engine.wasm"));
+    assert!(!built("screens/Gone.js") && !built("runtime.0123456789ab.js"));
+    assert!(built("screens/notes.txt") && built("engine.md"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 // A built server started on the log of a folder, on a port of its own, and the line it says first.
 fn started(built: &std::path::Path, data: &std::path::Path) -> (std::process::Child, u16, String) {
     use std::io::BufRead as _;

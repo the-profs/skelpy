@@ -12,6 +12,7 @@
 mod expr;
 mod js;
 mod link;
+mod reserve;
 mod screen;
 
 pub use screen::Left;
@@ -84,6 +85,16 @@ pub fn pures(prog: &Program, runtime: &str) -> Pures {
     Pures { module, compiled, engine }
 }
 
+/// A screen compiled to modules of its own, which import the sources as they are written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Apart {
+    /// The screen.
+    pub module: String,
+    /// What it gives the engine, a module the screen looks for beside itself as `<name>.e.js`: none for a screen that
+    /// asks the engine nothing.
+    pub reserve: Option<String>,
+}
+
 /// A screen of a program compiled to a module of JavaScript, which imports what it is drawn with from the folder
 /// `runtime`, the sources as they are written. What of the screen is not compiled is said, each with the line of the
 /// view and the reason: such a screen is the window's of today until the compiler takes what it holds.
@@ -91,47 +102,106 @@ pub fn pures(prog: &Program, runtime: &str) -> Pures {
 /// # Errors
 ///
 /// When the program has no screen of this name, or the screen holds what is not compiled.
-pub fn screen(prog: &Program, name: &str, runtime: &str) -> Result<String, Vec<Left>> {
+pub fn screen(prog: &Program, name: &str, runtime: &str) -> Result<Apart, Vec<Left>> {
     let Some(screen) = prog.screen(name) else {
         return Err(vec![Left { line: 0, what: format!("the screen {name}, which the program has not") }]);
     };
-    screen::screen(prog, screen, From::Sources(runtime)).map(|module| module.text)
+    let screen::Module { text: mut module, reserve, .. } = screen::screen(prog, screen, From::Sources(runtime))?;
+    let reserve = reserve.map(|given| {
+        module.push_str(&more(&format!("./{name}.e.js")));
+        given_by(&format!("{runtime}/engine.js"), &given.text)
+    });
+    Ok(Apart { module, reserve })
+}
+
+// What a screen says of what it gives the engine, a module it fetches when it asks the engine and not before.
+fn more(reserve: &str) -> String {
+    format!("export const more=()=>import({})\n", js::text(reserve))
+}
+
+// What a screen gives the engine as a module, with what asks the engine it is given to.
+fn given_by(asks: &str, given: &str) -> String {
+    format!("export{{load}}from{}\nexport const given={}\n", js::text(asks), js::text(given))
 }
 
 /// The screens of a program that hold what is not compiled, in the order of their names: each by its name, with what
 /// it holds. They are the window's of today.
 pub type LeftScreens = Vec<(String, Vec<Left>)>;
 
+/// A file a page downloads: its path from the folder that holds every file of the page, and what it says.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct File {
+    /// Its path, `front.js`.
+    pub path: String,
+    /// The module.
+    pub text: String,
+}
+
+/// What the page of a program some of whose screens ask the engine downloads the first time one does, and not before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Asking {
+    /// What asks the engine (`ENGINE_JS`), with what of the page's module it does not find there.
+    pub asks: File,
+    /// Where it fetches the engine from, whose bytes are `ENGINE`.
+    pub engine: String,
+    /// What each screen that may ask the engine gives it, in the order of the screens.
+    pub gives: Vec<Gives>,
+}
+
+/// What a screen gives the engine.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Gives {
+    /// The name of the screen.
+    pub screen: String,
+    /// The module, which the screen fetches when it asks the engine.
+    pub file: File,
+    /// Whether the screen asks the engine as soon as it is drawn, whatever it shows.
+    pub at_once: bool,
+    /// What of the screen is not compiled, and is the engine's whatever it is given. A screen of which nothing is asks
+    /// the engine only for what leaves what JavaScript computes as the evaluator does, a number past 2^53.
+    pub left: Vec<Left>,
+}
+
 /// The screens of a program as a page downloads them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
     /// Each compiled screen, in the order of their names: its name and its module.
-    pub screens: Vec<(String, String)>,
-    /// The screens that hold what is not compiled.
-    pub left: LeftScreens,
+    pub screens: Vec<(String, File)>,
     /// What the compiled screens are drawn and compute with, one module that holds what they reach and no more. It
     /// gives `open`, which makes the window of a page.
-    pub common: String,
+    pub common: File,
+    /// What is downloaded when a screen asks the engine: none when no screen may.
+    pub asking: Option<Asking>,
 }
 
-/// The screens of a program compiled for a page: each a module that imports from `common`, the address of the one
-/// module they share, as a module of a screen says it. Both are written without what only a reader needs.
+/// The name of a file of a page, given what it is, `screens/Home`, its extension, and its bytes: a server names it by
+/// what it holds, so that a browser keeps it for as long as it is that one.
+pub type Naming<'n> = &'n dyn Fn(&str, &str, &[u8]) -> String;
+
+/// The name of a file of a page that is named by what it is alone, `screens/Home.js`.
 #[must_use]
-pub fn build(prog: &Program, common: &str) -> Built {
-    let (compiled, left) = screens(prog, common);
-    let mut wanted = BTreeSet::from(["open"]);
-    wanted.extend(compiled.iter().flat_map(|(_, module)| &module.imports));
-    let screens = compiled.into_iter().map(|(name, module)| (name, link::compact(&module.text))).collect();
-    Built { screens, left, common: link::link(&[KINDS, VALUES, FRONT], &wanted, link::Gives::Held) }
+pub fn plainly(what: &str, extension: &str, _: &[u8]) -> String {
+    format!("{what}.{extension}")
 }
 
-// Each screen of a program compiled to a module that imports from `common`, in the order of their names, and the
-// screens that hold what is not compiled.
-fn screens(prog: &Program, common: &str) -> (Vec<(String, screen::Module)>, LeftScreens) {
+/// The screens of a program compiled for a page of any server, and those that hold what is not compiled. Each file
+/// is written without what only a reader needs, and names another from where it is itself.
+#[must_use]
+pub fn build(prog: &Program) -> (Built, LeftScreens) {
+    let (compiled, left) = screens(prog);
+    (joined(compiled, &[KINDS, VALUES, FRONT], &["open"], link::Gives::Held, &plainly), left)
+}
+
+// The address a screen imports what it is drawn with by until that has one, which is of what it holds.
+const HELD: &str = "front";
+
+// Each screen of a program compiled to a module, in the order of their names, and the screens that hold what is not
+// compiled.
+fn screens(prog: &Program) -> (Vec<(String, screen::Module)>, LeftScreens) {
     let (mut compiled, mut left) = (Vec::new(), Vec::new());
     for name in prog.screens.keys() {
         let Some(screen) = prog.screen(name) else { continue };
-        match screen::screen(prog, screen, From::Joined(common)) {
+        match screen::screen(prog, screen, From::Joined(HELD)) {
             Ok(module) => compiled.push((name.to_string(), module)),
             Err(what) => left.push((name.to_string(), what)),
         }
@@ -139,16 +209,58 @@ fn screens(prog: &Program, common: &str) -> (Vec<(String, screen::Module)>, Left
     (compiled, left)
 }
 
-/// The screens of a program as a page of a Skelpy server downloads them.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Served {
-    /// The module of the page: what the screens are drawn and compute with, and the window with its session and its
-    /// socket, which holds what they reach and no more.
-    pub common: String,
-    /// The address of that module, which each screen imports it by.
-    pub address: String,
-    /// Each screen, in the order of their names: its name and its module.
-    pub screens: Vec<(String, String)>,
+// Compiled screens with what they are drawn with, the modules `of`, and, where one may ask the engine, what asks it.
+// Each file is named once what it imports is: the module of the page, what asks the engine, what each screen gives it,
+// and then the screen, which says where that is.
+fn joined(
+    compiled: Vec<(String, screen::Module)>,
+    of: &[&str],
+    wanted: &[&str],
+    gives: link::Gives,
+    named: Naming,
+) -> Built {
+    let mut wanted: BTreeSet<&str> = wanted.iter().copied().collect();
+    wanted.extend(compiled.iter().flat_map(|(_, module)| &module.imports));
+    let asks = compiled.iter().any(|(_, module)| module.reserve.is_some());
+    if asks {
+        // What the engine is asked with is given by the module of the page where that holds it: the steps it has
+        // left, and with a session the bytes of a value.
+        wanted.extend(["rest", "encode", "decode"]);
+    }
+    let common = link::link(of, &wanted, gives, None);
+    let front = named("front", "js", common.text.as_bytes());
+    let mut asking = asks.then(|| {
+        let engine = named("engine", "wasm", ENGINE);
+        let source = ENGINE_JS.replace("./engine.wasm", &format!("./{engine}"));
+        let beside = link::Beside { address: &format!("./{front}"), module: &common };
+        let asks =
+            link::link(&[KINDS, VALUES, CODEC, &source], &BTreeSet::from(["load"]), link::Gives::Wanted, Some(beside));
+        let path = named("engine", "js", asks.text.as_bytes());
+        Asking { asks: File { path, text: asks.text }, engine, gives: Vec::new() }
+    });
+    let held = js::text(HELD);
+    let screens = compiled
+        .into_iter()
+        .map(|(name, module)| {
+            let mut text = match module.text.split_once('\n') {
+                Some((import, rest)) if import.starts_with("import ") && import.ends_with(&held) => {
+                    format!("{}{}\n{rest}", &import[..import.len() - held.len()], js::text(&format!("../{front}")))
+                }
+                _ => module.text,
+            };
+            if let (Some(given), Some(asking)) = (module.reserve, &mut asking) {
+                let reserve = given_by(&format!("../{}", asking.asks.path), &given.text);
+                let path = named(&format!("screens/{name}"), "e.js", reserve.as_bytes());
+                text.push_str(&more(&format!("./{}", path.trim_start_matches("screens/"))));
+                let file = File { path, text: reserve };
+                asking.gives.push(Gives { screen: name.clone(), file, at_once: given.at_once, left: given.left });
+            }
+            let text = link::compact(&text);
+            let path = named(&format!("screens/{name}"), "js", text.as_bytes());
+            (name, File { path, text })
+        })
+        .collect();
+    Built { screens, common: File { path: front, text: common.text }, asking }
 }
 
 /// Where the page of a server holds what its window opens on, each as the JavaScript of the page says it. A name
@@ -165,8 +277,7 @@ pub struct Opens<'a> {
 }
 
 /// The screens of a program compiled for a page of a Skelpy server. As its module is read the page opens its window
-/// on what `opens` names (`connect`, in `js/connect.js`); `address` gives the address of that module, from the module
-/// itself, so a server can name it by what it holds and a browser keeps it for as long as it is that one.
+/// on what `opens` names (`connect`, in `js/connect.js`).
 ///
 /// The module holds what the program reaches and no more. What reads the rows of a flow after what changed of them,
 /// and what reads a map or a set, is each in the page of a program of which a window may hold one
@@ -176,15 +287,11 @@ pub struct Opens<'a> {
 ///
 /// When a screen holds what is not compiled, each such screen with what: the page of such a program is the window's
 /// of today, whole, until the compiler takes what its screens hold.
-pub fn served(prog: &Program, opens: Opens, address: impl FnOnce(&str) -> String) -> Result<Served, LeftScreens> {
-    // The address is of what the module holds, which is what the screens import of it: they are compiled before it
-    // is known, and their first line, which says it, is written again after.
-    const HELD: &str = "front";
-    let (compiled, left) = screens(prog, HELD);
+pub fn served(prog: &Program, opens: Opens, named: Naming) -> Result<Built, LeftScreens> {
+    let (compiled, left) = screens(prog);
     if !left.is_empty() {
         return Err(left);
     }
-    let wanted: BTreeSet<&str> = compiled.iter().flat_map(|(_, module)| module.imports.iter().copied()).collect();
     let reads = match (prog.shows_rows(), prog.shows_a_table()) {
         (false, false) => "",
         (true, false) => ", rowsAfter",
@@ -193,22 +300,8 @@ pub fn served(prog: &Program, opens: Opens, address: impl FnOnce(&str) -> String
     };
     let starts = format!("connect({}, {}, {}{reads})\n", opens.app, opens.says, opens.live);
     // The page runs the module and its screens import from it: it gives what they take, and nothing to anyone else.
-    let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, &starts], &wanted, link::Gives::Wanted);
-    let address = address(&common);
-    let (held, said) = (js::text(HELD), js::text(&address));
-    let screens = compiled
-        .into_iter()
-        .map(|(name, module)| {
-            let text = match module.text.split_once('\n') {
-                Some((import, rest)) if import.starts_with("import ") && import.ends_with(&held) => {
-                    format!("{}{said}\n{rest}", &import[..import.len() - held.len()])
-                }
-                _ => module.text,
-            };
-            (name, link::compact(&text))
-        })
-        .collect();
-    Ok(Served { common, address, screens })
+    let of = [KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, &starts];
+    Ok(joined(compiled, &of, &[], link::Gives::Wanted, named))
 }
 
 /// The sentences Skelpy says of its own to a person at a window, in the language of a tag, as JSON: each sentence by

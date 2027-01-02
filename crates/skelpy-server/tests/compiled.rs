@@ -346,13 +346,14 @@ fn a_window_is_told_the_version_of_the_module_of_its_screen_and_the_page_asks_fo
     assert!(view.len() == 16 && view.bytes().all(|b| b.is_ascii_hexdigit()), "{view}");
     let front = named(&text(port, "/"), "<script type=\"module\" src=\"").to_string();
 
-    // The module of the screen is at the address the version makes, and imports the module of the page by its own.
+    // The module of the screen is at the address the version makes, and imports the module of the page from where
+    // it is itself.
     let at = format!("/screens/Home.{view}.js");
     let (status, head, module) = get(port, &at, "identity");
     assert_eq!(status, 200, "{at}");
     assert!(head.contains("cache-control: public, max-age=31536000, immutable"), "{head}");
     let module = String::from_utf8(module).expect("text");
-    assert!(module.starts_with("import{") && module.contains(&format!("}}from\"{front}\"\n")), "{module}");
+    assert!(module.starts_with("import{") && module.contains(&format!("}}from\"..{front}\"\n")), "{module}");
     assert!(module.contains("export let draw="), "{module}");
     let (_, head, packed) = get(port, &at, "br");
     assert!(head.contains("content-encoding: br"), "{head}");
@@ -370,6 +371,85 @@ fn a_window_is_told_the_version_of_the_module_of_its_screen_and_the_page_asks_fo
     assert!(!text(port, "/no/such/place").contains("modulepreload"));
     // The version of the page is of its module and its look, which each page says the same.
     assert_eq!(said(&shelf, "page"), said(&home, "page"));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// Two screens that hold what the compiler leaves to the engine: one asks it as it is drawn, and the other once a button
+// is pressed.
+const LABEL: &str = "<skelpy setup screen home>
+  import app
+</skelpy>
+
+<template>
+  <main>
+    <h1>{app.label.trim()}</h1>
+  </main>
+</template>
+";
+const WRITE: &str = "<skelpy setup screen>
+  import app
+</skelpy>
+
+<template>
+  <main>
+    <h1>Label</h1>
+    <button type=\"button\" @click=\"app.write(app.label.trim())\">Trim</button>
+  </main>
+</template>
+";
+const LABELS: &str = "export shared label = \" plum \"
+
+export effect write(text: Text) {
+  allow anyone
+  label <- text
+}
+";
+
+#[test]
+fn the_engine_is_beside_the_page_and_asked_for_with_a_screen_that_asks_it_as_it_is_drawn() {
+    let (port, dir) = served(LABELS, &[("Home", LABEL), ("Write", WRITE)], built());
+    let html = text(port, "/");
+    let front = named(&html, "<script type=\"module\" src=\"");
+    let preloads: Vec<&str> =
+        html.split("<link rel=\"modulepreload\" href=\"").skip(1).filter_map(|rest| rest.split('"').next()).collect();
+    let [home, asks, given] = preloads.as_slice() else { panic!("three modules and not {preloads:?}") };
+    let engine = named(&html, "<link rel=\"preload\" href=\"");
+    assert!(html.contains(&format!("<link rel=\"preload\" href=\"{engine}\" as=\"fetch\" crossorigin>")), "{html}");
+    assert!(asks.starts_with("/engine.") && asks.split('.').next_back() == Some("js"), "{asks}");
+    assert!(engine.starts_with("/engine.") && engine.split('.').next_back() == Some("wasm"), "{engine}");
+    // The screen names what it gives the engine, which names what asks the engine, which names the engine: each from
+    // where it is itself.
+    let beside = |address: &str| address.rsplit_once('/').expect("a path").1.to_string();
+    assert!(text(port, home).contains(&format!("import(\"./{}\")", beside(given))));
+    assert!(text(port, given).starts_with(&format!("export{{load}}from\"..{asks}\"\nexport const given=\"")));
+    let asking = text(port, asks);
+    assert!(asking.contains(&format!("'./{}'", beside(engine))), "{asking}");
+    assert!(asking.contains(&format!("}}from\"./{}\"", beside(front))), "{asking}");
+    // Each is kept by a browser for as long as it is that one, and the engine is the one this server was built with.
+    for (address, kind) in [(*asks, "text/javascript"), (*given, "text/javascript"), (engine, "application/wasm")] {
+        let (status, head, _) = get(port, address, "br");
+        assert_eq!(status, 200, "{address}");
+        assert!(head.contains(&format!("content-type: {kind}")), "{address}: {head}");
+        assert!(head.contains("content-encoding: br"), "{address}: {head}");
+        assert!(head.contains("cache-control: public, max-age=31536000, immutable"), "{address}: {head}");
+    }
+    assert_eq!(get(port, engine, "identity").2, page::ENGINE_WASM.plain);
+    assert_eq!(unbrotli(&get(port, engine, "br").2), page::ENGINE_WASM.plain);
+    // One of another version is not there, and is not answered with the page.
+    for other in ["/engine.0000000000000000.wasm", "/engine.0000000000000000.js", "/engine.wasm"] {
+        assert_eq!(get(port, other, "identity").0, 404, "{other}");
+    }
+    // A screen that asks the engine only when something is done is not sent it before.
+    let write = text(port, "/Write");
+    assert_eq!(write.matches("<link rel=\"modulepreload\"").count(), 1, "{write}");
+    assert!(!write.contains("engine"), "{write}");
+    assert!(text(port, named(&write, "<link rel=\"modulepreload\" href=\"")).contains("import(\"./Write."));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // And a program none of whose screens asks it has no such address.
+    let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
+    assert!(!text(port, "/").contains("engine"));
+    assert_eq!(get(port, engine, "identity").0, 404);
     let _ = std::fs::remove_dir_all(&dir);
 }
 
@@ -587,9 +667,9 @@ fn a_program_with_a_screen_that_is_not_compiled_is_served_the_window_of_today_wh
 #[test]
 fn the_compiled_page_is_no_larger_than_it_was_made() {
     const PAGE_MOST: usize = 470;
-    const FRONT_MOST: usize = 9_230;
-    const WHOLE_MOST: usize = 11_600;
-    const SCREEN_MOST: usize = 370;
+    const FRONT_MOST: usize = 9_130;
+    const WHOLE_MOST: usize = 11_420;
+    const SCREEN_MOST: usize = 345;
     let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
     let html = text(port, "/");
     let front = named(&html, "<script type=\"module\" src=\"");

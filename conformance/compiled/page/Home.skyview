@@ -48,6 +48,7 @@
     <button type="button" @click="search = name when left > 0">name it</button>
     <button type="button" @click="go Label">labels</button>
     <button type="button" @click="go Plain">plain</button>
+    <button type="button" @click="go Asked">asked</button>
     <footer>{left} left</footer>
   </main>
 </template>

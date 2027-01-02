@@ -121,7 +121,7 @@ pub extern "C" fn clear(window: u32) {
 
 /// An expression is asked, with the values of the names bound around it as a list, and the steps it may take: how
 /// long the answer is, at `output`. The answer is a list: the steps taken, why it stopped or none, what was asked of
-/// it, and what it bound.
+/// it, and what it bound; the first two alone when it stopped and there is nothing to give.
 #[unsafe(no_mangle)]
 pub extern "C" fn ask_of(window: u32, load: u32, expr: u32, len: u32, left: f64) -> u32 {
     let bound: Vec<Value> = given(len).items().iter().cloned().collect();
@@ -132,12 +132,13 @@ pub extern "C" fn ask_of(window: u32, load: u32, expr: u32, len: u32, left: f64)
         ENGINE.with_borrow_mut(|engine| engine.ask(window, load as usize, expr as usize, bound, left, &Asking));
     let spent = Value::Int(i64::try_from(answered.spent).unwrap_or(i64::MAX));
     let stopped = answered.stopped.map_or(Value::None, Value::text);
-    let whole = |stopped, value, binds: Vec<Value>| {
-        answer(&Value::List(vec![spent.clone(), stopped, value, Value::List(binds.into())].into()))
+    let whole = |stopped, value: Option<Value>, binds: Vec<Value>| {
+        let given = value.map(|value| [value, Value::List(binds.into())]);
+        answer(&Value::List([spent.clone(), stopped].into_iter().chain(given.into_iter().flatten()).collect()))
     };
     // A value too long to be written is one a window is not given: the expression stops there, as one does whose
     // value is too long for a frame.
     whole(stopped, answered.value, answered.binds)
-        .or_else(|| whole(Value::text(Stop::too_long()), Value::text(""), Vec::new()))
+        .or_else(|| whole(Value::text(Stop::too_long()), None, Vec::new()))
         .unwrap_or(0)
 }

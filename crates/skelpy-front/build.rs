@@ -4,7 +4,8 @@
 //!
 //! It is built by a cargo of its own, for `wasm32-unknown-unknown`, optimized whatever this build is, in the folder
 //! of the target the window of a browser is built in (crates/skelpy-server/build.rs), so what the two share is
-//! compiled once. It is optimized for its size, since what a person waits for is its download.
+//! compiled once. It is optimized for its size, since what a person waits for is its download. The server is told
+//! where it is (`DEP_SKELPY_ENGINE_MODULE`), for it holds what it sends compressed.
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -21,6 +22,7 @@ fn main() {
     let module = std::fs::read(&wasm).unwrap_or_else(|err| panic!("{}: {err}", wasm.display()));
     // Written only when it changed, so what includes it is not built again for nothing.
     let held = out.join("engine.wasm");
+    println!("cargo::metadata=module={}", held.display());
     if std::fs::read(&held).is_ok_and(|known| known == module) {
         return;
     }

@@ -4,41 +4,46 @@
 // `Engine`, and the expression is the evaluator's to work out. A wrong answer is never given: a slow right one is.
 import { Entries, FORGOTTEN, Held, Id, Money, Personal, SEALED, Some, Tag, Tuple, isRec } from './kinds.js'
 
+// `halts` is of a stop the engine is not asked about: what is read is not there yet, which it would not find either,
+// or the engine itself is on its way, where it is what does again what waits for it (`coming`, in front.js).
 export class Engine extends Error {
-  constructor(why) {
-    super(`this needs the engine: ${why}`)
-    this.why = why
+  constructor(why, halts) {
+    super(why)
+    this.halts = halts
   }
 }
-export const bail = (why) => {
-  throw new Engine(why)
+export const bail = (why, halts) => {
+  throw new Engine(why, halts)
 }
 
 // The steps of what is worked out at one time (docs/reference.md, "Steps"). The evaluator counts them, and stops
 // what takes more than it may. Compiled code counts no fewer than the evaluator would, at each function it enters
-// and for what each operation reads, so what would stop there is given to the evaluator here, which says so.
+// and for what each operation reads, so what would stop there is given to the evaluator here, which says so. What the
+// engine takes is counted apart, as the evaluator counts it: what compiled code counted too much of stops nothing.
 export const STEPS = 10_000_000
 let left = STEPS
+let engines = STEPS
 // A paint, or a call by itself, begins.
 export const begin = () => {
-  left = STEPS
+  left = engines = STEPS
 }
+// How many steps the engine has left, once it took these.
+export const rest = (spent) => (engines -= spent)
 // How many steps were counted since.
 export const counted = () => STEPS - left
 export const cost = (steps) => {
   if ((left -= steps) < 0) bail('more steps than what is worked out at one time may take')
 }
 
+// A value that may not be there yet.
+export const there = (held) => (held !== undefined ? held : bail('what is not there yet', true))
 // A name of the program, which what a function is given first holds (Op::Name). One that nothing gives stops the
 // evaluator.
-export const N = (e, name) => {
-  const held = e[name]
-  return held !== undefined ? held : bail(`the name ${name}, which nothing gives`)
-}
+export const N = (e, name) => there(e[name])
 
 const int = (v) => typeof v === 'number'
 // A zero is the zero: JavaScript has one with a sign, which a product by nothing gives, and the evaluator has none.
-const safe = (n, op) => (Number.isSafeInteger(n) ? n + 0 : bail(`${op} past 2^53`))
+const safe = (n) => (Number.isSafeInteger(n) ? n + 0 : bail('a whole number past 2^53'))
 // A text the evaluator may hold is 16 MiB of UTF-8 at most (TEXT_BYTES_MOST), where it stops: one that could be
 // longer, counted as three bytes for each unit of UTF-16, is the evaluator's to make or to refuse. Its steps are one
 // for each 64 bytes, and for each 16 of what is written out into it, which a unit in four is no fewer than.
@@ -48,10 +53,10 @@ export const made = (text) =>
 
 // Whole numbers, while both are and the result stays one that JavaScript holds exactly: the evaluator's are of 64
 // bits.
-export const add = (a, b) => (int(a) && int(b) ? safe(a + b, '+') : bail('+ of these kinds'))
-export const sub = (a, b) => (int(a) && int(b) ? safe(a - b, '-') : bail('- of these kinds'))
+export const add = (a, b) => (int(a) && int(b) ? safe(a + b) : bail('+ of these kinds'))
+export const sub = (a, b) => (int(a) && int(b) ? safe(a - b) : bail('- of these kinds'))
 // A product is exact when it is a safe integer: two safe integers whose product is one have no rounding on the way.
-export const mul = (a, b) => (int(a) && int(b) ? safe(a * b, '*') : bail('* of these kinds'))
+export const mul = (a, b) => (int(a) && int(b) ? safe(a * b) : bail('* of these kinds'))
 export const neg = (a) => (int(a) ? -a || 0 : bail('- of this kind'))
 // A whole number divided by another as the evaluator divides (i64::checked_div, checked_rem): toward zero, and what
 // is left over has the sign of what was divided. By zero the evaluator stops, so it is the evaluator's. What is left
@@ -247,6 +252,7 @@ export const shown = (v) => {
     case 'string':
       return v
     case 'number':
+    case 'bigint':
       return String(v)
     case 'boolean':
       return v ? 'true' : 'false'

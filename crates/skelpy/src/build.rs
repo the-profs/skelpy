@@ -26,6 +26,7 @@ use skelpy_runtime::disk::DiskTree;
 use skelpy_runtime::world::serve::new_token;
 use skelpy_runtime::world::{Ids, World};
 use skelpy_server::{Files, Options, page};
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::io::{Read as _, Seek as _, SeekFrom};
 use std::path::{Path, PathBuf};
@@ -37,9 +38,6 @@ const TRAILER: usize = 8 + 32 + MAGIC.len();
 /// The program's own file, among the files a built server carries. A module's name starts with a letter, so no module
 /// is carried under this name.
 pub const ENTRY: &str = "_program.sky";
-
-/// The module the compiled screens of a program are drawn with, in `dist/`.
-const COMPILED: &str = "front.js";
 
 /// The systems a server is built for, besides this one.
 const TARGETS: [&str; 5] = ["linux-x64", "linux-arm64", "windows-x64", "darwin-x64", "darwin-arm64"];
@@ -251,6 +249,30 @@ fn written(path: &Path, bytes: &[u8]) -> Result<(), String> {
     std::fs::write(path, bytes).map_err(|err| format!("{}: {err}", path.display()))
 }
 
+// Takes away what an earlier build wrote beside the servers and this one did not: a screen that is gone, the engine
+// where no screen asks it any more, the runtime of another version. A file no build writes is its owner's, and stays.
+fn swept(dist: &Path, files: &[(String, Cow<'_, [u8]>)]) -> Result<(), String> {
+    // A file named by what it holds, `runtime.5044b59f7b82.js`.
+    let held = |name: &str| {
+        let parts: Vec<&str> = name.split('.').collect();
+        matches!(parts[..], ["runtime" | "zones", hash, _] if hash.bytes().all(|digit| digit.is_ascii_hexdigit()))
+    };
+    let ours = |name: &str| matches!(name, "front.js" | "engine.js" | "engine.wasm") || held(name);
+    let screen = |name: &str| [".bin", ".js"].iter().any(|end| name.ends_with(end));
+    for (folder, built) in [("", &ours as &dyn Fn(&str) -> bool), ("screens/", &screen)] {
+        let entries = std::fs::read_dir(dist.join(folder)).map_err(|err| format!("dist/{folder}: {err}"))?;
+        for entry in entries.flatten() {
+            let path = format!("{folder}{}", entry.file_name().to_string_lossy());
+            let file = entry.file_type().is_ok_and(|kind| kind.is_file());
+            if !file || !built(&path[folder.len()..]) || files.iter().any(|(written, _)| *written == path) {
+                continue;
+            }
+            std::fs::remove_file(entry.path()).map_err(|err| format!("dist/{path}: {err}"))?;
+        }
+    }
+    Ok(())
+}
+
 /// Runs `skelpy build`.
 #[allow(clippy::too_many_lines, reason = "the build as the first build makes it, step by step")]
 pub fn run(args: &Parsed) -> End {
@@ -278,42 +300,47 @@ pub fn run(args: &Parsed) -> End {
     if let Err(err) = std::fs::create_dir_all(dist.join("screens")) {
         return End::Failed(format!("dist/screens: {err}"));
     }
+    // Each file the build writes beside the servers, by its path in `dist/`.
+    let mut files: Vec<(String, Cow<'_, [u8]>)> = Vec::new();
     for name in prog.screens.keys() {
         let Ok(bytes) = codec::encode(&world.screen_payload(name)) else {
             return End::Failed(format!("the screen {name} is too large"));
         };
-        if let Err(why) = written(&dist.join("screens").join(format!("{name}.bin")), &bytes) {
-            return End::Failed(why);
-        }
+        files.push((format!("screens/{name}.bin"), bytes.into()));
     }
-    // The screens as a page draws them with no engine of the language (docs/design/compiled.md): each screen the
-    // compiler takes whole is a module beside what the window of today reads of it, and `front.js` is what those
-    // modules are drawn with, which a page of any server may open them in.
-    let compiled = skelpy_front::build(&prog, &format!("../{COMPILED}"));
-    let modules =
-        compiled.screens.iter().map(|(name, module)| (dist.join("screens").join(format!("{name}.js")), module));
-    let common = (!compiled.screens.is_empty()).then(|| (dist.join(COMPILED), &compiled.common));
-    for (path, module) in modules.chain(common) {
-        if let Err(why) = written(&path, module.as_bytes()) {
-            return End::Failed(why);
-        }
+    // The screens as a page of any server draws them (docs/design/compiled.md): each screen the compiler takes is a
+    // module beside what the window of today reads of it, and `front.js` is what those modules are drawn with. Where
+    // one may ask the engine, what it asks it with and the engine are beside them.
+    let (compiled, left) = skelpy_front::build(&prog);
+    let mut modules: Vec<&skelpy_front::File> = compiled.screens.iter().map(|(_, module)| module).collect();
+    if !modules.is_empty() {
+        modules.push(&compiled.common);
     }
-    let html = page::page_html(&prog, &[]);
+    if let Some(asking) = &compiled.asking {
+        modules.push(&asking.asks);
+        modules.extend(asking.gives.iter().map(|gives| &gives.file));
+        files.push((asking.engine.clone(), skelpy_front::ENGINE.into()));
+    }
+    files.extend(modules.into_iter().map(|module| (module.path.clone(), module.text.as_bytes().into())));
     // The browser's runtime, its script and its module each at the name of its address.
-    let module = page::MODULE.trim_start_matches('/');
-    let mut files = vec![
+    let html = page::page_html(&prog, &[]);
+    let mut named = vec![
         (page::RUNTIME.trim_start_matches('/'), page::RUNTIME_JS.plain),
-        (module, page::RUNTIME_WASM.plain),
+        (page::MODULE.trim_start_matches('/'), page::RUNTIME_WASM.plain),
         ("index.html", html.as_bytes()),
         ("app.sky", source.as_bytes()),
     ];
     if prog.window_zones() {
-        files.push((page::ZONES_AT.trim_start_matches('/'), page::ZONES.plain));
+        named.push((page::ZONES_AT.trim_start_matches('/'), page::ZONES.plain));
     }
-    for (name, bytes) in files {
-        if let Err(why) = written(&dist.join(name), bytes) {
+    files.extend(named.into_iter().map(|(name, bytes)| (name.to_string(), bytes.into())));
+    for (path, bytes) in &files {
+        if let Err(why) = written(&dist.join(path), bytes) {
             return End::Failed(why);
         }
+    }
+    if let Err(why) = swept(dist, &files) {
+        return End::Failed(why);
     }
     let name = Path::new(&file).file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default();
     let name = name.strip_suffix(".sky").unwrap_or(&name).to_string();
@@ -372,9 +399,15 @@ pub fn run(args: &Parsed) -> End {
     println!("built {} ({})", built.join(", "), counted(screens, "screen"));
     // A screen the compiler does not take whole keeps the page of the program the engine's (docs/design/compiled.md,
     // "With a Skelpy server"): which, and what of it, so that who wrote it knows why the page is the heavier one.
-    for (name, why) in &compiled.left {
+    for (name, why) in &left {
         for left in why {
             println!("{name} is drawn by the engine: line {}, {}", left.line, left.what);
+        }
+    }
+    // One that asks the engine for an expression makes a page fetch it: which, and why.
+    for gives in compiled.asking.iter().flat_map(|asking| &asking.gives) {
+        for left in &gives.left {
+            println!("{} asks the engine: line {}, {}", gives.screen, left.line, left.what);
         }
     }
     End::Code(0)

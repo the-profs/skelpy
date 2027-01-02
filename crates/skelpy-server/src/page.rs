@@ -59,6 +59,14 @@ pub const RUNTIME_WASM: Runtime = Runtime {
     gzip: include_bytes!(concat!(env!("OUT_DIR"), "/runtime.wasm.gz")),
 };
 
+/// The engine, `skelpy-engine` compiled to WebAssembly, which the page of compiled screens fetches when one of them asks
+/// it an expression.
+pub const ENGINE_WASM: Runtime = Runtime {
+    plain: skelpy_front::ENGINE,
+    brotli: include_bytes!(concat!(env!("OUT_DIR"), "/engine.wasm.br")),
+    gzip: include_bytes!(concat!(env!("OUT_DIR"), "/engine.wasm.gz")),
+};
+
 /// The address of the window, with the hash of its bytes, kept by a browser as long as it is the same.
 pub const MODULE: &str = env!("SKELPY_RUNTIME_MODULE");
 
@@ -371,10 +379,10 @@ pub fn cookie_token(cookie: Option<&str>) -> Option<&str> {
 /// what is longer is still another.
 pub const PAGE_SAID: usize = 32;
 
-/// The first 16 hex digits of the SHA-256 of a text: a version a window says it was drawn with.
+/// The first 16 hex digits of the SHA-256 of a text, or of bytes: a version a window says it was drawn with.
 #[must_use]
-pub fn digest(text: &str) -> String {
-    sha256_hex(text)[..16].to_string()
+pub fn digest(of: impl AsRef<[u8]>) -> String {
+    sha256_hex(of)[..16].to_string()
 }
 
 #[cfg(test)]

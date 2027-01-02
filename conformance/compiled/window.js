@@ -98,6 +98,60 @@ const acted = (front, reads = ['=text', '?save', '!save']) => {
   }
   return { said, parts, module: { reads, params: [], starts: { text: () => '' }, draw } }
 }
+// A screen that may ask the engine, as the compiler writes one: a paragraph that shows what `say` gives, and a button
+// that gives `save` what `give` does. What the screen gives the engine comes when the test says, each time it is asked
+// for (`came`), and `answer` is what the engine gives of a place and what is bound around it: a value, or a stop.
+const asking = (front, { say, give = () => 0, starts = {}, reads = ['=n'], answer = () => 'of the engine' }) => {
+  const parts = {}
+  const shown = []
+  const came = []
+  const calls = []
+  const ask = (w, at, ...bound) => {
+    calls.push([at, ...bound].join())
+    const { value, stop = null, binds = [] } = Object(answer(at, ...bound, w))
+    ask.b = binds
+    ask.s = stop
+    return stop === null ? (value ?? answer(at, ...bound, w)) : undefined
+  }
+  const more = () =>
+    new Promise((come, fail) => came.push({ come: () => come({ given: 'what it gives', load: async (given) => (calls.push(given), ask) }), fail }))
+  const draw = (w) => {
+    const el = document.createElement('main')
+    el.innerHTML = '<p> </p><button type="button">save</button>'
+    const text = el.firstChild.firstChild
+    parts.button = el.lastChild
+    parts.button.$click = () => w.c('save', [give(w)], parts.button)
+    let last
+    let t
+    const block = {
+      a: el,
+      b: el,
+      p(d) {
+        try {
+          if ((t = say(w, d)) !== last) text.data = last = t
+        } catch (stop) {
+          w.x(stop)
+        }
+        shown.push(text.data)
+      },
+    }
+    block.p(-1)
+    return block
+  }
+  return { parts, shown, came, calls, text: () => shown.at(-1), module: { reads, params: [], starts, draw, more } }
+}
+// What the page says to who reads its console, while this is done.
+const quiet = async (work) => {
+  const said = []
+  const { error } = console
+  console.error = (what) => said.push(String(what?.message ?? what))
+  try {
+    await work()
+  } finally {
+    console.error = error
+  }
+  return said
+}
 // A host whose calls are answered when the test says.
 const hosted = () => {
   const calls = []
@@ -383,12 +437,14 @@ const things = [
     },
   ],
   [
-    'a value whose start stops is not there, which the window says, and the others start',
+    'a value whose start stops is not there, which the window is told, and the others start',
     (front, kinds, values) => {
       const screen = screened([], [], { bad: () => values.bail('a start'), good: () => 1 })
       const w = opened(front)
+      const stops = []
+      w.x = (stop) => stops.push(stop.message)
       w.screen(screen.module)
-      check(!('bad' in w.e) && w.e.good === 1 && w.stops.join() === 'a start', `the stops are ${w.stops.join()}`)
+      check(!('bad' in w.e) && w.e.good === 1 && stops.join() === 'a start', `the stops are ${stops.join()}`)
     },
   ],
   [
@@ -875,6 +931,270 @@ const things = [
       check(says.textContent === 'said before', 'what the window said goes at a screen it did not come to')
       w.screen(acted(front).module, [], {}, true)
       check(says.textContent === '', 'what the window said stays at a screen it came to')
+    },
+  ],
+  [
+    'what a hole shows is written by the page, whatever its kind, and not left to the engine',
+    (front, { Money }, { priced }) => {
+      const price = new Money(1250, 'EUR')
+      for (const [text, shown] of [
+        ['9007199254740993', front.S(9007199254740993n)],
+        ['EUR 12.50', front.S(price, priced)],
+        ['EUR 12.50', front.G(price, 0, priced)],
+      ])
+        check(text === shown, `${text} is shown as ${shown}`)
+    },
+  ],
+  [
+    'what the page works out is its own, and the engine is not asked for it',
+    async (front, _, { N, add }) => {
+      const screen = asking(front, { say: (w) => `${front.V(w, () => add(N(w.e, 'n'), 1), 16, 0)}` })
+      const w = opened(front, {})
+      w.screen(screen.module, [], { n: 1 })
+      check(screen.text() === '2', `the page shows ${screen.text()}`)
+      w.take({ n: 41 })
+      check(screen.text() === '42', `the page then shows ${screen.text()}`)
+      // A name that is not there yet is one the engine would not find either.
+      w.show({})
+      await settled()
+      check(screen.text() === '42', 'what reads a name that is gone does not keep what it showed')
+      check(screen.came.length === 0, 'the engine was asked for')
+    },
+  ],
+  [
+    'what the page does not work out is asked of the engine once it came, and keeps what it showed until then',
+    async (front, _, { N, add }) => {
+      const most = Number.MAX_SAFE_INTEGER
+      const say = (w) => `${front.V(w, () => add(N(w.e, 'n'), 1), 16, 7)}`
+      const screen = asking(front, { say, answer: (at, w) => `9007199254740992 at ${at}` })
+      const w = opened(front, {})
+      w.screen(screen.module, [], { n: 1 })
+      w.take({ n: most })
+      check(screen.text() === '2', `the page shows ${screen.text()} while the engine is on its way`)
+      // It is fetched once, however many times it is asked for before it is there.
+      w.take({ n: most - 1 })
+      w.take({ n: most })
+      check(screen.came.length === 1, `the engine was asked for ${screen.came.length} times`)
+      screen.came[0].come()
+      await settled()
+      check(screen.calls.join(' ') === 'what it gives 7', `the engine was asked ${screen.calls.join(' ')}`)
+      check(screen.text() === '9007199254740992 at 7', `the page shows ${screen.text()} once the engine came`)
+      // What the page works out is its own again.
+      w.take({ n: 5 })
+      check(screen.text() === '6' && screen.calls.length === 2, 'the engine is asked what the page works out')
+      // And it is there from then on.
+      w.take({ n: most })
+      check(screen.text() === '9007199254740992 at 7' && screen.came.length === 1, 'the engine is fetched again')
+    },
+  ],
+  [
+    'what would take more steps than the page works out at one time is asked of the engine',
+    async (front) => {
+      let worked = 0
+      const say = (w) => front.V(w, () => `worked out ${++worked}`, w.e.n, 0)
+      const screen = asking(front, { say, answer: () => 'asked' })
+      const w = opened(front, {})
+      w.screen(screen.module, [], { n: 9_000_000 })
+      // The steps are those of one paint: the next has them all again.
+      w.take({ n: 9_000_001 })
+      check(screen.text() === 'worked out 2' && screen.came.length === 0, `the page shows ${screen.text()}`)
+      w.take({ n: 10_000_001 })
+      check(worked === 2 && screen.came.length === 1, 'what takes too many steps is worked out')
+      screen.came[0].come()
+      await settled()
+      check(screen.text() === 'asked', `the page shows ${screen.text()}`)
+    },
+  ],
+  [
+    'what is not compiled is the engine\'s alone, given what is bound around it',
+    async (front) => {
+      const screen = asking(front, { say: (w) => front.V(w, 0, 0, 3, w.e.n, 'a row'), answer: (at, ...bound) => bound.slice(0, 2).join(' and ') })
+      const w = opened(front, {})
+      w.screen(screen.module, [], { n: 1 })
+      check(screen.came.length === 1, 'the engine is not asked for as the screen is drawn')
+      screen.came[0].come()
+      await settled()
+      check(screen.text() === '1 and a row', `the page shows ${screen.text()}`)
+      // What is bound around it may not be there yet, and the engine is not asked about that.
+      const { length } = screen.calls
+      w.show({})
+      check(screen.text() === '1 and a row' && screen.calls.length === length, 'the engine is given what is not there')
+    },
+  ],
+  [
+    'what stops in the engine keeps what it showed, and the page goes on',
+    async (front) => {
+      const answer = (at, n) => (n === 0 ? { stop: 'division by zero' } : `${12 / n}`)
+      const told = hosted()
+      const screen = asking(front, { say: (w) => front.V(w, 0, 0, 0, w.e.n), give: (w) => front.V(w, 0, 0, 1, w.e.n), answer })
+      const w = opened(front, told.host)
+      w.screen(screen.module, [], { n: 3 })
+      screen.came[0].come()
+      await settled()
+      check(screen.text() === '4', `the page shows ${screen.text()}`)
+      w.take({ n: 0 })
+      check(screen.text() === '4', `the page shows ${screen.text()} of what stopped`)
+      // A call given what stopped is not made, then or later.
+      click(screen.parts.button)
+      await settled()
+      check(told.calls.length === 0, 'a call is made with what stopped')
+      w.take({ n: 4 })
+      check(screen.text() === '3', `the page then shows ${screen.text()}`)
+      click(screen.parts.button)
+      await settled()
+      check(told.calls.length === 1 && told.calls[0].args.join() === '3', 'a call is not made after one that stopped')
+    },
+  ],
+  [
+    'a condition the engine works out gives what it bound, and one the page works out binds its own',
+    async (front) => {
+      let found = null
+      const own = (w) => (w.e.n > 1 ? ((found = `own ${w.e.n}`), true) : front.K({}))
+      const say = (w) => (front.W(w, (b) => ([found] = b), () => own(w), 8, 0, w.e.n) ? `found ${found}` : 'nothing')
+      const answer = (at, n) => (n === 1 ? { value: true, binds: ['by the engine'] } : { value: false })
+      const screen = asking(front, { say, answer })
+      const w = opened(front, {})
+      w.screen(screen.module, [], { n: 1 })
+      screen.came[0].come()
+      await settled()
+      check(screen.text() === 'found by the engine', `the page shows ${screen.text()}`)
+      w.take({ n: 2 })
+      check(screen.text() === 'found own 2', `the page shows ${screen.text()} of what it works out`)
+      w.take({ n: 0 })
+      check(screen.text() === 'nothing', `the page shows ${screen.text()} of what does not hold`)
+    },
+  ],
+  [
+    'what a person did that asks the engine is done once the engine is there, and once',
+    async (front) => {
+      const told = hosted()
+      const screen = asking(front, { say: () => 'still', give: (w) => front.V(w, 0, 0, 2), answer: () => 'worked out' })
+      const w = opened(front, told.host)
+      w.screen(screen.module, [], {})
+      check(screen.came.length === 0, 'the engine is asked for before anything asks it')
+      click(screen.parts.button)
+      await settled()
+      check(told.calls.length === 0 && screen.came.length === 1, 'the call is made before what it is given is there')
+      screen.came[0].come()
+      await settled()
+      check(told.calls.length === 1, `the call is made ${told.calls.length} times once the engine came`)
+      check(told.calls[0].args.join() === 'worked out', `the call is given ${told.calls[0].args.join()}`)
+      check(w.q('save', []), 'the page does not say that the call is on its way')
+      // One done at a screen that is gone is done no more, whatever the engine is asked there.
+      const left = asking(front, { say: () => 'still', give: (w) => front.V(w, 0, 0, 2) })
+      w.screen(left.module, [], {})
+      click(left.parts.button)
+      const next = asking(front, { say: (w) => front.V(w, 0, 0, 0) })
+      w.screen(next.module, [], {})
+      next.came[0].come()
+      await settled()
+      left.came[0].come()
+      await settled()
+      check(told.calls.length === 1, 'a call is made from a screen that is gone')
+    },
+  ],
+  [
+    'what a person did that asks an engine that does not come is said not to be done, and is done the next time',
+    async (front) => {
+      const told = hosted()
+      const says = document.createElement('p')
+      const screen = asking(front, { say: () => 'still', give: (w) => front.V(w, 0, 0, 2), answer: () => 'worked out' })
+      const w = opened(front, told.host, says)
+      w.screen(screen.module, [], {})
+      click(screen.parts.button)
+      await quiet(async () => {
+        screen.came[0].fail(new Error('no network'))
+        await settled()
+      })
+      check(says.textContent === 'the sentence of unavailable', `the window says ${says.textContent || 'nothing'}`)
+      check(screen.came.length === 1 && told.calls.length === 0, 'the engine is asked for again by itself')
+      click(screen.parts.button)
+      screen.came[1].come()
+      await settled()
+      check(told.calls.length === 1 && says.textContent === '', 'the call is not made once the engine came')
+      // Of a screen that is gone nothing is said.
+      const left = asking(front, { say: () => 'still', give: (w) => front.V(w, 0, 0, 2) })
+      w.screen(left.module, [], {})
+      click(left.parts.button)
+      w.screen(asking(front, { say: () => 'another' }).module, [], {})
+      await quiet(async () => {
+        left.came[0].fail(new Error('no network'))
+        await settled()
+      })
+      check(says.textContent === '', `the window says ${says.textContent} of a screen that is gone`)
+    },
+  ],
+  [
+    'an engine that does not come is asked for again, and is that of the screen it came for',
+    async (front) => {
+      const screen = asking(front, { say: (w) => front.V(w, 0, 0, 0, w.e.n), answer: (at, n) => `engine ${n}` })
+      const w = opened(front, {})
+      w.screen(screen.module, [], { n: 1 })
+      const said = await quiet(async () => {
+        screen.came[0].fail(new Error('no network'))
+        await settled()
+      })
+      check(said.join() === 'no network', `the page says ${said.join() || 'nothing'} of an engine that did not come`)
+      check(screen.came.length === 1, 'an engine that did not come is asked for with nothing to work out')
+      w.take({ n: 2 })
+      check(screen.came.length === 2, 'an engine that did not come is not asked for again')
+      // The window went to another screen meanwhile: what the first gives the engine is not what this one asks.
+      const next = asking(front, { say: (w) => front.V(w, 0, 0, 0, w.e.n), answer: (at, n) => `next ${n}` })
+      w.screen(next.module, [], { n: 3 })
+      screen.came[1].come()
+      await settled()
+      check(screen.calls.join() === 'what it gives', 'the engine is asked for a screen that is gone')
+      check(next.came.length === 1 && next.calls.length === 0, 'a screen asks with what another gave')
+      next.came[0].come()
+      await settled()
+      check(next.text() === 'next 3', `the page shows ${next.text()}`)
+      // And one that fails once the window left says it, and is no more of the screen it left for.
+      const last = asking(front, { say: (w) => front.V(w, 0, 0, 0, w.e.n) })
+      w.screen(last.module, [], { n: 4 })
+      w.screen(next.module, [], { n: 5 })
+      await quiet(async () => {
+        last.came[0].fail(new Error('too late'))
+        await settled()
+      })
+      w.take({ n: 5.5 })
+      check(next.came.length === 2, 'the engine of a screen is asked for again when that of another did not come')
+      next.came[1].come()
+      await settled()
+      check(next.text() === 'next 5.5', `the page then shows ${next.text()}`)
+    },
+  ],
+  [
+    'a value the window keeps that the engine works out starts once the engine is there, and those after it too',
+    async (front, _, { N, add }) => {
+      const sets = []
+      const starts = { kept: (e, w) => front.V(w, 0, 0, 0), next: (e, w) => front.V(w, () => add(N(e, 'kept'), 1), 16, 1) }
+      const say = (w) => `${N(w.e, 'kept')} and ${N(w.e, 'next')}`
+      const screen = asking(front, { say, starts, reads: ['=kept', '=next'], answer: () => ({ value: 6 }) })
+      const w = opened(front, { set: (name, value) => sets.push([name, value]) })
+      w.screen(screen.module, [], {})
+      check(!('kept' in w.e) && !('next' in w.e), 'a value is there before it started')
+      screen.came[0].come()
+      await settled()
+      check(screen.text() === '6 and 7', `the page shows ${screen.text()}`)
+      check(sets.length === 0, 'the host is told of a value that started')
+      // It started: what it is given then stays, and it does not start again.
+      w.s('kept', 1)
+      check(screen.text() === '1 and 7', `the page shows ${screen.text()} of a value given another`)
+      w.d(-1)
+      check(screen.text() === '1 and 7', 'a value that started starts again')
+      // One whose start stops in the engine is not there, and does not hold what starts after it.
+      const answer = (at) => (at === 0 ? { stop: 'division by zero' } : { value: 2 })
+      const stopped = asking(front, { say: () => 'drawn', starts: { ...starts, next: (e, w) => front.V(w, 0, 0, 1) }, reads: ['=kept', '=next'], answer })
+      w.screen(stopped.module, [], {})
+      stopped.came[0].come()
+      await settled()
+      check(!('kept' in w.e) && w.e.next === 2, 'a start that stops stops those after it')
+      // One that reads what the window is given later starts then, and what reads it is drawn.
+      const later = screened(['=n', '=kept'], [], { kept: (e) => add(N(e, 'n'), 1) })
+      w.screen(later.module, [], {})
+      later.drawn.length = 0
+      w.take({ n: 1 })
+      check(w.e.kept === 2 && later.drawn.join() === '6', `it starts as ${w.e.kept}, and the page is told ${later.drawn.join()}`)
     },
   ],
 ]

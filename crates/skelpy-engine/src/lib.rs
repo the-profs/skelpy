@@ -7,8 +7,9 @@
 //! one by its place: with the values of the names bound around it, the row of a list or what a condition found, the
 //! names its window holds, which the engine is told as they change, and what only the page knows, the calls on their
 //! way (`Page`). What it answers is what the window of a browser drew of the same expression before a screen was
-//! compiled (`skelpy_client::holes`): an expression that stops gives an empty text, and a condition that stops does
-//! not hold.
+//! compiled (`skelpy_client::holes`): an expression that stops shows an empty text, and a condition that stops does
+//! not hold. But of a value that stopped nothing is given, where that window gave an empty text: a call is not made
+//! with what its arguments are not.
 
 #[cfg(target_arch = "wasm32")]
 mod abi;
@@ -39,8 +40,9 @@ pub trait Page {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Answer {
     /// What was asked of the expression (`As`): its value, the text a page shows of it, what an attribute given it
-    /// holds, none when it is not there, whether it holds, or its rows.
-    pub value: Value,
+    /// holds, none when it is not there, whether it holds, or its rows. None at all when its value was asked and it
+    /// stopped: what would have been given that value is given nothing.
+    pub value: Option<Value>,
     /// What a condition that holds bound, in the order of `Engine::binds`.
     pub binds: Vec<Value>,
     /// Why the expression stopped, as a window says it, when it did.
@@ -172,7 +174,7 @@ impl Engine {
         let found = self.loads.get(load).and_then(|load| Some((load, *load.asked.get(expr)?)));
         let Some((load, (func, asked))) = found else {
             let stopped = Some("the engine was asked an expression it was not given".to_string());
-            return Answer { value: asked_of(As::Value, None), binds: Vec::new(), stopped, spent: 0 };
+            return Answer { value: None, binds: Vec::new(), stopped, spent: 0 };
         };
         let names: &dyn Names = match self.windows.get(&window) {
             Some(names) => names,
@@ -198,15 +200,16 @@ impl Engine {
 
 // What is asked of the value of an expression, or of one that stopped: a window takes that one as an empty text, a
 // condition that stopped as one that does not hold, and what stopped has no rows (`skelpy_client::holes`).
-fn asked_of(asked: As, value: Option<Value>) -> Value {
+fn asked_of(asked: As, value: Option<Value>) -> Option<Value> {
     let Some(value) = value else {
         return match asked {
-            As::Bound => Value::Bool(false),
-            As::Rows => Value::List(Vec::new().into()),
-            As::Value | As::Shown | As::Given { .. } => Value::text(""),
+            As::Value => None,
+            As::Bound => Some(Value::Bool(false)),
+            As::Rows => Some(Value::List(Vec::new().into())),
+            As::Shown | As::Given { .. } => Some(Value::text("")),
         };
     };
-    match asked {
+    Some(match asked {
         As::Value => value,
         As::Shown => shown(&value),
         // What an attribute given a value holds (crates/skelpy-web/src/paint.rs, `attr_value`): an attribute of ARIA
@@ -222,7 +225,7 @@ fn asked_of(asked: As, value: Option<Value>) -> Value {
             Value::List(_) => value,
             _ => Value::List(Vec::new().into()),
         },
-    }
+    })
 }
 
 fn shown(value: &Value) -> Value {

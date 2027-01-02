@@ -46,6 +46,8 @@ export shared left = 0
 export shared name = "The  shelf \u{a0} of jars"
 export shared motto = "plum"
 export shared prize: Option[Text] = none
+// The most a number may be that JavaScript holds exactly: one more is the engine's to work out.
+export shared far = 9007199254740991
 
 export flow shelf(jars) as JarCard limit 50 sort place
 
@@ -103,6 +105,12 @@ export effect mend() for keeping locks jars {
 export effect pear() {
   allow anyone
   motto <- "pear"
+}
+
+// The number is one JavaScript may add to, and then again one it may not.
+export effect near() {
+  allow anyone
+  far <- if far > 100 { 1 } else { 9007199254740991 }
 }
 
 // The jars at the odd places go.

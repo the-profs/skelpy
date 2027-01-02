@@ -77,9 +77,12 @@ fn a_person_s_field_reads_as_the_empty_value_of_its_kind_once_forgotten() {
 #[test]
 fn what_is_off_the_list_is_the_evaluator_s_and_says_why() {
     // A kind of number JavaScript does not hold as the evaluator does.
-    assert_eq!(why("pure twice(a: Float) -> Float { a * 2.0 }\n", "twice"), "* of these kinds");
-    assert_eq!(why("pure both(a: Decimal) -> Decimal { a + a }\n", "both"), "+ of these kinds");
-    assert_eq!(why("pure both(a: Money[eur]) -> Money[eur] { a + a }\n", "both"), "+ of these kinds");
+    assert_eq!(why("pure twice(a: Float) -> Float { a * 2.0 }\n", "twice"), "`*` of `Float` and `Float`");
+    assert_eq!(why("pure both(a: Decimal) -> Decimal { a + a }\n", "both"), "`+` of `Decimal` and `Decimal`");
+    assert_eq!(
+        why("pure both(a: Money[eur]) -> Money[eur] { a + a }\n", "both"),
+        "`+` of `Money[eur]` and `Money[eur]`"
+    );
     // A whole number written past what JavaScript holds exactly.
     assert_eq!(
         why("pure far(a: Int) -> Int { a + 9007199254740993 }\n", "far"),
@@ -92,17 +95,23 @@ fn what_is_off_the_list_is_the_evaluator_s_and_says_why() {
     );
     // A form that is not compiled yet, and a method that is not on the list, or is of a kind it is not compiled for.
     assert_eq!(why("pure one(a: Int) -> Int { let b = a\n b }\n", "one"), "an expression that is lines");
-    assert_eq!(why("pure bare(a: Text) -> Text { a.trim() }\n", "bare"), "the method trim of this kind");
-    assert_eq!(why("pure held(a: List[Int], n: Int) -> Bool { a.has(n) }\n", "held"), "the method has of this kind");
-    assert_eq!(why("pure held(a: Set[Float], n: Float) -> Bool { a.has(n) }\n", "held"), "the method has of this kind");
+    assert_eq!(why("pure bare(a: Text) -> Text { a.trim() }\n", "bare"), "the method `trim` of `Text`");
+    assert_eq!(
+        why("pure held(a: List[Int], n: Int) -> Bool { a.has(n) }\n", "held"),
+        "the method `has` of `List[Int]`"
+    );
+    assert_eq!(
+        why("pure held(a: Set[Float], n: Float) -> Bool { a.has(n) }\n", "held"),
+        "the method `has` of `Set[Float]`"
+    );
     // What is asked of each value of a list is the evaluator's but for a `map`, and so is what comes after it.
     assert_eq!(
         why("pure above(a: List[Int]) -> List[Int] { a.filter(|n| n > 0) }\n", "above"),
-        "filter of each value of a list"
+        "`filter` of each value of a list"
     );
     assert_eq!(
         why("pure above(a: List[Int]) -> List[Int] { a.filter(|n| n > 0).map(|n| n * 2) }\n", "above"),
-        "filter of each value of a list"
+        "`filter` of each value of a list"
     );
 }
 
@@ -152,7 +161,7 @@ fn a_map_is_a_loop_that_counts_the_steps_of_its_function_at_each_turn() {
 #[test]
 fn a_pure_that_calls_one_of_the_evaluator_s_is_the_evaluator_s_for_the_same_reason() {
     let source = "pure twice(a: Float) -> Float { a * 2.0 }\npure again(a: Float) -> Float { twice(a) }\n";
-    assert_eq!(why(source, "again"), "* of these kinds");
+    assert_eq!(why(source, "again"), "`*` of `Float` and `Float`");
     // And the one beside them that is on the list is compiled all the same.
     let made = compiled(&format!("{source}pure sum(a: Int, b: Int) -> Int {{ a + b }}\n"));
     assert_eq!(made.compiled.iter().map(|pure| pure.name.as_str()).collect::<Vec<_>>(), ["sum"]);

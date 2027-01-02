@@ -232,9 +232,9 @@ pub(crate) fn page() -> Result<(Json, usize), String> {
         for arg in &args {
             let bytes = codec::encode(arg).map_err(|_| "too long".to_string())?;
             let answer = engine.ask(1, load, at, vec![arg.clone()], READ_STEPS, &knows);
-            let result = match &answer.stopped {
-                Some(stopped) => json!(stopped),
-                None => given_of(&answer.value, &mut values).ok_or("too long")?,
+            let result = match (&answer.stopped, &answer.value) {
+                (None, Some(value)) => given_of(value, &mut values).ok_or("too long")?,
+                (stopped, _) => json!(stopped),
             };
             let binds: Option<Vec<Json>> = answer.binds.iter().map(|bound| given_of(bound, &mut values)).collect();
             calls.push(json!([at, [values.of(hex(&bytes))], result, answer.spent, binds.ok_or("too long")?]));

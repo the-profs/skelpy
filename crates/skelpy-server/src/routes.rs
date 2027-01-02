@@ -288,9 +288,9 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
             if let Some((_, sheet)) = page.sheets.iter().find(|(href, _)| *href == path) {
                 return Held::Sheet(sheet.clone());
             }
-            if compiled::is_module(&path) {
+            if compiled::is_file(&path) {
                 let module = decode_component(&path)
-                    .and_then(|path| page.compiled.as_ref().and_then(|compiled| compiled.module(&path)))
+                    .and_then(|path| page.compiled.as_ref().and_then(|compiled| compiled.file(&path)))
                     .map(|(module, kind)| (module.clone(), kind));
                 return module.map_or(Held::Nothing, |(module, kind)| Held::Module(module, kind));
             }

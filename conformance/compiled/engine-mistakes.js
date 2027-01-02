@@ -6,11 +6,11 @@
 // Each is a text of `engine.js` and what takes its place. A text that is not there exactly once is said too, so
 // what is written again keeps its mistake.
 export const mistakes = [
-  { what: 'the steps the engine took are not counted', from: '    cost(spent)\n', to: '' },
+  { what: 'the steps the engine took are not counted', from: '    rest(spent)\n', to: '' },
   {
     what: 'the engine is given every step, whatever the page has left',
-    from: 'give(bound), STEPS - counted())',
-    to: 'give(bound), STEPS)',
+    from: 'give(bound), rest(0))',
+    to: 'give(bound), 10_000_000)',
   },
   {
     what: 'no name of the window is told',
@@ -47,7 +47,7 @@ export const mistakes = [
     from: 'name in w.r ? w.r[name] : w.e[name]',
     to: 'w.r[name]',
   },
-  { what: 'what a condition bound is not given', from: 'ask.b = binds', to: 'ask.b = []' },
+  { what: 'what a condition bound is not given', from: 'ask.b = binds || []', to: 'ask.b = []' },
   { what: 'why an expression stopped is not given', from: 'ask.s = stopped', to: 'ask.s = null' },
   {
     what: 'no call of an effect is on its way',
@@ -76,8 +76,8 @@ export const mistakes = [
   },
   {
     what: 'the values of the names bound around an expression are given in the other order',
-    from: 'give(bound), STEPS',
-    to: 'give(bound.toReversed()), STEPS',
+    from: 'give(bound), rest(0)',
+    to: 'give(bound.toReversed()), rest(0)',
   },
   {
     what: 'an expression is asked of the screen the engine was given first',

@@ -23,31 +23,30 @@ enum Origin {
 /// The pures a window may run for a screen: each it reads, and each those call.
 #[must_use]
 pub fn reachable_pures(prog: &Program, screen: &ast::Screen) -> Vec<String> {
-    fn consider(prog: &Program, name: &str, names: &mut Vec<String>) {
-        if names.iter().any(|one| one == name) {
-            return;
-        }
-        let Some(pure) = prog.pure(name) else { return };
-        names.push(name.to_string());
-        walk_expr(&pure.body, &mut |e| match &e.kind {
-            ExprKind::Preview { name, .. } | ExprKind::Call { name, .. } | ExprKind::Name(name)
-                if prog.pures.contains(name) =>
-            {
-                consider(prog, name, names);
-            }
-            _ => {}
-        });
-    }
     let mut names = Vec::new();
-    walk_ui(&screen.ui, &mut |e| match &e.kind {
-        ExprKind::Preview { name, .. } | ExprKind::Call { name, .. } | ExprKind::Name(name)
-            if prog.pures.contains(name) =>
-        {
-            consider(prog, name, &mut names);
-        }
-        _ => {}
-    });
+    walk_ui(&screen.ui, &mut |e| reach(prog, e, &mut names));
     names
+}
+
+/// The pures expressions reach: each they name, and each those call.
+#[must_use]
+pub fn pures_reached<'a>(prog: &Program, exprs: impl IntoIterator<Item = &'a Expr>) -> Vec<String> {
+    let mut names = Vec::new();
+    for expr in exprs {
+        walk_expr(expr, &mut |e| reach(prog, e, &mut names));
+    }
+    names
+}
+
+// The pure an expression names itself, and each that one reaches.
+fn reach(prog: &Program, e: &Expr, names: &mut Vec<String>) {
+    let (ExprKind::Preview { name, .. } | ExprKind::Call { name, .. } | ExprKind::Name(name)) = &e.kind else { return };
+    if names.contains(name) {
+        return;
+    }
+    let Some(pure) = prog.pure(name) else { return };
+    names.push(name.clone());
+    walk_expr(&pure.body, &mut |e| reach(prog, e, names));
 }
 
 /// A row an effect touches, as a mistake names it: `orders[id]`.

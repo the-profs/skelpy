@@ -28,8 +28,9 @@ A server answers these paths itself; a screen's address starts with none of them
 | `/live` | A window's socket; `/live?<page>` says the version of the page that opens it |
 | `/operator` | The operator's route |
 | `/account` | The page of the person of a device, and `POST /account/link`, `/account/join`, `/account/devices`, and `/account/others` |
-| `/screens` | `GET /screens/<screen>.bin`: what a screen is, as a window draws it; and `GET /screens/<screen>.<view>.js`, the module of a compiled screen |
+| `/screens` | `GET /screens/<screen>.bin`: what a screen is, as a window draws it; `GET /screens/<screen>.<view>.js`, the module of a compiled screen; and `GET /screens/<screen>.<hash>.e.js`, what it gives the engine |
 | `/front.<hash>.js` | The module of a page of compiled screens |
+| `/engine.<hash>.js`, `/engine.<hash>.wasm` | What asks the engine an expression in such a page, and the engine |
 | `/says` | `GET /says/<hash>/<language>.json`: the sentences Skelpy says of its own to a person, in a language |
 | `/styles` | `GET /styles/<package>`: the stylesheet of a package the program uses |
 | `/runtime.<hash>.js`, `/runtime.<hash>.wasm` | The runtime of a window: the script of the page, and the window it loads |
@@ -69,9 +70,17 @@ of the page, in its `<script type="module">`, and, asked at the address of a scr
 `<view>` are the first 16 hex digits of the SHA-256 of the module. A window asks for the module of each screen it comes
 to by the `view` its `snap` says, once. `/says/<hash>/<language>.json` is a record of JSON, a sentence for each word a
 call may fail with and for `page` and `invalid`, in the language of the tag, or in English for a tag they are not
-written in; the page names `/says/<hash>/` in the `data-from` of the element it says things in. Each of the three is
-sent compressed as the runtime is and kept a year, and an address under `/says/`, or of a module under `/screens/`,
-that is none of this build is not found. One under `/front.` that is none of this build is the module of a page of
+written in; the page names `/says/<hash>/` in the `data-from` of the element it says things in.
+
+A screen with an expression its module does not compute, or that may stop as the module computes it, names a second
+module, `/screens/<screen>.<hash>.e.js`, what it gives [the engine](../design/compiled.md#the-engine-as-a-reserve). A
+window asks for it the first time the engine is asked, and it imports `/engine.<hash>.js`, which asks for
+`/engine.<hash>.wasm`. When the screen asks the engine as soon as it is drawn, whatever it shows, the page names the two
+modules in a `<link rel="modulepreload">` each and the engine in a `<link rel="preload" as="fetch" crossorigin>`. A
+program none of whose screens may ask has none of these addresses.
+
+Each of these is sent compressed as the runtime is and kept a year, and an address under `/says/` or `/engine.`, or of a
+module under `/screens/`, that is none of this build is not found. One under `/front.` that is none of this build is the module of a page of
 another version: it is answered with a module that loads the page again, once for an address, and that no cache keeps.
 
 A compiled page is the same bytes for every device, so a browser keeps it, and asks each time whether it changed. It

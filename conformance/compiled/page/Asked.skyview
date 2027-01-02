@@ -1,0 +1,31 @@
+<skelpy setup screen>
+  import page { far, left, mend, motto, name, near, pear, prize, shelf }
+  import ui.Lid
+  local sought = motto.upper()
+  local more = far - 1
+  own turned = name.upper()
+  own most = 9007199254740991 + left
+</skelpy>
+
+<template>
+  <main>
+    <h1>{name.trim()}</h1>
+    <p class="far" :title="motto.upper()" :data-far="far + 1" :hidden="motto.upper() == 'PEAR'" :aria-busy="motto.upper() == 'PEAR'">{far + 1} is one more, and {far} is not</p>
+    <p>{sought}, {more}, {turned}, {most}</p>
+    <p s-if="prize is some(won) and won.upper() != 'NOTHING'">the prize is {won}, {won.upper()}<i s-if="far + 1 > 100">, far off</i></p>
+    <p s-else>no prize, in {motto.upper()}</p>
+    <ul class="words"><li s-for="word in name.trim().split(' ') key word.upper()">{word} of {left}</li></ul>
+    <ul class="jars"><li s-for="jar in shelf key jar.id" :class="jar.label.upper()">{jar.label} {jar.count + 1}<b s-if="jar.note is some(said) and said.upper() != ''">, {said.upper()} in {motto}</b></li></ul>
+    <ul class="lids"><li s-for="jar in shelf key jar.place + far"><Lid :label="jar.label.upper()" /></li></ul>
+    <form s-form>
+      <label>Seek <input s-model="sought" /></label>
+      <button type="button" @click="sought = motto.upper()">seek the motto</button>
+      <button type="button" @click="more = far + 1">one more</button>
+      <button type="button" @click="turned = turned.lower() when turned.upper() == turned">turn it</button>
+    </form>
+    <button type="button" @click="near()">near</button>
+    <button type="button" @click="mend()">mend</button>
+    <button type="button" @click="pear()">pear</button>
+    <button type="button" @click="go Home">shelf</button>
+  </main>
+</template>

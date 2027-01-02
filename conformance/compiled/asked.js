@@ -8,7 +8,7 @@
 import { decode, encode, hex, unhex } from './runtime/codec.js'
 import { load, start } from './runtime/engine.js'
 import { Some } from './runtime/kinds.js'
-import { STEPS, begin, cost, counted } from './runtime/values.js'
+import { STEPS, begin, rest } from './runtime/values.js'
 
 // How many calls of a program are asked again with few steps left, and how many after the engine was given the
 // program a second time.
@@ -41,7 +41,7 @@ export async function asked(programs, module, enough = Infinity) {
   console.error = () => {}
   try {
     for (const program of programs) {
-      let ask = load(program.data)
+      let ask = await load(program.data)
       // A window that holds the names the pures read. What only a page knows is the same of every window, as the
       // evaluator was given it (conformance/compiled/src/main.rs, `Server`): a call of `save` given 1 is on its way
       // and was refused as full, the window lost its server, and 2 was forgotten.
@@ -68,14 +68,14 @@ export async function asked(programs, module, enough = Infinity) {
         const given = () => args.map((arg) => program.values[arg]).join(', ')
         const say = (how) => apart.push(`${program.file}: ${program.pures[at]}(${given()})${what} ${how}`)
         begin()
-        cost(STEPS - left)
+        rest(STEPS - left)
         let value
         try {
           value = ask(w, at, ...args.map((arg) => decode(unhex(program.values[arg]))))
         } catch (err) {
           return say(`throws ${err}`)
         }
-        const taken = counted() - (STEPS - left)
+        const taken = left - rest(0)
         const stopped = ask.s === null ? 'gives a value' : `stops with ${ask.s}`
         if (typeof gives === 'string') {
           if (ask.s !== gives) say(`${stopped}, and the evaluator stops with ${gives}`)
@@ -99,7 +99,7 @@ export async function asked(programs, module, enough = Infinity) {
         one(call, ' with a step more than it takes left', call[3] + 1)
         calls += 1
         begin()
-        cost(STEPS - (call[3] - 1))
+        rest(STEPS - (call[3] - 1))
         const say = (how) => apart.push(`${program.file}: ${program.pures[call[0]]} with a step too few ${how}`)
         try {
           ask(w, call[0], ...call[1].map((arg) => decode(unhex(program.values[arg]))))
@@ -111,7 +111,7 @@ export async function asked(programs, module, enough = Infinity) {
       // The engine is given the program a second time, and asked of the same window: the names it was told for the
       // first are told again, each the value it was. The window now holds them as those of the screen it shows,
       // which are read before those it was opened with: those hold nothing.
-      ask = load(program.data)
+      ask = await load(program.data)
       w.r = names
       w.e = Object.create(null)
       for (const name of Object.keys(names)) w.e[name] = null
@@ -124,7 +124,7 @@ export async function asked(programs, module, enough = Infinity) {
       // asked of a window that holds none, and the names it held of the second are gone with it.
       w.e = names
       for (const call of program.calls.slice(0, WITHIN)) one(call, ' with its names again')
-      ask = load(program.data)
+      ask = await load(program.data)
       w.e = Object.create(null)
       for (const call of program.bare) one(call, ' of another screen, with no name')
     }

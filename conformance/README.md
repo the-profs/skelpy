@@ -222,7 +222,7 @@ cargo build --release -p skelpy -p skelpy-compiled
 BROWSER=chromium node scripts/screens.ts
 ```
 
-It builds seven programs of `examples/` and `projects/` and `compiled/page/`, serves each with `skelpy dev`, and has a
+It builds eight programs of `examples/` and `projects/` and `compiled/page/`, serves each with `skelpy dev`, and has a
 person do things in the window of today. After each thing, a window of today that just opened at the same place must
 show the page the compiled screen shows when it is given the frames that window was sent: drawn whole, kept from the
 thing before, and drawn from the sources with each screen a module apart, as `skelpy-compiled screens <program>
@@ -233,6 +233,9 @@ pressed or a text typed: it is done in both pages, which must be the same again.
   repository do not come to: a row that reads what is outside it, a side inside a row, a heading that comes alone, a
   link inside a drawing, a text with an ampersand, a component that keeps a value of its own. A rule added to the
   compiler of a screen is added there as something a page shows, with a thing its person does that changes it.
+- `compiled/page/Asked.skyview` asks [the engine](../docs/design/compiled.md#the-engine-as-a-reserve) in each place an
+  expression may be, what the compiler does not take and sums on each side of 2^53. What a page draws before the engine
+  came is not compared: the script waits for it, as `w.comes` says, and then reads the page.
 - `compiled/window.js` is what a window holds that a page drawn from values does not show, each thing a sentence
   and a function that throws when it is not held.
 - `compiled/mistakes.js` keeps under `drawn` a mistake for each rule of what a screen is drawn with

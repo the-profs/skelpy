@@ -133,14 +133,14 @@ fn each_thing_asked_of_an_expression_is_given_as_a_window_draws_it() {
         for (at, expected) in answers.into_iter().enumerate() {
             let answer = ask(&mut engine, load, at, vec![value.clone()]);
             assert_eq!(answer.stopped, None, "{value:?} asked as {at}");
-            assert_eq!(answer.value, expected, "{value:?} asked as {at}");
+            assert_eq!(answer.value, Some(expected), "{value:?} asked as {at}");
             assert_eq!(answer.binds, Vec::<Value>::new(), "{value:?} asked as {at}");
         }
     }
 }
 
 #[test]
-fn what_stops_is_an_empty_text_and_a_condition_that_stops_does_not_hold() {
+fn what_stops_gives_no_value_and_shows_nothing_and_a_condition_that_stops_does_not_hold() {
     let prog = program("");
     let halved = || written("10 / a0");
     let (mut engine, load) = loaded(
@@ -154,7 +154,8 @@ fn what_stops_is_an_empty_text_and_a_condition_that_stops_does_not_hold() {
             (As::Rows, &["a0"], halved()),
         ],
     );
-    let stopped = [text(""), text(""), text(""), text(""), Value::Bool(false), list(Vec::new())];
+    let empty = || Some(text(""));
+    let stopped = [None, empty(), empty(), empty(), Some(Value::Bool(false)), Some(list(Vec::new()))];
     for (at, expected) in stopped.into_iter().enumerate() {
         let answer = ask(&mut engine, load, at, vec![Value::Int(0)]);
         assert_eq!(answer.stopped.as_deref(), Some("division by zero"), "asked as {at}");
@@ -162,10 +163,10 @@ fn what_stops_is_an_empty_text_and_a_condition_that_stops_does_not_hold() {
         assert_eq!(answer.binds, Vec::<Value>::new(), "asked as {at}");
     }
     // And the same expressions, given what they do not stop with, answer.
-    assert_eq!(ask(&mut engine, load, 0, vec![Value::Int(5)]).value, Value::Int(2));
-    assert_eq!(ask(&mut engine, load, 1, vec![Value::Int(5)]).value, text("2"));
-    assert_eq!(ask(&mut engine, load, 4, vec![Value::Int(5)]).value, Value::Bool(true));
-    assert_eq!(ask(&mut engine, load, 4, vec![Value::Int(10)]).value, Value::Bool(false));
+    assert_eq!(ask(&mut engine, load, 0, vec![Value::Int(5)]).value, Some(Value::Int(2)));
+    assert_eq!(ask(&mut engine, load, 1, vec![Value::Int(5)]).value, Some(text("2")));
+    assert_eq!(ask(&mut engine, load, 4, vec![Value::Int(5)]).value, Some(Value::Bool(true)));
+    assert_eq!(ask(&mut engine, load, 4, vec![Value::Int(10)]).value, Some(Value::Bool(false)));
 }
 
 #[test]
@@ -179,14 +180,14 @@ fn a_condition_that_holds_gives_what_it_bound_in_the_order_of_its_names() {
     let (mut engine, load) = loaded(&prog, vec![(As::Bound, &["a0"], found), (As::Bound, &["a0", "a1"], both)]);
     let some = |value: Value| Value::Some(value.into());
     let answer = ask(&mut engine, load, 0, vec![some(text("fern"))]);
-    assert_eq!((answer.value, answer.binds, answer.stopped), (Value::Bool(true), vec![text("fern")], None));
+    assert_eq!((answer.value, answer.binds, answer.stopped), (Some(Value::Bool(true)), vec![text("fern")], None));
     // One that does not hold binds nothing.
     let answer = ask(&mut engine, load, 0, vec![Value::None]);
-    assert_eq!((answer.value, answer.binds, answer.stopped), (Value::Bool(false), Vec::new(), None));
+    assert_eq!((answer.value, answer.binds, answer.stopped), (Some(Value::Bool(false)), Vec::new(), None));
     let answer = ask(&mut engine, load, 1, vec![some(Value::Int(3)), some(Value::Int(4))]);
-    assert_eq!((answer.value, answer.binds), (Value::Bool(true), vec![Value::Int(3), Value::Int(4)]));
+    assert_eq!((answer.value, answer.binds), (Some(Value::Bool(true)), vec![Value::Int(3), Value::Int(4)]));
     let answer = ask(&mut engine, load, 1, vec![some(Value::Int(3)), Value::None]);
-    assert_eq!((answer.value, answer.binds), (Value::Bool(false), Vec::new()));
+    assert_eq!((answer.value, answer.binds), (Some(Value::Bool(false)), Vec::new()));
 }
 
 #[test]
@@ -203,21 +204,21 @@ fn a_name_is_read_of_the_window_that_asks_and_of_no_other() {
     engine.set(1, "count", Some(Value::Int(4)));
     engine.set(1, "offset", Some(Value::Int(100)));
     engine.set(2, "count", Some(Value::Int(40)));
-    assert_eq!(engine.ask(1, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Value::Int(5));
-    assert_eq!(engine.ask(2, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Value::Int(41));
+    assert_eq!(engine.ask(1, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Some(Value::Int(5)));
+    assert_eq!(engine.ask(2, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Some(Value::Int(41)));
     // A pure reads a name of the window that asks, and another window that holds none of that name stops there.
-    assert_eq!(engine.ask(1, load, 1, vec![Value::Int(3)], READ_STEPS, &Quiet).value, Value::Int(106));
+    assert_eq!(engine.ask(1, load, 1, vec![Value::Int(3)], READ_STEPS, &Quiet).value, Some(Value::Int(106)));
     let answer = engine.ask(2, load, 1, vec![Value::Int(3)], READ_STEPS, &Quiet);
     assert_eq!(answer.stopped, Some("unknown name offset, in doubled at line 3".to_string()));
     // A name told again is the one read, one held no more is not there, and a window that is gone holds none.
     engine.set(1, "count", Some(Value::Int(9)));
-    assert_eq!(engine.ask(1, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Value::Int(10));
+    assert_eq!(engine.ask(1, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Some(Value::Int(10)));
     engine.set(1, "count", None);
     assert_eq!(engine.ask(1, load, 0, Vec::new(), READ_STEPS, &Quiet).stopped, nothing_gives("count"));
-    assert_eq!(engine.ask(1, load, 1, vec![Value::Int(3)], READ_STEPS, &Quiet).value, Value::Int(106));
+    assert_eq!(engine.ask(1, load, 1, vec![Value::Int(3)], READ_STEPS, &Quiet).value, Some(Value::Int(106)));
     engine.clear(1);
     assert!(engine.ask(1, load, 1, vec![Value::Int(3)], READ_STEPS, &Quiet).stopped.is_some());
-    assert_eq!(engine.ask(2, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Value::Int(41));
+    assert_eq!(engine.ask(2, load, 0, Vec::new(), READ_STEPS, &Quiet).value, Some(Value::Int(41)));
 }
 
 #[test]
@@ -227,10 +228,10 @@ fn what_stops_in_a_pure_says_the_pure_and_its_line() {
     );
     let (mut engine, load) =
         loaded(&prog, vec![(As::Shown, &["a0"], written("share(12, a0)")), (As::Shown, &[], written("shares(12)"))]);
-    assert_eq!(ask(&mut engine, load, 0, vec![Value::Int(4)]).value, text("3"));
+    assert_eq!(ask(&mut engine, load, 0, vec![Value::Int(4)]).value, Some(text("3")));
     let answer = ask(&mut engine, load, 0, vec![Value::Int(0)]);
     assert_eq!(answer.stopped.as_deref(), Some("division by zero, in share at line 2"));
-    assert_eq!(answer.value, text(""));
+    assert_eq!(answer.value, Some(text("")));
     // One pure that calls another: each is said, the one that stopped first.
     let answer = ask(&mut engine, load, 1, Vec::new());
     assert_eq!(answer.stopped.as_deref(), Some("division by zero, in share at line 2, called by shares at line 7"));
@@ -243,7 +244,7 @@ fn an_expression_takes_the_steps_it_is_given_and_no_more() {
     );
     let (mut engine, load) = loaded(&prog, vec![(As::Value, &["a0"], written("summed(a0)"))]);
     let whole = ask(&mut engine, load, 0, vec![Value::Int(200)]);
-    assert_eq!((whole.value.clone(), whole.stopped.clone()), (Value::Int(19_900), None));
+    assert_eq!((whole.value.clone(), whole.stopped.clone()), (Some(Value::Int(19_900)), None));
     assert!(whole.spent >= 200, "a loop of two hundred turns takes more steps than {}", whole.spent);
     // More to add takes more steps.
     let longer = ask(&mut engine, load, 0, vec![Value::Int(400)]);
@@ -255,7 +256,7 @@ fn an_expression_takes_the_steps_it_is_given_and_no_more() {
     let short = engine.ask(1, load, 0, vec![Value::Int(200)], whole.spent - 1, &Quiet);
     let said = short.stopped.as_deref().unwrap_or_default();
     assert!(said.starts_with("it takes more than"), "{said}");
-    assert_eq!(short.value, text(""));
+    assert_eq!(short.value, None);
     assert!(short.spent < whole.spent, "{} of {}", short.spent, whole.spent);
     // And with none it takes none.
     let none = engine.ask(1, load, 0, vec![Value::Int(200)], 0, &Quiet);
@@ -306,13 +307,13 @@ fn what_only_the_page_knows_is_asked_of_the_page() {
     );
     let page = Asking::default();
     let mut value = |at: usize, with: i64| engine.ask(1, load, at, vec![Value::Int(with)], READ_STEPS, &page).value;
-    assert_eq!(value(0, 1), Value::Bool(true));
-    assert_eq!(value(0, 2), Value::Bool(false));
-    assert_eq!(value(1, 2), Value::Some(text("full").into()));
-    assert_eq!(value(1, 1), Value::None);
-    assert_eq!(value(2, 0), Value::Bool(true));
-    assert_eq!(value(3, 3), Value::Bool(true));
-    assert_eq!(value(3, 1), Value::Bool(false));
+    assert_eq!(value(0, 1), Some(Value::Bool(true)));
+    assert_eq!(value(0, 2), Some(Value::Bool(false)));
+    assert_eq!(value(1, 2), Some(Value::Some(text("full").into())));
+    assert_eq!(value(1, 1), Some(Value::None));
+    assert_eq!(value(2, 0), Some(Value::Bool(true)));
+    assert_eq!(value(3, 3), Some(Value::Bool(true)));
+    assert_eq!(value(3, 1), Some(Value::Bool(false)));
     assert_eq!(
         *page.asked.borrow(),
         [
@@ -343,7 +344,7 @@ fn a_record_is_made_at_the_version_its_program_says() {
         ],
     );
     let version = |answer: Answer| match answer.value {
-        Value::Rec(record) => record.ty().clone().map(|(name, version)| (name.to_string(), version)),
+        Some(Value::Rec(record)) => record.ty().clone().map(|(name, version)| (name.to_string(), version)),
         other => panic!("{other:?} is no record"),
     };
     let second = Some(("Crate".to_string(), 2));
@@ -370,21 +371,21 @@ fn a_tag_of_the_program_is_a_tag_and_not_a_name_of_the_window() {
     );
     // No name is to be told: `Green` and `Red` are the program's own.
     assert!(engine.names(load).is_empty(), "{:?}", engine.names(load));
-    assert_eq!(ask(&mut engine, load, 0, Vec::new()).value, Value::Bool(true));
-    assert_eq!(ask(&mut engine, load, 1, Vec::new()).value, Value::Bool(false));
-    assert_eq!(ask(&mut engine, load, 2, Vec::new()).value, text("Red"));
+    assert_eq!(ask(&mut engine, load, 0, Vec::new()).value, Some(Value::Bool(true)));
+    assert_eq!(ask(&mut engine, load, 1, Vec::new()).value, Some(Value::Bool(false)));
+    assert_eq!(ask(&mut engine, load, 2, Vec::new()).value, Some(text("Red")));
 }
 
 #[test]
 fn an_expression_that_was_not_given_stops() {
     let prog = program("");
     let (mut engine, load) = loaded(&prog, vec![(As::Value, &[], written("1 + 1"))]);
-    assert_eq!(ask(&mut engine, load, 0, Vec::new()).value, Value::Int(2));
+    assert_eq!(ask(&mut engine, load, 0, Vec::new()).value, Some(Value::Int(2)));
     let not_given = Some("the engine was asked an expression it was not given".to_string());
     for (load, expr) in [(load, 1), (load + 1, 0)] {
         let answer = ask(&mut engine, load, expr, Vec::new());
         assert_eq!(answer.stopped, not_given);
-        assert_eq!((answer.value, answer.spent), (text(""), 0));
+        assert_eq!((answer.value, answer.spent), (None, 0));
     }
 }
 
@@ -395,8 +396,8 @@ fn each_screen_asks_its_own_expressions() {
     let first = engine.load(&data::write(&given(&prog, vec![(As::Value, &["a0"], written("a0 + 1"))])));
     let second = engine.load(&data::write(&given(&prog, vec![(As::Value, &["a0"], written("a0 * 10"))])));
     assert_ne!(first, second);
-    assert_eq!(ask(&mut engine, first, 0, vec![Value::Int(4)]).value, Value::Int(5));
-    assert_eq!(ask(&mut engine, second, 0, vec![Value::Int(4)]).value, Value::Int(40));
+    assert_eq!(ask(&mut engine, first, 0, vec![Value::Int(4)]).value, Some(Value::Int(5)));
+    assert_eq!(ask(&mut engine, second, 0, vec![Value::Int(4)]).value, Some(Value::Int(40)));
 }
 
 #[test]

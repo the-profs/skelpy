@@ -76,6 +76,17 @@ const programs: Program[] = [
     },
   },
   {
+    file: "examples/stock/stock.sky",
+    async does(actor, told) {
+      // What is left, and how many there would be, which a pure of the page says before anyone buys.
+      await sees(actor, "then 4");
+      await told("five are left", [{ press: "details" }]);
+      await press(actor, "buy");
+      await sees(actor, "then 3");
+      await told("one was bought");
+    },
+  },
+  {
     file: "examples/rooms/rooms.sky",
     async does(actor, told) {
       await actor.getByLabel("Title").fill("Reading room");
@@ -228,16 +239,37 @@ const programs: Program[] = [
       await press(actor, "mend");
       await until(async () => (await actor.title()).endsWith("in quince"), 5000);
       await told("the title says the motto of now");
+      // The screen that asks the engine: what the compiler does not take in each place an expression may be, and sums
+      // that leave the numbers JavaScript holds, drawn with an empty shelf and with one that is full.
+      await press(actor, "shelf");
+      await sees(actor, "0 left");
+      await press(actor, "stock");
+      await sees(actor, "6 left");
+      await press(actor, "asked");
+      await sees(actor, "9007199254740992 is one more");
+      await told("a screen that asks the engine", [{ press: "seek the motto" }, { press: "one more" }, { press: "turn it" }, { press: "lid of PLUM" }, { type: ["Seek", "plum"] }, { press: "turn it" }]);
+      await press(actor, "near");
+      await sees(actor, "2 is one more");
+      await told("a number the page adds to itself", [{ press: "one more" }, { press: "turn it" }]);
+      await press(actor, "near");
+      await sees(actor, "9007199254740992 is one more");
+      await told("a number that is the engine's again");
+      await press(actor, "pear");
+      await actor.getByText("2 is one more").waitFor({ state: "hidden" });
+      await told("a paragraph the engine hides");
+      await press(actor, "mend");
+      await sees(actor, "the prize is a medal");
+      await told("another motto and another prize", [{ press: "seek the motto" }]);
     },
   },
 ];
 
 // The programs none of whose screens is compiled yet are built too, so that what is left is counted whole.
-const others = ["examples/bistro/bistro.sky", "examples/notes/notes.sky", "examples/stock/stock.sky"];
+const others = ["examples/bistro/bistro.sky", "examples/notes/notes.sky"];
 
 // The screens the compiler does not take yet, which are the window's of today. Each goes from this list as the
 // compiler takes what it holds (docs/design/compiled.md, "The screens").
-const left = ["bistro Home", "notes Page", "rooms Rooms", "stock Page"];
+const left = ["bistro Home", "notes Page", "rooms Rooms"];
 
 // The server of each program this script started, by its address: the operator of a program is its own command, run
 // on the folder the server runs in.
@@ -263,7 +295,8 @@ function built(file: string): Built {
   const made = spawnSync(program!, [...before, "build", basename(file), "--host"], { cwd: dir, encoding: "utf8" });
   if (made.status !== 0) throw new Error(`skelpy build ${file} failed: ${made.stdout}${made.stderr}`);
   const screens = readdirSync(join(dir, "dist", "screens"));
-  const named = (ending: string) => screens.filter((name) => name.endsWith(ending)).map((name) => name.slice(0, -ending.length));
+  // What a screen gives the engine, `Home.e.js`, is beside the screen.
+  const named = (ending: string) => screens.filter((name) => name.endsWith(ending) && !name.endsWith(".e.js")).map((name) => name.slice(0, -ending.length));
   const apart = join(dir, "dist", "apart");
   mkdirSync(apart);
   const wrote = spawnSync(tool, ["screens", join(dir, basename(file)), apart, "/sources"], { encoding: "utf8" });
@@ -315,13 +348,37 @@ const done = (app, hand) => {
 const holds = (front, screens, to) => {
   let w = null
   let shown = ''
+  let stops = []
+  // What the window waited for last, which came.
+  let came = null
+  const opened = () => {
+    came = null
+    w = front.open(document.getElementById('app'), {}, document.getElementById('skelpy-says'))
+    const { x } = w
+    w.x = (stop) => {
+      x(stop)
+      // What waits for the engine is drawn once that came, or stops then.
+      if (!stop.halts?.call) stops.push(stop)
+    }
+  }
+  // The engine came, where the screen asked for it. A part that read a value which waited for it was drawn again once
+  // that value was there, and did not stop.
+  const answered = async () => {
+    while (w.comes !== came) {
+      const waited = w.comes
+      await waited
+      came = waited
+      stops = stops.filter((stop) => !stop.halts)
+    }
+  }
   return {
     async given(frames) {
       const app = document.getElementById('app')
-      w ??= front.open(app, {}, document.getElementById('skelpy-says'))
+      if (!w) opened()
       for (const frame of frames) {
         if (frame[0] === '{') {
           done(app, JSON.parse(frame))
+          await answered()
           continue
         }
         const said = decode(Uint8Array.from(atob(frame), (letter) => letter.charCodeAt(0)))
@@ -334,8 +391,9 @@ const holds = (front, screens, to) => {
           for (const name in said.changed) if (said.changed[name]?.k === 'delta') throw new Error('a window that just opened was sent what changed of ' + name + ', and not it whole')
           w.take(to(said.changed))
         }
+        await answered()
       }
-      return w.stops.splice(0)
+      return stops.splice(0).map((stop) => stop.message)
     },
     gone() {
       if (w) w.close()
@@ -419,19 +477,20 @@ let mistaken: Mistake | null = null;
 // What was built of a program and the sources the drivers read, as a site of this machine. While a mistake is made,
 // the source it is made in is sent with it.
 function site(made: Built, title: string): Promise<{ server: Server; url: string }> {
-  const kinds: Record<string, string> = { ".js": "text/javascript" };
+  const kinds: Record<string, string> = { ".js": "text/javascript", ".wasm": "application/wasm" };
   const scripts: Record<string, string> = { "/driver.js": driver, "/apart.js": sourced, "/things.js": things, "/window.js": window };
   const server = createServer((request, response) => {
     const asked = new URL(request.url ?? "/", "http://localhost").pathname;
-    const from = asked.startsWith("/sources/") ? [sources, asked.slice("/sources".length)] : asked.startsWith("/apart/") ? [made.apart, asked.slice("/apart".length)] : [made.dist, asked];
+    // The engine is no source: what asks it there is given the one beside what was built.
+    const from = asked === "/sources/engine.wasm" ? [made.dist, "/engine.wasm"] : asked.startsWith("/sources/") ? [sources, asked.slice("/sources".length)] : asked.startsWith("/apart/") ? [made.apart, asked.slice("/apart".length)] : [made.dist, asked];
     const path = normalize(join(from[0]!, from[1]!));
     if (scripts[asked]) {
       response.writeHead(200, { "content-type": "text/javascript" });
       response.end(scripts[asked]);
     } else if (path.startsWith(from[0]!) && kinds[extname(path)] && existsSync(path)) {
       response.writeHead(200, { "content-type": kinds[extname(path)], "cache-control": "no-store" });
-      const text = readFileSync(path, "utf8");
-      response.end(mistaken && asked === `/sources/${MISTAKEN}` ? text.replace(mistaken.from, () => mistaken!.to) : text);
+      const held = readFileSync(path);
+      response.end(mistaken && asked === `/sources/${MISTAKEN}` ? held.toString("utf8").replace(mistaken.from, () => mistaken!.to) : held);
     } else {
       response.writeHead(200, { "content-type": "text/html" });
       response.end(`<!doctype html><title>${title}</title><div id="app"></div><p id="skelpy-says" role="alert"></p>`);
@@ -613,6 +672,8 @@ async function held(browser: Browser, program: Program): Promise<Held> {
     // What was written for a browser of this program: the modules `skelpy build` wrote, and the module of the page
     // as its built server sends it.
     written.set(`${name}/front.js`, readFileSync(join(made.dist, "front.js"), "utf8"));
+    const asks = join(made.dist, "engine.js");
+    if (existsSync(asks)) written.set(`${name}/engine.js`, readFileSync(asks, "utf8"));
     for (const screen of made.compiled) written.set(`${name}/screens/${screen}.js`, readFileSync(join(made.dist, "screens", `${screen}.js`), "utf8"));
     const served = (await (await fetch(dev.url)).text()).match(/<script type="module" src="([^"]+)"/)?.[1];
     if (served) written.set(`${name}/served/front.js`, await (await fetch(new URL(served, dev.url))).text());

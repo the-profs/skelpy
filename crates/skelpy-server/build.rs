@@ -3,7 +3,8 @@
 //! address with the hash of its bytes, so a browser keeps it as long as they are the same, and the script, which names
 //! the module, changes its address when the module does. Each is compressed here once, with Brotli and with gzip, so a
 //! server sends it as small as a browser reads it and spends nothing on it as it serves. The time zones, which a window
-//! has only when its program reads one, are served beside them in the same way.
+//! has only when its program reads one, are served beside them in the same way, and so is the engine, which the page of
+//! compiled screens fetches when one asks it an expression: `skelpy-front` builds it (`crates/skelpy-front/build.rs`).
 //!
 //! The window is built by a cargo of its own, for `wasm32-unknown-unknown`, optimized whatever this build is, in a
 //! folder of the target of its own, so it never waits for the lock of the build that runs this. It is optimized for
@@ -30,6 +31,10 @@ fn main() {
     let zones = std::fs::read(root.join("crates/skelpy-core/data/offsets.txt")).expect("the offsets of the time zones");
     let hash = |bytes: &[u8]| hex(&sha2::Sha256::digest(bytes)[..6]);
     let address = format!("/runtime.{}.wasm", hash(&module));
+    let engine =
+        PathBuf::from(std::env::var("DEP_SKELPY_ENGINE_MODULE").expect("skelpy-front says where the engine is"));
+    println!("cargo::rerun-if-changed={}", engine.display());
+    let engine = std::fs::read(&engine).unwrap_or_else(|err| panic!("{}: {err}", engine.display()));
     println!("cargo::rustc-env=SKELPY_RUNTIME_ZONES=/zones.{}.txt", hash(&zones));
     let js = std::fs::read_to_string(root.join("crates/skelpy-web/js/runtime.js")).expect("the runtime's JavaScript");
     assert!(js.contains("__SKELPY_MODULE__"), "runtime.js says where its module is with __SKELPY_MODULE__");
@@ -38,9 +43,12 @@ fn main() {
     write_all(&out.join("runtime.wasm"), &module);
     write_all(&out.join("runtime.js"), js.as_bytes());
     write_all(&out.join("zones.txt"), &zones);
-    for (name, bytes) in
-        [("runtime.wasm", module.as_slice()), ("runtime.js", js.as_bytes()), ("zones.txt", zones.as_slice())]
-    {
+    for (name, bytes) in [
+        ("runtime.wasm", module.as_slice()),
+        ("runtime.js", js.as_bytes()),
+        ("zones.txt", zones.as_slice()),
+        ("engine.wasm", engine.as_slice()),
+    ] {
         write_all(&out.join(format!("{name}.br")), &brotli(bytes));
         write_all(&out.join(format!("{name}.gz")), &gzip(bytes));
     }
