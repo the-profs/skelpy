@@ -861,7 +861,9 @@ const things: Thing[] = [
   [
     "a call whose message is more than the server reads fails in the page",
     async (browser) => {
-      const win = await window(browser, "/");
+      // The time of the page stands still, so the sentences are not there yet however long the browser takes to
+      // write sixty thousand letters: the page asks for them, and says the sentence and not its word.
+      const win = await window(browser, "/", { clock: true });
       await win.page.getByLabel("Kite").fill("x".repeat(60_000));
       await until(() => false, 100);
       await win.page.getByRole("button", { name: "Shout" }).click();

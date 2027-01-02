@@ -117,7 +117,7 @@ export const mistakes = [
   { what: 'each call typed into an input is named anew', from: 'if (input && !typed.has(input)) typed.set(', to: 'if (input) typed.set(', said: TYPED },
   { what: 'the first input is the one before the first', from: '`input-${++inputs}`', to: '`input-${inputs++}`', said: TYPED },
   { what: 'a call typed into an input is named by none', from: 'input ? typed.get(input) : undefined)', to: 'undefined)', said: TYPED },
-  { what: 'a call whose message is more than the server reads is waited for', from: "      if (!call) return sentences().then(() => ({ failed: 'unavailable' }))\n", to: '', said: TOOLARGE },
+  { what: 'a call whose message is more than the server reads is kept as one on its way, which fails it by its word', from: "      if (!call) return sentences().then(() => ({ failed: 'unavailable' }))\n", to: '', said: TOOLARGE },
   { what: 'a call is answered to no one', from: 'if (call) answers.get(call)?.(answer)', to: 'if (call) answers.get(call)', said: REFUSAL },
   { what: 'a call is sent to a socket that is not open', from: 'if (socket) socket.send(bytes)', to: 'socket.send(bytes)', said: LOSTCALL },
   { what: 'where the window goes is said with the next thing it says', from: '      s.go(name, args, within)\n      flush()', to: '      s.go(name, args, within)', said: ATONCE },
