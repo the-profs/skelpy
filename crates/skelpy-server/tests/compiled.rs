@@ -315,7 +315,7 @@ fn a_window_is_told_the_version_of_the_module_of_its_screen_and_the_page_asks_fo
     assert!(head.contains("cache-control: public, max-age=31536000, immutable"), "{head}");
     let module = String::from_utf8(module).expect("text");
     assert!(module.starts_with("import{") && module.contains(&format!("}}from\"{front}\"\n")), "{module}");
-    assert!(module.contains("export const draw="), "{module}");
+    assert!(module.contains("export let draw="), "{module}");
     let (_, head, packed) = get(port, &at, "br");
     assert!(head.contains("content-encoding: br"), "{head}");
     assert_eq!(unbrotli(&packed), module.as_bytes());
@@ -547,7 +547,7 @@ fn a_program_with_a_screen_that_is_not_compiled_is_served_the_window_of_today_wh
 #[test]
 fn the_compiled_page_is_no_larger_than_it_was_made() {
     const PAGE_MOST: usize = 470;
-    const FRONT_MOST: usize = 9_880;
+    const FRONT_MOST: usize = 10_030;
     const SCREEN_MOST: usize = 370;
     let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
     let html = text(port, "/");

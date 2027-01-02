@@ -188,77 +188,84 @@ const longest = (had) => {
   return stay
 }
 
-// An `s-for`: each row a block, kept by its key while the list holds a row of that key. A row that is the row it was
-// is drawn again only when something it reads changed (`inside`), one whose value is another is drawn with it, one
-// that is new is made, and only the rows out of their order are moved. Two rows of one key are two rows.
+// What a list holds from `at` to `to` is `mid` from then on.
+const mend = (all, at, to, mid) => all.slice(0, at).concat(mid, all.slice(to))
+
+// An `s-for`: each row a block, kept by its key while the list holds a row of that key. The rows at the start of a
+// list that are the rows they were stand where they stood, and with keys those at its end do: none of them is read,
+// and a key is worked out of the rows between them alone, so a row that changes, comes, or goes costs what it is and
+// not what the list is. A row that is the row it was is drawn again only when something it reads changed (`inside`),
+// one whose value is another is drawn with it, one that is new is made, and only the rows out of their order are
+// moved. Two rows of one key are two rows. Without keys a row is its place.
 export const each = (parent, before, make, key, inside) => {
   let blocks = []
   let keyed = []
-  let held = new Map()
-  let rows = null
+  let rows = []
   return (list, d) => {
     if (!Array.isArray(list)) return
     if (list === rows) {
       if (d & inside) for (const block of blocks) block.p(d, block.v)
       return
     }
-    // The keys first, so a key that stops leaves the rows as they are.
     const count = list.length
-    const next = new Array(count)
-    if (key) {
-      const seen = new Map()
-      for (let at = 0; at < count; at++) {
-        let k = key(list[at])
-        const times = seen.get(k) || 0
-        seen.set(k, times + 1)
-        if (times > 0) k = `${typeof k}\u0002${k}\u0002${times}`
-        next[at] = k
-      }
-    } else for (let at = 0; at < count; at++) next[at] = at
-    rows = list
-    const into = parent || before.parentNode
-    const drawn = new Array(count)
-    const had = new Array(count)
-    const now = new Map()
+    const old = blocks.length
+    const both = Math.min(count, old)
+    let head = 0
+    while (head < both && list[head] === rows[head]) head++
+    let tail = 0
+    if (key) while (tail < both - head && list[count - 1 - tail] === rows[old - 1 - tail]) tail++
+    const from = old - tail
+    const size = count - tail - head
+    // The keys first, so a key that stops leaves the rows as they are.
+    const next = new Array(size)
+    for (let at = 0; at < size; at++) next[at] = key ? key(list[head + at]) : head + at
+    // Where the rows of each key were, of those that do not stand, in their order: two rows of one key are two rows.
+    const held = new Map()
+    for (let at = head; at < from; at++) {
+      const stood = held.get(keyed[at])
+      if (stood) stood.push(at)
+      else held.set(keyed[at], [at])
+    }
+    if (d & inside) for (let at = 0; at < old; at++) if (at < head || at >= from) blocks[at].p(d, blocks[at].v)
+    const drawn = new Array(size)
+    const had = new Array(size)
     let moved = false
     let last = -1
-    for (let at = 0; at < count; at++) {
-      const k = next[at]
-      const row = list[at]
-      // The row the list had at this place, when it is of this key, is found without looking for it.
-      let was = keyed[at] === k ? at : held.get(k)
-      if (was === undefined || blocks[was] === null) was = -1
-      had[at] = was
-      if (was < 0) {
+    for (let at = 0; at < size; at++) {
+      const row = list[head + at]
+      const was = held.get(next[at])?.shift()
+      if (was === undefined) {
         const block = make(row)
         block.v = row
         drawn[at] = block
+        had[at] = -1
         moved = true
       } else {
         const block = blocks[was]
-        blocks[was] = null
         if (block.v !== row) block.p(d | 1, (block.v = row))
         else if (d & inside) block.p(d, row)
         drawn[at] = block
+        had[at] = was
         if (was < last) moved = true
         last = was
       }
-      now.set(k, at)
     }
-    for (const block of blocks) if (block !== null) drop(block)
+    for (const stood of held.values()) for (const at of stood) drop(blocks[at])
     if (moved) {
+      const into = parent || before.parentNode
       const stay = longest(had)
-      let after = before
-      for (let at = count - 1; at >= 0; at--) {
+      // The rows that stand at the end are after every other.
+      let after = tail > 0 ? blocks[from].a : before
+      for (let at = size - 1; at >= 0; at--) {
         const block = drawn[at]
         if (had[at] < 0) put(into, block, after)
         else if (!stay.has(at)) move(into, block, after)
         after = block.a
       }
     }
-    blocks = drawn
-    keyed = next
-    held = now
+    blocks = mend(blocks, head, from, drawn)
+    keyed = mend(keyed, head, from, next)
+    rows = list
   }
 }
 

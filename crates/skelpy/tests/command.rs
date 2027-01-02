@@ -428,7 +428,7 @@ fn build_writes_each_screen_it_compiles_as_a_module_beside_what_the_modules_are_
     let _ = server.wait();
     assert!(page.contains("<script type=\"module\" src=\"/front.") && !page.contains("runtime."), "{page}");
     let screen = std::fs::read_to_string(dir.join("dist/screens/Page.js")).expect("the screen as a module");
-    assert!(screen.contains("from\"../front.js\"") && screen.contains("export const draw="), "{screen}");
+    assert!(screen.contains("from\"../front.js\"") && screen.contains("export let draw="), "{screen}");
     let common = std::fs::read_to_string(dir.join("dist/front.js")).expect("what the module is drawn with");
     assert!(!common.contains("import") && common.contains("open"), "{common}");
     assert!(dir.join("dist/screens/Page.bin").exists(), "the screen as the window of today reads it");

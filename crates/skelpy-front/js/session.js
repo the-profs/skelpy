@@ -63,14 +63,88 @@ const keyText = (v) => {
   return v instanceof Id ? `#${v.hex}` : `x${hex(encode(v))}`
 }
 
-// The rows a window holds after a delta of them, each row held read once (value/delta.rs, `apply_whole`): nothing
-// when the delta is not of what is held, as it drops or places a row that is not there.
+// A delta that changes no more than one row in so many is taken row by row (value/delta.rs, `FEW`), up to so many
+// rows: each is looked for where it is among the others, which for more of them is more than reading every row.
+const FEW = 16
+const MOST = 64
+// Of a list such a delta was taken into, the row of each key, by the text of the key: the list the delta leaves
+// keeps it, so the next delta finds its rows as that one did. None of a list where a key comes twice.
+const indexes = new WeakMap()
+const indexed = (held) => {
+  let index = indexes.get(held)
+  if (index === undefined) {
+    index = new Map()
+    for (const row of held) index.set(keyText(answersTo(row)), row)
+    if (index.size !== held.length) index = null
+    indexes.set(held, index)
+  }
+  return index
+}
+// Rows with the row of each key of `moved` at the index `at` says for it, the first said of a place and of a row,
+// and the other rows in the places left, in the order they have. `find` says where the row of a key is. Nothing
+// when a key has no row or an index is none of the rows'.
+const placedAt = (rows, find, moved, at) => {
+  const slots = new Array(rows.length)
+  const placed = new Array(rows.length).fill(false)
+  for (let nth = 0; nth < moved.length && nth < at.length; nth++) {
+    const row = find(keyText(moved[nth]))
+    const slot = at[nth]
+    if (row === undefined || typeof slot !== 'number' || slot < 0 || slot >= rows.length) return undefined
+    if (slots[slot] === undefined && !placed[row]) {
+      slots[slot] = [rows[row]]
+      placed[row] = true
+    }
+  }
+  const after = []
+  for (let slot = 0, next = 0; slot < slots.length; slot++) {
+    if (slots[slot] === undefined) {
+      while (placed[next]) next++
+      after.push(rows[next++])
+    } else after.push(slots[slot][0])
+  }
+  return after
+}
+
+// The rows a window holds after a delta of a few of them, at the cost of the rows of the delta and not of the rows
+// held (value/delta.rs, `apply_few`): each is found by its key, and where it is among the others by the browser.
+const fewAfter = (held, index, gone, upsert, moved, at) => {
+  const rows = held.slice()
+  // A key said twice drops its row once.
+  for (const key of new Set(gone.map(keyText))) {
+    if (!index.has(key)) return undefined
+    rows.splice(rows.indexOf(index.get(key)), 1)
+    index.delete(key)
+  }
+  for (const row of upsert) {
+    const key = keyText(answersTo(row))
+    if (index.has(key)) rows[rows.indexOf(index.get(key))] = row
+    else rows.push(row)
+    index.set(key, row)
+  }
+  if (moved === undefined) return rows
+  return placedAt(rows, (key) => (index.has(key) ? rows.indexOf(index.get(key)) : undefined), itemsOf(moved), at)
+}
+
+// The rows a window holds after a delta of them (value/delta.rs, `apply_delta`): nothing when the delta is not of
+// what is held, as it drops or places a row that is not there. One of a few rows of a long list costs those rows;
+// any other reads each row held once (`apply_whole`).
 const rowsAfter = (held, delta) => {
   const gone = itemsOf(delta.drop)
   const upsert = itemsOf(delta.upsert)
   const order = delta.order
   const moved = delta.place
   if (upsert.length === 0 && gone.length === 0 && order === undefined && moved === undefined) return held
+  const few = gone.length + upsert.length + itemsOf(moved).length
+  if (order === undefined && few <= MOST && few * FEW <= held.length) {
+    const index = indexed(held)
+    if (index) {
+      // The index goes with the rows the delta leaves: the rows held are no more what it is of.
+      indexes.delete(held)
+      const rows = fewAfter(held, index, gone, upsert, moved, itemsOf(delta.at))
+      if (rows) indexes.set(rows, index)
+      return rows
+    }
+  }
   // Each key dropped, and whether a row answered to it.
   const dropped = new Map(gone.map((key) => [keyText(key), false]))
   const texts = []
@@ -104,31 +178,7 @@ const rowsAfter = (held, delta) => {
     const ranked = texts.map((key, at) => [rank.has(key) ? rank.get(key) : Infinity, at])
     return ranked.sort((a, b) => (a[0] === b[0] ? a[1] - b[1] : a[0] - b[0])).map(([, at]) => rows[at])
   }
-  if (moved !== undefined) {
-    const keysPlaced = itemsOf(moved)
-    const at = itemsOf(delta.at)
-    const slots = new Array(rows.length)
-    const placed = new Array(rows.length).fill(false)
-    for (let nth = 0; nth < keysPlaced.length && nth < at.length; nth++) {
-      const row = index.get(keyText(keysPlaced[nth]))
-      const slot = at[nth]
-      if (row === undefined || typeof slot !== 'number' || slot < 0 || slot >= rows.length) return undefined
-      if (slots[slot] === undefined && !placed[row]) {
-        slots[slot] = [rows[row]]
-        placed[row] = true
-      }
-    }
-    // The other rows fill the places left, in the order they have.
-    const after = []
-    for (let slot = 0, next = 0; slot < slots.length; slot++) {
-      if (slots[slot] === undefined) {
-        while (placed[next]) next++
-        after.push(rows[next++])
-      } else after.push(slots[slot][0])
-    }
-    return after
-  }
-  return rows
+  return moved === undefined ? rows : placedAt(rows, (key) => index.get(key), itemsOf(moved), itemsOf(delta.at))
 }
 
 // Where a kind of key goes among the others (value/key.rs, `rank`): none for a value that is no key.

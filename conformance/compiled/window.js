@@ -179,6 +179,96 @@ const things = [
     },
   ],
   [
+    'the rows at the start and at the end of a list that are the rows they were stand, and no key is asked of them',
+    (front) => {
+      const asked = []
+      const list = listed(front, 0, (one) => (asked.push(one.name), front.K(one.id)))
+      const rows = named('abcdefg')
+      list.rows(rows, -1)
+      const nodes = [...list.parent.children]
+      const drawn = (next, names, keys, made, what) => {
+        asked.length = 0
+        list.told.length = 0
+        list.rows(next, 2)
+        check(list.names() === names, `${what}: the rows are ${list.names()}`)
+        check(asked.join() === keys, `${what}: a key was asked of ${asked.join() || 'no row'}`)
+        check(list.made.length === made && list.moved() === 0, `${what}: a row that stands was made or moved`)
+        return next
+      }
+      // A row whose value is another, where it stood.
+      let next = [...rows]
+      next[3] = row('d', 'D')
+      drawn(next, 'a b c D e f g', 'D', 7, 'a row changed')
+      check(list.told.join() === '3', `a row changed: the rows were told ${list.told.join()}`)
+      check([...list.parent.children].every((el, at) => el === nodes[at]), 'a row changed: an element is another')
+      // One that comes among them, one that goes, and two that take the place of each other.
+      next = drawn([...next.slice(0, 2), row('x'), ...next.slice(2)], 'a b x c D e f g', 'x', 8, 'a row came')
+      next = drawn(next.filter((one) => one.id !== 'e'), 'a b x c D f g', '', 8, 'a row went')
+      check(nodes[4].parentNode === null, 'a row went: its element is on the page')
+      const turned = [...next]
+      turned[3] = next[4]
+      turned[4] = next[3]
+      asked.length = 0
+      list.rows(turned, 2)
+      check(list.names() === 'a b x D c f g' && list.moved() === 1, `two rows turned: the rows are ${list.names()}`)
+      check(asked.join() === 'D,c' && list.made.length === 8, `two rows turned: a key was asked of ${asked.join()}`)
+      // What the list holds then is what the next change is of: the row at the end, the first, and one between.
+      for (const [at, names] of [[6, 'a b x D c f G'], [0, 'A b x D c f G'], [3, 'A b x D3 c f G']]) {
+        next = [...(at === 6 ? turned : next)]
+        next[at] = row(next[at].id, names.split(' ')[at])
+        asked.length = 0
+        list.told.length = 0
+        list.rows(next, 2)
+        check(list.names() === names && list.moved() === 1, `after these: the rows are ${list.names()}`)
+        check(asked.join() === names.split(' ')[at], `after these: a key was asked of ${asked.join()}`)
+        check(list.told.join() === '3' && list.made.length === 8, 'after these: a row that stands was drawn or made')
+      }
+    },
+  ],
+  [
+    'the rows that stand are told what changed outside them when they read that, as those moved are',
+    (front) => {
+      const list = listed(front, 4)
+      const rows = named('abc')
+      list.rows(rows, -1)
+      const told = (next, d) => {
+        list.told.length = 0
+        list.rows(next, d)
+        return list.told.sort().join()
+      }
+      const first = [row('a', 'A'), rows[1], rows[2]]
+      check(told(first, 2) === '3', `rows that read nothing of a change were told ${list.told.join()}`)
+      const last = [first[0], first[1], row('c', 'C')]
+      check(told(last, 4) === '4,4,5', `the rows before one that changed were told ${list.told.join()}`)
+      const again = [row('a'), last[1], last[2]]
+      check(told(again, 4) === '4,4,5', `the rows after one that changed were told ${list.told.join()}`)
+      check(told([again[2], again[1], again[0]], 4) === '4,4,4', `rows in another order were told ${list.told.join()}`)
+      check(list.names() === 'C b a' && list.made.length === 3, `the rows are ${list.names()}`)
+    },
+  ],
+  [
+    'the rows of a list without keys are kept by their places',
+    (front) => {
+      const list = listed(front, 0, null)
+      const rows = named('abc')
+      list.rows(rows, -1)
+      const nodes = [...list.parent.children]
+      const next = [rows[0], rows[1], row('c', 'C')]
+      list.rows(next, 2)
+      check(list.names() === 'a b C' && list.told.join() === '3', `a row changed: the rows are ${list.names()}`)
+      check(list.made.length === 3, 'a row changed: a row that was kept was made again')
+      // The rows after the first are the rows they were, and each is drawn at the place before its own.
+      list.told.length = 0
+      list.rows([next[1], next[2]], 2)
+      check(list.names() === 'b C' && list.told.join() === '3,3', `the first went: the rows are ${list.names()}`)
+      const now = [...list.parent.children]
+      check(now[0] === nodes[0] && now[1] === nodes[1], 'the first went: a row is not the element of its place')
+      list.rows([next[1], next[2], next[0]], 2)
+      check(list.names() === 'b C a' && list.made.length === 4, `a row came: the rows are ${list.names()}`)
+      check(list.moved() === 0, 'a row without a key was moved')
+    },
+  ],
+  [
     'a list that is no list leaves the rows as they are',
     (front) => {
       const list = listed(front)

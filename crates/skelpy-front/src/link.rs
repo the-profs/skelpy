@@ -412,7 +412,8 @@ fn written(tokens: &[Token], out: &mut String) {
 /// JavaScript without its comments and the spaces a reader needs, and the same to a browser.
 pub(crate) fn compact(source: &str) -> String {
     let mut out = String::with_capacity(source.len());
-    written(&read(source), &mut out);
+    let tokens = read(source);
+    written(&renamed(&tokens, &standing(&tokens), &BTreeMap::new()), &mut out);
     out.push('\n');
     out
 }
@@ -664,10 +665,38 @@ fn shorter<'s>(items: &[(&Item<'s>, &[Option<Stands>])]) -> BTreeMap<&'s str, St
 }
 
 // The words of an item with each name of its own as its short one; a field said by the name that holds its value is
-// said with both, the field as it is and the short name after it.
+// said with both, the field as it is and the short name after it. And what a browser reads the same in fewer letters
+// is written so: `let` for `const`, which are one to code that assigns such a name once; `!0`, `!1`, and `void 0` for
+// `true`, `false`, and `undefined` where they are values and neither a field nor a power is asked of them; and the
+// one name an arrow function takes without its brackets.
 fn renamed<'a>(tokens: &[Token<'a>], stood: &[Option<Stands>], names: &'a BTreeMap<&str, String>) -> Vec<Token<'a>> {
+    let sign =
+        |at: usize, text: &str| tokens.get(at).is_some_and(|token| token.kind == Kind::Punct && token.text == text);
+    let name = |at: usize| stood.get(at) == Some(&Some(Stands::Name));
+    // Where the brackets of an arrow function open around one name.
+    let alone = |at: usize| sign(at, "(") && name(at + 1) && sign(at + 2, ")") && sign(at + 3, "=>");
     let mut out = Vec::with_capacity(tokens.len());
-    for (token, stands) in tokens.iter().zip(stood) {
+    for (at, (token, stands)) in tokens.iter().zip(stood).enumerate() {
+        if alone(at) || at.checked_sub(2).is_some_and(alone) {
+            continue;
+        }
+        if name(at) {
+            // What is asked of such a word, a field or a power, is asked of the word itself.
+            let after = tokens[at + 1..].iter().find(|token| token.kind != Kind::Line);
+            let asked =
+                after.is_some_and(|after| after.kind == Kind::Punct && matches!(after.text, "." | "?." | "[" | "**"));
+            let brief: &[(Kind, &str)] = match token.text {
+                "const" => &[(Kind::Word, "let")],
+                "true" if !asked => &[(Kind::Punct, "!"), (Kind::Word, "0")],
+                "false" if !asked => &[(Kind::Punct, "!"), (Kind::Word, "1")],
+                "undefined" if !asked => &[(Kind::Word, "void"), (Kind::Word, "0")],
+                _ => &[],
+            };
+            if !brief.is_empty() {
+                out.extend(brief.iter().map(|(kind, text)| Token { kind: *kind, text, first: false }));
+                continue;
+            }
+        }
         let short = match stands {
             Some(Stands::Name | Stands::Both) => names.get(token.text),
             _ => None,
@@ -762,27 +791,72 @@ mod tests {
     #[test]
     fn what_is_written_is_the_words_and_where_a_statement_ends() {
         let source = "// a note\nconst a = 1 // one\nconst  b = a  +  +a\n/* more\n said */\nfunction f(x) {\n  return x\n    .y\n}\nlet c = `a ${ b + 1 } c`\n";
-        assert_eq!(compact(source), "const a=1\nconst b=a+ +a\nfunction f(x){return x.y}\nlet c=`a ${b+1} c`\n");
+        assert_eq!(compact(source), "let a=1\nlet b=a+ +a\nfunction f(x){return x.y}\nlet c=`a ${b+1} c`\n");
         assert_eq!(
             compact("const r = a / b / c\nconst p = x.replace(/\\s+\\//g, ' ')\n"),
-            "const r=a/b/c\nconst p=x.replace(/\\s+\\//g,' ')\n"
+            "let r=a/b/c\nlet p=x.replace(/\\s+\\//g,' ')\n"
         );
         assert_eq!(compact("a = b\n;[c] = d\ni++\n++j\nreturn\nx\n"), "a=b;[c]=d\ni++\n++j\nreturn\nx\n");
         assert_eq!(
             compact("const t = 'it\\'s // no note'\nconst u = \"/* nor this */\"\n"),
-            "const t='it\\'s // no note'\nconst u=\"/* nor this */\"\n"
+            "let t='it\\'s // no note'\nlet u=\"/* nor this */\"\n"
         );
         assert_eq!(
             compact("if (a) b()\nelse c()\nfor (const x of y) z(x)\n"),
-            "if(a)b()\nelse c()\nfor(const x of y)z(x)\n"
+            "if(a)b()\nelse c()\nfor(let x of y)z(x)\n"
         );
         assert_eq!(
             compact("const n = 1 .toFixed() + 1.5 + a.b\nconst f = (x) =>\n  x ? 1 : 2\n"),
-            "const n=1 .toFixed()+1.5+a.b\nconst f=(x)=>x?1:2\n"
+            "let n=1 .toFixed()+1.5+a.b\nlet f=x=>x?1:2\n"
         );
         assert_eq!(
             compact("const l = [\n  1,\n  f(\n    2,\n  ),\n]\nconst o = { a, }\nconst h = [, 1, ,]\n"),
-            "const l=[1,f(2)]\nconst o={a}\nconst h=[,1,,]\n"
+            "let l=[1,f(2)]\nlet o={a}\nlet h=[,1,,]\n"
+        );
+    }
+
+    #[test]
+    fn what_reads_the_same_in_fewer_letters_is_written_so() {
+        let source = "const on = true\n\
+             const off = false\n\
+             const none = undefined\n\
+             const held = { true: 1, false: on, undefined }\n\
+             const read = held.true + held?.undefined\n\
+             const said = true.toString() + undefined?.length + `${false}` + true[0]\n\
+             const power = true ** 2\n\
+             const one = (x) => x\n\
+             const two = (x, y) => x\n\
+             const zero = () => 1\n\
+             const open = ({ a }) => a\n\
+             const given = (x = 1) => x\n\
+             const rest = (...x) => x\n\
+             const later = async (x) => x\n\
+             const bare = (\n) => 1\n\
+             const kept = (async x => x)\n\
+             const called = one(on)\n\
+             const picked = on ? (x) => !true : (y) => void undefined\n\
+             for (const x of [off]) if (x === undefined || !x) two(x)\n";
+        assert_eq!(
+            compact(source),
+            "let on=!0\n\
+             let off=!1\n\
+             let none=void 0\n\
+             let held={true:1,false:on,undefined}\n\
+             let read=held.true+held?.undefined\n\
+             let said=true.toString()+undefined?.length+`${!1}`+true[0]\n\
+             let power=true**2\n\
+             let one=x=>x\n\
+             let two=(x,y)=>x\n\
+             let zero=()=>1\n\
+             let open=({a})=>a\n\
+             let given=(x=1)=>x\n\
+             let rest=(...x)=>x\n\
+             let later=async x=>x\n\
+             let bare=()=>1\n\
+             let kept=(async x=>x)\n\
+             let called=one(on)\n\
+             let picked=on?x=>!!0:y=>void void 0\n\
+             for(let x of[off])if(x===void 0||!x)two(x)\n"
         );
     }
 
@@ -812,12 +886,12 @@ mod tests {
         let wanted = BTreeSet::from(["d"]);
         assert_eq!(
             link(&[one, two], &wanted, Gives::Held),
-            "const a=1\nconst b=()=>a\nconst c={unused:b()}\nconst d=()=>c.unused\nexport{a,b,d}\n"
+            "let a=1\nlet b=()=>a\nlet c={unused:b()}\nlet d=()=>c.unused\nexport{a,b,d}\n"
         );
         // To a module whose importers are known it gives what they take, and holds the rest for itself.
         assert_eq!(
             link(&[one, two], &wanted, Gives::Wanted),
-            "const a=1\nconst b=()=>a\nconst c={unused:b()}\nconst d=()=>c.unused\nexport{d}\n"
+            "let a=1\nlet b=()=>a\nlet c={unused:b()}\nlet d=()=>c.unused\nexport{d}\n"
         );
     }
 
@@ -836,13 +910,13 @@ mod tests {
 ";
         assert_eq!(
             joined(source, &["first"]),
-            "const e=(b,a)=>{const c={value:b,kept:a,...b,[a]:b,run(d){return d},'said':1}\nreturn \
+            "let e=(b,a)=>{let c={value:b,kept:a,...b,[a]:b,run(d){return d},'said':1}\nreturn \
              c.value?.kept+c.run(a)}\nexport{e as first}\n"
         );
         // What stands after a colon, or in what is called, is a name, whatever is before it.
         assert_eq!(
             joined("export const pair = (left, right) => ({ a: left(right), b: right ? left : right })\n", &["pair"]),
-            "const c=(b,a)=>({a:b(a),b:a?b:a})\nexport{c as pair}\n"
+            "let c=(b,a)=>({a:b(a),b:a?b:a})\nexport{c as pair}\n"
         );
     }
 
@@ -866,7 +940,7 @@ mod tests {
 ";
         assert_eq!(
             joined(source, &["pick"]),
-            "function e(b,a){switch(b){case 1:{b=2\nconst{left:c,right:d=a}=a\nreturn c?{left:c}:{right:d}}\n\
+            "function e(b,a){switch(b){case 1:{b=2\nlet{left:c,right:d=a}=a\nreturn c?{left:c}:{right:d}}\n\
              default:{a=[]\nreturn`${b} of ${a.length}`}}}\nexport{e as pick}\n"
         );
         let source = "export const safe = (run, lost) => {
@@ -886,7 +960,7 @@ mod tests {
 ";
         assert_eq!(
             joined(source, &["safe"]),
-            "const c=(b,a)=>{try{b()}catch{a=true}finally{b=a}\nif(a){b=1}else{a=b}}\nexport{c as safe}\n"
+            "let c=(b,a)=>{try{b()}catch{a=!0}finally{b=a}\nif(a){b=1}else{a=b}}\nexport{c as safe}\n"
         );
         let source = "export const drain = (count) => {
   do {
@@ -895,7 +969,7 @@ mod tests {
   return count
 }
 ";
-        assert_eq!(joined(source, &["drain"]), "const b=(a)=>{do{a=a-1}while(a>0)\nreturn a}\nexport{b as drain}\n");
+        assert_eq!(joined(source, &["drain"]), "let b=a=>{do{a=a-1}while(a>0)\nreturn a}\nexport{b as drain}\n");
         // Braces that stand alone: after one that opens, after one that closes, and after a semicolon.
         let source = "export const nest = (count) => {
   {
@@ -910,7 +984,7 @@ mod tests {
   return count
 }
 ";
-        assert_eq!(joined(source, &["nest"]), "const b=(a)=>{{a=1}\n{a=2}\na=3;{a=4}\nreturn a}\nexport{b as nest}\n");
+        assert_eq!(joined(source, &["nest"]), "let b=a=>{{a=1}\n{a=2}\na=3;{a=4}\nreturn a}\nexport{b as nest}\n");
     }
 
     // A brace in a value of a template opens the fields of a value, and one after a text that is whole opens
@@ -928,7 +1002,7 @@ export const twice = (count) => {
 ";
         assert_eq!(
             joined(source, &["shown", "twice"]),
-            "const d=(b)=>`${{held:1}.held} of ${b}`\nconst e=(a)=>{const c=`one`\n{a=a+1}\nreturn c+a}\n\
+            "let d=b=>`${{held:1}.held} of ${b}`\nlet e=a=>{let c=`one`\n{a=a+1}\nreturn c+a}\n\
              export{d as shown,e as twice}\n"
         );
     }
@@ -954,7 +1028,7 @@ export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
         assert_eq!(
             joined(source, &["Jar", "fill"]),
             "class b extends Error{label=''\nconstructor(a){super(a)\nthis.label=a}\nopen(){return this.label}\n\
-             shut(d){return d}}\nconst e=(c)=>(c instanceof b?document.title:undefined)\nexport{b as Jar,e as fill}\n"
+             shut(d){return d}}\nlet e=c=>(c instanceof b?document.title:void 0)\nexport{b as Jar,e as fill}\n"
         );
         let source = "export const make = (name, send) => ({
   name,
@@ -969,7 +1043,7 @@ export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
 ";
         assert_eq!(
             joined(source, &["make"]),
-            "const d=(a,c)=>({name:a,location,get size(){return a.length},call(b){c({k:'call',name:a,args:b})}})\n\
+            "let d=(a,c)=>({name:a,location,get size(){return a.length},call(b){c({k:'call',name:a,args:b})}})\n\
              export{d as make}\n"
         );
     }

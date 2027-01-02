@@ -1427,6 +1427,84 @@ fn bent(draw: &mut Draw, held: &Value) -> Value {
     record(fields)
 }
 
+// So many rows, each of a key of its own, that a delta of a few of them is taken row by row: the keys of a list are
+// numbers, texts, ids, or pairs.
+fn long_rows(draw: &mut Draw) -> Vec<Value> {
+    let kind = draw.below(4);
+    let made = (0..32 + draw.below(40)).map(|at| {
+        let id = match kind {
+            0 => Value::Int(int(at)),
+            1 => text(&format!("row {at}")),
+            2 => Value::Id([byte(at); 16]),
+            _ => Value::Tuple(vec![Value::Int(int(at)), text("x")].into()),
+        };
+        row_of(id, "held")
+    });
+    made.collect()
+}
+
+// A delta of a few rows of a long list, made here: a key dropped twice, a row dropped and sent, a row sent twice,
+// rows placed from the last place to the first, a row placed twice, two rows at one place, a place at the end of
+// the rows, past it, and before the first, and a row that comes and is placed.
+fn few_bent(draw: &mut Draw, held: &Value) -> Value {
+    let rows: Vec<&Value> = held.items().iter().collect();
+    let key = |draw: &mut Draw| match rows.get(draw.below(rows.len().max(1))) {
+        Some(row) => row.field("id").filter(|id| **id != Value::None).unwrap_or(row).clone(),
+        None => Value::None,
+    };
+    let (one, other) = (key(draw), key(draw));
+    let last = int(rows.len()) - 1;
+    let placed = |keys: Vec<Value>, at: Vec<i64>| {
+        vec![("place", list(keys)), ("at", list(at.into_iter().map(Value::Int).collect()))]
+    };
+    let mut fields = vec![("k", text("delta"))];
+    fields.extend(match draw.below(9) {
+        0 => vec![("drop", list(vec![one.clone(), one]))],
+        1 => vec![("drop", list(vec![one.clone()])), ("upsert", list(vec![row_of(one, "back")]))],
+        2 => vec![("upsert", list(vec![row_of(one.clone(), "first"), row_of(one, "second")]))],
+        3 => placed(vec![one, other], vec![last, 0]),
+        4 => placed(vec![one.clone(), one], vec![1, 2]),
+        5 => placed(vec![one, other], vec![2, 2]),
+        6 => placed(vec![one], vec![[last, last + 1, -1][draw.below(3)]]),
+        7 => {
+            let new = Value::Int(1000 + int(draw.below(50)));
+            let mut fields = vec![("upsert", list(vec![row_of(new.clone(), "new")]))];
+            fields.extend(placed(vec![new], vec![int(draw.below(rows.len().max(1)))]));
+            fields
+        }
+        _ => {
+            let mut fields = vec![("drop", list(vec![one]))];
+            fields.extend(placed(vec![other], vec![0]));
+            fields
+        }
+    });
+    record(fields)
+}
+
+// Long lists of rows, each with deltas taken one after the other, each into what the one before it left the client:
+// the delta a server says of a few rows changed, and deltas no server says. A delta that is not of what is held
+// leaves the rows as they were for the next.
+fn chains(draw: &mut Draw, most: usize) -> Vec<Json> {
+    let chain = |draw: &mut Draw| {
+        let mut held = list(if draw.below(6) == 0 { many_rows(draw) } else { long_rows(draw) });
+        let first = bytes_of(&held);
+        let mut steps = Vec::new();
+        for _ in 0..4 + draw.below(8) {
+            let rows: Vec<Value> = held.items().iter().cloned().collect();
+            let delta = match draw.below(5) {
+                0 | 1 if !rows.is_empty() => row_delta(Some(&held), &list(changed(draw, &rows))),
+                2 => bent(draw, &held),
+                _ => few_bent(draw, &held),
+            };
+            let left = apply_delta(&held, &delta);
+            steps.push(json!([bytes_of(&delta), left.as_ref().map(bytes_of)]));
+            held = left.unwrap_or(held);
+        }
+        json!([first, steps])
+    };
+    (0..most).map(|_| chain(draw)).collect()
+}
+
 // Lists of rows, maps, and sets, each with a delta of it and what that leaves the client: the delta a server says
 // of one made of the other, that delta of others, and deltas no server says, of keys that are not held or said
 // twice, of places that are none, said twice, or past the rows, and of entries that are none.
@@ -1654,7 +1732,10 @@ pub(crate) fn sessions(root: &Path, scratch: &Path, seed: u32) -> Result<(Json, 
     }
     let count = windows.len();
     let deltas = deltas(&mut Draw::new(seed ^ 0x0de1_7a5e), 1200);
+    let chains = chains(&mut Draw::new(seed ^ 0x0c4a_1125), 300);
     let (pairs, sizes) = (pairs(seed ^ 0x0a11_ce55, 1500), sizes());
-    let written = json!({ "frames": frames.all, "windows": windows, "deltas": deltas, "pairs": pairs, "sizes": sizes });
+    let written = json!({
+        "frames": frames.all, "windows": windows, "deltas": deltas, "chains": chains, "pairs": pairs, "sizes": sizes
+    });
     Ok((written, count, steps))
 }

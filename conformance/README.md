@@ -278,7 +278,10 @@ write the same bytes and hold the same after every one. What is done again is of
 - **Deltas**, each with the rows, the map, or the set it leaves the client: the delta a server says of one list made of
   another, that delta of other rows, and deltas no server says, of keys that are not held, of places past the rows, of
   lists long enough to be taken row by row. A delta of a map or a set is also given to who has nothing to read one
-  with, whom it must leave nothing.
+  with, whom it must leave nothing. And deltas one after the other, each taken into the rows the one before left, as
+  a window takes them: a page keeps what it finds the rows of a long list by from one delta to the next, so a delta
+  is to leave after others what the client leaves, and the same when it is taken a second time into the same rows.
+  One check counts the rows a delta of one row reads of those it leaves as they are, which is none.
 - **Pairs of values**, with whether the two are the same value to the client, and **lengths of texts**, with whether a
   window may keep a text that long.
 

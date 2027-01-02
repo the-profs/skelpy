@@ -17,7 +17,7 @@ import { loadBrowser, reporter } from "./lib/dev.ts";
 
 type Result = { apart: string[]; windows: number; steps: number; deltas: number; pairs: number };
 type Mistake = { what: string; from: string; to: string };
-type Recorded = { frames: string[]; windows: { made?: boolean }[]; deltas: unknown[]; pairs: unknown[]; sizes: unknown[] };
+type Recorded = { frames: string[]; windows: { made?: boolean }[]; deltas: unknown[]; chains: unknown[]; pairs: unknown[]; sizes: unknown[] };
 
 const root = join(import.meta.dirname, "..");
 const report = reporter();

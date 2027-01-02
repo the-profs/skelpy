@@ -390,17 +390,17 @@ fn the_screens_of_a_program_are_built_with_one_module_of_what_they_reach() {
     let prog = program(SHELF, &[("Page.skyview", &home), ("Other.skyview", other), ("Third.skyview", third)]);
     let built = build(&prog, "../front.js");
     // Each compiled screen, by its name, imports from the one module at the address given, and is written without
-    // what only a reader needs.
+    // what only a reader needs, in the fewer letters a browser reads the same.
     assert_eq!(built.screens.iter().map(|(name, _)| name.as_str()).collect::<Vec<_>>(), ["Page", "Third"]);
     assert_eq!(
         built.screens[0].1,
         "import{N,S,T,cost}from\"../front.js\"\n\
-         const t0=T('<main><p> </p></main>')\n\
-         export const reads=[\"=count\"]\n\
-         export const params=[]\n\
-         export const starts={}\n\
-         export const draw=(w)=>{const e=w.e;let t,l0;const n1=t0.cloneNode(true),n2=n1.firstChild,n0=n2.firstChild\n\
-         const k={a:n1,b:n1,p(d){if(d&2)try{cost(8);(t=S(N(e,\"count\"))+\" jars\")!==l0&&(n0.data=l0=t)}catch(x){w.x(x)}}};\
+         let t0=T('<main><p> </p></main>')\n\
+         export let reads=[\"=count\"]\n\
+         export let params=[]\n\
+         export let starts={}\n\
+         export let draw=w=>{let e=w.e;let t,l0;let n1=t0.cloneNode(!0),n2=n1.firstChild,n0=n2.firstChild\n\
+         let k={a:n1,b:n1,p(d){if(d&2)try{cost(8);(t=S(N(e,\"count\"))+\" jars\")!==l0&&(n0.data=l0=t)}catch(x){w.x(x)}}};\
          k.p(-1);return k}\n"
     );
     assert!(

@@ -172,6 +172,50 @@ const after = ([held, delta, left]) => {
   return apart
 }
 
+// What deltas taken one after the other leave of a long list, each taken into what the one before it left, as the
+// client took it: the rows a delta of a few of them leaves find their rows for the next (session.js, `fewAfter`).
+// And each taken a second time into the rows it was taken into leaves the same, so what it kept of them to find
+// rows by went with the rows it left.
+const chained = ([held, steps]) => {
+  try {
+    let has = value(held)
+    for (const [nth, [delta, left]] of steps.entries()) {
+      const by = value(delta)
+      const next = applyDelta(has, by, entriesAfter)
+      const mine = next === undefined ? null : hex(encode(next))
+      const of = `\n  and the client ${left}\n  of ${hex(encode(has))}\n  by ${delta}`
+      if (mine !== left) return [`delta ${nth} of those taken one after the other leaves ${mine}${of}`]
+      const again = applyDelta(has, by, entriesAfter)
+      const twice = again === undefined ? null : hex(encode(again))
+      if (twice !== left) return [`delta ${nth} taken a second time into the same rows leaves ${twice}${of}`]
+      if (next !== undefined) has = next
+    }
+  } catch (stop) {
+    return [`deltas taken one after the other stopped: ${stop.message}\n  of ${held}`]
+  }
+  return []
+}
+
+// What a delta of a few rows of a long list costs: the rows of the delta, and not the rows held. Each row held says
+// when its id is read, which is how a row is found by its key: the first delta reads the rows, for what it keeps to
+// find them by, and the delta after it, taken into the rows the first left, reads none of them.
+const fewRead = () => {
+  const read = new Set()
+  const row = (id) => Object.create(null, { id: { get: () => (read.add(id), id), enumerable: true } })
+  const sent = (id, said) => Object.assign(Object.create(null), { id, said })
+  const delta = (fields) => Object.assign(Object.create(null), { k: 'delta', ...fields })
+  const first = applyDelta(Array.from({ length: 64 }, (_, id) => row(id)), delta({ upsert: [sent(5, 'again')] }))
+  read.clear()
+  const second = first && applyDelta(first, delta({ drop: [7], upsert: [sent(100, 'new')], place: [100], at: [3] }))
+  const reads = read.size
+  if (!first || !second) return ['a delta of a few rows of sixty-four is not of them']
+  // The row that came is at its place, the fourth, and the row sent before it is one place further for it.
+  if (second.length !== 64 || second[3].said !== 'new' || second[6].said !== 'again' || second[8].id !== 8) {
+    return ['two deltas of a few rows of sixty-four leave other rows than they say']
+  }
+  return reads === 0 ? [] : [`a delta of a few rows of sixty-four reads ${reads} of the rows it was left`]
+}
+
 // Whether two values are the same value, as the client says of them.
 const alike = ([a, b, same]) => {
   if (equal(value(a), value(b)) === same) return []
@@ -187,7 +231,7 @@ const keeps = ([many, may]) => {
 }
 
 // Each thing that is apart from the client's, and how many were held to it: all of them, or until `enough` are apart.
-export const sessions = ({ frames, windows, deltas, pairs, sizes }, enough = Infinity) => {
+export const sessions = ({ frames, windows, deltas, chains, pairs, sizes }, enough = Infinity) => {
   const apart = []
   const messages = frames.map(unhex)
   const held = (things, one) => {
@@ -198,8 +242,11 @@ export const sessions = ({ frames, windows, deltas, pairs, sizes }, enough = Inf
   }
   held(windows, (window) => again(window, messages))
   held(deltas, after)
+  held(chains, chained)
+  held([0], fewRead)
   held(pairs, alike)
   held(sizes, keeps)
   const steps = windows.reduce((sum, window) => sum + window.steps.length, 0)
-  return { apart, windows: windows.length, steps, deltas: deltas.length, pairs: pairs.length }
+  const taken = deltas.length + chains.reduce((sum, [, each]) => sum + each.length, 0)
+  return { apart, windows: windows.length, steps, deltas: taken, pairs: pairs.length }
 }
