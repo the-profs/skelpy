@@ -55,24 +55,13 @@ fn list_of<'v>(value: &'v Value, name: &str) -> Option<&'v List> {
     }
 }
 
-/// A value as a page shows it, written after `out`: a text as it is, none and what was forgotten as nothing, and
-/// `some` as what it holds.
-pub fn write_shown(out: &mut String, value: &Value) {
-    match value {
-        Value::Text(text) => out.push_str(text),
-        Value::None | Value::Forgotten => {}
-        Value::Some(inner) => write_shown(out, inner),
-        other => out.push_str(&other.show()),
-    }
-}
-
 /// What a control shows of the value it is bound to, written after `out`, as a person types one: an amount without its
 /// currency, `12.50`, which the page says beside it.
 pub fn write_controlled(out: &mut String, value: &Value) {
     match value {
         Value::Some(inner) => write_controlled(out, inner),
         Value::Money { amount, currency } => out.push_str(&currency.write(*amount)),
-        other => write_shown(out, other),
+        other => other.write_shown(out),
     }
 }
 
@@ -1128,7 +1117,7 @@ impl Window {
                 }
                 Value::Bool(true) => return true,
                 Value::Bool(false) | Value::None => return false,
-                other => write_shown(out, &other),
+                other => other.write_shown(out),
             }
         } else {
             self.write_parts(out, parts);
@@ -1143,7 +1132,7 @@ impl Window {
                 out.push_str(text_of(part, "s"));
             } else {
                 let value = part.field("e").map_or(Value::None, |expr| self.value(expr));
-                write_shown(out, &value);
+                value.write_shown(out);
             }
         }
     }

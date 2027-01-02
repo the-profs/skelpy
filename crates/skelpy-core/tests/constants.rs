@@ -3,7 +3,7 @@
 
 use skelpy_core::check::compile::compile;
 use skelpy_core::check::program::Program;
-use skelpy_core::eval::code::Code;
+use skelpy_core::eval::code::{Code, Kinds};
 use skelpy_core::eval::constants::{Alone, Constants};
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{Hooks, NoNames, Stop};
@@ -187,7 +187,7 @@ fn the_pures_a_window_is_sent_have_their_constants() {
     let sent = pures
         .iter()
         .map(|pure| (pure.name.as_str(), pure.params.iter().map(|p| p.name.as_str()).collect(), &pure.body));
-    let code = Code::of_pures(sent, std::collections::HashSet::new());
+    let code = Code::of_pures(sent, &Kinds::default());
     assert!(matches!(code.alone().get("primes"), Some(Alone::Gives(_))));
     assert_eq!(counted(&code, "first", &[10]), (Ok(Value::Int(129)), 10));
 }

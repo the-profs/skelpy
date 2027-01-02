@@ -1,0 +1,25 @@
+[package]
+name = "skelpy-engine"
+description = "The evaluator as a module of WebAssembly: what a compiled screen asks for the value of an expression its own code does not compute."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lib]
+# A module of WebAssembly a page loads, and a library what is built for a machine reads.
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+skelpy-core.workspace = true
+
+[lints.rust]
+# As the workspace's, but that the page reaches the engine through functions named for it, and the engine the page
+# through one that is not Rust's, which Rust counts unsafe: the one module of them allows it, and nothing else does.
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

@@ -188,7 +188,7 @@ const programs: Program[] = [
       await sees(actor, "6 left");
       // A lid is lifted in a row of the flow and in one of a list the view writes, which is then turned over: the
       // lid stays with its word. What is sought is named, and then typed.
-      await told("six jars were put on it", [{ press: "lid of Plum" }, { press: "lid of plum" }, { press: "upside" }, { press: "name it" }, { type: ["Find", "a <jar> & its lid"] }, { press: "lid of Plum" }]);
+      await told("six jars were put on it", [{ press: "lid of Plum" }, { press: "lid of plum" }, { press: "best jam" }, { press: "upside" }, { press: "name it" }, { type: ["Find", "a <jar> & its lid"] }, { press: "lid of Plum" }]);
       await press(actor, "turn");
       await first("Onion");
       await told("the shelf is read from its other end");

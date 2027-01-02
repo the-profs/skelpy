@@ -406,3 +406,75 @@ fn a_tag_that_holds_values_is_read_under_the_name_its_enum_has_now() {
     let Outcome::Done(found) = world.call("found", "anna", vec![id, Value::Int(5)], None) else { panic!("it is done") };
     assert_eq!(found.show(), "(1, true)");
 }
+
+const CRATES: &str = "record Crate {\n  size: Int\n  weight: Int\n}\n\nmigrate Crate 1 -> 2 (size: Int) { Crate { size: size, weight: 0 } }\n\nrecord Pallet {\n  top: Crate\n  rest: List[Crate]\n}\n\nshared last = Crate { size: 0, weight: 1 }\n\nshared stacked = Pallet { top: Crate { size: 0, weight: 1 }, rest: [] }\n\neffect keep(crate: Crate) {\n  allow anyone\n  last <- crate\n}\n\neffect stack(pallet: Pallet) {\n  allow anyone\n  stacked <- pallet\n}\n";
+
+// A crate as a window sends it, which says what it likes of its record: another version, or none and no name.
+fn crate_sent(size: i64, weight: i64, says: Option<i64>) -> Value {
+    let fields = vec![("weight".into(), Value::Int(weight)), ("size".into(), Value::Int(size))];
+    Value::Rec(skelpy_core::value::Rec::new(fields, says.map(|version| ("Crate".into(), version))))
+}
+
+// The name and the version a record says, and its weight.
+fn crate_held(value: &Value) -> (Option<(String, i64)>, Option<Value>) {
+    let Value::Rec(record) = value else { panic!("{} is no record", value.show()) };
+    (record.ty().clone().map(|(name, version)| (name.to_string(), version)), record.get("weight").cloned())
+}
+
+// A window is not the server: a record it sends says whatever version it likes, and a window that was never told the
+// versions says the first. Kept as it was sent, the log would hold a row of the record as it is now that says it is
+// one of before the change, and the step would be applied to it again when the log is next opened: here, its weight
+// lost. The server makes what it is sent the program's own before anything reads it.
+#[test]
+fn a_record_a_window_sends_is_kept_at_the_version_the_program_says() {
+    let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("migrate-sent");
+    let _ = std::fs::remove_dir_all(&base);
+    std::fs::create_dir_all(&base).expect("a folder");
+    let path = base.join("app.sky.log");
+    let prog = compiled(CRATES);
+    let now = Some(("Crate".to_string(), 2));
+    let mut world = World::open(&prog, &path, Ids::Seeded(3)).expect("made");
+    world.logs.echo = false;
+    world.session("anna", None);
+    // The version before, the one of now, one that never was, and none.
+    for (weight, says) in [(5, Some(1)), (6, Some(2)), (7, Some(9)), (8, None)] {
+        assert!(world.call("keep", "anna", vec![crate_sent(4, weight, says)], None).ok(), "{says:?}");
+        let last = world.read("last").expect("a crate");
+        assert_eq!(crate_held(last), (now.clone(), Some(Value::Int(weight))), "sent saying {says:?}");
+        // It is the record the program itself makes: the same fields in the same order, of the same kind.
+        assert_eq!(
+            *last,
+            Value::Rec(skelpy_core::value::Rec::sorted_as(
+                vec![("size".into(), Value::Int(4)), ("weight".into(), Value::Int(weight))],
+                Some(("Crate".into(), 2)),
+            ))
+        );
+    }
+    // And so is each record inside what it sends, however far in.
+    let pallet = Value::Rec(skelpy_core::value::Rec::new(
+        vec![
+            ("top".into(), crate_sent(1, 11, Some(1))),
+            ("rest".into(), Value::List(vec![crate_sent(2, 12, None), crate_sent(3, 13, Some(2))].into())),
+        ],
+        Some(("Pallet".into(), 1)),
+    ));
+    assert!(world.call("stack", "anna", vec![pallet], None).ok());
+    let held = |world: &World| {
+        let stacked = world.read("stacked").expect("a pallet").clone();
+        let top = crate_held(stacked.field("top").expect("a top"));
+        let rest: Vec<_> = stacked.field("rest").expect("the rest").items().iter().map(crate_held).collect();
+        (top, rest)
+    };
+    let stacked = (
+        (now.clone(), Some(Value::Int(11))),
+        vec![(now.clone(), Some(Value::Int(12))), (now.clone(), Some(Value::Int(13)))],
+    );
+    assert_eq!(held(&world), stacked);
+    // The log opened again holds what was kept: no step is applied to a row of now.
+    drop(world);
+    let again = World::open(&prog, &path, Ids::Seeded(3)).expect("the log opens again");
+    assert_eq!(crate_held(again.read("last").expect("a crate")), (now, Some(Value::Int(8))));
+    assert_eq!(held(&again), stacked);
+    drop(again);
+    let _ = std::fs::remove_dir_all(&base);
+}

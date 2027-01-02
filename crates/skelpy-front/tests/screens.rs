@@ -26,7 +26,8 @@ fn page(setup: &str, template: &str) -> String {
 }
 
 // A shelf of jars: two values every window has, the rows of a flow, and an effect.
-const SHELF: &str = "export record Jar { id: Id, label: Text, open: Bool, link: Text, note: Option[Text] }
+const SHELF: &str = "export enum Kind { Jam Honey }
+export record Jar { id: Id, label: Text, open: Bool, link: Text, note: Option[Text] }
 export view Card(Jar) {
   allow anyone
   id
@@ -48,7 +49,14 @@ effect add(label: Text) {
 // The module of the screen `Page` of the shelf, whose view has this setup and this template.
 fn written(setup: &str, template: &str) -> String {
     let prog = program(SHELF, &[("Page.skyview", &page(setup, template))]);
-    screen(&prog, "Page", "./runtime").unwrap_or_else(|left| panic!("the screen is compiled: {left:?}"))
+    let module = screen(&prog, "Page", "./runtime").unwrap_or_else(|left| panic!("the screen is compiled: {left:?}"));
+    // A name a module said twice at its top is one a browser reads none of it for.
+    let top = module.lines().take_while(|line| !line.starts_with("export "));
+    let consts = top.filter_map(|line| line.strip_prefix("const "));
+    let mut names: Vec<&str> = consts.filter_map(|line| line.split([' ', '=']).next()).collect();
+    names.sort_unstable();
+    assert!(names.windows(2).all(|two| two[0] != two[1]), "{names:?}:\n{module}");
+    module
 }
 
 // What of such a screen is not compiled.
@@ -201,6 +209,16 @@ fn what_an_element_does_is_a_function_the_page_calls_with_the_names_as_they_are_
     holds(&module, &["n4.$click=()=>{cost(20);if(!B(gt(N(e, \"count\"), 0)))return;w.c(\"add\",[N(e, \"name\")],n4)}"]);
     // An event reads nothing for the page to draw: the screen has no part.
     assert_eq!(module.matches("if(d&").count(), 0, "{module}");
+}
+
+#[test]
+fn a_tag_a_screen_names_is_made_once_beside_the_templates_of_the_screen() {
+    let module = written(
+        "  import app { Honey, Jam, Kind }\n  local best: Kind = Jam\n",
+        "  <main><button @click=\"best = Honey\">honey</button><p s-if=\"best == Honey\">{best}</p></main>",
+    );
+    holds(&module, &["const c0 = new Tag(\"Jam\")", "const c1 = new Tag(\"Honey\")", "const t0=", "const t1="]);
+    holds(&module, &["\"best\":(e,w)=>c0", "w.s(\"best\",c1)"]);
 }
 
 #[test]

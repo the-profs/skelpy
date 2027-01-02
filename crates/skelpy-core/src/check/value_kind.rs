@@ -1,14 +1,18 @@
 //! The kind of a value that comes from outside, held to the program's types at run time, as the checker holds what the
 //! program writes before it runs. A window sends whatever it likes, so an effect checks every argument against its
-//! parameters before it runs, and a value of the wrong kind never reaches `allow`, a write, or the log.
+//! parameters before it runs, and a value of the wrong kind never reaches `allow`, a write, or the log. What is of
+//! its kind is then made the program's own (`arguments`): each record it holds named, at the version the program
+//! says, its fields in their order, whatever the window said of them.
 
 use super::given::{Said, Used};
 use super::program::Program;
 use super::types::{Ty, TyKind};
 use crate::syntax::ast::{Param, Record, SType, TAKEN, TUPLE, Tag};
 use crate::syntax::show::{show_many, show_type};
-use crate::value::Value;
+use crate::value::key::{Key, map_of, set_of};
 use crate::value::number::Number;
+use crate::value::{Personal, Rec, Value};
+use std::sync::Arc;
 
 fn mismatch(ty: Said, value: &Value) -> String {
     let ty = ty.whole();
@@ -20,73 +24,126 @@ fn mismatch(ty: Said, value: &Value) -> String {
     format!("{} where {want} is asked for", value.kind_name())
 }
 
-// What is wrong with what a tag holds: as many values as the tag says, each of its kind.
-fn held_error(prog: &Program, tag: &Tag, held: &[Value], used: Used) -> Option<String> {
-    if held.len() != tag.holds.len() {
-        let (holds, has) = (show_many(tag.holds.len()), show_many(held.len()));
-        return Some(format!("{} with {has}, where it holds {holds}", tag.name));
+// A value held to a kind: why it is not of it, or the value as the program's own when it is not so already, and none
+// when it is.
+type Held = Result<Option<Value>, String>;
+
+// Each of a few values in order held to the kind of its place: the values with those that were made the program's own,
+// or none when each is already.
+fn few<'v, 's>(
+    prog: &Program,
+    values: &'v [Value],
+    kinds: impl Iterator<Item = Said<'s>>,
+) -> Result<Option<Vec<Value>>, String> {
+    let mut own: Option<Vec<Value>> = None;
+    for (at, (value, said)) in values.iter().zip(kinds).enumerate() {
+        if let Some(made) = held(prog, value, said)? {
+            own.get_or_insert_with(|| values.to_vec())[at] = made;
+        }
     }
-    let wrong = held.iter().zip(&tag.holds).find_map(|(value, ty)| said_error(prog, value, used.place(ty)));
-    wrong.map(|wrong| format!("{wrong} in {}", tag.name))
+    Ok(own)
 }
 
-// What is wrong with a value against a record, or a message of one: it has every field that the kind is made of, each of
-// its kind, and no other. One that a window left out would be a row that the program reads and finds without it.
-fn fields_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
+// What a tag holds, held to it: as many values as the tag says, each of its kind.
+fn held_values(prog: &Program, tag: &Tag, values: &[Value], used: Used) -> Result<Option<Vec<Value>>, String> {
+    if values.len() != tag.holds.len() {
+        let (holds, has) = (show_many(tag.holds.len()), show_many(values.len()));
+        return Err(format!("{} with {has}, where it holds {holds}", tag.name));
+    }
+    few(prog, values, tag.holds.iter().map(|ty| used.place(ty))).map_err(|wrong| format!("{wrong} in {}", tag.name))
+}
+
+// A value held to a record, or to a message of one: it has every field that the kind is made of, each of its kind and
+// once, and no other. One that a window left out would be a row that the program reads and finds without it. The
+// program's own of a record names it, at the version the program says, with its fields in the order of their names:
+// a window says what it likes of each, and a row the log held at an earlier version would be read as one of before
+// the record changed, and be given its steps again.
+fn held_fields(prog: &Program, value: &Value, said: Said) -> Held {
     let ty = said.ty;
-    let (source, wanted, used): (&Record, Vec<&str>, Used) = if let Some(record) = prog.record(&ty.name) {
-        (record, record.fields.iter().map(|field| field.name.as_str()).collect(), said.used(&record.kinds))
+    let (source, wanted, used, whole): (&Record, Vec<&str>, Used, bool) = if let Some(record) = prog.record(&ty.name) {
+        (record, record.fields.iter().map(|field| field.name.as_str()).collect(), said.used(&record.kinds), true)
     } else {
-        let message = prog.message(&ty.name)?;
-        let record = prog.record(&message.of.name)?;
+        let Some(message) = prog.message(&ty.name) else { return Ok(None) };
+        let Some(record) = prog.record(&message.of.name) else { return Ok(None) };
         (
             record,
             message.fields.iter().map(|field| field.name.as_str()).collect(),
             Said::new(&message.of).used(&record.kinds),
+            false,
         )
     };
-    let Value::Rec(rec) = value else { return Some(mismatch(said, value)) };
+    let Value::Rec(rec) = value else { return Err(mismatch(said, value)) };
     // A record names its record when it says one.
     if let Some((said, _)) = rec.ty()
         && **said != *source.name
     {
-        return Some(format!("{said} where {} is asked for", ty.name));
+        return Err(format!("{said} where {} is asked for", ty.name));
     }
     for name in &wanted {
         if !rec.iter().any(|(key, _)| **key == **name) {
-            return Some(format!("{} has no {name}", ty.name));
+            return Err(format!("{} has no {name}", ty.name));
         }
     }
-    for (key, item) in rec.iter() {
+    let mut own: Option<Vec<Value>> = None;
+    for (at, (key, item)) in rec.iter().enumerate() {
         let declared = source.fields.iter().find(|field| *field.name == **key);
         let Some(declared) = declared.filter(|_| wanted.contains(&&**key)) else {
-            return Some(format!("{key} is not a field of {}", ty.name));
+            return Err(format!("{key} is not a field of {}", ty.name));
         };
-        if let Some(wrong) = said_error(prog, item, used.place(&declared.ty)) {
-            return Some(format!("{key} of {}: {wrong}", ty.name));
+        if rec.names()[..at].contains(key) {
+            return Err(format!("{} says {key} twice", ty.name));
+        }
+        match held(prog, item, used.place(&declared.ty)) {
+            Ok(Some(made)) => own.get_or_insert_with(|| rec.values().to_vec())[at] = made,
+            Ok(None) => {}
+            Err(wrong) => return Err(format!("{key} of {}: {wrong}", ty.name)),
         }
     }
-    None
+    // A message is made by the server, with its marks, and stays as it is.
+    let now = prog.version_of(&source.name);
+    let named = match rec.ty() {
+        Some((_, version)) if *version == now => None,
+        Some((name, _)) => Some((name.clone(), now)),
+        None if whole => Some((Arc::from(source.name.as_str()), now)),
+        None => None,
+    };
+    let in_order = rec.names().is_sorted_by(|a, b| crate::text::order(a, b).is_lt());
+    if own.is_none() && named.is_none() && in_order {
+        return Ok(None);
+    }
+    let values = own.unwrap_or_else(|| rec.values().to_vec());
+    let ty = named.or_else(|| rec.ty().clone());
+    Ok(Some(Value::Rec(Rec::sorted_as(rec.names().iter().cloned().zip(values).collect(), ty))))
 }
 
 /// What is wrong with a value against a type, none when it is of the type.
 #[must_use]
 pub fn kind_error(prog: &Program, value: &Value, ty: &SType) -> Option<String> {
-    said_error(prog, value, Said::new(ty))
+    held(prog, value, Said::new(ty)).err()
 }
 
 /// The same against a kind of a place of a declaration, in one use of it.
 #[must_use]
 pub fn said_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
+    held(prog, value, said).err()
+}
+
+// A value held to a kind of a place of a declaration, in one use of it.
+#[allow(clippy::too_many_lines)]
+fn held(prog: &Program, value: &Value, said: Said) -> Held {
     let ty = said.ty;
     match value {
         // A personal value is of the kind of what it holds. The server decides whose it is.
-        Value::Personal(personal) => return said_error(prog, &personal.value, said),
+        Value::Personal(personal) => {
+            let own = held(prog, &personal.value, said)?;
+            return Ok(own.map(|value| Value::Personal(Arc::new(Personal { value, ..(**personal).clone() }))));
+        }
         // A person's value read without their key, as a log is read by a tool, was of its kind when the server sealed it.
-        Value::Forgotten | Value::Sealed => return None,
+        Value::Forgotten | Value::Sealed => return Ok(None),
         _ => {}
     }
-    let fits = |fine: bool| if fine { None } else { Some(mismatch(said, value)) };
+    let wrong = || Err(mismatch(said, value));
+    let fits = |fine: bool| if fine { Ok(None) } else { wrong() };
     if let Some(number) = Number::of(&ty.name) {
         return fits(Number::of_value(value) == Some(number));
     }
@@ -99,62 +156,94 @@ pub fn said_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
         "Zone" => return fits(matches!(value, Value::Zone(_))),
         "Bytes" => return fits(matches!(value, Value::Bytes(_))),
         TUPLE => {
-            let Value::Tuple(items) = value else { return Some(mismatch(said, value)) };
+            let Value::Tuple(items) = value else { return wrong() };
             if items.len() != ty.args.len() {
-                return Some(mismatch(said, value));
+                return wrong();
             }
-            return items.iter().zip(said.args()).find_map(|(item, arg)| said_error(prog, item, arg));
+            return Ok(few(prog, items, said.args())?.map(|own| Value::Tuple(own.into())));
         }
         "Set" => {
-            let Value::Set(set) = value else { return Some(mismatch(said, value)) };
-            let arg = said.args().next()?;
-            return set.iter().find_map(|(key, ())| said_error(prog, key.value(), arg));
+            let Value::Set(set) = value else { return wrong() };
+            let Some(arg) = said.args().next() else { return Ok(None) };
+            let mut own: Option<Vec<Key>> = None;
+            for (at, (key, ())) in set.iter().enumerate() {
+                if let Some(made) = held(prog, key.value(), arg)?.and_then(Key::of) {
+                    own.get_or_insert_with(|| set.iter().map(|(key, ())| key.clone()).collect())[at] = made;
+                }
+            }
+            return Ok(own.map(|keys| Value::Set(set_of(keys))));
         }
         "Map" => {
-            let Value::Map(map) = value else { return Some(mismatch(said, value)) };
-            let (key, item) = (said.args().next()?, said.args().nth(1)?);
-            return map.iter().find_map(|(held, value)| {
-                said_error(prog, held.value(), key).or_else(|| said_error(prog, value, item))
-            });
+            let Value::Map(map) = value else { return wrong() };
+            let (Some(key), Some(item)) = (said.args().next(), said.args().nth(1)) else { return Ok(None) };
+            let mut own: Option<Vec<(Key, Value)>> = None;
+            for (at, (was, value)) in map.iter().enumerate() {
+                let keyed = held(prog, was.value(), key)?.and_then(Key::of);
+                let valued = held(prog, value, item)?;
+                if keyed.is_some() || valued.is_some() {
+                    let all = own
+                        .get_or_insert_with(|| map.iter().map(|(key, value)| (key.clone(), value.clone())).collect());
+                    all[at] = (keyed.unwrap_or_else(|| was.clone()), valued.unwrap_or_else(|| value.clone()));
+                }
+            }
+            return Ok(own.map(|entries| Value::Map(map_of(entries))));
         }
         "Text" => return fits(matches!(value, Value::Text(_))),
         "Bool" => return fits(matches!(value, Value::Bool(_))),
         "Id" => return fits(matches!(value, Value::Id(_))),
         "Money" => {
-            let Value::Money { currency, .. } = value else { return Some(mismatch(said, value)) };
+            let Value::Money { currency, .. } = value else { return wrong() };
             // A currency is written in capitals, as `1000 eur` is read, so another spelling is not one of ours.
             return fits(ty.args.first().is_none_or(|arg| arg.name.to_uppercase() == currency.as_str()));
         }
         "List" => {
-            let Value::List(items) = value else { return Some(mismatch(said, value)) };
-            let arg = said.args().next()?;
-            return items.iter().find_map(|item| said_error(prog, item, arg));
+            let Value::List(items) = value else { return wrong() };
+            let Some(arg) = said.args().next() else { return Ok(None) };
+            let mut own = Vec::new();
+            for (slot, item) in items.rows() {
+                if let Some(made) = held(prog, item, arg)? {
+                    own.push((slot, made));
+                }
+            }
+            return Ok((!own.is_empty()).then(|| Value::List(items.clone().set_each(own))));
         }
         "Option" => {
             return match value {
-                Value::None => None,
-                Value::Some(inner) => said_error(prog, inner, said.args().next()?),
-                _ => Some(mismatch(said, value)),
+                Value::None => Ok(None),
+                Value::Some(inner) => match said.args().next() {
+                    Some(arg) => Ok(held(prog, inner, arg)?.map(|own| Value::Some(Arc::new(own)))),
+                    None => Ok(None),
+                },
+                _ => wrong(),
             };
         }
         "Result" => {
-            let (held, arg) = match value {
-                Value::Ok(held) => (held, said.args().next()?),
-                Value::Err(held) => (held, said.args().nth(1)?),
-                _ => return Some(mismatch(said, value)),
+            return match value {
+                Value::Ok(inner) => match said.args().next() {
+                    Some(arg) => Ok(held(prog, inner, arg)?.map(|own| Value::Ok(Arc::new(own)))),
+                    None => Ok(None),
+                },
+                Value::Err(inner) => match said.args().nth(1) {
+                    Some(arg) => Ok(held(prog, inner, arg)?.map(|own| Value::Err(Arc::new(own)))),
+                    None => Ok(None),
+                },
+                _ => wrong(),
             };
-            return said_error(prog, held, arg);
         }
-        "secret" => return None,
+        "secret" => return Ok(None),
         _ => {}
     }
     if let Some(one) = prog.enum_of(&ty.name) {
-        let Some((tag, held)) = value.tag().and_then(|(name, held)| Some((one.tag(name)?, held))) else {
-            return Some(mismatch(said, value));
+        let Some((tag, values)) = value.tag().and_then(|(name, values)| Some((one.tag(name)?, values))) else {
+            return wrong();
         };
-        return held_error(prog, tag, held, said.used(&one.kinds));
+        let own = held_values(prog, tag, values, said.used(&one.kinds))?;
+        return Ok(match (own, value) {
+            (Some(own), Value::Held(held)) => Some(Value::Held(held.with_values(own.into_iter()))),
+            _ => None,
+        });
     }
-    fields_error(prog, value, said)
+    held_fields(prog, value, said)
 }
 
 /// What is wrong with the arguments of a call against the parameters of the effect: how many, and each one's kind. A
@@ -162,22 +251,57 @@ pub fn said_error(prog: &Program, value: &Value, said: Said) -> Option<String> {
 /// delivers was made by this server, a message with its marks; anything else came from `outside`.
 #[must_use]
 pub fn argument_error(prog: &Program, effect: &str, all: &[Param], args: &[Value], outside: bool) -> Option<String> {
+    held_arguments(prog, effect, all, args, outside).err()
+}
+
+/// The arguments of a call, held to the parameters of the effect as `argument_error` holds them, and each the
+/// program's own: what an effect reads, writes, and logs is what the program would have made.
+///
+/// # Errors
+///
+/// What `argument_error` says is wrong with them.
+pub fn arguments(
+    prog: &Program,
+    effect: &str,
+    all: &[Param],
+    mut args: Vec<Value>,
+    outside: bool,
+) -> Result<Vec<Value>, String> {
+    let own = held_arguments(prog, effect, all, &args, outside)?;
+    for (arg, own) in args.iter_mut().zip(own) {
+        if let Some(own) = own {
+            *arg = own;
+        }
+    }
+    Ok(args)
+}
+
+// Each argument of a call held to its parameter: the program's own of it when it is not so already.
+fn held_arguments(
+    prog: &Program,
+    effect: &str,
+    all: &[Param],
+    args: &[Value],
+    outside: bool,
+) -> Result<Vec<Option<Value>>, String> {
     let params: Vec<&Param> = all.iter().filter(|param| !param.secret).collect();
     if args.len() != params.len() {
-        return Some(format!("{effect} takes {} arguments, {} given", params.len(), args.len()));
+        return Err(format!("{effect} takes {} arguments, {} given", params.len(), args.len()));
     }
+    let mut own = Vec::with_capacity(args.len());
     for (param, arg) in params.iter().zip(args) {
         if outside && arg.made_by_server() {
-            return Some(format!("{} of {effect} holds a value that only the server makes", param.name));
+            return Err(format!("{} of {effect} holds a value that only the server makes", param.name));
         }
         if arg.depth() > crate::value::codec::VALUE_DEPTH {
-            return Some(format!("{} of {effect} {}", param.name, crate::value::codec::too_deep()));
+            return Err(format!("{} of {effect} {}", param.name, crate::value::codec::too_deep()));
         }
-        if let Some(wrong) = kind_error(prog, arg, &param.ty) {
-            return Some(format!("{} of {effect} is {wrong}", param.name));
+        match held(prog, arg, Said::new(&param.ty)) {
+            Ok(made) => own.push(made),
+            Err(wrong) => return Err(format!("{} of {effect} is {wrong}", param.name)),
         }
     }
-    None
+    Ok(own)
 }
 
 /// The kind the checker found for a name, said the way a program says a type, so one check serves both; none for a
@@ -235,34 +359,39 @@ pub fn type_of(ty: &Ty, span: &crate::errors::Span) -> Option<SType> {
     }
 }
 
-/// What is wrong with a value a window sets, against the kind of the name on its screen.
-#[must_use]
-pub fn window_value_error(prog: &Program, value: &Value, ty: &Ty) -> Option<String> {
+/// A value a window sets, held to the kind of the name on its screen: it as the program's own, as `arguments` makes
+/// what a call is given.
+///
+/// # Errors
+///
+/// What is wrong with it.
+pub fn window_value(prog: &Program, value: Value, ty: &Ty) -> Result<Value, String> {
     if value.made_by_server() {
-        return Some("a value that only the server makes".into());
+        return Err("a value that only the server makes".into());
     }
-    let ty = type_of(ty, &crate::errors::Span::at(0, 0, None))?;
+    let Some(ty) = type_of(ty, &crate::errors::Span::at(0, 0, None)) else { return Ok(value) };
     if ty.name == "a tag" {
-        return if matches!(value, Value::Tag(_)) {
-            None
-        } else {
-            Some(format!("{} where a tag is asked for", value.kind_name()))
+        return match value {
+            Value::Tag(_) => Ok(value),
+            other => Err(format!("{} where a tag is asked for", other.kind_name())),
         };
     }
-    kind_error(prog, value, &ty)
+    let own = held(prog, &value, Said::new(&ty))?;
+    Ok(own.unwrap_or(value))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{argument_error, kind_error, window_value_error};
+    use super::{argument_error, arguments, kind_error, window_value};
     use crate::check::compile::compile;
     use crate::check::program::Program;
-    use crate::check::types::{Ty, TyKind};
+    use crate::check::types::{Named, Ty, TyKind};
     use crate::errors::Span;
     use crate::syntax::ast::SType;
     use crate::syntax::parser::parse;
+    use crate::value::key::Key;
     use crate::value::number::Number;
-    use crate::value::{Currency, Rec, Value};
+    use crate::value::{Currency, Held, Rec, Value};
 
     const NOTES: &str = "record Note {\n  id: Id\n  body: Text\n}\n\nmessage Brief(Note) {\n  allow anyone\n  body\n}\n\nshared notes: List[Note] = []\n\neffect write(body: Text, n: Int, price: Money[eur]) {\n  allow anyone\n}\n";
 
@@ -304,6 +433,88 @@ mod tests {
         );
     }
 
+    const CRATES: &str = "record Crate {\n  size: Int\n  weight: Int\n}\n\nmigrate Crate 1 -> 2 (size: Int) { Crate { size: size, weight: 0 } }\n\nenum Load { Empty, One(Crate), Two(Crate, Crate) }\n\nrecord Shelf[T] {\n  holds: T\n  spare: Option[T]\n}\n\nmessage Sized(Crate) {\n  allow anyone\n  size\n}\n\nshared crates: List[Crate] = []\n\neffect put(one: Crate, many: List[Crate], maybe: Option[Crate], either: Result[Text, Crate], pair: (Crate, Int), by: Map[Text, Crate], load: Load, shelf: Shelf[Crate], sized: Sized, count: Int) {\n  allow anyone\n}\n";
+
+    // A crate as a window sends it, its fields in the order a window chose, saying this of its record.
+    fn sent(weight: i64, says: Option<i64>) -> Value {
+        let fields = vec![("weight".into(), Value::Int(weight)), ("size".into(), Value::Int(1))];
+        Value::Rec(Rec::new(fields, says.map(|version| ("Crate".into(), version))))
+    }
+
+    // The crate the program itself makes of that weight: named, at the version it says, its fields in their order.
+    fn own(weight: i64) -> Value {
+        let fields = vec![("size".into(), Value::Int(1)), ("weight".into(), Value::Int(weight))];
+        Value::Rec(Rec::new(fields, Some(("Crate".into(), 2))))
+    }
+
+    #[test]
+    fn what_a_call_is_given_is_made_the_programs_own_however_far_in() {
+        let prog = compile(parse(CRATES, None).expect("it parses")).expect("it compiles");
+        let params = &prog.effect("put").expect("an effect").params;
+        let list = |items: Vec<Value>| Value::List(items.into());
+        let map = |crate_: Value| {
+            Value::Map(crate::value::key::map_of(vec![(Key::of(Value::text("a")).expect("a key"), crate_)]))
+        };
+        let held = |tag: &str, values: Vec<Value>| Value::Held(Held::new(tag.into(), values.into_iter()));
+        let shelf = |holds: Value, spare: Value, says: Option<i64>| {
+            let fields = vec![("spare".into(), spare), ("holds".into(), holds)];
+            Value::Rec(Rec::new(fields, says.map(|version| ("Shelf".into(), version))))
+        };
+        let sized = Value::Rec(Rec::new(vec![("size".into(), Value::Int(1))], None));
+        // Each crate says another thing of itself: the version before, one that never was, none, and the one of now.
+        let given = vec![
+            sent(1, Some(1)),
+            list(vec![sent(2, None), own(3), sent(4, Some(7))]),
+            Value::Some(sent(5, Some(1)).into()),
+            Value::Err(sent(6, None).into()),
+            Value::Tuple(vec![sent(7, Some(1)), Value::Int(0)].into()),
+            map(sent(8, Some(1))),
+            held("Two", vec![sent(9, None), sent(10, Some(1))]),
+            shelf(sent(11, Some(1)), Value::Some(sent(12, None).into()), None),
+            sized.clone(),
+            Value::Int(3),
+        ];
+        let made = arguments(&prog, "put", params, given.clone(), true).expect("each is of its kind");
+        let shelf_own = Value::Rec(Rec::new(
+            vec![("holds".into(), own(11)), ("spare".into(), Value::Some(own(12).into()))],
+            Some(("Shelf".into(), 1)),
+        ));
+        let wanted = vec![
+            own(1),
+            list(vec![own(2), own(3), own(4)]),
+            Value::Some(own(5).into()),
+            Value::Err(own(6).into()),
+            Value::Tuple(vec![own(7), Value::Int(0)].into()),
+            map(own(8)),
+            held("Two", vec![own(9), own(10)]),
+            shelf_own,
+            // A message is the server's to make, and is left as it is.
+            sized,
+            Value::Int(3),
+        ];
+        assert_eq!(made, wanted);
+        // What is the program's own already is given back as it is, and nothing of it is made again.
+        let again = arguments(&prog, "put", params, made.clone(), true).expect("each is of its kind");
+        assert_eq!(again, made);
+        let (Value::Rec(before), Value::Rec(after)) = (&made[0], &again[0]) else { panic!("no record") };
+        assert!(Rec::ptr_eq(before, after));
+        // What is wrong with one of them is said as it was, and a field a record says twice is wrong.
+        let mut wrong = given.clone();
+        wrong[1] = list(vec![sent(2, None), Value::Int(1)]);
+        assert_eq!(
+            arguments(&prog, "put", params, wrong, true).err().as_deref(),
+            Some("many of put is Int where Crate is asked for")
+        );
+        let twice =
+            vec![("size".into(), Value::Int(1)), ("weight".into(), Value::Int(1)), ("size".into(), Value::Int(9))];
+        let mut wrong = given;
+        wrong[0] = Value::Rec(Rec::new(twice, Some(("Crate".into(), 2))));
+        assert_eq!(
+            arguments(&prog, "put", params, wrong, true).err().as_deref(),
+            Some("one of put is Crate says size twice")
+        );
+    }
+
     #[test]
     fn a_call_from_outside_holds_what_its_effect_takes() {
         let prog = program();
@@ -329,12 +540,26 @@ mod tests {
         );
         assert_eq!(argument_error(&prog, "write", params, &[Value::Forgotten, Value::Int(1), money(1)], false), None);
         assert_eq!(
-            window_value_error(&prog, &Value::text("x"), &Ty::of(TyKind::Number(Number::Int))).as_deref(),
+            window_value(&prog, Value::text("x"), &Ty::of(TyKind::Number(Number::Int))).err().as_deref(),
             Some("Text where Int is asked for")
         );
         assert_eq!(
-            window_value_error(&prog, &Value::Sealed, &Ty::of(TyKind::Text)).as_deref(),
+            window_value(&prog, Value::Sealed, &Ty::of(TyKind::Text)).err().as_deref(),
             Some("a value that only the server makes")
+        );
+        assert_eq!(window_value(&prog, Value::text("x"), &Ty::of(TyKind::Text)), Ok(Value::text("x")));
+    }
+
+    #[test]
+    fn what_a_window_sets_is_made_the_programs_own() {
+        let prog = compile(parse(CRATES, None).expect("it parses")).expect("it compiles");
+        let of_crate = Ty::of(TyKind::Rec(Named { name: "Crate".into(), args: Vec::new() }));
+        for says in [Some(1), None, Some(2), Some(7)] {
+            assert_eq!(window_value(&prog, sent(5, says), &of_crate), Ok(own(5)), "sent saying {says:?}");
+        }
+        assert_eq!(
+            window_value(&prog, Value::Int(5), &of_crate).err().as_deref(),
+            Some("Int where Crate is asked for")
         );
     }
 }

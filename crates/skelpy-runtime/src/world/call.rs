@@ -8,7 +8,7 @@ use super::surface::{Changes, merged};
 use super::{AFTER_QUOTA, BYTE_QUOTA, CALL_QUOTA, Steps, Tell, Thrown, Touched, Turn, World};
 use crate::outside::Fault;
 use skelpy_core::bounds::{GIVEN_BYTES_MOST, JOBS_ASKING_A_DATABASE, JOBS_ASKING_A_SERVICE, JOBS_ASKING_MOST};
-use skelpy_core::check::value_kind::argument_error;
+use skelpy_core::check::value_kind::arguments;
 use skelpy_core::log::earlier::other_forms;
 use skelpy_core::log::entries::entry_patch;
 use skelpy_core::log::event::{
@@ -905,10 +905,14 @@ impl World {
         let ItemKind::Effect(decl) = &prog.item(self.c.effects[at].item).kind else {
             return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
         };
-        if let Some(wrong) = argument_error(&prog, effect, &decl.params, &args, !self.is_clock(&caller)) {
-            self.server_log(wrong);
-            return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
-        }
+        // And it is made the program's own: a record a window sends is named, and at the version the program says.
+        let args = match arguments(&prog, effect, &decl.params, args, !self.is_clock(&caller)) {
+            Ok(args) => args,
+            Err(wrong) => {
+                self.server_log(wrong);
+                return Ok((Outcome::Failed("unavailable".into()), Kept::default()));
+            }
+        };
         let given = args.clone();
         let args = self.with_secrets(at, args);
         let place = match self.place_among(decl, as_, &caller) {

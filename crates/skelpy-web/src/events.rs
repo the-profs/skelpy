@@ -262,7 +262,8 @@ impl Window {
         let mut captured = node.captured.to_vec();
         let Some(reads) = on.field("reads").and_then(Reads::of_value) else { return };
         let at = format!("what the widget {widget} gave {name}");
-        let given = match reads.read(args, How { at: &at, extra: Extra::Refused, shows: true, version: &|_| 1 }) {
+        let version = |record: &str| self.session.versions.get(record).copied().unwrap_or(1);
+        let given = match reads.read(args, How { at: &at, extra: Extra::Refused, shows: true, version: &version }) {
             Ok(Value::Tuple(given)) => given,
             Ok(_) => return,
             Err(why) => return self.warn(&why),

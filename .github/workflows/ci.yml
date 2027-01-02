@@ -52,9 +52,9 @@ jobs:
       # With the versions of Cargo.lock, which a build that would change it refuses.
       - name: Lints
         run: cargo clippy --locked --workspace --all-targets -- -D warnings
-      # The browser's window, built for WebAssembly, held to the same lints.
+      # The browser's window and the engine a page asks, built for WebAssembly, held to the same lints.
       - name: Lints of the window
-        run: cargo clippy --locked --target wasm32-unknown-unknown -p skelpy-web -- -D warnings
+        run: cargo clippy --locked --target wasm32-unknown-unknown -p skelpy-web -p skelpy-engine -- -D warnings
       - name: Tests
         run: cargo test --locked --workspace
 

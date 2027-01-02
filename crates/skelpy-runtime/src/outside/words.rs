@@ -128,7 +128,7 @@ mod tests {
     use skelpy_core::check::compile::compile;
     use skelpy_core::check::program::Program;
     use skelpy_core::check::types::{Ty, TyKind};
-    use skelpy_core::check::value_kind::{argument_error, kind_error, window_value_error};
+    use skelpy_core::check::value_kind::{argument_error, kind_error, window_value};
     use skelpy_core::errors::Span;
     use skelpy_core::syntax::ast::SType;
     use skelpy_core::syntax::parser::parse;
@@ -248,7 +248,7 @@ mod tests {
             assert!(words(wrong).is_err(), "{wrong:?}");
         }
         let float = Ty::of(TyKind::Number(Number::Float));
-        assert_eq!(window_value_error(&prog, &args[0], &float), None);
-        assert_eq!(window_value_error(&prog, &Value::Int(1), &float).as_deref(), Some("Int where Float is asked for"));
+        assert_eq!(window_value(&prog, args[0].clone(), &float), Ok(args[0].clone()));
+        assert_eq!(window_value(&prog, Value::Int(1), &float).err().as_deref(), Some("Int where Float is asked for"));
     }
 }

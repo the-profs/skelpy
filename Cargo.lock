@@ -1332,6 +1332,7 @@ dependencies = [
  "serde_json",
  "skelpy-client",
  "skelpy-core",
+ "skelpy-engine",
  "skelpy-front",
  "skelpy-runtime",
  "skelpy-server",
@@ -1365,6 +1366,13 @@ dependencies = [
  "skelpy-grammar",
  "triomphe",
  "unicode-normalization",
+]
+
+[[package]]
+name = "skelpy-engine"
+version = "0.6.0"
+dependencies = [
+ "skelpy-core",
 ]
 
 [[package]]

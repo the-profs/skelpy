@@ -190,7 +190,7 @@ impl<'p> Compiler<'p> {
             From::Joined(module) => import(&self.imports(), module),
         }
         for (at, tag) in self.tags.iter().enumerate() {
-            let _ = writeln!(out, "const t{at} = new Tag({})", js::text(tag));
+            let _ = writeln!(out, "const c{at} = new Tag({})", js::text(tag));
         }
         for function in &self.functions {
             out.push_str(function);
@@ -221,7 +221,7 @@ impl<'p> Compiler<'p> {
             self.tags.push(name.to_string());
             self.tags.len() - 1
         });
-        format!("t{at}")
+        format!("c{at}")
     }
 
     pub(crate) fn ty(&self, e: &Expr) -> Option<&'p Ty> {

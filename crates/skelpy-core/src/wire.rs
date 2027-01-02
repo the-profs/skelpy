@@ -73,22 +73,27 @@ fn rows_value(draw: Option<&Draw>, flow: &str, names: [&'static str; 2]) -> Vec<
     fields
 }
 
-fn parts_value(parts: &[Part]) -> Value {
+// The parts of a text: those of an expression are written in it, and those of a node are each where it is.
+fn parts_value(parts: &[Part], around: Option<&Span>) -> Value {
     list(parts.iter().map(|part| match part {
         Part::Lit(s) => rec(vec![("k", text("lit")), ("s", text(s))]),
-        Part::Expr(e) => rec(vec![("k", text("expr")), ("e", expr_value(e))]),
+        Part::Expr(e) => rec(vec![("k", text("expr")), ("e", written(e, around.unwrap_or(&e.span)))]),
     }))
 }
 
 fn attrs_value(attrs: &[Attr]) -> Value {
     list(attrs.iter().map(|attr| {
-        rec(vec![("name", text(&attr.name)), ("parts", parts_value(&attr.parts)), ("bound", Value::Bool(attr.bound))])
+        rec(vec![
+            ("name", text(&attr.name)),
+            ("parts", parts_value(&attr.parts, None)),
+            ("bound", Value::Bool(attr.bound)),
+        ])
     }))
 }
 
 fn one_ui(node: &Ui, draws: &Draws) -> Value {
     match &node.kind {
-        UiKind::Text(parts) => rec(vec![("k", text("text")), ("parts", parts_value(parts))]),
+        UiKind::Text(parts) => rec(vec![("k", text("text")), ("parts", parts_value(parts, None))]),
         UiKind::If { cond, then, els } => rec(vec![
             ("k", text("if")),
             ("cond", expr_value(cond)),
@@ -255,17 +260,43 @@ pub fn action_value(action: &Action) -> Value {
     }
 }
 
-/// An expression as the window reads it.
+/// An expression as the window reads it. Where it is written is not said, and of what is in it only the line that is
+/// not its own.
 #[must_use]
-#[allow(clippy::too_many_lines)]
 pub fn expr_value(e: &Expr) -> Value {
+    written(e, &e.span)
+}
+
+/// The body of a pure as the window reads it: with the line it is written on, and its file when that is named, which
+/// a run that stops in the pure says (`eval::stopped`).
+#[must_use]
+pub fn body_value(e: &Expr) -> Value {
+    written(e, &Span::at(1, 1, None))
+}
+
+// Where something is written, said when it is not where what is around it is: its line, and its file.
+fn place_of(at: &Span, around: &Span, fields: &mut Vec<(&str, Value)>) {
+    if at.line != around.line {
+        fields.push(("line", Value::Int(at.line.into())));
+    }
+    if at.file() != around.file() {
+        fields.push(("file", at.file().map_or(Value::None, text)));
+    }
+}
+
+// An expression written in what is at a place.
+#[allow(clippy::too_many_lines)]
+fn written(e: &Expr, around: &Span) -> Value {
     let node = |k: &str, mut fields: Vec<(&str, Value)>| {
         fields.push(("k", text(k)));
         if let Some(once) = e.once {
             fields.push(("once", Value::Int(once.into())));
         }
+        place_of(&e.span, around, &mut fields);
         rec(fields)
     };
+    let at = |inside: &Expr| written(inside, &e.span);
+    let all = |inside: &[Expr]| list(inside.iter().map(at));
     match &e.kind {
         // The checker holds a number to 64 bits.
         ExprKind::Int(n) => node("int", vec![("n", i64::try_from(*n).map_or(Value::None, Value::Int))]),
@@ -274,36 +305,36 @@ pub fn expr_value(e: &Expr) -> Value {
         ExprKind::Number(n) => node("number", vec![("n", n.clone())]),
         ExprKind::Text(s) => node("text", vec![("s", text(s))]),
         ExprKind::Pattern(written) => node("pattern", vec![("s", text(written))]),
-        ExprKind::Interp(parts) => node("interp", vec![("parts", parts_value(parts))]),
+        ExprKind::Interp(parts) => node("interp", vec![("parts", parts_value(parts, Some(&e.span)))]),
         ExprKind::Bool(v) => node("bool", vec![("v", Value::Bool(*v))]),
         ExprKind::Money { cents, cur } => node("money", vec![("cents", Value::Int(*cents)), ("cur", text(cur))]),
         ExprKind::Name(n) => node("name", vec![("n", text(n))]),
-        ExprKind::Pending { name, args } => node("pending", vec![("name", text(name)), ("args", exprs(args))]),
+        ExprKind::Pending { name, args } => node("pending", vec![("name", text(name)), ("args", all(args))]),
         ExprKind::Refusal { name, args, err } => {
-            node("refusal", vec![("name", text(name)), ("args", exprs(args)), ("err", Value::Bool(*err))])
+            node("refusal", vec![("name", text(name)), ("args", all(args)), ("err", Value::Bool(*err))])
         }
         ExprKind::Offline => node("offline", Vec::new()),
         // Rows that are one for the window are the value of a name; else its name for them starts with this one.
         ExprKind::Rows { held, by, .. } if by.is_empty() => node("name", vec![("n", text(held))]),
         ExprKind::Rows { held, args, by, .. } => {
-            node("rows", vec![("name", text(held)), ("by", list(by.iter().map(|at| expr_value(&args[*at]))))])
+            node("rows", vec![("name", text(held)), ("by", list(by.iter().map(|nth| at(&args[*nth]))))])
         }
         ExprKind::Phrase { set, key, args } => {
-            node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", exprs(args))])
+            node("phrase", vec![("set", text(set)), ("key", text(key)), ("args", all(args))])
         }
-        ExprKind::Forgotten(subject) => node("forgotten", vec![("subject", expr_value(subject))]),
+        ExprKind::Forgotten(subject) => node("forgotten", vec![("subject", at(subject))]),
         ExprKind::Related { who, row, relation, roles, .. } => {
-            let mut fields = vec![("who", expr_value(who)), ("row", expr_value(row)), ("relation", text(relation))];
+            let mut fields = vec![("who", at(who)), ("row", at(row)), ("relation", text(relation))];
             if let Some(roles) = roles {
                 fields.push(("roles", list(roles.iter().map(|role| text(role)))));
             }
             node("related", fields)
         }
-        ExprKind::List(xs) => node("list", vec![("xs", exprs(xs))]),
-        ExprKind::Tuple(xs) => node("tuple", vec![("xs", exprs(xs))]),
+        ExprKind::List(xs) => node("list", vec![("xs", all(xs))]),
+        ExprKind::Tuple(xs) => node("tuple", vec![("xs", all(xs))]),
         // Each key, and its value after it.
         ExprKind::Entries(entries) => {
-            node("entries", vec![("xs", list(entries.iter().flat_map(|(key, value)| [key, value]).map(expr_value)))])
+            node("entries", vec![("xs", list(entries.iter().flat_map(|(key, value)| [key, value]).map(at)))])
         }
         ExprKind::Unop { op, a } => {
             let op = match op {
@@ -311,32 +342,30 @@ pub fn expr_value(e: &Expr) -> Value {
                 Unop::Neg => "neg",
                 Unop::Bits => "bits",
             };
-            node("unop", vec![("op", text(op)), ("a", expr_value(a))])
+            node("unop", vec![("op", text(op)), ("a", at(a))])
         }
-        ExprKind::Binop { op, a, b } => {
-            node("binop", vec![("op", text(op)), ("a", expr_value(a)), ("b", expr_value(b))])
-        }
-        ExprKind::Preview { name, args } => node("preview", vec![("name", text(name)), ("args", exprs(args))]),
+        ExprKind::Binop { op, a, b } => node("binop", vec![("op", text(op)), ("a", at(a)), ("b", at(b))]),
+        ExprKind::Preview { name, args } => node("preview", vec![("name", text(name)), ("args", all(args))]),
         // What a person's field reads as once forgotten goes with it, so a window reads one as the server does.
         ExprKind::Field { a, name, blank, base, .. } => {
-            let mut fields = vec![("a", expr_value(a)), ("name", text(name))];
+            let mut fields = vec![("a", at(a)), ("name", text(name))];
             if *base == Base::Maybe {
                 fields.push(("maybe", Value::Bool(true)));
             }
             if let Some(blank) = blank {
-                fields.push(("blank", expr_value(blank)));
+                fields.push(("blank", at(blank)));
             }
             node("field", fields)
         }
-        ExprKind::Index { a, i } => node("index", vec![("a", expr_value(a)), ("i", expr_value(i))]),
+        ExprKind::Index { a, i } => node("index", vec![("a", at(a)), ("i", at(i))]),
         ExprKind::None => node("none", Vec::new()),
-        ExprKind::Some(value) => node("some", vec![("value", expr_value(value))]),
-        ExprKind::Ok(value) => node("ok", vec![("value", expr_value(value))]),
-        ExprKind::Err(value) => node("err", vec![("value", expr_value(value))]),
-        ExprKind::Tag { name, args } => node("tag", vec![("name", text(name)), ("args", exprs(args))]),
-        ExprKind::Try(value) => node("try", vec![("value", expr_value(value))]),
+        ExprKind::Some(value) => node("some", vec![("value", at(value))]),
+        ExprKind::Ok(value) => node("ok", vec![("value", at(value))]),
+        ExprKind::Err(value) => node("err", vec![("value", at(value))]),
+        ExprKind::Tag { name, args } => node("tag", vec![("name", text(name)), ("args", all(args))]),
+        ExprKind::Try(value) => node("try", vec![("value", at(value))]),
         ExprKind::Match(it) => {
-            let mut fields = vec![("of", expr_value(&it.of)), ("body", expr_value(&it.body))];
+            let mut fields = vec![("of", at(&it.of)), ("body", at(&it.body))];
             if let Some(held) = &it.held {
                 fields.push(("held", text(held)));
             }
@@ -354,7 +383,7 @@ pub fn expr_value(e: &Expr) -> Value {
                 // The conditions after it ask the shape, which is for the checker alone.
                 Pattern::Shape(asks) => ("held", asks.held.as_deref().unwrap_or_default()),
             };
-            let mut fields = vec![("a", expr_value(a)), ("pat", text(pat)), ("name", text(name))];
+            let mut fields = vec![("a", at(a)), ("pat", text(pat)), ("name", text(name))];
             if let Pattern::Tag(_, names) = pattern
                 && !names.is_empty()
             {
@@ -362,28 +391,31 @@ pub fn expr_value(e: &Expr) -> Value {
             }
             node("is", fields)
         }
-        ExprKind::Call { name, args, .. } => node("call", vec![("name", text(name)), ("args", exprs(args))]),
+        ExprKind::Call { name, args, .. } => node("call", vec![("name", text(name)), ("args", all(args))]),
         ExprKind::Method { recv, name, args, of_text, reads, .. } => {
-            let mut fields = vec![("recv", expr_value(recv)), ("name", text(name)), ("args", exprs(args))];
+            let mut fields = vec![("recv", at(recv)), ("name", text(name)), ("args", all(args))];
             // Which `take` it is, that of a text or of a list, the window cannot tell before it has the value.
             fields.extend(of_text.then_some(("text", Value::Bool(true))));
             fields.extend(reads.as_ref().map(|reads| ("reads", reads.value())));
             node("method", fields)
         }
-        ExprKind::If { cond, then, els } => {
-            node("if", vec![("cond", expr_value(cond)), ("then", expr_value(then)), ("else", expr_value(els))])
-        }
-        ExprKind::Currency { a, cur } => node("currency", vec![("a", expr_value(a)), ("cur", text(cur))]),
-        ExprKind::Block(lines) => node("block", vec![("lines", lines_value(lines))]),
+        ExprKind::If { cond, then, els } => node("if", vec![("cond", at(cond)), ("then", at(then)), ("else", at(els))]),
+        ExprKind::Currency { a, cur } => node("currency", vec![("a", at(a)), ("cur", text(cur))]),
+        ExprKind::Block(lines) => node("block", vec![("lines", lines_value(lines, &e.span))]),
         ExprKind::Lambda(it) => {
             let params = list(it.params.iter().map(|param| text(&param.name)));
-            node("function", vec![("params", params), ("body", expr_value(&it.body))])
+            node("function", vec![("params", params), ("body", at(&it.body))])
         }
-        ExprKind::Apply { of, args } => node("apply", vec![("of", expr_value(of)), ("args", exprs(args))]),
-        ExprKind::Range { from, to } => node("range", vec![("from", expr_value(from)), ("to", expr_value(to))]),
+        ExprKind::Apply { of, args } => node("apply", vec![("of", at(of)), ("args", all(args))]),
+        ExprKind::Range { from, to } => node("range", vec![("from", at(from)), ("to", at(to))]),
         ExprKind::Record { name, fields, .. } => {
-            let fields =
-                fields.iter().map(|one| rec(vec![("name", text(&one.name)), ("value", expr_value(&one.value))]));
+            // A field taken from the record `..order` names is said to be, so that a window copies that record as the
+            // server does, which makes no new one of a record nothing else holds.
+            let fields = fields.iter().map(|one| {
+                let mut field = vec![("name", text(&one.name)), ("value", at(&one.value))];
+                field.extend(one.copied.then_some(("copied", Value::Bool(true))));
+                rec(field)
+            });
             node("record", vec![("name", text(name)), ("fields", list(fields))])
         }
         // What a window never evaluates is sent as what it is.
@@ -393,28 +425,31 @@ pub fn expr_value(e: &Expr) -> Value {
 }
 
 // The lines of a block that gives a value, as the window reads them. The cases of a `match` are for the checker alone.
-fn lines_value(lines: &[Stmt]) -> Value {
-    list(lines.iter().filter_map(line_value))
+fn lines_value(lines: &[Stmt], around: &Span) -> Value {
+    list(lines.iter().filter_map(|line| line_value(line, around)))
 }
 
-fn line_value(line: &Stmt) -> Option<Value> {
+fn line_value(line: &Stmt, around: &Span) -> Option<Value> {
     let node = |k: &str, mut fields: Vec<(&str, Value)>| {
         fields.push(("k", text(k)));
+        place_of(&line.span, around, &mut fields);
         Some(rec(fields))
     };
+    let at = |inside: &Expr| written(inside, &line.span);
+    let lines_value = |inside: &[Stmt]| lines_value(inside, &line.span);
     match &line.kind {
-        StmtKind::Let { name, expr, .. } => node("let", vec![("name", text(name)), ("value", expr_value(expr))]),
-        StmtKind::Var { name, expr, .. } => node("var", vec![("name", text(name)), ("value", expr_value(expr))]),
-        StmtKind::Assign { name, expr } => node("set", vec![("name", text(name)), ("value", expr_value(expr))]),
+        StmtKind::Let { name, expr, .. } => node("let", vec![("name", text(name)), ("value", at(expr))]),
+        StmtKind::Var { name, expr, .. } => node("var", vec![("name", text(name)), ("value", at(expr))]),
+        StmtKind::Assign { name, expr } => node("set", vec![("name", text(name)), ("value", at(expr))]),
         StmtKind::If { cond, then, els } => {
-            node("if", vec![("cond", expr_value(cond)), ("then", lines_value(then)), ("else", lines_value(els))])
+            node("if", vec![("cond", at(cond)), ("then", lines_value(then)), ("else", lines_value(els))])
         }
         StmtKind::Each { item, list, body, .. } => {
-            node("for", vec![("item", text(item)), ("list", expr_value(list)), ("lines", lines_value(body))])
+            node("for", vec![("item", text(item)), ("list", at(list)), ("lines", lines_value(body))])
         }
-        StmtKind::While { cond, body } => node("while", vec![("cond", expr_value(cond)), ("lines", lines_value(body))]),
-        StmtKind::Result(value) => node("value", vec![("value", expr_value(value))]),
-        StmtKind::Return(value) => node("return", value.iter().map(|value| ("value", expr_value(value))).collect()),
+        StmtKind::While { cond, body } => node("while", vec![("cond", at(cond)), ("lines", lines_value(body))]),
+        StmtKind::Result(value) => node("value", vec![("value", at(value))]),
+        StmtKind::Return(value) => node("return", value.iter().map(|value| ("value", at(value))).collect()),
         StmtKind::Break => node("break", Vec::new()),
         StmtKind::Continue => node("continue", Vec::new()),
         StmtKind::Unmatched => node("unmatched", Vec::new()),
@@ -427,11 +462,32 @@ fn line_value(line: &Stmt) -> Option<Value> {
 #[must_use]
 #[allow(clippy::too_many_lines)]
 pub fn expr_of(v: &Value) -> Expr {
+    read(v, &Span::at(1, 1, None))
+}
+
+// Where something is written, by what it was sent with and where what is around it is.
+fn placed_in(v: &Value, around: &Span) -> Span {
+    let line = match v.field("line") {
+        Some(Value::Int(line)) => u32::try_from(*line).unwrap_or(around.line),
+        _ => around.line,
+    };
+    match v.field("file") {
+        Some(Value::Text(file)) => Span::at(line, 1, Some(&Arc::from(&**file))),
+        Some(_) => Span::at(line, 1, None),
+        None => around.to(line, 1),
+    }
+}
+
+// An expression written in what is at a place, as it was sent.
+#[allow(clippy::too_many_lines)]
+fn read(v: &Value, around: &Span) -> Expr {
+    let span = placed_in(v, around);
+    let expr_of = |inside: &Value| read(inside, &span);
     let once = match v.field("once") {
         Some(Value::Int(once)) => u32::try_from(*once).ok(),
         _ => None,
     };
-    let make = |kind: ExprKind| Expr { span: Span::at(1, 1, None), kind, level: 0, id: 0, said: None, once };
+    let make = |kind: ExprKind| Expr { span: span.clone(), kind, level: 0, id: 0, said: None, once };
     let boxed = |name: &str| Box::new(v.field(name).map_or_else(|| expr_of(&Value::None), expr_of));
     let text_at = |name: &str, or: &str| match v.field(name) {
         Some(Value::Text(s)) => s.to_string(),
@@ -452,7 +508,7 @@ pub fn expr_of(v: &Value) -> Expr {
         "number" => ExprKind::Number(v.field("n").cloned().unwrap_or_default()),
         "text" => ExprKind::Text(text_at("s", "")),
         "pattern" => ExprKind::Pattern(text_at("s", "")),
-        "interp" => ExprKind::Interp(parts_of(v.field("parts"))),
+        "interp" => ExprKind::Interp(parts_of(v.field("parts"), &span)),
         "bool" => ExprKind::Bool(matches!(v.field("v"), Some(Value::Bool(true)))),
         "money" => ExprKind::Money {
             cents: match v.field("cents") {
@@ -502,7 +558,7 @@ pub fn expr_of(v: &Value) -> Expr {
         "tag" => ExprKind::Tag { name: text_at("name", ""), args: args("args") },
         "record" => {
             let fields = match v.field("fields") {
-                Some(Value::List(fields)) => fields.iter().map(field_of).collect(),
+                Some(Value::List(fields)) => fields.iter().map(|field| field_of(field, &span)).collect(),
                 _ => Vec::new(),
             };
             ExprKind::Record { name: text_at("name", ""), fields, from: None }
@@ -550,7 +606,7 @@ pub fn expr_of(v: &Value) -> Expr {
             of_text: matches!(v.field("text"), Some(Value::Bool(true))),
         },
         "if" => ExprKind::If { cond: boxed("cond"), then: boxed("then"), els: boxed("else") },
-        "block" => ExprKind::Block(lines_of(v.field("lines"))),
+        "block" => ExprKind::Block(lines_of(v.field("lines"), &span)),
         "function" => {
             let params = match v.field("params") {
                 Some(Value::List(names)) => names.iter().map(param_of).collect(),
@@ -575,9 +631,10 @@ fn name_of(name: &Value) -> String {
     if let Value::Text(name) = name { name.to_string() } else { String::new() }
 }
 
-fn field_of(field: &Value) -> FieldValue {
+fn field_of(field: &Value, around: &Span) -> FieldValue {
     let name = field.field("name").map(name_of).unwrap_or_default();
-    FieldValue { name, value: expr_of(field.field("value").unwrap_or(&Value::None)), at: None, copied: false }
+    let copied = matches!(field.field("copied"), Some(Value::Bool(true)));
+    FieldValue { name, value: read(field.field("value").unwrap_or(&Value::None), around), at: None, copied }
 }
 
 fn param_of(name: &Value) -> LambdaParam {
@@ -585,18 +642,26 @@ fn param_of(name: &Value) -> LambdaParam {
 }
 
 // The lines of a block: one it does not know does nothing.
-fn lines_of(lines: Option<&Value>) -> Vec<Stmt> {
+fn lines_of(lines: Option<&Value>, around: &Span) -> Vec<Stmt> {
     let Some(Value::List(lines)) = lines else { return Vec::new() };
-    lines.iter().filter_map(|line| Some(Stmt { span: Span::at(1, 1, None), kind: line_of(line)? })).collect()
+    lines
+        .iter()
+        .filter_map(|line| {
+            let span = placed_in(line, around);
+            Some(Stmt { kind: line_of(line, &span)?, span })
+        })
+        .collect()
 }
 
-fn line_of(v: &Value) -> Option<StmtKind> {
+// A line written at a place.
+fn line_of(v: &Value, span: &Span) -> Option<StmtKind> {
     let text_at = |name: &str| match v.field(name) {
         Some(Value::Text(s)) => s.to_string(),
         _ => String::new(),
     };
+    let expr_of = |inside: &Value| read(inside, span);
     let at = |name: &str| v.field(name).map_or_else(|| expr_of(&Value::None), expr_of);
-    let lines = |name: &str| lines_of(v.field(name));
+    let lines = |name: &str| lines_of(v.field(name), span);
     Some(match text_at("k").as_str() {
         "let" => StmtKind::Let { name: text_at("name"), shape: None, ty: None, expr: at("value") },
         "var" => StmtKind::Var { name: text_at("name"), ty: None, expr: at("value") },
@@ -614,7 +679,8 @@ fn line_of(v: &Value) -> Option<StmtKind> {
 }
 
 // The parts of an interpolation, each a literal or an expression.
-fn parts_of(parts: Option<&Value>) -> Vec<Part> {
+fn parts_of(parts: Option<&Value>, around: &Span) -> Vec<Part> {
+    let expr_of = |inside: &Value| read(inside, around);
     let Some(Value::List(parts)) = parts else { return Vec::new() };
     parts
         .iter()

@@ -40,8 +40,8 @@ export const Y = (nodes, svg) => {
   return one(content)
 }
 
-// A value as a page shows it in a text or an attribute (crates/skelpy-web/src/paint.rs, `write_shown`): what was
-// forgotten, and what is another person's, as nothing, and the others as a program shows them. Of the kinds the
+// A value as a page shows it in a text or an attribute (crates/skelpy-core/src/value/mod.rs, `write_shown`): what
+// was forgotten, and what is another person's, as nothing, and the others as a program shows them. Of the kinds the
 // compiler takes in a hole, none of which may be missing; any other is the evaluator's. `show` is how a value of the
 // kind of the hole is shown, when it is none of those `shown` shows.
 export const S = (v, show = shown) => {

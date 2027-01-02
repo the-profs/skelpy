@@ -203,6 +203,15 @@ mistake in `compiled/mistakes.js` for each rule it keeps. A pure of `edges.sky` 
 the compiler must refuse, and every other one must be compiled: the tool fails otherwise. `skelpy-compiled <folder>
 conformance <seed>...` makes its programs at random from other seeds, each in hexadecimal.
 
+The same script holds [the engine](../docs/design/compiled.md#the-engine-as-a-reserve), the module of WebAssembly a
+page asks what its code does not compute, to the same evaluator. `compiled/src/asked.rs` writes each pure of the same
+programs, compiled or not, as an expression a screen would ask the engine, with what the evaluator gives of each call,
+the words of one that stops, and the steps it counts; `compiled/asked.js` asks the engine each, and it must answer the
+same bytes or the same words, in the same steps, since it leaves no call to another. Each mistake of
+`compiled/engine-mistakes.js` is made in a copy of what asks the engine of a page, and a call must say it. A thing the
+engine is to do for a page that no pure shows, as what an attribute holds or whether a call is on its way, is an
+expression of `page` in `asked.rs`.
+
 ## The compiled screens
 
 `scripts/screens.ts` holds [the compiled screens of Skelpy Front](../docs/design/compiled.md#the-screens) to the

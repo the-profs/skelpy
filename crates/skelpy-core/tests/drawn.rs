@@ -5,7 +5,7 @@
 
 use skelpy_core::check::compile::compile;
 use skelpy_core::check::program::Program;
-use skelpy_core::eval::code::Code;
+use skelpy_core::eval::code::{Code, Kinds};
 use skelpy_core::eval::machine::Machine;
 use skelpy_core::eval::{NoHooks, NoNames, Stop};
 use skelpy_core::syntax::ast::ItemKind;
@@ -13,7 +13,7 @@ use skelpy_core::syntax::parser::parse;
 use skelpy_core::syntax::show::show_written;
 use skelpy_core::value::key::{Key, map_of};
 use skelpy_core::value::{Held, Value};
-use skelpy_core::wire::{expr_of, expr_value};
+use skelpy_core::wire::{body_value, expr_of};
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write;
 use std::rc::Rc;
@@ -1430,10 +1430,11 @@ fn hold(seed: u64) -> usize {
         .map(|name| {
             let pure = prog.pure(name).expect("a pure");
             let params: Vec<&str> = pure.params.iter().map(|param| param.name.as_str()).collect();
-            (name, params, expr_of(&expr_value(&pure.body)))
+            (name, params, expr_of(&body_value(&pure.body)))
         })
         .collect();
-    let window = Code::of_pures(sent.iter().map(|(name, params, body)| (*name, params.clone(), body)), HashSet::new());
+    let window =
+        Code::of_pures(sent.iter().map(|(name, params, body)| (*name, params.clone(), body)), &Kinds::default());
     let ways =
         [("written", &text, Code::new(&prog)), ("shown", &shown, Code::new(&program(&shown))), ("sent", &text, window)];
     let mut read = 0;

@@ -128,6 +128,9 @@ pub struct Session {
     pub ui: Value,
     /// The pures the window previews, as the last snapshot sent them.
     pub pures: Value,
+    /// The version of each record the screen makes that is not at its first, as the last snapshot said: a record the
+    /// window makes is made at it, as the server makes one.
+    pub versions: HashMap<String, i64>,
     /// What the window draws its screens with: the view above, until it is told the window has their modules.
     pub draws: Draws,
     /// What the server says of the window.
@@ -197,6 +200,13 @@ fn text_of(value: Option<&Value>) -> &str {
     }
 }
 
+// The version of each record a snapshot says is not at its first.
+fn versions_of(snap: &Value) -> HashMap<String, i64> {
+    let Some(Value::Rec(said)) = snap.field("versions") else { return HashMap::new() };
+    let version = |value: &Value| if let Value::Int(version) = value { Some(*version) } else { None };
+    said.iter().filter_map(|(name, value)| Some((name.to_string(), version(value)?))).collect()
+}
+
 fn texts(items: &[String]) -> Value {
     Value::List(items.iter().map(|item| Value::text(item.as_str())).collect::<Vec<_>>().into())
 }
@@ -260,6 +270,7 @@ impl Session {
             env: Map::default(),
             ui: Value::List(Vec::new().into()),
             pures: Value::None,
+            versions: HashMap::new(),
             draws: Draws::Nodes,
             told: Told::default(),
             offline: false,
@@ -605,6 +616,7 @@ impl Session {
             self.take_values(msg);
             self.ui = msg.field("ui").cloned().unwrap_or_else(|| Value::List(Vec::new().into()));
             self.pures = msg.field("pures").cloned().unwrap_or(Value::None);
+            self.versions = versions_of(msg);
             self.has_view = true;
             happened.push(Happened::Snapshot);
         } else if !self.take_changes(msg) {
@@ -1396,5 +1408,20 @@ mod tests {
         assert!(session.env.contains_key("rows=a"));
         receive(&mut session, [shelf(), vec![("whole", Value::List(vec![Value::text("rows")].into()))]].concat());
         assert!(!session.env.contains_key("rows=a") && session.env.contains_key("count"));
+    }
+
+    // What a screen is drawn with is its own: the one after it is sent whole, and says each version it makes a record at.
+    #[test]
+    fn a_window_makes_records_at_the_versions_its_own_screen_says() {
+        let mut session = Session::new(&[], "s");
+        session.opened("/", &[], &[]);
+        let snap = |screen: &str, more: Vec<(&'static str, Value)>| {
+            [vec![("k", Value::text("snap")), ("screen", Value::text(screen))], more].concat()
+        };
+        let said = Value::Rec(Rec::named(vec![("Crate", Value::Int(3))]));
+        receive(&mut session, snap("Shelf", vec![("versions", said)]));
+        assert_eq!(session.versions, HashMap::from([("Crate".to_string(), 3)]));
+        receive(&mut session, snap("Home", vec![]));
+        assert_eq!(session.versions, HashMap::new());
     }
 }

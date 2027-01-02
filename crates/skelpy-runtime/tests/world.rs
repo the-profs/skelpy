@@ -199,7 +199,7 @@ fn program_lines(file: &str, out: &mut String) {
             let value = type_of(ty, &skelpy_core::errors::Span::at(0, 0, None))
                 .and_then(|ty| value_of(&prog, &ty, &mut draw, 0, &ids));
             let Some(value) = value else { continue };
-            if world.window_value_error(who, name, &value).is_some() {
+            if world.window_value(who, name, value.clone()).is_err() {
                 continue;
             }
             ok = run(

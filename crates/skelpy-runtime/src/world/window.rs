@@ -6,7 +6,7 @@ use super::session::{Place, Presence};
 use super::{Thrown, World};
 use skelpy_core::bounds::{ADDRESS_MOST, WINDOW_VALUE_MOST};
 use skelpy_core::check::program::Program;
-use skelpy_core::check::value_kind::window_value_error;
+use skelpy_core::check::value_kind::{arguments, window_value};
 use skelpy_core::syntax::ast::SType;
 use skelpy_core::url::decode_segment;
 use skelpy_core::value::number::Number;
@@ -201,20 +201,41 @@ impl World {
         self.st.sessions.get(session).map_or(0, |state| state.stack.len())
     }
 
-    /// What is wrong with a value a window sets: none when it is a `local` or a `presence` of the screen it is on, of
+    /// A value a window sets, as the program's own: it is a `local` or a `presence` of the screen the window is on, of
     /// the kind the checker found for it, and of bounded size. Anything else is not from a window of this program.
-    #[must_use]
-    pub fn window_value_error(&self, session: &str, name: &str, value: &Value) -> Option<String> {
-        let Some(state) = self.st.sessions.get(session) else { return Some("no session".into()) };
+    ///
+    /// # Errors
+    ///
+    /// What is wrong with it.
+    pub fn window_value(&self, session: &str, name: &str, value: Value) -> Result<Value, String> {
+        let Some(state) = self.st.sessions.get(session) else { return Err("no session".into()) };
         let Some(kept) = self.prog.windows.get(&state.screen).and_then(|names| names.get(name)) else {
-            return Some(format!("{name} is not a local or a presence of screen {}", state.screen));
+            return Err(format!("{name} is not a local or a presence of screen {}", state.screen));
         };
-        if let Some(wrong) = window_value_error(&self.prog, value, &kept.ty) {
-            return Some(format!("{name} is {wrong}"));
+        let value = window_value(&self.prog, value, &kept.ty).map_err(|wrong| format!("{name} is {wrong}"))?;
+        if codec::size_within(&value, WINDOW_VALUE_MOST).is_none() {
+            return Err(format!("{name} is above {WINDOW_VALUE_MOST} bytes, the most a window keeps"));
         }
-        codec::size_within(value, WINDOW_VALUE_MOST)
-            .is_none()
-            .then(|| format!("{name} is above {WINDOW_VALUE_MOST} bytes, the most a window keeps"))
+        Ok(value)
+    }
+
+    /// A window asks for a screen, and says what it likes of its arguments: what is not what the screen takes opens
+    /// nothing, as an address that says it opens nothing. False when the window stays where it is.
+    ///
+    /// # Errors
+    ///
+    /// As `go`.
+    pub fn opens(
+        &mut self,
+        session: &str,
+        screen: &str,
+        args: Vec<Value>,
+        tenant: Option<Value>,
+    ) -> Result<bool, Thrown> {
+        let prog = self.prog.clone();
+        let Some(asked) = prog.screen(screen) else { return Ok(false) };
+        let Ok(args) = arguments(&prog, screen, &asked.params, args, true) else { return Ok(false) };
+        self.go(session, screen, args, true, tenant)
     }
 
     /// What a window found on its page, under `skelpy dev`: each line once, and nothing the page showed.

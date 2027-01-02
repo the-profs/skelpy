@@ -88,6 +88,18 @@ impl Stop {
     pub fn said(text: impl Into<String>) -> Stop {
         Stop::Said(text.into())
     }
+
+    /// Why an expression of a screen stopped, as its window says it.
+    #[must_use]
+    pub fn in_a_screen(&self) -> String {
+        match self {
+            Stop::Said(why) => why.clone(),
+            Stop::Halt { failure, .. } => failure.clone(),
+            Stop::Wait => "an expression of a screen waits for another system, which only the server reaches".into(),
+            Stop::Gave(_) => "an expression of a screen has nothing a ? or a return ends".into(),
+            Stop::Spent(at) => Stop::spent(at),
+        }
+    }
 }
 
 /// An expression as a hook is told of it: which one, by the number the parser gave it, and where it is written.

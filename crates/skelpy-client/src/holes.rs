@@ -4,15 +4,15 @@
 
 use crate::calls::Calls;
 use crate::session::Session;
-use skelpy_core::eval::code::Code;
+use skelpy_core::eval::code::{Code, Kinds};
 use skelpy_core::eval::machine::Machine;
-use skelpy_core::eval::{Global, Hooks, Names, Stop};
+use skelpy_core::eval::{Global, Hooks, Names};
 use skelpy_core::map::Map;
 use skelpy_core::value::Value;
 use skelpy_core::value::list::RowKey;
 use skelpy_core::wire::expr_of;
 use std::cell::{Cell, RefCell};
-use std::collections::HashSet;
+use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
 use std::sync::Arc;
 
@@ -195,6 +195,8 @@ pub struct Known<'w> {
     pub caller: Option<&'w Value>,
     /// Whether the window lost the server.
     pub offline: bool,
+    /// The version of each record the screen makes that is not at its first (`Session::versions`).
+    pub versions: &'w HashMap<String, i64>,
     /// The steps left of those a paint takes at most (`bounds::READ_STEPS`), so none holds the page for long.
     pub left: &'w mut u64,
     /// What the parts being drawn read.
@@ -208,6 +210,10 @@ impl Hooks for Known<'_> {
 
     fn spent(&mut self, taken: u64) {
         *self.left = self.left.saturating_sub(taken);
+    }
+
+    fn version(&self, record: &str) -> i64 {
+        self.versions.get(record).copied().unwrap_or(1)
     }
 
     fn pending(&self, name: &str, first: &[Value]) -> bool {
@@ -283,7 +289,7 @@ pub struct Holes {
 
 impl Default for Holes {
     fn default() -> Holes {
-        Holes::new(&Value::None)
+        Holes::new(&Value::None, &HashMap::new())
     }
 }
 
@@ -296,9 +302,10 @@ fn place_of(expr: &Value) -> Option<usize> {
 }
 
 impl Holes {
-    /// The code of the pures a snapshot sends: each `{ name, params, body }`.
+    /// The code of the pures a snapshot sends, each `{ name, params, body }`, with the version of each record the screen
+    /// makes that is not at its first.
     #[must_use]
-    pub fn new(pures: &Value) -> Holes {
+    pub fn new(pures: &Value, versions: &HashMap<String, i64>) -> Holes {
         let mut sent: Vec<(String, Vec<String>, skelpy_core::syntax::ast::Expr)> = Vec::new();
         for item in pures.items().iter() {
             let (Some(Value::Text(name)), Some(body)) = (item.field("name"), item.field("body")) else { continue };
@@ -320,7 +327,7 @@ impl Holes {
         }
         let code = Code::of_pures(
             sent.iter().map(|(name, params, body)| (name.as_str(), params.iter().map(String::as_str).collect(), body)),
-            HashSet::new(),
+            &Kinds { versions: versions.clone(), ..Kinds::default() },
         );
         Holes { code, compiled: Map::default(), machine: Machine::new(), binds: Vec::new() }
     }
@@ -345,7 +352,7 @@ impl Holes {
         match self.machine.run(&self.code, func, std::iter::empty(), known, scope) {
             Ok(value) => value,
             Err(stop) => {
-                said.push(stopped(&stop));
+                said.push(stop.in_a_screen());
                 Value::text("")
             }
         }
@@ -368,20 +375,9 @@ impl Holes {
         match self.machine.run_bound(&self.code, func, std::iter::empty(), known, scope, &mut self.binds) {
             Ok(value) => (value, names.into_iter().zip(self.binds.drain(..)).collect()),
             Err(stop) => {
-                said.push(stopped(&stop));
+                said.push(stop.in_a_screen());
                 (Value::Bool(false), Vec::new())
             }
         }
-    }
-}
-
-// Why an expression stopped, as the console says it.
-fn stopped(stop: &Stop) -> String {
-    match stop {
-        Stop::Said(why) => why.clone(),
-        Stop::Halt { failure, .. } => failure.clone(),
-        Stop::Wait => "an expression of a screen waits for another system, which only the server reaches".into(),
-        Stop::Gave(_) => "an expression of a screen has nothing a ? or a return ends".into(),
-        Stop::Spent(at) => Stop::spent(at),
     }
 }

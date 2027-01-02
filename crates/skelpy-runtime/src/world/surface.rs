@@ -15,15 +15,17 @@ use super::{Thrown, World};
 use skelpy_core::check::draws::flow_of;
 use skelpy_core::check::effects::reachable_pures;
 use skelpy_core::check::relation::reads_guests;
+use skelpy_core::check::walk::{each_ui, walk_ui};
+use skelpy_core::eval::code::Kinds;
 use skelpy_core::log::entries::{entries, entry_patch};
 use skelpy_core::log::event::record;
 use skelpy_core::map::{Map, Set};
-use skelpy_core::syntax::ast::{self, TextPart};
+use skelpy_core::syntax::ast::{self, TextPart, UiKind};
 use skelpy_core::url::{encode_component, encode_segment};
 use skelpy_core::value::delta::{changes_nothing, entry_delta, row_delta};
 use skelpy_core::value::personal::{for_viewer, holds_personal};
 use skelpy_core::value::{Rec, Value, codec};
-use skelpy_core::wire::{expr_value, ui_value};
+use skelpy_core::wire::{body_value, ui_value};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
@@ -149,7 +151,7 @@ struct Held {
     /// What its last frame said besides values: none before it was sent one.
     beside: Option<Beside>,
     /// Whether it has the modules of its screens, as it said when it arrived: it draws from them, and a screen sent
-    /// whole says neither its nodes nor the pures it runs.
+    /// whole says nothing of what one is drawn with (`drawn_with`).
     modules: bool,
 }
 
@@ -274,8 +276,9 @@ pub(crate) struct Surface {
     /// The rows each flow's view showed, by the flow's place.
     shown: Map<usize, flow::Shown>,
     shell: Option<Shell>,
-    /// The nodes of each screen, and the pures it runs, as they are sent.
-    nodes: Map<Arc<str>, (Value, Value)>,
+    /// What each screen is drawn with by a window that has no module of it, made once for the windows it is sent
+    /// whole (`drawn_with`).
+    drawn_with: Map<Arc<str>, Vec<(Arc<str>, Value)>>,
     working: flow::Working,
     /// The windows of flows worked out for the change being sent, by what each is worked out from: the windows that
     /// hold the same share one.
@@ -421,6 +424,48 @@ impl On {
     fn screen(&self) -> Option<&ast::Screen> {
         self.prog.screen(&self.name)
     }
+}
+
+// What a window that has no module of a screen draws it with: `ui`, its nodes; `pures`, those it runs, each with its
+// parameters and its body; and, when it makes a record that is not at its first version, `versions`, the version of
+// each such record, by its name: of those its expressions make, and of those a widget of it gives, which are made as
+// what it gives is read. A window that was not told would make one at the first, which is a row of before the
+// record changed to whoever reads it.
+fn drawn_with(on: &On) -> Vec<(Arc<str>, Value)> {
+    let Some(screen) = on.screen() else {
+        let none = || Value::List(Vec::new().into());
+        return vec![("ui".into(), none()), ("pures".into(), none())];
+    };
+    let reached = reachable_pures(&on.prog, screen);
+    let pures = on.prog.pures.keys().filter(|name| reached.iter().any(|held| held == name));
+    let pures: Vec<(&str, &ast::Pure)> = pures.filter_map(|name| Some((name, on.prog.pure(name)?))).collect();
+    let sent = |(name, pure): &(&str, &ast::Pure)| {
+        let params = pure.params.iter().map(|param| Value::text(param.name.as_str()));
+        record(vec![
+            ("name", Value::text(*name)),
+            ("params", Value::List(params.collect())),
+            ("body", body_value(&pure.body)),
+        ])
+    };
+    let mut with =
+        vec![("ui".into(), ui_value(&screen.ui)), ("pures".into(), Value::List(pures.iter().map(sent).collect()))];
+    let mut exprs: Vec<&ast::Expr> = pures.iter().map(|(_, pure)| &pure.body).collect();
+    walk_ui(&screen.ui, &mut |expr| exprs.push(expr));
+    let mut versions = Kinds::of(&on.prog, exprs).versions;
+    each_ui(&screen.ui, &mut |node| {
+        let UiKind::Widget(widget) = &node.kind else { return };
+        for named in widget.on.iter().filter_map(|on| on.reads.as_ref()).flat_map(|reads| &reads.named) {
+            let version = on.prog.version_of(&named.name);
+            if version > 1 {
+                versions.insert(named.name.to_string(), version);
+            }
+        }
+    });
+    if !versions.is_empty() {
+        let versions = versions.into_iter().map(|(name, version)| (name.into(), Value::Int(version)));
+        with.push(("versions".into(), rec(versions.collect())));
+    }
+    with
 }
 
 /// Where a window stands: the screen it is on, with its arguments, its person, and the organisation it is in.
@@ -1203,7 +1248,7 @@ impl World {
         self.placed(session);
     }
 
-    // What a screen sent whole says besides: where the window is, its values, the screen's nodes, and the pures it runs.
+    // What a screen sent whole says besides: where the window is, its values, and what it is drawn with.
     fn push_whole(&mut self, session: &str, on: &On, shown: Changes, body: &mut Vec<(Arc<str>, Value)>) {
         // Under `skelpy dev` the window checks its page and says what fails.
         if self.dev.audits {
@@ -1228,21 +1273,9 @@ impl World {
         }
         // A window that has the module of the screen draws from it.
         if !self.surf.held.get(session).is_some_and(|held| held.modules) {
-            let (nodes, pures) = self.nodes_of(on);
-            body.push(("ui".into(), nodes));
-            body.push(("pures".into(), pures));
+            let with = self.surf.drawn_with.entry(on.name.clone()).or_insert_with(|| drawn_with(on));
+            body.extend(with.iter().cloned());
         }
-    }
-
-    // The nodes of a screen and the pures it runs, made once for the windows it is sent whole.
-    fn nodes_of(&mut self, on: &On) -> (Value, Value) {
-        if let Some(made) = self.surf.nodes.get(&on.name) {
-            return made.clone();
-        }
-        let nodes = on.screen().map_or_else(|| Value::List(Vec::new().into()), |screen| ui_value(&screen.ui));
-        let made = (nodes, self.pure_payload(on));
-        self.surf.nodes.insert(on.name.clone(), made.clone());
-        made
     }
 
     // The draws and totals a window's patch works out: those the change it is sent reached, and those its own did.
@@ -2059,38 +2092,13 @@ impl World {
         self.allowed_on(session, on, &state)
     }
 
-    // The pures a window previews, each with its parameters and body.
-    /// What a screen is, as a window draws it, `GET /screens/<screen>.bin`: its nodes, and the pures it runs.
+    /// What a screen is, as a window draws it, `GET /screens/<screen>.bin`.
     #[must_use]
     pub fn screen_payload(&self, name: &str) -> Value {
         let on = On { name: name.into(), prog: self.prog.clone() };
-        let Some(screen) = on.screen() else {
-            return record(vec![("k", Value::text("screen")), ("screen", Value::text(name))]);
-        };
-        record(vec![
-            ("k", Value::text("screen")),
-            ("screen", Value::text(name)),
-            ("ui", ui_value(&screen.ui)),
-            ("pures", self.pure_payload(&on)),
-        ])
-    }
-
-    fn pure_payload(&self, on: &On) -> Value {
-        let Some(screen) = on.screen() else { return Value::List(Vec::new().into()) };
-        let names = reachable_pures(&self.prog, screen);
-        let mut out = Vec::new();
-        for name in self.prog.pures.keys() {
-            if !names.iter().any(|held| held == name) {
-                continue;
-            }
-            let Some(pure) = self.prog.pure(name) else { continue };
-            out.push(record(vec![
-                ("name", Value::text(name)),
-                ("params", Value::List(pure.params.iter().map(|param| Value::text(param.name.as_str())).collect())),
-                ("body", expr_value(&pure.body)),
-            ]));
-        }
-        Value::List(out.into())
+        let mut body = vec![("k".into(), Value::text("screen")), ("screen".into(), Value::text(name))];
+        body.extend(drawn_with(&on));
+        rec(body)
     }
 
     // A screen's local `language` that starts as an empty text says the language that the window's texts are in, so that

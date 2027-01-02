@@ -13,9 +13,10 @@ use super::stopped::{Line, Within};
 use super::texts::Matching;
 use super::{Read, Site, Totalled};
 use crate::check::program::Program;
+use crate::check::walk::walk_expr;
 use crate::pattern::Pattern;
 use crate::signature::Algorithm;
-use crate::syntax::ast::Expr;
+use crate::syntax::ast::{Expr, ExprKind};
 use crate::value::json::Reads;
 use crate::value::number::{Number, OneOp};
 use crate::value::{Currency, Value};
@@ -425,6 +426,53 @@ pub struct Code {
     pub(crate) serial: u64,
 }
 
+/// What a program says of its kinds that its pures are compiled with: what is given pures and not their program, a
+/// window or the engine of a page, is told it, and its code is then the code the program's own is.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Kinds {
+    /// The tags a name may be, those of the enums.
+    pub tags: HashSet<String>,
+    /// The records that may hold another of their kind, in a field or in what a field holds, however far in, and the
+    /// tags of the enums that may. None when it is not told, and each is then taken for one that may: how deep what
+    /// is made of it nests is found each time, which takes steps a program that knows its kinds does not take.
+    pub nests: Option<HashSet<String>>,
+    /// The version of each record that is not at its first, which one made of it says.
+    pub versions: HashMap<String, i64>,
+}
+
+impl Kinds {
+    /// What a program says of its kinds, for the code of these expressions of it, bodies of its pures among them: of
+    /// the tags they name, of the records and the tags they write, and of the records they read JSON as.
+    #[must_use]
+    pub fn of<'e>(prog: &Program, exprs: impl IntoIterator<Item = &'e Expr>) -> Kinds {
+        let (mut tags, mut made, mut read) = (HashSet::new(), HashSet::new(), HashSet::new());
+        for expr in exprs {
+            walk_expr(expr, &mut |inside| match &inside.kind {
+                ExprKind::Name(name) if prog.tags.contains(name) => {
+                    tags.insert(name.clone());
+                }
+                ExprKind::Record { name, .. } | ExprKind::Tag { name, .. } => {
+                    made.insert(name.clone());
+                }
+                // What JSON is read as is made of each record it may hold.
+                ExprKind::Method { reads: Some(reads), .. } => {
+                    read.extend(reads.named.iter().map(|one| one.name.to_string()));
+                }
+                _ => {}
+            });
+        }
+        let mut nests = nesting(prog);
+        nests.retain(|name| made.contains(name));
+        let changed = prog.version.iter().filter(|(_, version)| **version > 1);
+        let versions = changed.filter(|(record, _)| made.contains(*record) || read.contains(*record));
+        Kinds {
+            tags,
+            nests: Some(nests),
+            versions: versions.map(|(record, version)| (record.clone(), *version)).collect(),
+        }
+    }
+}
+
 /// The serial of the next code made.
 static SERIALS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
@@ -448,13 +496,11 @@ impl Code {
     }
 
     /// The code of pures given by their names, their parameters, and their bodies, as a window is sent those it
-    /// previews, of a program with these messages.
+    /// previews, of a program that says this of its kinds.
     #[must_use]
-    pub fn of_pures<'p>(
-        pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>,
-        messages: HashSet<String>,
-    ) -> Code {
-        Code::made(pures, messages, HashSet::new(), None, With::default())
+    pub fn of_pures<'p>(pures: impl IntoIterator<Item = (&'p str, Vec<&'p str>, &'p Expr)>, kinds: &Kinds) -> Code {
+        let with = With { versions: Some(&kinds.versions), known: None };
+        Code::made(pures, HashSet::new(), kinds.tags.clone(), kinds.nests.clone(), with)
     }
 
     fn made<'p>(

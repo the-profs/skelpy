@@ -9,7 +9,7 @@ Skelpy is early. A useful change is small, has a test, and leaves `examples/stoc
 ```sh
 cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
-cargo clippy --target wasm32-unknown-unknown -p skelpy-web -- -D warnings
+cargo clippy --target wasm32-unknown-unknown -p skelpy-web -p skelpy-engine -- -D warnings
 cargo test --workspace
 cargo deny check
 cargo build --release -p skelpy

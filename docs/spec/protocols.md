@@ -149,7 +149,7 @@ the clock ran, as one that had run its 100 ms, sends what the clock wrote in a `
 | `hello` | `seq`, `base`, `hidden`, `path`, `trail`, `languages`, `kept`, `scrolls`, `drawn`, `page`, `modules` | To be where it was: the last commit it was sent, whether it has a screen drawn, whether its tab is hidden, its address and the addresses before it, the languages of its browser, the values of `keeps` that are no longer as its screen starts them, where it moved the rows of each flow, the versions it was drawn with, and whether it has the modules of its screens |
 | `suspend` | | Nothing while its tab is hidden, and to be out of the `presence` of the others |
 | `resume` | `seq` | What changed while it was hidden, and nothing when nothing did |
-| `go` | `name`, `args`, `in` | To open a screen, in an organisation when it says one |
+| `go` | `name`, `args`, `in` | To open a screen, in an organisation when it says one; with other arguments than the screen takes, or of other kinds, it `stays` |
 | `visit` | `path`, `trail`, `back` | To open an address it was at, as the browser's back or forward |
 | `back` | | To go back |
 | `scroll` | `at`, `flow`, `offset`, `turn` | The rows of a flow from this place, by the name it holds them by; the patch that answers says the `turn` |
@@ -173,12 +173,12 @@ and that it has the modules of its screens: 75 bytes from a browser of one langu
 was 183.
 
 A window that draws its screens from their [modules](../design/compiled.md#with-a-skelpy-server) says `modules: true`
-in each `hello`: every `snap` it is sent until its next `hello` leaves out `ui` and `pures`, which the module of the
-screen holds, and says all the rest. Any server answers so, whichever page it serves itself, as the page may be one
+in each `hello`: every `snap` it is sent until its next `hello` leaves out `ui`, `pures`, and `versions`, which the
+module of the screen holds, and says all the rest. Any server answers so, whichever page it serves itself, as the page may be one
 another server sent. A window that says nothing of it, as the window of today and a client that is not a browser, is
-sent both.
+sent them.
 
-Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003.
+Of the calls of an input that calls as it is typed, the server runs only the last, once the typing pauses, 40 ms and 350 under `--slow`, and answers an earlier one as done without running it. A `scroll` and an `assign` say in `at` the address the window was at, the `path` it was last sent, and one from another place than the window is at now is let go of, since the server sent it on meanwhile. A value a window sets that its screen does not keep, or not of its kind, closes it with 1003. What a window says, in the `args` of a `call` or a `go`, in the `value` of an `assign`, or in `kept`, is made the program's own before anything reads it: each record in it is named, at the version the program says, with its fields in their order, whatever the window said of it, and one that says a field twice is of no kind.
 
 A value of `keeps` is the window's, and changes there: the server is told it as it changes only when it reads it, and else once, in the `kept` of a `hello`. A page loaded again for a new version says there what the page before it had set too, and each name once: what the window set since takes the place of what the page before had set, and at most a megabyte is said. A `call`, a `go`, a `visit`, a `back`, and an `assign` say in `set` how many values the window set by then, when it set one since it last said, and in `untold` the names of those the server is not told: what the program set of them before is older, and is let go of when the window was not sent it yet. The next frame the window is sent says that `set`, and until one does, what a frame says of a value the window set is older than what the window holds.
 
@@ -200,7 +200,7 @@ what the message asks. An id no window says it heard is let go of thirty days af
 | `patch` | as below | What changed |
 | `ok` | `id` | The call of that `id` was done |
 | `fail` | `id`, and `reject`, `err`, or `failure` | It was not: what the program said when it refused it, which is for the person; what the effect gave in its `err(why)`, a value for the page that reads it, `refusal`; or the word it failed with, one of `forbidden`, `busy`, `quota`, `unavailable`, and `too_few`, for which the window has a sentence |
-| `stays` | | The page it asked for, by a `go`, a `visit`, a `back`, or the `path` of its `hello`, or that its call sent it to, is not open to this person, and the window is where it was, or at the first screen |
+| `stays` | | The page it asked for, by a `go`, a `visit`, a `back`, or the `path` of its `hello`, or that its call sent it to, is none of the program's or is not open to this person, and the window is where it was, or at the first screen |
 | `tell` | `op`, `arg`, `args` | A gesture an effect told the window: `focus`, `scroll`, or `download`; where a `go` or a `back` takes it is a `snap`, as is any screen it comes to |
 | `reload` | | Its page is of another version: it loads the page again, keeping what was typed |
 | `again` | | Under `skelpy dev`, the program was swapped: it says `hello` again, as on a new socket, and what it sent before is not read |
@@ -213,8 +213,8 @@ effect made it; `scrolls`, where the rows start of each flow the window moved, a
 which a `patch` says of those the window was sent rows of since its `hello`, any other starting where it did;
 `own`, of each `presence` that reads true since another window's is, what this one holds; `open`, the effects whose messages this person sent are not all delivered yet; `forgotten`, when
 its person is; and `texts`, the texts of its language, with `language`, its tag, when they are new to it: each `t:<set>:<key>` a list of texts and of the places of arguments, or, of a text counted by one, `{by, language, forms}`, the place of the argument, the language whose rule chooses the form, and the list of each form. A `snap` of a program without texts says the `language` of its `sky.json`, when that says one. A `snap` adds `path`, the window's
-address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; `ui`, the screen's nodes, and `pures`, the pures
-the screen runs, for a window that did not say it has the `modules` of its screens; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
+address; `env`, the values the screen reads, each as the window may see it, and of `presence` the fields it reads, when it reads any; `keeps`, the names of its `local`s and `presence`s; `tells`, those of them the server reads, each `presence` and each `local` that the arguments of a flow, a total, the language of the texts, or `back` read; when the window is where it was, `env` leaves out the others of `keeps`, which stay as the window holds them, but for one the program set since; for a window that did not say it has the `modules` of its screens, `ui`, the screen's nodes, `pures`, the pures
+the screen runs, and `versions`, the version of each record the two make, or a widget of the screen gives, that is not at its first, by its name, when there is any: a window makes such a record at that version; and `audit` under `skelpy dev`. A `patch` adds `changed`, the values that changed, and `cause`, under
 `skelpy dev`, the effect and who called it, with each value before and after. Of a flow, `changed` says the rows whole
 when the server has sent the window none of it since its `hello`, and else what changed of them, `{k: "delta", drop, upsert, place?, at?,
 order?}`, and nothing when they did not; a window's own patch, after it typed or scrolled, says the flows whose rows or
@@ -266,12 +266,17 @@ and each is sent it as its own, of its screen and of where it put its rows.
 
 An action is `{k: "back"}`; `{k: "assign", name, expr}`; or `{k, name, args, in}`, `k` `call` or `go`. An expression is
 a record whose `k` is its kind, as the parser reads it. One with a number in `once`, a `derived` or what a component is
-given for a prop, gives the same value as every other of that number while the names they read are as they were:
+given for a prop, gives the same value as every other of that number while the names they read are as they were. The
+body of a pure, an expression in it, and a line of it say in `line` the line of the file it is written on, when that is
+not the line of what is around it, and in `file` its file, or none for the file the program starts from, when that is
+another: a pure that stops says where, as on the server. What is around a body is line 1 of that first file. An
+expression of a screen outside its pures says neither:
 
 | `k` | Fields |
 | --- | --- |
 | `int`, `text`, `bool` | `n`, `s`, `v` |
 | `number` | `n`: a value written in the program that is no `Int`, a number of another kind, a `Duration`, as `10.min` is, or the `Time` of `Time.epoch` |
+| `pattern` | `s`: a pattern of a text, as the program writes it |
 | `money` | `cents`, `cur` |
 | `interp` | `parts`, as a text's |
 | `name` | `n` |
@@ -287,16 +292,16 @@ given for a prop, gives the same value as every other of that number while the n
 | `unop` | `op`, `a` |
 | `binop` | `op`, `a`, `b` |
 | `preview` | `name`, `args` |
-| `field` | `a`, `name`: a field of a record, or, in digits, the place of a tuple, `0`; and `blank`, when the field is a person's: the expression it reads as once forgotten, so a window reads it as the server does |
+| `field` | `a`, `name`: a field of a record, or, in digits, the place of a tuple, `0`; `maybe`, when `a` is an `Option`, whose field it then is; and `blank`, when the field is a person's: the expression it reads as once forgotten, so a window reads it as the server does |
 | `index` | `a`, `i` |
 | `some`, `ok`, `err` | `value` |
+| `tag` | `name`, `args`: a tag that holds values |
+| `record` | `name`; `fields`, each `{name, value}`, and `copied` of one that is the field of the record `..order` names, so that a window copies that record as the server does |
 | `try` | `value`: a `?` after it |
-| `is` | `a`, `pat`, `name`: `pat` is `none`, `some`, `ok`, `err`, or `tag`, whose `name` is the tag's, or `held`, which holds of anything and names it |
-| `fold` | `list`, `init`, `acc`, `item`, `body` |
-| `map` | `list`, `item`, `body`, `agg`, `init`, `by`, `where` |
+| `is` | `a`, `pat`, `name`: `pat` is `none`, `some`, `ok`, `err`, or `tag`, whose `name` is the tag's and whose `names`, when it says any, are those of what it holds, or `held`, which holds of anything and names it |
 | `call` | `name`, `args` |
 | `rows` | `name`, `by`: the rows of a flow drawn for each value of `by`, which the window holds by a name of its own for each |
-| `method` | `recv`, `name`, `args`; and `reads` of `Json.read`, the kind it [reads](#the-kinds-json-is-read-as) |
+| `method` | `recv`, `name`, `args`; `text`, when it is a method of a text that a list has too; and `reads` of `Json.read`, the kind it [reads](#the-kinds-json-is-read-as) |
 | `if` | `cond`, `then`, `else` |
 | `match` | `of`, what is matched; `held`, the name it has in `body`, or none when it is a name itself; `body`, its cases, each an `if` in the `else` of the one before |
 | `unmatched` | The end of the `body` of a `match`: what a forgotten value no case takes gives, forgotten |
@@ -305,6 +310,7 @@ given for a prop, gives the same value as every other of that number while the n
 | `block` | `lines`: the lines between the braces of a pure, a function, or a branch, the last of which gives the value |
 | `function` | `params`, the name of each value it is given; `body` |
 | `apply` | `of`, `args`: a call of a function that a name holds |
+| `declassify`, `asked` | What only an effect evaluates, which says nothing of itself |
 
 A line of a `block` is a record too:
 

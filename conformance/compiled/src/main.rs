@@ -11,8 +11,13 @@
 //! it now, a value or a stop, and the steps it counts. `same.js`, beside this, makes the calls in JavaScript, in Node
 //! and in a browser, and says each that gives another value, that gives one where the evaluator stops, or that counts
 //! fewer steps than it.
+//!
+//! Beside them it writes the engine, the evaluator as a page asks it, and `asked.json`: each pure of the same
+//! programs, compiled or not, asked of the engine as a screen asks an expression (`asked.rs`). `asked.js` asks each,
+//! and says each the engine answers otherwise than the evaluator does.
 
 use serde_json::{Value as Json, json};
+mod asked;
 mod edges;
 mod random;
 mod sessions;
@@ -44,6 +49,24 @@ impl Hooks for Server<'_> {
 
     fn spent(&mut self, steps: u64) {
         self.spent += steps;
+    }
+
+    // What only a page knows is the same of every window the engine is asked with (`asked.js`): a call of `save`
+    // given 1 is on its way and was refused as full, the window lost its server, and 2 was forgotten.
+    fn pending(&self, name: &str, first: &[Value]) -> bool {
+        name == "save" && first == [Value::Int(1)]
+    }
+
+    fn refusal(&self, name: &str, first: &[Value]) -> Value {
+        if self.pending(name, first) { Value::Some(Value::text("full").into()) } else { Value::None }
+    }
+
+    fn offline(&self) -> bool {
+        true
+    }
+
+    fn forgotten(&self, who: &Value) -> bool {
+        *who == Value::Int(2)
     }
 }
 
@@ -114,17 +137,8 @@ fn program(
         return Ok(None);
     }
     let mut machine = Machine::new();
-    // What each shared starts as, which the pures read: one whose start stops is left out, as in the record.
     let mut code = Code::new(prog);
-    let mut shared: HashMap<String, Value> = HashMap::new();
-    for name in prog.shared.keys() {
-        let init = &prog.shared_of(name).expect("a shared").init;
-        let func = code.add(init, &[]);
-        let mut server = Server { prog, spent: 0 };
-        if let Ok(value) = machine.run(&code, func, Vec::new(), &mut server, &NoNames) {
-            shared.insert(name.to_string(), value);
-        }
-    }
+    let shared = shared(prog, &mut code, &mut machine);
     let names: BTreeMap<&String, String> =
         shared.iter().filter_map(|(name, value)| Some((name, hex(&codec::encode(value).ok()?)))).collect();
     let mut values = Values::default();
@@ -160,6 +174,20 @@ fn program(
     Ok(Some((pures.module, said)))
 }
 
+// What each shared of a program starts as, which its pures read: one whose start stops is left out, as in the record.
+fn shared(prog: &Program, code: &mut Code, machine: &mut Machine) -> HashMap<String, Value> {
+    let mut shared: HashMap<String, Value> = HashMap::new();
+    for name in prog.shared.keys() {
+        let init = &prog.shared_of(name).expect("a shared").init;
+        let func = code.add(init, &[]);
+        let mut server = Server { prog, spent: 0 };
+        if let Ok(value) = machine.run(code, func, Vec::new(), &mut server, &NoNames) {
+            shared.insert(name.to_string(), value);
+        }
+    }
+    shared
+}
+
 // How many calls of a pure are made of the edges of its parameters' kinds: of one of the suite's programs, of one of
 // `edges.sky`, where two parameters are given every two of their values, and of one made at random.
 const OF_THE_SUITE: usize = 48;
@@ -170,16 +198,20 @@ const AT_RANDOM: usize = 250;
 const SEED: u32 = 0x5ce1_b7a3;
 
 fn run(out: &Path, conformance: &Path, seeds: &[u32]) -> Result<(), String> {
-    let write = |name: &str, text: &str| {
+    let written = |name: &str, bytes: &[u8]| {
         let path = out.join(name);
         std::fs::create_dir_all(path.parent().expect("a folder"))
             .map_err(|err| format!("{}: {err}", path.display()))?;
-        std::fs::write(&path, text).map_err(|err| format!("{}: {err}", path.display()))
+        std::fs::write(&path, bytes).map_err(|err| format!("{}: {err}", path.display()))
     };
+    let write = |name: &str, text: &str| written(name, text.as_bytes());
     write("runtime/kinds.js", skelpy_front::KINDS)?;
     write("runtime/values.js", skelpy_front::VALUES)?;
     write("runtime/codec.js", skelpy_front::CODEC)?;
+    write("runtime/engine.js", skelpy_front::ENGINE_JS)?;
+    written("runtime/engine.wasm", skelpy_front::ENGINE)?;
     write("same.js", include_str!("../same.js"))?;
+    write("asked.js", include_str!("../asked.js"))?;
     let mut counted = Counted::default();
     let mut programs = Vec::new();
     let mut keep = |made: Option<(String, Json)>, module: &str| -> Result<(), String> {
@@ -189,10 +221,24 @@ fn run(out: &Path, conformance: &Path, seeds: &[u32]) -> Result<(), String> {
         }
         Ok(())
     };
+    // What the engine is asked, of the same programs, and how many calls that is.
+    let mut of_engine = Vec::new();
+    let mut asked = 0;
+    let (said, calls) = asked::page()?;
+    of_engine.push(said);
+    asked += calls;
+    let mut ask = |file: &str, prog: &Program, called: &[Call], most: usize| -> Result<(), String> {
+        if let Some((said, calls)) = asked::program(file, prog, called, most)? {
+            of_engine.push(said);
+            asked += calls;
+        }
+        Ok(())
+    };
 
     let edges = resolve_program(&read_source(include_str!("../edges.sky")), &MapTree::default(), "edges.sky", false).0;
     let Ok(edges) = edges else { return Err("edges.sky does not compile".to_string()) };
     keep(program(("edges.sky", "edges.js"), &edges, &[], OF_THE_EDGES, &mut counted)?, "edges.js")?;
+    ask("edges.sky", &edges, &[], OF_THE_EDGES)?;
     let of_edges = (counted.compiled, counted.calls);
     counted.engine.clear();
     // Each of its pures is compiled, but those named for the evaluator, of which none is.
@@ -214,6 +260,7 @@ fn run(out: &Path, conformance: &Path, seeds: &[u32]) -> Result<(), String> {
             return Err(format!("{file}, made at random, does not compile: {}", out.join(&file).display()));
         };
         keep(program((&file, &module), &prog, &[], OF_ONE_AT_RANDOM, &mut counted)?, &module)?;
+        ask(&file, &prog, &[], OF_ONE_AT_RANDOM)?;
     }
     let at_random = (counted.compiled - of_edges.0, counted.calls - of_edges.1);
     if !counted.engine.is_empty() {
@@ -231,11 +278,14 @@ fn run(out: &Path, conformance: &Path, seeds: &[u32]) -> Result<(), String> {
         };
         let module = format!("m{at}.js");
         keep(program((&file, &module), &prog, &called, OF_THE_SUITE, &mut counted)?, &module)?;
+        ask(&file, &prog, &called, OF_THE_SUITE)?;
     }
     write("calls.json", &serde_json::to_string(&programs).map_err(|err| err.to_string())?)?;
+    write("asked.json", &serde_json::to_string(&of_engine).map_err(|err| err.to_string())?)?;
     println!("{} pures compiled, {} calls of them", counted.compiled, counted.calls);
     println!("  edges.sky: {} pures, {} calls", of_edges.0, of_edges.1);
     println!("  {} programs made at random: {} pures, {} calls", seeds.len(), at_random.0, at_random.1);
+    println!("{asked} calls asked of the engine, of {} programs", of_engine.len());
     let mut reasons: Vec<(String, usize)> = counted.engine.into_iter().collect();
     reasons.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
     println!("{} pures of the suite are the evaluator's:", reasons.iter().map(|(_, n)| n).sum::<usize>());

@@ -63,6 +63,9 @@ impl Page {
                 Op::Element(id, _, tag) => {
                     self.nodes.insert(id, Node { tag, ..Node::default() });
                 }
+                Op::Widget(id, _, _) => {
+                    self.nodes.insert(id, Node { tag: "widget".into(), ..Node::default() });
+                }
                 Op::Text(id) => {
                     self.nodes.insert(id, Node { text: Some(String::new()), ..Node::default() });
                 }
@@ -392,6 +395,17 @@ fn a_flow_keeps_its_rows_by_their_keys_and_a_dialog_comes_and_goes() {
     assert!(browser.page.logs.is_empty(), "{:?}", browser.page.logs);
 }
 
+// An expression a window was sent, read and written again: the body of a pure says where it is written, which no
+// other does, and is written as one.
+fn written_again(sent: &Value) -> Value {
+    let read = skelpy_core::wire::expr_of(sent);
+    if sent.field("line").is_some() || sent.field("file").is_some() {
+        skelpy_core::wire::body_value(&read)
+    } else {
+        skelpy_core::wire::expr_value(&read)
+    }
+}
+
 // Every expression a screen holds, as the server sends it: the holes of its texts and attributes, its conditions, its
 // lists and their keys, its actions with their arguments, and its own values; and the body of each pure.
 fn expressions(node: &Value, out: &mut Vec<Value>) {
@@ -422,7 +436,6 @@ fn expressions(node: &Value, out: &mut Vec<Value>) {
 
 #[test]
 fn every_expression_of_the_screens_reads_back_as_it_was_sent() {
-    use skelpy_core::wire::{expr_of, expr_value};
     let mut seen = 0;
     for (folder, entry) in [
         ("examples/bistro", "bistro.sky"),
@@ -448,7 +461,7 @@ fn every_expression_of_the_screens_reads_back_as_it_was_sent() {
             expressions(&world.screen_payload(name), &mut found);
             for sent in found {
                 seen += 1;
-                assert_eq!(expr_value(&expr_of(&sent)), sent, "{folder}, {name}");
+                assert_eq!(written_again(&sent), sent, "{folder}, {name}");
             }
         }
     }
@@ -566,7 +579,6 @@ fn a_button_does_not_send_the_value_an_input_held_before_what_is_wrong_in_it() {
 // each expression read back as it was sent.
 #[test]
 fn a_window_works_out_a_match_and_a_question_mark_as_the_server_does() {
-    use skelpy_core::wire::{expr_of, expr_value};
     let prog = written(
         "match",
         &[
@@ -585,7 +597,7 @@ fn a_window_works_out_a_match_and_a_question_mark_as_the_server_does() {
     expressions(&browser.world.screen_payload("Page"), &mut found);
     assert!(found.len() >= 5, "{}", found.len());
     for sent in found {
-        assert_eq!(expr_value(&expr_of(&sent)), sent);
+        assert_eq!(written_again(&sent), sent);
     }
     let html = browser.html();
     for part in ["<p>open</p>", "<b>late</b>", "<i>no limit</i>", "<u>3</u>"] {
@@ -675,6 +687,69 @@ fn a_window_makes_records_and_gives_a_component_values_of_its_kinds() {
     let html = browser.html();
     for part in ["<p>4</p>", "<b>6</b>", "<i>70</i>"] {
         assert!(html.contains(part), "{part}: {html}");
+    }
+    assert_eq!(browser.page.logs, Vec::<String>::new());
+}
+
+// A record whose kind has changed is made at the version the program says, in a window as on the server: one made at
+// the first would be read by the server as a row of before the change, and be given the change again.
+#[test]
+fn a_window_makes_a_record_at_the_version_its_program_says() {
+    let prog = written(
+        "versions",
+        &[
+            (
+                "app.sky",
+                "export record Crate {\n  size: Int\n  weight: Int\n}\n\nmigrate Crate 1 -> 2 (size: Int) { Crate { size: size, weight: 0 } }\n\nexport shared last = Crate { size: 0, weight: 1 }\n\nexport effect keep(crate: Crate) {\n  allow anyone\n  last <- crate\n}\n\nexport pure packed(size: Int) -> Crate { Crate { size: size, weight: 9 } }\n\nexport pure empty() -> Crate { Crate { size: 0, weight: 1 } }\n",
+            ),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import app { Crate, empty, keep, last, packed }\n  own made = Crate { size: 4, weight: 5 }\n</skelpy>\n\n<template>\n  <main>\n    <p>{last.size} {last.weight}</p>\n    <button type=\"button\" @click=\"keep(made)\">keep</button>\n    <button type=\"button\" @click=\"keep(Crate { size: 6, weight: 7 })\">write</button>\n    <button type=\"button\" @click=\"keep(packed(8))\">pack</button>\n    <b s-if=\"last == made\">same</b>\n    <i s-if=\"last == packed(8)\">packed</i>\n    <u s-if=\"last == empty()\">empty</u>\n  </main>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    let mut buttons = browser.page.all("button");
+    buttons.sort_unstable();
+    assert_eq!(buttons.len(), 3);
+    // What a pure that takes nothing makes is worked out once, before the screen is drawn.
+    assert!(browser.html().contains("<p>0 1</p>") && browser.html().contains("<u>empty</u>"), "{}", browser.html());
+    // One the screen holds, one an event writes, and one a pure makes: each is kept as it was made.
+    for (button, kept, same) in
+        [(0, "<p>4 5</p>", Some("<b>same</b>")), (1, "<p>6 7</p>", None), (2, "<p>8 9</p>", Some("<i>packed</i>"))]
+    {
+        browser.fire(buttons[button], "click");
+        let html = browser.html();
+        assert!(html.contains(kept), "{kept}: {html}");
+        assert_eq!(html.contains("<b>same</b>"), same == Some("<b>same</b>"), "{html}");
+        assert_eq!(html.contains("<i>packed</i>"), same == Some("<i>packed</i>"), "{html}");
+    }
+    assert_eq!(browser.page.logs, Vec::<String>::new());
+}
+
+// What a widget gives is made in the window, from JSON: a record of it is at the version the program says too, so it is
+// the same as one the server sent.
+#[test]
+fn a_record_a_widget_gives_is_at_the_version_its_program_says() {
+    let prog = written(
+        "widget",
+        &[
+            (
+                "app.sky",
+                "export record Crate {\n  size: Int\n  weight: Int\n}\n\nmigrate Crate 1 -> 2 (size: Int) { Crate { size: size, weight: 0 } }\n\nexport shared last = Crate { size: 4, weight: 5 }\n",
+            ),
+            ("picker.js", ""),
+            (
+                "Page.skyview",
+                "<skelpy setup screen home>\n  import app { Crate, last }\n  import widget Picker from \"picker.js\" {\n    on pick(crate: Crate)\n  }\n  local same = false\n</skelpy>\n\n<template>\n  <main>\n    <Picker @pick=\"same = crate == last\" />\n    <p>{same}</p>\n  </main>\n</template>\n",
+            ),
+        ],
+    );
+    let mut browser = Browser::open(prog);
+    for (given, same) in [(r#"[{"size":4,"weight":5}]"#, "true"), (r#"[{"size":4,"weight":6}]"#, "false")] {
+        browser.window.widget_event(browser.page.find("widget"), "pick", given);
+        browser.settle();
+        assert!(browser.html().contains(&format!("<p>{same}</p>")), "{given}: {}", browser.html());
     }
     assert_eq!(browser.page.logs, Vec::<String>::new());
 }

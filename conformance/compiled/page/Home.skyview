@@ -1,9 +1,10 @@
 <skelpy setup screen home>
-  import page { clear, forget_me, front, left, mend, motto, name, pear, prize, shelf, stock, thin, turn }
+  import page { Jam, Pickle, clear, forget_me, front, left, mend, motto, name, pear, prize, shelf, stock, thin, turn }
   import ui.Lid
   local search = motto
   local twice = search
   local upside = false
+  local best = Pickle
 </skelpy>
 
 <template>
@@ -19,7 +20,7 @@
       <tr s-for="jar in shelf key jar.id" class="jar" :class="jar.kind" :data-open="jar.open" :aria-expanded="jar.open" :title="jar.label" :data-price="jar.price">
         <td><a :href="jar.link">{jar.label}</a> <a :HREF="jar.link">again</a></td>
         <td class="n" data-unit="jars"><b s-if="jar.open" class="open">open</b> holds {jar.count}</td>
-        <td>{jar.kind} at {jar.price}<span s-if="jar.deposit is some(back)">, back {back}</span><span s-if="jar.note is some(said)">, {said}</span></td>
+        <td>{jar.kind}<b s-if="jar.kind == best"> of the best</b><i s-if="jar.kind == Jam">, sweet</i> at {jar.price}<span s-if="jar.deposit is some(back)">, back {back}</span><span s-if="jar.note is some(said)">, {said}</span></td>
         <td>tastes of {jar.taste}<span s-if="jar.secret is some(hidden)">, hides {hidden}</span></td>
         <td><i s-if="jar.open" s-for="tag in jar.tags key tag">{tag} {jar.place}</i></td>
         <td>{jar.place} of {left}<em s-if="left > 0">, at {jar.place} in {motto}</em></td>
@@ -40,6 +41,7 @@
     <button type="button" @click="mend()">mend</button>
     <button type="button" @click="thin()">thin</button>
     <button type="button" @click="pear()">pear</button>
+    <button type="button" @click="best = Jam">best jam</button>
     <button type="button" @click="clear()">clear</button>
     <button type="button" @click="forget_me()">forget me</button>
     <button type="button" @click="upside = not upside">upside</button>

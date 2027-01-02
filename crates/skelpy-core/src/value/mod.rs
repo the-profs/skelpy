@@ -759,6 +759,17 @@ impl Value {
         out
     }
 
+    /// The value as a page shows it in a text or an attribute, written after `out`: a text as it is, none and what was
+    /// forgotten as nothing, `some` as what it holds, and any other as a program shows it.
+    pub fn write_shown(&self, out: &mut String) {
+        match self {
+            Value::Text(text) => out.push_str(text),
+            Value::None | Value::Forgotten => {}
+            Value::Some(inner) => inner.write_shown(out),
+            other => out.push_str(&other.show()),
+        }
+    }
+
     /// The value as a program shows it, put after a text that is to hold no more bytes than `most`: whether it does. What
     /// would go past it is not worked out, so a value that holds one many times over costs what is shown.
     pub fn show_to(&self, out: &mut String, most: usize) -> bool {

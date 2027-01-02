@@ -871,7 +871,7 @@ impl Host {
                 // The organisation a screen of one opens in, when the window's go names it; the server checks the
                 // window's person belongs to it.
                 let into = msg.field("in").filter(|into| matches!(into, Value::Id(_))).cloned();
-                let moved = self.world.go(name, text(msg, "name"), list(msg, "args"), true, into)?;
+                let moved = self.world.opens(name, text(msg, "name"), list(msg, "args"), into)?;
                 let sent = if moved { self.world.snapshot(name, true)? } else { self.world.own_patch(name)? };
                 self.send(name, &sent);
                 if !moved {
@@ -930,13 +930,16 @@ impl Host {
                     return Ok(());
                 }
                 let field = text(msg, "name");
-                let value = msg.field("value").cloned().unwrap_or(Value::None);
-                if let Some(wrong) = self.world.window_value_error(name, field, &value) {
-                    // A window of this program sets only what its screen keeps, so this one is not one of them.
-                    self.world.server_log(format!("refused a window: {wrong}"));
-                    self.close_window(name, 1003, "");
-                    return Ok(());
-                }
+                let value =
+                    match self.world.window_value(name, field, msg.field("value").cloned().unwrap_or(Value::None)) {
+                        Ok(value) => value,
+                        Err(wrong) => {
+                            // A window of this program sets only what its screen keeps, so this one is not one of them.
+                            self.world.server_log(format!("refused a window: {wrong}"));
+                            self.close_window(name, 1003, "");
+                            return Ok(());
+                        }
+                    };
                 self.world.set_local(name, field, value);
                 // A presence goes to every window on the screen at the end of the turn, to this one with them.
                 if !self.world.has_presence(name, field) {
@@ -1021,9 +1024,9 @@ impl Host {
         // What the window had set there, when it opens where it was: it connects again, and its inputs still hold it.
         // A value its screen does not keep, or not of its kind, is left out.
         if opened && let Some(Value::Rec(kept)) = msg.field("kept") {
-            for (local, value) in &kept.fields() {
-                if self.world.window_value_error(name, local, value).is_none() {
-                    self.world.set_local(name, local, value.clone());
+            for (local, value) in kept.iter() {
+                if let Ok(value) = self.world.window_value(name, local, value.clone()) {
+                    self.world.set_local(name, local, value);
                 }
             }
         }

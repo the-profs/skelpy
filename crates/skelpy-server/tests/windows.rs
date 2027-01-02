@@ -9,7 +9,7 @@ use common::{Window, hello, operator, request, served, token_of};
 use futures_util::{SinkExt, StreamExt};
 use skelpy_core::log::event::record;
 use skelpy_core::package::Tree;
-use skelpy_core::value::{Value, codec};
+use skelpy_core::value::{Rec, Value, codec};
 use skelpy_server::{Files, Options};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -251,6 +251,123 @@ fn a_window_that_sent_what_no_window_sends_does_nothing_more() {
         is_cut(&mut window).await;
     });
     assert!(count(port).contains("\"value\":0"), "{}", count(port));
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// Each screen the window asked for with other arguments than it takes stopped the server, when there were too few, or
+// was opened with what it does not take.
+#[test]
+fn a_window_that_asks_for_a_screen_with_what_it_does_not_take_stays_and_its_server_goes_on() {
+    let home = "<skelpy setup screen home>\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n";
+    let room = "<skelpy setup screen>
+  params(title: Text, seats: Int)
+  allow seats > 0
+  local left = seats - 1
+</skelpy>
+
+<template>
+  <p>{title} {left}</p>
+</template>
+";
+    let (port, dir) = served("shared n = 0\n", &[("Home", home), ("Room", room)], Options::default());
+    runtime().block_on(async {
+        let mut window = Window::open(port, None, None).await;
+        let go = |args: Vec<Value>| {
+            record(vec![("k", Value::text("go")), ("name", Value::text("Room")), ("args", Value::List(args.into()))])
+        };
+        let title = || Value::text("Attic");
+        for wrong in [
+            vec![],
+            vec![title()],
+            vec![title(), Value::Int(3), Value::Int(3)],
+            vec![Value::Int(3), title()],
+            vec![Value::None, Value::Int(3)],
+            vec![Value::Forgotten, Value::Int(3)],
+        ] {
+            let said = format!("{wrong:?}");
+            window.send(go(wrong)).await;
+            // Nothing of its page changed, and it stays where it is.
+            let patch = window.next().await.expect(&said);
+            assert_eq!(patch.field("k"), Some(&Value::text("patch")), "{said}");
+            assert_eq!(patch.field("screen"), Some(&Value::text("Home")), "{said}");
+            let told = window.next().await.expect(&said);
+            assert_eq!(told.field("k"), Some(&Value::text("stays")), "{said}");
+        }
+        window.send(go(vec![title(), Value::Int(3)])).await;
+        let opened = window.next().await.expect("the screen");
+        assert_eq!(opened.field("path"), Some(&Value::text("/Room/Attic/3")));
+    });
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// A value a window keeps is one the server reads too: a record it sets is the program's own by then, whatever the window
+// said of it, and so is the row that is the same, and one it says in its `hello` as it connects again.
+#[test]
+fn a_record_a_window_sets_is_the_one_the_program_makes() {
+    let source = "export record Crate {
+  size: Int
+  weight: Int
+}
+migrate Crate 1 -> 2 (size: Int) { weight: 0 }
+record Place {
+  id: Id
+  holds: Crate
+}
+view Shown(Place) {
+  allow anyone
+  holds
+}
+shared places: List[Place] = []
+export flow that_hold(places, wanted: Crate) as Shown limit 10 where holds == wanted
+effect fill() {
+  allow anyone
+  let id = Id.new()
+  places[id] <- Place { id: id, holds: Crate { size: 1, weight: 5 } }
+}
+";
+    let view = "<skelpy setup screen home>
+  import app { Crate, that_hold }
+  local wanted = Crate { size: 0, weight: 0 }
+</skelpy>
+
+<template>
+  <p s-for=\"place in that_hold(wanted)\">{place.holds.weight}</p>
+</template>
+";
+    let (port, dir) = served(source, &[("Home", view)], Options::default());
+    // The crate the place holds, as a window sends it: its fields in another order, saying this of its record.
+    let sent = |says: Option<i64>| {
+        let fields = vec![("weight".into(), Value::Int(5)), ("size".into(), Value::Int(1))];
+        Value::Rec(Rec::new(fields, says.map(|version| ("Crate".into(), version))))
+    };
+    // How many rows a frame says: all of them, or those that came.
+    let rows = |frame: &Value, holder: &str| {
+        let rows = frame.field(holder)?.field("that_hold")?;
+        Some(rows.field("upsert").unwrap_or(rows).items().len())
+    };
+    runtime().block_on(async {
+        let mut window = Window::open(port, None, None).await;
+        assert_eq!(window.call("fill", Vec::new()).await, "");
+        for says in [Some(1), None, Some(2), Some(9)] {
+            let mut window = Window::open(port, None, None).await;
+            let assign = vec![
+                ("k", Value::text("assign")),
+                ("at", Value::text("/")),
+                ("name", Value::text("wanted")),
+                ("value", sent(says)),
+            ];
+            window.send(record(assign)).await;
+            let patch = window.next().await.expect("a patch");
+            assert_eq!(rows(&patch, "changed"), Some(1), "set saying {says:?}: {patch:?}");
+            let kept = record(vec![("wanted", sent(says))]);
+            let again =
+                vec![("k", Value::text("hello")), ("seq", Value::Int(0)), ("path", Value::text("/")), ("kept", kept)];
+            let mut window = Window::connect(port, None, None).await;
+            window.send(record(again)).await;
+            let snap = window.next().await.expect("its screen");
+            assert_eq!(rows(&snap, "env"), Some(1), "kept saying {says:?}: {snap:?}");
+        }
+    });
     let _ = std::fs::remove_dir_all(dir);
 }
 

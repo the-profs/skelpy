@@ -53,8 +53,8 @@ fn a_name_is_an_argument_a_shared_what_a_condition_bound_or_a_tag() {
         "{}",
         made.module
     );
-    assert!(made.module.contains("const t0 = new Tag(\"Green\")"), "{}", made.module);
-    assert!(made.module.contains("return eq(a0, t0) }"), "{}", made.module);
+    assert!(made.module.contains("const c0 = new Tag(\"Green\")"), "{}", made.module);
+    assert!(made.module.contains("return eq(a0, c0) }"), "{}", made.module);
 }
 
 #[test]

@@ -1,8 +1,13 @@
 //! What any socket may send: frames made at random from a seed, of every kind a window sends and of none, with fields
-//! of every kind of value and of none, and requests of any method to any path, to a server of the bistro example. Whatever comes, the server goes on: a window
-//! opened after them is sent its screen, a call of it commits, and the page is served.
+//! of every kind of value and of none, and requests of any method to any path, to a server of an example and to one of
+//! a program whose screen reads the arguments it takes. Whatever comes, the server goes on: a window opened after them
+//! is sent its screen, a call of it commits, and the page is served.
 
+mod common;
+
+use common::{folder, viewed};
 use futures_util::{SinkExt, StreamExt};
+use skelpy_core::check::program::Program;
 use skelpy_core::log::event::record;
 use skelpy_core::value::{Currency, Locked, Personal, Rec, Value, codec};
 use skelpy_runtime::world::{Ids, World};
@@ -32,8 +37,22 @@ impl Draw {
     }
 }
 
-const KINDS: [&str; 14] = [
-    "hello", "go", "visit", "back", "call", "assign", "scroll", "audit", "suspend", "resume", "heard", "", "k", "snap",
+// Each kind of frame a window sends, with what the server reads of it, and some that are none.
+const KINDS: [(&str, &[&str]); 14] = [
+    ("hello", &["seq", "base", "path", "trail", "languages", "kept", "scrolls", "drawn", "page", "modules", "hidden"]),
+    ("go", &["name", "args", "in"]),
+    ("visit", &["path", "trail", "back"]),
+    ("back", &[]),
+    ("call", &["name", "args", "id", "field", "gen"]),
+    ("assign", &["at", "name", "value"]),
+    ("scroll", &["at", "flow", "offset", "turn"]),
+    ("audit", &["lines"]),
+    ("suspend", &[]),
+    ("resume", &["seq"]),
+    ("heard", &["heard"]),
+    ("", &[]),
+    ("k", &[]),
+    ("snap", &[]),
 ];
 const FIELDS: [&str; 21] = [
     "k",
@@ -58,13 +77,14 @@ const FIELDS: [&str; 21] = [
     "set",
     "heard",
 ];
-const WORDS: [&str; 16] = [
+const WORDS: [&str; 17] = [
     "Home",
     "book",
     "forget_me",
     "tonight",
     "/",
     "/Home",
+    "/Room/0",
     "/../../etc/passwd",
     "/Home/%zz",
     "name",
@@ -112,16 +132,31 @@ fn value(draw: &mut Draw, depth: usize) -> Value {
     }
 }
 
-// A frame a socket may send: of a kind a window sends, with the fields it reads, each of any kind, and some more.
-fn frame(draw: &mut Draw) -> Message {
+// A frame a socket may send: of a kind a window sends, with most of the fields the server reads of it, each of any kind
+// of value, and some more. What it names is often one of `names`, which the program has.
+fn frame(draw: &mut Draw, names: &[&str]) -> Message {
     if draw.below(40) == 0 {
         // Bytes that are not a value.
         return Message::Binary((0..draw.below(64)).map(|_| u8::try_from(draw.below(256)).expect("a byte")).collect());
     }
-    let mut fields: Vec<(&str, Value)> = vec![("k", Value::text(draw.pick(&KINDS)))];
-    for _ in 0..draw.below(7) {
+    let (kind, reads) = KINDS[draw.below(KINDS.len())];
+    let mut fields: Vec<(&str, Value)> = vec![("k", Value::text(kind))];
+    for name in reads {
+        match draw.below(4) {
+            0 => {}
+            // A name or a list, which the server goes on with further than with what is neither.
+            1 | 2 if *name == "args" => {
+                let args = (0..draw.below(4)).map(|_| value(draw, 1)).collect::<Vec<_>>();
+                fields.push((name, Value::List(args.into())));
+            }
+            1 | 2 if matches!(*name, "name" | "flow") => fields.push((name, Value::text(draw.pick(names)))),
+            1 | 2 if matches!(*name, "path" | "at") => fields.push((name, Value::text(draw.pick(&WORDS)))),
+            _ => fields.push((name, value(draw, 0))),
+        }
+    }
+    for _ in 0..draw.below(3) {
         let name = draw.pick(&FIELDS);
-        if name != "k" {
+        if name != "k" && fields.iter().all(|(said, _)| *said != name) {
             fields.push((name, value(draw, 0)));
         }
     }
@@ -139,12 +174,43 @@ fn hello() -> Message {
 #[test]
 fn a_server_goes_on_whatever_its_sockets_send() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../examples/bistro");
-    let source = skelpy_core::syntax::lexer::read_source(
-        &std::fs::read_to_string(root.join("bistro.sky")).expect("the example"),
-    );
+    let source = std::fs::read_to_string(root.join("bistro.sky")).expect("the example");
+    let source = skelpy_core::syntax::lexer::read_source(&source);
     let tree = skelpy_runtime::disk::DiskTree::new(&root);
     let prog = skelpy_core::package::read::resolve_program(&source, &tree, "bistro.sky", false).0.expect("it compiles");
-    let mut world = World::new(Arc::new(prog), Ids::Seeded(1));
+    let booked = vec![Value::text("Anna"), Value::Int(2), Value::text("")];
+    goes_on(&Arc::new(prog), &["Home", "book", "forget_me", "tonight"], "book", booked);
+}
+
+#[test]
+fn a_server_whose_screen_reads_its_arguments_goes_on_whatever_its_sockets_send() {
+    let source = "shared seats = 0
+export effect add(more: Int) {
+  allow more > 0
+  seats <- seats + more
+}
+";
+    let home = "<skelpy setup screen home>\n</skelpy>\n\n<template>\n  <p>home</p>\n</template>\n";
+    let room = "<skelpy setup screen>
+  params(title: Text, seats: Int)
+  allow seats > 0
+  local left = seats - 1
+</skelpy>
+
+<template>
+  <p>{title} {left}</p>
+</template>
+";
+    let dir = folder("frames");
+    let prog = viewed(&dir, source, &[("Home", home), ("Room", room)]);
+    goes_on(&prog, &["Home", "Room", "add"], "add", vec![Value::Int(2)]);
+    let _ = std::fs::remove_dir_all(dir);
+}
+
+// A program served, sent what any socket may send, and then asked by a window for its screen and for a call, and by a
+// browser for its page.
+fn goes_on(prog: &Arc<Program>, names: &[&str], effect: &str, args: Vec<Value>) {
+    let mut world = World::new(Arc::clone(prog), Ids::Seeded(1));
     world.logs.echo = false;
     let server = serve(
         vec![world],
@@ -166,7 +232,7 @@ fn a_server_goes_on_whatever_its_sockets_send() {
             let mut ws = open().await;
             let _ = ws.send(hello()).await;
             for _ in 0..250 {
-                if ws.send(frame(&mut draw)).await.is_err() {
+                if ws.send(frame(&mut draw, names)).await.is_err() {
                     // The server closed a socket that sent what no window sends: another one goes on.
                     ws = open().await;
                     let _ = ws.send(hello()).await;
@@ -204,8 +270,8 @@ fn a_server_goes_on_whatever_its_sockets_send() {
         ws.send(hello()).await.expect("sent");
         let call = record(vec![
             ("k", Value::text("call")),
-            ("name", Value::text("book")),
-            ("args", Value::List(vec![Value::text("Anna"), Value::Int(2), Value::text("")].into())),
+            ("name", Value::text(effect)),
+            ("args", Value::List(args.into())),
             ("id", Value::text("last")),
         ]);
         ws.send(Message::Binary(codec::encode(&call).expect("a frame").into())).await.expect("sent");

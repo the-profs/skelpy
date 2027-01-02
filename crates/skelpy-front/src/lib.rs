@@ -36,6 +36,12 @@ pub const SESSION: &str = include_str!("../js/session.js");
 /// the one loaded after it (`js/connect.js`).
 pub const CONNECT: &str = include_str!("../js/connect.js");
 
+/// The engine as a page asks it: what gives it the expressions of a screen and asks each (`js/engine.js`).
+pub const ENGINE_JS: &str = include_str!("../js/engine.js");
+/// The engine, a module of WebAssembly: the evaluator (`skelpy-engine`), which a page fetches only when one of its
+/// screens asks it an expression.
+pub const ENGINE: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/engine.wasm"));
+
 /// A pure compiled to a function of JavaScript.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Compiled {

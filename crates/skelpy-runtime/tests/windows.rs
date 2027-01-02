@@ -271,6 +271,7 @@ fn compiled(name: &str, app: &str, page: &str) -> Arc<Program> {
     compiled_views(name, app, &[("Page", page)])
 }
 
+// A program with views, each named without what its file ends in; a name with a dot in it is a file a view imports.
 fn compiled_views(name: &str, app: &str, views: &[(&str, &str)]) -> Arc<Program> {
     // A folder of its own for each program, as the tests run at once.
     static MADE: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
@@ -281,7 +282,8 @@ fn compiled_views(name: &str, app: &str, views: &[(&str, &str)]) -> Arc<Program>
     std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#).unwrap();
     std::fs::write(dir.join("app.sky"), app).unwrap();
     for (view, text) in views {
-        std::fs::write(dir.join(format!("{view}.skyview")), text).unwrap();
+        let file = if view.contains('.') { (*view).to_string() } else { format!("{view}.skyview") };
+        std::fs::write(dir.join(file), text).unwrap();
     }
     let source = skelpy_core::syntax::lexer::read_source(app);
     let tree = skelpy_runtime::disk::DiskTree::new(dir.clone());
@@ -683,6 +685,70 @@ fn a_window_that_has_the_modules_of_its_screens_is_sent_no_nodes_and_no_pures() 
     assert!(world.snapshot("w", true).unwrap().field("ui").is_some(), "a window that arrives says it each time");
 }
 
+const CRATES: &str = "export record Crate {
+  size: Int
+  weight: Int
+}
+migrate Crate 1 -> 2 (size: Int) { Crate { size: size, weight: 0 } }
+export record Barrel { litres: Int, oak: Bool }
+migrate Barrel 1 -> 2 (pints: Int) { litres: pints / 2 }
+migrate Barrel 2 -> 3 { oak: true }
+export record Sack { kilos: Int, tied: Bool }
+migrate Sack 1 -> 2 (kilos: Int) { Sack { kilos: kilos, tied: false } }
+export record Load { sacks: List[Sack] }
+export record Ship { crew: Int, sails: Int }
+migrate Ship 1 -> 2 (crew: Int) { Ship { crew: crew, sails: 1 } }
+export record Box { side: Int }
+export shared ship = Ship { crew: 2, sails: 3 }
+export shared said = \"\"
+pure barrel(litres: Int) -> Barrel { Barrel { litres: litres, oak: false } }
+export pure two(litres: Int) -> List[Barrel] { [barrel(litres), barrel(litres + 1)] }
+export effect keep(crate: Crate, box: Box) {
+  allow anyone
+  said <- \"{crate.size} {box.side}\"
+}
+";
+
+// A window that draws a screen itself makes the records its expressions write, and is told the version of each that is
+// not at its first: of one an event writes, of one a pure makes that another pure calls, and of one inside what JSON is
+// read as. It is not told one the screen only reads, nor one at its first version, and a window that has the modules
+// is told none, since they say it.
+#[test]
+fn a_window_is_told_the_version_of_each_record_its_screen_makes() {
+    let body = "    <p>{app.ship.sails} {app.two(3).length()}</p>\n    <b s-if=\"Json.read[app.Load](app.said) is ok(load)\">{load.sacks.length()}</b>\n    <button type=\"button\" @click=\"app.keep(app.Crate { size: 1, weight: 2 }, app.Box { side: 1 })\">keep</button>";
+    let mut world = World::new(compiled("told-versions", CRATES, &page(body)), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    let whole = world.snapshot("w", true).unwrap();
+    let versions = |of: &[(&str, i64)]| {
+        Some(record(of.iter().map(|(name, version)| (*name, Value::Int(*version))).collect::<Vec<_>>()))
+    };
+    let told = versions(&[("Barrel", 3), ("Crate", 2), ("Sack", 2)]);
+    assert_eq!(whole.field("versions").cloned(), told);
+    assert_eq!(world.screen_payload("Page").field("versions").cloned(), told, "as what is asked of the screen alone");
+    // A client reads it, and no longer once it is sent a screen that makes none.
+    let mut client = Session::new(b"", "seed");
+    client.receive(&codec::encode(&whole).unwrap());
+    assert_eq!(client.versions, [("Barrel", 3), ("Crate", 2), ("Sack", 2)].map(|(name, of)| (name.into(), of)).into());
+    world.arrive("w", false);
+    world.has_modules("w");
+    assert_eq!(world.snapshot("w", true).unwrap().field("versions"), None);
+    let mut world = World::new(compiled("no-versions", CRATES, &page("    <p>{app.ship.sails}</p>")), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    let whole = world.snapshot("w", true).unwrap();
+    assert_eq!(whole.field("versions"), None, "a screen that makes no such record says nothing of it");
+    client.receive(&codec::encode(&whole).unwrap());
+    assert!(client.versions.is_empty());
+    // What a widget gives is made in the window too: a record of its event, and one inside another.
+    let picker = "<skelpy setup screen home>\n  import app { Box, Load, ship }\n  import widget Picker from \"picker.js\" {\n    on pick(load: Load, box: Box)\n  }\n  local held = 0\n</skelpy>\n\n<template>\n  <main>\n    <Picker @pick=\"held = load.sacks.length() + box.side\" />\n    <p>{ship.sails} {held}</p>\n  </main>\n</template>\n";
+    let mut world =
+        World::new(compiled_views("widget-versions", CRATES, &[("Page", picker), ("picker.js", "")]), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    assert_eq!(world.snapshot("w", true).unwrap().field("versions").cloned(), versions(&[("Sack", 2)]));
+}
+
 #[test]
 fn a_flow_drawn_with_other_arguments_has_rows_of_its_own_for_each() {
     let body = "    <p s-for=\"r in app.by_day('mon') key r.id\">{r.title}</p>\n    <p s-for=\"r in app.by_day('tue') key r.id\">{r.title}</p>\n    <b s-for=\"r in app.by_day('mon') key r.id\">{r.title}</b>\n";
@@ -740,6 +806,51 @@ fn a_window_that_reads_its_own_rows_in_a_value_alone_is_not_sent_another_s() {
     let sent = world.fanout(|world| ["w", "x"].map(|name| world.snapshot(name, false).unwrap()));
     assert!(changed(&sent[0], "mine").is_some());
     assert!(changed(&sent[1], "mine").is_none(), "{:?}", sent[1]);
+}
+
+// A window says what it likes of where it goes: too few arguments, too many, and one of another kind open nothing, as
+// an address that says them opens nothing, and the window stays where it is.
+#[test]
+fn a_window_goes_only_where_what_it_says_is_what_the_screen_takes() {
+    let app = "export enum Side { Left, Right }\n";
+    let home = "<skelpy setup screen home>\n</skelpy>\n<template>\n  <main>home</main>\n</template>\n";
+    let room = "<skelpy setup screen>
+  import app
+  params(room: Text, seats: Int, side: app.Side)
+  allow seats + 1 > 0 and room.length() > 0
+  local next = seats + 1
+</skelpy>
+<template>
+  <main>{room} {next}</main>
+</template>
+";
+    let mut world = World::new(compiled_views("goes", app, &[("Home", home), ("Room", room)]), Ids::Seeded(5));
+    world.logs.echo = false;
+    world.session("w", None);
+    let (room, seats, side) = (Value::text("9"), Value::Int(4), Value::Tag("Left".into()));
+    let wrong = [
+        vec![],
+        vec![room.clone()],
+        vec![room.clone(), seats.clone()],
+        vec![room.clone(), seats.clone(), side.clone(), Value::Int(1)],
+        vec![seats.clone(), seats.clone(), side.clone()],
+        vec![room.clone(), room.clone(), side.clone()],
+        vec![room.clone(), seats.clone(), Value::Tag("Up".into())],
+        vec![Value::List(Vec::new().into()), seats.clone(), side.clone()],
+        vec![Value::None, seats.clone(), side.clone()],
+        vec![Value::Forgotten, seats.clone(), side.clone()],
+        vec![Value::Sealed, seats.clone(), side.clone()],
+    ];
+    for args in wrong {
+        let said = format!("{args:?}");
+        assert!(!world.opens("w", "Room", args, None).expect(&said), "{said}");
+        assert_eq!(world.screen_name("w"), "Home", "{said}");
+        assert_eq!(world.behind("w"), 0, "{said}");
+    }
+    assert!(!world.opens("w", "Home", vec![Value::Int(1)], None).unwrap());
+    assert!(!world.opens("w", "Nowhere", Vec::new(), None).unwrap());
+    assert!(world.opens("w", "Room", vec![room, seats, side], None).unwrap());
+    assert_eq!(world.screen_name("w"), "Room");
 }
 
 // What a screen keeps starts on the server, from what the window that comes to it may read: the arguments of the screen,

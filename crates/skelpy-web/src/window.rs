@@ -190,7 +190,7 @@ impl Window {
         for happened in self.session.receive(bytes) {
             match happened {
                 Happened::Changed => self.ops.bare(ops::PAINT),
-                Happened::Snapshot => self.holes = Holes::new(&self.session.pures),
+                Happened::Snapshot => self.holes = Holes::new(&self.session.pures, &self.session.versions),
                 Happened::Reload(kept) => self.ops.bytes(ops::RELOAD, &kept),
                 Happened::Arrived { path, how } => self.ops.texts(ops::ARRIVED, &[&path, &how]),
                 Happened::Again => self.ops.bare(ops::AGAIN),
@@ -229,6 +229,7 @@ impl Window {
             caller_forgotten: session.told.forgotten,
             caller: session.env.get("caller"),
             offline: session.offline,
+            versions: &session.versions,
             left: &mut self.left,
             reads: &self.reads,
         };
@@ -244,6 +245,7 @@ impl Window {
             caller_forgotten: session.told.forgotten,
             caller: session.env.get("caller"),
             offline: session.offline,
+            versions: &session.versions,
             left: &mut self.left,
             reads: &self.reads,
         };

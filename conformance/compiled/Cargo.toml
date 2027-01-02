@@ -13,6 +13,7 @@ futures-util.workspace = true
 serde_json.workspace = true
 skelpy-client.workspace = true
 skelpy-core.workspace = true
+skelpy-engine.workspace = true
 skelpy-front.workspace = true
 skelpy-runtime.workspace = true
 skelpy-server.workspace = true
