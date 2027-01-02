@@ -328,6 +328,13 @@ each way through the history, a page loaded again with what it had set, a call t
 do not come, a module that does not come, a socket told things before the module of the page ran, a set of the state
 sent as what changed of it.
 
+The thing that holds each message to its order is to find that one screen was not drawn before another, and it
+does not wait a time for that: the page counts the messages it takes of its sockets, so the script knows it has
+taken each it was given (`taken`), and a module the page waits for is given to the page again, which is done after
+what asked for it before (`has`). So its mistake is said however slow the browser is that day. The other things
+that find that something did not happen wait a fixed time for it, 60 to 200 ms, and each says its mistakes at a
+fifth of that time in Chromium.
+
 Then each mistake of `compiled/connection-mistakes.js` is made in the copy of `connect.js` a page reads, and a thing
 must say it: its text in the source, found there once, what takes its place, and the thing that says it. The mistakes
 are made four at a time, each with pages of its own on a server of its own, and each thing waits less for what a

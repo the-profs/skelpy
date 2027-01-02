@@ -94,6 +94,8 @@ type Win = {
   context: BrowserContext;
   // Each message that passed, in its order, and how many sockets the page opened, each at which address.
   said: Said[];
+  // The messages its page was given, over all its sockets.
+  given: number;
   sockets: number;
   opened: string[];
   // The server is not there: a socket that opens is closed at once.
@@ -117,9 +119,13 @@ const sent = (win: Win, kind: string) => win.said.filter((one) => one.by === "pa
 const got = (win: Win, kind: string) => win.said.filter((one) => one.by === "server" && kindOf(one.value) === kind).map((one) => one.value);
 // A message as of the server, made here; the socket closed, as a network that fails closes it; and what was kept
 // back let go.
+const give = (win: Win, bytes: Buffer) => {
+  win.given += 1;
+  win.now!.ws.send(bytes);
+};
 const tell = (win: Win, value: Value) => {
   win.said.push({ by: "server", value });
-  win.now!.ws.send(Buffer.from(encode(value)));
+  give(win, Buffer.from(encode(value)));
 };
 const cut = async (win: Win) => {
   const { ws, server } = win.now!;
@@ -131,8 +137,22 @@ const release = (win: Win) => {
   win.holding = false;
   for (const bytes of win.kept.splice(0)) {
     win.said.push({ by: "server", value: decode(bytes) });
-    win.now?.ws.send(bytes);
+    if (win.now) give(win, bytes);
   }
+};
+
+// The messages of its sockets a page has taken, counted on the page: each as it comes, just before the page's own
+// code is given it. What that code does at once with a message is done when the count is read from here.
+const counted = () => {
+  const page = globalThis as { skelpyTook?: number };
+  page.skelpyTook = 0;
+  globalThis.WebSocket = new Proxy(globalThis.WebSocket, {
+    construct(target, args) {
+      const socket = new target(...(args as [string]));
+      socket.addEventListener("message", () => (page.skelpyTook! += 1));
+      return socket;
+    },
+  });
 };
 
 // Asks again until the answer is yes or the time is over: a thing that waits for nothing fails soon, so a mistake is
@@ -146,7 +166,7 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
   const { url, mistake, joined } = now();
   const context = await browser.newContext({ locale: "en-GB" });
   const page = await context.newPage();
-  const win: Win = { page, context, said: [], sockets: 0, opened: [], away: false, holding: false, kept: [], lost: () => false, asked: [], logged: [], problems: [], slow: new Set(), waiting: new Map(), now: null };
+  const win: Win = { page, context, said: [], given: 0, sockets: 0, opened: [], away: false, holding: false, kept: [], lost: () => false, asked: [], logged: [], problems: [], slow: new Set(), waiting: new Map(), now: null };
   page.on("pageerror", (err) => win.problems.push(err.message));
   page.on("console", (msg) => win.logged.push([msg.type(), msg.text()]));
   page.on("request", (request) => win.asked.push(new URL(request.url()).pathname));
@@ -193,9 +213,10 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
       const value = decode(bytes);
       if (win.lost(value)) return;
       win.said.push({ by: "server", value });
-      ws.send(bytes);
+      give(win, bytes);
     });
   });
+  await page.addInitScript(counted);
   // The time of the page stands still where a thing moves it by hand, and what is left to chance is not.
   if (options.clock) {
     await page.clock.install({ time: new Date("2027-01-01T08:00:00Z") });
@@ -219,6 +240,13 @@ const [english, german] = [await sentencesOf("en"), await sentencesOf("de")];
 const kept = (win: Win) => win.page.evaluate(() => (history.state as { skelpy?: { depth: number; trail: string[]; inside: number } } | null)?.skelpy ?? null);
 const where = (win: Win) => win.page.evaluate(() => location.pathname + location.search + location.hash);
 const heading = (win: Win) => win.page.locator("#app h1, #app h2").first().textContent();
+// The page has taken each message it was given since it was loaded: where a thing is to find that something did not
+// happen, this says when it would have, whatever time the browser took.
+const taken = (win: Win) => until(async () => (await win.page.evaluate(() => (globalThis as { skelpyTook?: number }).skelpyTook ?? 0)) >= win.given);
+// The page has the module at an address, and has drawn what it waited for that module to draw: the page is given it
+// again, which is done after what asked for it before, and two frames pass.
+const has = (win: Win, address: string) =>
+  win.page.evaluate((address) => import(address).then(() => new Promise<void>((done) => requestAnimationFrame(() => requestAnimationFrame(() => done())))), address);
 const says = (win: Win) => win.page.locator("#skelpy-says").textContent();
 // A kite of a name no other thing gives, put on the rack.
 let kites = 0;
@@ -704,7 +732,7 @@ const things: Thing[] = [
     "a message that does not read is said in the console, and the page goes on",
     async (browser) => {
       const win = await window(browser, "/");
-      win.now!.ws.send(Buffer.from([255, 1, 2]));
+      give(win, Buffer.from([255, 1, 2]));
       if (!(await until(() => win.logged.some(([kind, said]) => kind === "error" && said.includes("did not read"))))) return "nothing is said in the console";
       await add(win);
       return null;
@@ -801,10 +829,15 @@ const things: Thing[] = [
       // The screen after it comes while its module does not: a second window's doing is not needed, the server is told here.
       win.now!.server.send(Buffer.from(encode(rec({ k: vtext("go"), name: vtext("Winds"), args: list([]) }))));
       if (!(await until(() => got(win, "snap").length === 3))) return "the server does not send the second screen";
-      await until(() => false, 100);
+      // The page has taken the second screen, and has its module: one that did not wait for the first screen has
+      // drawn the second by now, however long each took.
+      if (!(await taken(win))) return "the page does not take what it is given";
+      await has(win, `/screens/Winds.${text(field(got(win, "snap")[2]!, "view"))}.js`);
+      if ((await heading(win)) === "Winds") return "the screen that came second is drawn before the first";
       win.waiting.get("Flight")!();
       if (!(await until(async () => (await heading(win)) === "Winds"))) return `the window shows ${await heading(win)}`;
-      await until(() => false, 200);
+      // And the module of the first screen has come, and what waited for it was drawn.
+      await has(win, win.asked.find((path) => path.startsWith("/screens/Flight."))!);
       return (await heading(win)) === "Winds" ? null : "the screen that came first is drawn last";
     },
   ],
