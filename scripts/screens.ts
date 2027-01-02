@@ -30,6 +30,7 @@ import { basename, dirname, extname, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Page } from "playwright";
 import { built as onBuilt, loadBrowser, reporter, skelpyCommand, startServer, until } from "./lib/dev.ts";
+import { unheld } from "./lib/names.ts";
 
 const root = join(import.meta.dirname, "..");
 const report = reporter();
@@ -609,6 +610,12 @@ async function held(browser: Browser, program: Program): Promise<Held> {
     report.check(`${name}: the same pages drawn from the sources, each screen a module apart, are those of the window of today`, sourced === null);
     if (sourced !== null) console.log(`  ${sourced}`);
     if (problems.length) report.fail(`${name}: ${[...new Set(problems)].join("\n")}`);
+    // What was written for a browser of this program: the modules `skelpy build` wrote, and the module of the page
+    // as its built server sends it.
+    written.set(`${name}/front.js`, readFileSync(join(made.dist, "front.js"), "utf8"));
+    for (const screen of made.compiled) written.set(`${name}/screens/${screen}.js`, readFileSync(join(made.dist, "screens", `${screen}.js`), "utf8"));
+    const served = (await (await fetch(dev.url)).text()).match(/<script type="module" src="([^"]+)"/)?.[1];
+    if (served) written.set(`${name}/served/front.js`, await (await fetch(new URL(served, dev.url))).text());
     await person.close();
     await pages.close();
   } catch (err) {
@@ -632,6 +639,8 @@ function screenOf(frames: string[]): string {
 
 const engine = await loadBrowser();
 const programsHeld: Held[] = [];
+// Each module written for a browser, by the program and its place.
+const written = new Map<string, string>();
 try {
   const browser = await engine.launch();
   const uncompiled: string[] = [];
@@ -651,6 +660,11 @@ try {
   }
   uncompiled.sort();
   report.check(`the screens the compiler leaves to the window of today are the ${left.length} this script says`, uncompiled.join(", ") === left.join(", "));
+  // The linker writes each name of a module's own short, by the words alone: a name it took wrongly is one that
+  // nothing holds, which TypeScript, reading the modules as a browser does, says.
+  const nameless = unheld(written);
+  report.check(`the ${written.size} modules written for a browser, joined and their names written short, say no name that nothing holds`, written.size > 0 && nameless.length === 0);
+  for (const line of nameless.slice(0, 12)) console.log(`  ${line}`);
   if (uncompiled.join(", ") !== left.join(", ")) console.log(`  left: ${uncompiled.join(", ")}`);
 
   if (!onBuilt) {

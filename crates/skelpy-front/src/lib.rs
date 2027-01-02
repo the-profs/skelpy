@@ -116,7 +116,7 @@ pub fn build(prog: &Program, common: &str) -> Built {
     let mut wanted = BTreeSet::from(["open"]);
     wanted.extend(compiled.iter().flat_map(|(_, module)| &module.imports));
     let screens = compiled.into_iter().map(|(name, module)| (name, link::compact(&module.text))).collect();
-    Built { screens, left, common: link::link(&[KINDS, VALUES, FRONT], &wanted) }
+    Built { screens, left, common: link::link(&[KINDS, VALUES, FRONT], &wanted, link::Gives::Held) }
 }
 
 // Each screen of a program compiled to a module that imports from `common`, in the order of their names, and the
@@ -162,7 +162,8 @@ pub fn served(prog: &Program, starts: &str, address: impl FnOnce(&str) -> String
         return Err(left);
     }
     let wanted: BTreeSet<&str> = compiled.iter().flat_map(|(_, module)| module.imports.iter().copied()).collect();
-    let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, starts], &wanted);
+    // The page runs the module and its screens import from it: it gives what they take, and nothing to anyone else.
+    let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, starts], &wanted, link::Gives::Wanted);
     let address = address(&common);
     let (held, said) = (js::text(HELD), js::text(&address));
     let screens = compiled

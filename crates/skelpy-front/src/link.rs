@@ -6,6 +6,12 @@
 //! own (`js/`), written to a form a test holds them to: each thing a module says at its top is one declaration that
 //! starts its line, `const`, `let`, `function`, or `class`, with one name; a module imports a name as it is; and a
 //! name one module says at its top means nothing else in another.
+//!
+//! What is joined is written with a short name in place of each name of its own (`standing`, `shorter`). A word is a
+//! name or the name of a field by where it stands, and each word that is a name and neither the language's nor the
+//! browser's is given one short name wherever it is said in the module: two names stay two and one stays one, so
+//! what a name means where it is read is what it meant. A field keeps its name, since a value goes where the module
+//! does not see it.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -52,6 +58,106 @@ const BEFORE_A_VALUE: &[&str] = &[
     "yield",
     "await",
 ];
+
+/// The words JavaScript keeps for itself, and those it reads as its own where they stand: none is given another
+/// name.
+const KEPT: &[&str] = &[
+    "arguments",
+    "as",
+    "async",
+    "await",
+    "break",
+    "case",
+    "catch",
+    "class",
+    "const",
+    "continue",
+    "default",
+    "delete",
+    "do",
+    "else",
+    "export",
+    "extends",
+    "false",
+    "finally",
+    "for",
+    "from",
+    "function",
+    "get",
+    "if",
+    "import",
+    "in",
+    "instanceof",
+    "let",
+    "new",
+    "null",
+    "of",
+    "return",
+    "set",
+    "static",
+    "super",
+    "switch",
+    "this",
+    "throw",
+    "true",
+    "try",
+    "typeof",
+    "var",
+    "void",
+    "while",
+    "yield",
+];
+
+/// What a browser names that the sources read by its name. A name of the browser's that is not here would be given
+/// a short one, which nothing holds: a test says each name that is given one and that no module binds.
+const BROWSERS: &[&str] = &[
+    "Array",
+    "BigInt",
+    "Blob",
+    "DataView",
+    "Element",
+    "Error",
+    "HTMLTitleElement",
+    "Infinity",
+    "Map",
+    "Math",
+    "Number",
+    "Object",
+    "Promise",
+    "RegExp",
+    "Set",
+    "String",
+    "Symbol",
+    "TextDecoder",
+    "TextEncoder",
+    "URL",
+    "Uint8Array",
+    "WeakMap",
+    "WebSocket",
+    "addEventListener",
+    "atob",
+    "btoa",
+    "clearTimeout",
+    "console",
+    "crypto",
+    "decodeURIComponent",
+    "document",
+    "fetch",
+    "history",
+    "location",
+    "navigator",
+    "parseInt",
+    "queueMicrotask",
+    "sessionStorage",
+    "setTimeout",
+    "undefined",
+    "window",
+];
+
+// Whether a word that stands as a name is one of the module's own, which may be given another.
+fn own(word: &str) -> bool {
+    !KEPT.contains(&word) && !BROWSERS.contains(&word)
+}
 
 fn word_part(letter: char) -> bool {
     letter.is_ascii_alphanumeric() || letter == '_' || letter == '$' || !letter.is_ascii()
@@ -391,24 +497,208 @@ fn item(mut tokens: Vec<Token<'_>>) -> Item<'_> {
     }
 }
 
-// The names an item reads: each word of it that is not the name of a field, which comes after a point, or before a
-// colon at the start of what braces or a comma open.
-fn read_by<'a, 's>(item: &'a Item<'s>) -> impl Iterator<Item = &'s str> + 'a {
-    let words: Vec<&Token> = item.tokens.iter().filter(|token| token.kind != Kind::Line).collect();
-    let sign = |token: Option<&&Token>, signs: &[&str]| {
+// The names an item reads: each word of it that stands as a name (`standing`).
+fn read_by<'a, 's>(item: &'a Item<'s>, stood: &'a [Option<Stands>]) -> impl Iterator<Item = &'s str> + 'a {
+    let names = item.tokens.iter().zip(stood).filter(|(_, stands)| matches!(stands, Some(Stands::Name | Stands::Both)));
+    names.map(|(token, _)| token.text)
+}
+
+/// What is open around a word.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Open {
+    /// Statements, between braces.
+    Block,
+    /// The fields of a value, or of what takes a value apart, between braces: whether a field starts at the next
+    /// word.
+    Fields(bool),
+    /// The body of a class, which names what it holds.
+    Class,
+    /// Round or square brackets, or a value in a template.
+    Other,
+}
+
+/// What a word is where it stands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Stands {
+    /// A name: the module's own, the browser's, or a word of the language.
+    Name,
+    /// The name of a field, which a value has wherever it goes.
+    Field,
+    /// A field said by the name that holds its value, `{ a }`: both.
+    Both,
+}
+
+// What each word of an item is where it stands, and nothing for a number and for what is no word: by what is open
+// around it, and by what is before and after it. A brace opens statements where JavaScript reads a statement: after
+// `)`, `=>`, `else`, `try`, `catch`, `finally`, `do`, and the colon of a `case`, and where a statement starts. After
+// `class` it opens the body of the class, and anywhere else the fields of a value.
+fn standing(tokens: &[Token]) -> Vec<Option<Stands>> {
+    let words: Vec<usize> = (0..tokens.len()).filter(|at| tokens[*at].kind != Kind::Line).collect();
+    let sign = |token: Option<&Token>, signs: &[&str]| {
         token.is_some_and(|token| token.kind == Kind::Punct && signs.contains(&token.text))
     };
-    (0..words.len()).filter_map(move |at| {
-        let before = at.checked_sub(1).and_then(|before| words.get(before));
-        let field = sign(before, &[".", "?."]) || (sign(before, &["{", ","]) && sign(words.get(at + 1), &[":"]));
-        (words[at].kind == Kind::Word && !field).then_some(words[at].text)
-    })
+    let mut out = vec![None; tokens.len()];
+    let mut open: Vec<Open> = Vec::new();
+    // A `class` whose body is not open yet; a `case` whose colon has not come, by how much was open at it; and
+    // whether that colon is what came last.
+    let mut class = false;
+    let mut case: Option<usize> = None;
+    let mut labelled = false;
+    for (nth, at) in words.iter().enumerate() {
+        let token = &tokens[*at];
+        let before = nth.checked_sub(1).map(|nth| &tokens[words[nth]]);
+        let after = words.get(nth + 1).map(|at| &tokens[*at]);
+        let after_label = std::mem::take(&mut labelled);
+        // What comes is not the start of a field, but after a comma, or when a word says so below.
+        let starts = matches!(open.last(), Some(Open::Fields(true)));
+        if let Some(Open::Fields(starts)) = open.last_mut() {
+            *starts = false;
+        }
+        match token.kind {
+            Kind::Line | Kind::Regex => {}
+            Kind::Text => {
+                // A piece of a template closes the value before it and opens the one after it.
+                if token.text.starts_with('}') {
+                    open.pop();
+                }
+                if token.text.ends_with("${") {
+                    open.push(Open::Other);
+                }
+            }
+            Kind::Punct => match token.text {
+                "{" => {
+                    let block = match before {
+                        None => true,
+                        Some(before) => match before.kind {
+                            Kind::Punct => {
+                                matches!(before.text, ")" | "=>" | "{" | "}" | ";")
+                                    || (before.text == ":" && after_label)
+                            }
+                            Kind::Word => matches!(before.text, "else" | "try" | "catch" | "finally" | "do"),
+                            Kind::Text => !before.text.ends_with("${"),
+                            Kind::Regex | Kind::Line => true,
+                        },
+                    };
+                    open.push(if std::mem::take(&mut class) {
+                        Open::Class
+                    } else if block {
+                        Open::Block
+                    } else {
+                        Open::Fields(true)
+                    });
+                }
+                "(" | "[" => open.push(Open::Other),
+                ")" | "]" | "}" => {
+                    open.pop();
+                }
+                "," => {
+                    if let Some(Open::Fields(starts)) = open.last_mut() {
+                        *starts = true;
+                    }
+                }
+                ":" if case == Some(open.len()) => {
+                    case = None;
+                    labelled = true;
+                }
+                _ => {}
+            },
+            Kind::Word if token.text.starts_with(|letter: char| letter.is_ascii_digit()) => {}
+            Kind::Word => {
+                let stands = if sign(before, &[".", "?."]) || open.last() == Some(&Open::Class) {
+                    Stands::Field
+                } else if starts {
+                    // A word before the name of a field, as `get` or `async`: the field starts after it.
+                    let said_of_it = after.is_some_and(|after| after.kind == Kind::Word);
+                    if let Some(Open::Fields(starts)) = open.last_mut() {
+                        *starts = said_of_it;
+                    }
+                    if said_of_it || sign(after, &[":", "("]) {
+                        Stands::Field
+                    } else if sign(after, &[",", "}", "="]) {
+                        Stands::Both
+                    } else {
+                        Stands::Name
+                    }
+                } else {
+                    Stands::Name
+                };
+                if stands == Stands::Name {
+                    match token.text {
+                        "class" => class = true,
+                        "case" => case = Some(open.len()),
+                        "default" if sign(after, &[":"]) => case = Some(open.len()),
+                        _ => {}
+                    }
+                }
+                out[*at] = Some(stands);
+            }
+        }
+    }
+    out
+}
+
+// Short names in the order they are given: of one letter, then of two, then of three, none of them a word that is
+// kept.
+fn short_names() -> impl Iterator<Item = String> {
+    const FIRST: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    const NEXT: &str = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let one = FIRST.chars().map(String::from);
+    let two = FIRST.chars().flat_map(|a| NEXT.chars().map(move |b| format!("{a}{b}")));
+    let three =
+        FIRST.chars().flat_map(|a| NEXT.chars().flat_map(move |b| NEXT.chars().map(move |c| format!("{a}{b}{c}"))));
+    one.chain(two).chain(three).filter(|name| own(name))
+}
+
+// The short name of each name of the items' own: the more a name is said, the shorter the one it is given, and of
+// two said as often the first by its letters comes first, so the same sources are always written the same.
+fn shorter<'s>(items: &[(&Item<'s>, &[Option<Stands>])]) -> BTreeMap<&'s str, String> {
+    let mut said: BTreeMap<&str, usize> = BTreeMap::new();
+    for (item, stood) in items {
+        for name in read_by(item, stood).filter(|name| own(name)) {
+            *said.entry(name).or_default() += 1;
+        }
+    }
+    let mut by_count: Vec<(&str, usize)> = said.into_iter().collect();
+    by_count.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    by_count.into_iter().map(|(name, _)| name).zip(short_names()).collect()
+}
+
+// The words of an item with each name of its own as its short one; a field said by the name that holds its value is
+// said with both, the field as it is and the short name after it.
+fn renamed<'a>(tokens: &[Token<'a>], stood: &[Option<Stands>], names: &'a BTreeMap<&str, String>) -> Vec<Token<'a>> {
+    let mut out = Vec::with_capacity(tokens.len());
+    for (token, stands) in tokens.iter().zip(stood) {
+        let short = match stands {
+            Some(Stands::Name | Stands::Both) => names.get(token.text),
+            _ => None,
+        };
+        match (stands, short) {
+            (Some(Stands::Both), Some(short)) => {
+                out.push(*token);
+                out.push(Token { kind: Kind::Punct, text: ":", first: false });
+                out.push(Token { kind: Kind::Word, text: short, first: false });
+            }
+            (_, Some(short)) => out.push(Token { text: short, ..*token }),
+            _ => out.push(*token),
+        }
+    }
+    out
+}
+
+/// What a joined module gives to who imports it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Gives {
+    /// Each thing it holds that a module gave: who imports it is not known, as of a module a page written by hand
+    /// takes.
+    Held,
+    /// What was wanted and no more: each module that imports it is known, and said what it takes.
+    Wanted,
 }
 
 /// The modules joined to one that holds what `wanted` names and what that reaches, in the order the modules are
-/// given in, which is the order a browser reads them in when each imports the ones before it. It gives each thing it
-/// holds that a module gave.
-pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>) -> String {
+/// given in, which is the order a browser reads them in when each imports the ones before it. What it gives, it gives
+/// by the name the module that gave it said.
+pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>, gives: Gives) -> String {
     let all: Vec<Item> = modules.iter().flat_map(|module| items(module)).collect();
     let named: BTreeMap<&str, usize> = all
         .iter()
@@ -418,6 +708,7 @@ pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>) -> String {
             _ => None,
         })
         .collect();
+    let stood: Vec<Vec<Option<Stands>>> = all.iter().map(|item| standing(&item.tokens)).collect();
     // What is done as a module is read is kept, and what it reads with it.
     let mut kept = vec![false; all.len()];
     let mut reach: Vec<usize> = wanted.iter().filter_map(|name| named.get(name).copied()).collect();
@@ -426,20 +717,39 @@ pub(crate) fn link(modules: &[&str], wanted: &BTreeSet<&str>) -> String {
         if std::mem::replace(&mut kept[at], true) {
             continue;
         }
-        reach.extend(read_by(&all[at]).filter_map(|name| named.get(name).copied()).filter(|read| !kept[*read]));
+        let reads = read_by(&all[at], &stood[at]);
+        reach.extend(reads.filter_map(|name| named.get(name).copied()).filter(|read| !kept[*read]));
     }
+    let held: Vec<(&Item, &[Option<Stands>])> = all
+        .iter()
+        .zip(&stood)
+        .zip(&kept)
+        .filter(|((item, _), kept)| **kept && !matches!(item.said, Said::Import(_)))
+        .map(|((item, stood), _)| (item, stood.as_slice()))
+        .collect();
+    let short = shorter(&held);
     let mut out = String::new();
-    let mut given = Vec::new();
-    for (item, _) in all.iter().zip(&kept).filter(|(item, kept)| **kept && !matches!(item.said, Said::Import(_))) {
-        written(&item.tokens, &mut out);
+    let mut exports = Vec::new();
+    for (item, stood) in &held {
+        written(&renamed(&item.tokens, stood, &short), &mut out);
         out.push('\n');
-        if let Said::Named { name, given: true } = item.said {
-            given.push(name);
+        if let Said::Named { name, given: true } = item.said
+            && (gives == Gives::Held || wanted.contains(name))
+        {
+            exports.push(name);
         }
     }
-    given.sort_unstable();
+    // What is given is given by the name the module that gave it said, which who imports it says.
+    exports.sort_unstable();
+    let exports: Vec<String> = exports
+        .iter()
+        .map(|name| match short.get(name) {
+            Some(brief) if brief != name => format!("{brief} as {name}"),
+            _ => (*name).to_string(),
+        })
+        .collect();
     out.push_str("export{");
-    out.push_str(&given.join(","));
+    out.push_str(&exports.join(","));
     out.push_str("}\n");
     out
 }
@@ -501,9 +811,264 @@ mod tests {
         let two = "import { b } from './one.js'\nconst c = { unused: b() }\nexport const d = () => c.unused\nexport const e = 5\n";
         let wanted = BTreeSet::from(["d"]);
         assert_eq!(
-            link(&[one, two], &wanted),
+            link(&[one, two], &wanted, Gives::Held),
             "const a=1\nconst b=()=>a\nconst c={unused:b()}\nconst d=()=>c.unused\nexport{a,b,d}\n"
         );
+        // To a module whose importers are known it gives what they take, and holds the rest for itself.
+        assert_eq!(
+            link(&[one, two], &wanted, Gives::Wanted),
+            "const a=1\nconst b=()=>a\nconst c={unused:b()}\nconst d=()=>c.unused\nexport{d}\n"
+        );
+    }
+
+    fn joined(source: &str, wanted: &[&str]) -> String {
+        link(&[source], &wanted.iter().copied().collect(), Gives::Held)
+    }
+
+    // A name is given the shorter name the more it is said; a field keeps its own, after a point, before a colon,
+    // and as what a value is called by; and a field said by the name that holds its value is said with both.
+    #[test]
+    fn a_name_of_the_modules_own_is_written_short_and_the_name_of_a_field_as_it_is() {
+        let source = "export const first = (value, other) => {
+  const held = { value, kept: other, ...value, [other]: value, run(count) { return count }, 'said': 1 }
+  return held.value?.kept + held.run(other)
+}
+";
+        assert_eq!(
+            joined(source, &["first"]),
+            "const e=(b,a)=>{const c={value:b,kept:a,...b,[a]:b,run(d){return d},'said':1}\nreturn \
+             c.value?.kept+c.run(a)}\nexport{e as first}\n"
+        );
+        // What stands after a colon, or in what is called, is a name, whatever is before it.
+        assert_eq!(
+            joined("export const pair = (left, right) => ({ a: left(right), b: right ? left : right })\n", &["pair"]),
+            "const c=(b,a)=>({a:b(a),b:a?b:a})\nexport{c as pair}\n"
+        );
+    }
+
+    // A brace after the colon of a `case` opens statements, where one after any other colon opens the fields of a
+    // value; what takes a value apart names its fields as a value does, with what each is when it is not there.
+    #[test]
+    fn a_brace_opens_statements_where_a_statement_is_read_and_fields_elsewhere() {
+        let source = "export function pick(kind, rows) {
+  switch (kind) {
+    case 1: {
+      kind = 2
+      const { left, right = rows } = rows
+      return left ? { left } : { right }
+    }
+    default: {
+      rows = []
+      return `${kind} of ${rows.length}`
+    }
+  }
+}
+";
+        assert_eq!(
+            joined(source, &["pick"]),
+            "function e(b,a){switch(b){case 1:{b=2\nconst{left:c,right:d=a}=a\nreturn c?{left:c}:{right:d}}\n\
+             default:{a=[]\nreturn`${b} of ${a.length}`}}}\nexport{e as pick}\n"
+        );
+        let source = "export const safe = (run, lost) => {
+  try {
+    run()
+  } catch {
+    lost = true
+  } finally {
+    run = lost
+  }
+  if (lost) {
+    run = 1
+  } else {
+    lost = run
+  }
+}
+";
+        assert_eq!(
+            joined(source, &["safe"]),
+            "const c=(b,a)=>{try{b()}catch{a=true}finally{b=a}\nif(a){b=1}else{a=b}}\nexport{c as safe}\n"
+        );
+        let source = "export const drain = (count) => {
+  do {
+    count = count - 1
+  } while (count > 0)
+  return count
+}
+";
+        assert_eq!(joined(source, &["drain"]), "const b=(a)=>{do{a=a-1}while(a>0)\nreturn a}\nexport{b as drain}\n");
+        // Braces that stand alone: after one that opens, after one that closes, and after a semicolon.
+        let source = "export const nest = (count) => {
+  {
+    count = 1
+  }
+  {
+    count = 2
+  }
+  count = 3; {
+    count = 4
+  }
+  return count
+}
+";
+        assert_eq!(joined(source, &["nest"]), "const b=(a)=>{{a=1}\n{a=2}\na=3;{a=4}\nreturn a}\nexport{b as nest}\n");
+    }
+
+    // A brace in a value of a template opens the fields of a value, and one after a text that is whole opens
+    // statements, as it does at the start of a line after any value.
+    #[test]
+    fn a_brace_in_a_template_opens_fields_and_one_after_a_text_statements() {
+        let source = "export const shown = (held) => `${{ held: 1 }.held} of ${held}`
+export const twice = (count) => {
+  const one = `one`
+  {
+    count = count + 1
+  }
+  return one + count
+}
+";
+        assert_eq!(
+            joined(source, &["shown", "twice"]),
+            "const d=(b)=>`${{held:1}.held} of ${b}`\nconst e=(a)=>{const c=`one`\n{a=a+1}\nreturn c+a}\n\
+             export{d as shown,e as twice}\n"
+        );
+    }
+
+    // The words of the language and the names of the browser stay, and so does what a class names in its body.
+    #[test]
+    fn a_word_of_the_language_and_a_name_of_the_browser_are_written_as_they_are() {
+        let source = "export class Jar extends Error {
+  label = ''
+  constructor(label) {
+    super(label)
+    this.label = label
+  }
+  open() {
+    return this.label
+  }
+  shut(open) {
+    return open
+  }
+}
+export const fill = (jar) => (jar instanceof Jar ? document.title : undefined)
+";
+        assert_eq!(
+            joined(source, &["Jar", "fill"]),
+            "class b extends Error{label=''\nconstructor(a){super(a)\nthis.label=a}\nopen(){return this.label}\n\
+             shut(d){return d}}\nconst e=(c)=>(c instanceof b?document.title:undefined)\nexport{b as Jar,e as fill}\n"
+        );
+        let source = "export const make = (name, send) => ({
+  name,
+  location,
+  get size() {
+    return name.length
+  },
+  call(args) {
+    send({ k: 'call', name, args })
+  },
+})
+";
+        assert_eq!(
+            joined(source, &["make"]),
+            "const d=(a,c)=>({name:a,location,get size(){return a.length},call(b){c({k:'call',name:a,args:b})}})\n\
+             export{d as make}\n"
+        );
+    }
+
+    // The names an item binds, as this test knows a binding: after `const`, `let`, `var`, `function`, or `class`,
+    // alone or in what takes a value apart; between the brackets of what a function takes, which `=>` or a brace
+    // follows; alone before `=>`; and in the brackets of a `catch`.
+    fn bound<'s>(tokens: &[Token<'s>], stood: &[Option<Stands>]) -> BTreeSet<&'s str> {
+        let words: Vec<usize> = (0..tokens.len()).filter(|at| tokens[*at].kind != Kind::Line).collect();
+        let word = |nth: usize, kind: Kind| words.get(nth).map(|at| &tokens[*at]).filter(|token| token.kind == kind);
+        let sign = |nth: usize, signs: &[&str]| word(nth, Kind::Punct).is_some_and(|token| signs.contains(&token.text));
+        let said = |nth: usize, said: &[&str]| word(nth, Kind::Word).is_some_and(|token| said.contains(&token.text));
+        // Where what opens at a word closes.
+        let closes = |from: usize| {
+            let mut open = 0usize;
+            for (nth, at) in words.iter().enumerate().skip(from) {
+                let token = &tokens[*at];
+                let (opens, closes) = match token.kind {
+                    Kind::Punct => (matches!(token.text, "(" | "[" | "{"), matches!(token.text, ")" | "]" | "}")),
+                    Kind::Text => (token.text.ends_with("${"), token.text.starts_with('}')),
+                    _ => (false, false),
+                };
+                open = (open + usize::from(opens)).saturating_sub(usize::from(closes));
+                if open == 0 {
+                    return nth;
+                }
+            }
+            words.len()
+        };
+        let mut out = BTreeSet::new();
+        let mut names = |from: usize, to: usize| {
+            for at in &words[from.min(words.len())..to.min(words.len())] {
+                if matches!(stood[*at], Some(Stands::Name | Stands::Both)) {
+                    out.insert(tokens[*at].text);
+                }
+            }
+        };
+        for nth in 0..words.len() {
+            if said(nth, &["const", "let", "var"]) {
+                names(nth + 1, if sign(nth + 1, &["{", "["]) { closes(nth + 1) } else { nth + 2 });
+            }
+            if said(nth, &["function", "class"]) || (word(nth, Kind::Word).is_some() && sign(nth + 1, &["=>"])) {
+                names(nth + usize::from(!sign(nth + 1, &["=>"])), nth + 2);
+            }
+            if sign(nth, &["("]) {
+                let end = closes(nth);
+                let control = nth > 0 && said(nth - 1, &["if", "for", "while", "switch"]);
+                if sign(end + 1, &["=>"]) || (sign(end + 1, &["{"]) && !control) {
+                    names(nth + 1, end);
+                }
+            }
+        }
+        out
+    }
+
+    // Each name the linker writes short is one a module binds: a name no module binds is the browser's, which is
+    // to stay as it is, and is said in `BROWSERS`.
+    #[test]
+    fn each_name_written_short_is_one_the_sources_bind() {
+        let mut given: BTreeSet<&str> = BTreeSet::new();
+        let mut held: BTreeSet<&str> = BTreeSet::new();
+        for source in [KINDS, VALUES, crate::CODEC, FRONT, crate::SESSION, crate::CONNECT] {
+            for item in items(source).iter().filter(|item| !matches!(item.said, Said::Import(_))) {
+                let stood = standing(&item.tokens);
+                held.extend(bound(&item.tokens, &stood));
+                for (token, stands) in item.tokens.iter().zip(&stood) {
+                    if matches!(stands, Some(Stands::Name | Stands::Both)) && own(token.text) {
+                        given.insert(token.text);
+                    }
+                }
+            }
+        }
+        let unbound: Vec<&&str> = given.difference(&held).collect();
+        assert!(unbound.is_empty(), "no module binds {unbound:?}: a name of the browser's is said in BROWSERS");
+        // And each name said of the browser is one the sources read: the list says what they use, and no more.
+        let read: BTreeSet<&str> = [KINDS, VALUES, crate::CODEC, FRONT, crate::SESSION, crate::CONNECT]
+            .iter()
+            .flat_map(|source| items(source))
+            .flat_map(|item| {
+                let stood = standing(&item.tokens);
+                let names = item.tokens.iter().zip(stood).filter(|(_, stands)| *stands == Some(Stands::Name));
+                names.map(|(token, _)| token.text).collect::<Vec<_>>()
+            })
+            .collect();
+        let unread: Vec<&&str> =
+            BROWSERS.iter().filter(|name| !read.contains(**name) && !held.contains(**name)).collect();
+        assert!(unread.is_empty(), "no source reads {unread:?}");
+    }
+
+    // No short name is a word that is kept, and no two names are given one.
+    #[test]
+    fn the_short_names_are_each_another_and_none_a_word_that_is_kept() {
+        let names: Vec<String> = short_names().take(4000).collect();
+        let apart: BTreeSet<&String> = names.iter().collect();
+        assert_eq!(apart.len(), names.len());
+        assert!(names.iter().all(|name| own(name)));
+        assert_eq!(&names[..3], ["a", "b", "c"]);
+        assert!(!names.contains(&"do".to_string()) && !names.contains(&"in".to_string()), "a word of the language");
+        assert!(names.iter().all(|name| name.len() <= 3));
     }
 
     // The form the linker reads the sources in: it is what lets it join them by their words alone.
@@ -546,7 +1111,7 @@ mod tests {
                 })
                 .collect();
             for item in all.iter().filter(|item| !matches!(item.said, Said::Import(_))) {
-                for word in read_by(item) {
+                for word in read_by(item, &standing(&item.tokens)) {
                     if let Some(other) = tops.get(word) {
                         assert!(
                             own.contains(word),
@@ -568,7 +1133,7 @@ mod tests {
                 _ => None,
             })
             .collect();
-        let joined = link(&[KINDS, VALUES, FRONT], &all);
+        let joined = link(&[KINDS, VALUES, FRONT], &all, Gives::Held);
         assert!(!joined.contains("import"), "a joined module imports nothing");
         assert!(!joined.contains("//") || joined.contains("http://"), "no comment is left");
         assert!(joined.len() * 2 < KINDS.len() + VALUES.len() + FRONT.len() * 2);

@@ -233,6 +233,12 @@ pressed or a text typed: it is done in both pages, which must be the same again.
 The screens the compiler does not take yet are named in the script, with the programs they are of: it fails when the
 compiler leaves another, or takes one of them, until the list is changed with it.
 
+The linker writes a short name in place of each name of a module's own ([what a page
+downloads](../docs/design/compiled.md#what-a-page-downloads)), by where a word stands, so a name of the browser it
+took for one of the module's would be a name nothing holds. The script gives each module written for a browser, those
+`skelpy build` wrote and, on a built server, the module of the page as it is sent, to TypeScript
+(`scripts/lib/names.ts`), which reads them as a browser does and says each name it cannot find: none may be said.
+
 With `SKELPY_SERVES=built` the programs are served by the servers the build made, whose page is the compiled one where
 every screen of the program is compiled: the page such a server draws through [its
 connection](#the-compiled-connection) is then what must be the page a compiled screen is when it is given the same
@@ -316,6 +322,10 @@ Then each mistake of `compiled/connection-mistakes.js` is made in the copy of `c
 must say it: its text in the source, found there once, what takes its place, and the thing that says it. The mistakes
 are made four at a time, each with pages of its own on a server of its own, and each thing waits less for what a
 mistake keeps from coming than for what is to come. A mistake that no thing says fails the script.
+
+Before the mistakes, each thing is done again on the page as a server sends it, on a server of its own: the module
+of the page joined by the linker, with each name of its own written short, and the module of each screen as it is
+sent. So what the linker writes is held to do what the sources do, thing by thing.
 
 A rule added to the connection is added as a thing, with a mistake in `compiled/connection-mistakes.js` for it. A rule
 no thing can come to is not a rule: it is removed, or the script is given the message that comes to it.

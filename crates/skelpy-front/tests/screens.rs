@@ -411,14 +411,24 @@ fn the_screens_of_a_program_are_built_with_one_module_of_what_they_reach() {
     // A screen that holds what is not compiled is the window's of today, and is said with what it holds.
     let dialog = Left { line: 5, what: "a `<dialog>`, which is not compiled yet".to_string() };
     assert_eq!(built.left, [("Other".to_string(), vec![dialog])]);
-    // The one module gives the window of a page and what the screens import, and holds nothing none of them reaches:
-    // no list, no template built node by node, no address.
+    // The one module gives the window of a page and what the screens import, each by the name its source gave it,
+    // whatever short name it is written with inside, and holds nothing none of them reaches: no list, no template
+    // built node by node, no address.
     let given = built.common.rsplit_once("export{").expect("what it gives").1;
+    let given: Vec<&str> = given
+        .trim_end()
+        .trim_end_matches('}')
+        .split(',')
+        .map(|one| one.rsplit_once(" as ").map_or(one, |(_, name)| name))
+        .collect();
     for name in ["open", "B", "N", "S", "T", "cost", "gt", "when"] {
-        assert!(given.trim_end().trim_end_matches('}').split(',').any(|one| one == name), "{name} of {given}");
+        assert!(given.contains(&name), "{name} of {given:?}");
     }
-    for held in ["const each=", "const Y=", "const U=", "const K="] {
-        assert!(!built.common.contains(held), "{held}");
+    for unreached in ["each", "Y", "U", "K"] {
+        assert!(!given.contains(&unreached), "{unreached} of {given:?}");
     }
-    assert!(built.common.contains("const when="), "{}", built.common);
+    // What a source names is written short: the module says no name of the window's own as its source wrote it.
+    for long in ["const when=", "const open=", "const paint="] {
+        assert!(!built.common.contains(long), "{long}");
+    }
 }

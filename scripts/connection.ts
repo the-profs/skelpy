@@ -7,7 +7,9 @@
 //
 // The page reads its modules as the sources write them, and each mistake of
 // `conformance/compiled/connection-mistakes.js` is made on purpose in `connect.js`: the thing it names must then
-// fail, or the things hold that rule no more.
+// fail, or the things hold that rule no more. Each thing is also done on the page as its server sends it, its modules
+// joined and their names written short (crates/skelpy-front/src/link.rs), so what the linker writes does what the
+// sources do.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Browser, BrowserContext, Page, WebSocketRoute } from "playwright";
 import { AsyncLocalStorage } from "node:async_hooks";
@@ -68,8 +70,9 @@ const serve = async (): Promise<string> => {
   });
   return `http://localhost:${port}`;
 };
-// One doing of a thing: the server it is done on, the mistake it is done with, and the windows it opened.
-type Doing = { url: string; mistake: Mistake | null; wins: Win[] };
+// One doing of a thing: the server it is done on, the mistake it is done with, whether the page reads its modules as
+// the server sends them, joined, and not as the sources write them, and the windows it opened.
+type Doing = { url: string; mistake: Mistake | null; joined: boolean; wins: Win[] };
 const doing = new AsyncLocalStorage<Doing>();
 const now = () => doing.getStore()!;
 
@@ -139,7 +142,7 @@ async function until(check: () => boolean | Promise<boolean>, ms = now().mistake
 }
 
 const open = async (browser: Browser, path: string, options: { clock?: boolean; before?: (win: Win) => unknown; draws?: boolean } = {}): Promise<Win> => {
-  const { url, mistake } = now();
+  const { url, mistake, joined } = now();
   const context = await browser.newContext({ locale: "en-GB" });
   const page = await context.newPage();
   const win: Win = { page, context, said: [], sockets: 0, away: false, holding: false, kept: [], lost: () => false, asked: [], logged: [], problems: [], slow: new Set(), waiting: new Map(), now: null };
@@ -150,12 +153,20 @@ const open = async (browser: Browser, path: string, options: { clock?: boolean; 
   // sources, whatever version of it the server names.
   await page.route(/\/front\.[0-9a-f]+\.js$/, async (route) => {
     if (win.slow.has("front")) await new Promise<void>((go) => win.waiting.set("front", go));
-    await route.fulfill({ contentType: "text/javascript", body: "import { connect } from '/sources/connect.js'\nconnect(document.getElementById('app'), document.getElementById('skelpy-says'), skelpyLive)\n" });
+    if (joined) return route.continue();
+    await route.fulfill({ contentType: "text/javascript", body: "import { connect } from '/sources/connect.js'\nconnect(document.getElementById('app'), document.getElementById('skelpy-says'), window.skelpyLive)\n" });
   });
+  // Joined, a screen is the module its server gives, and a version a thing makes up, which no server has, is the
+  // module the server gave of that screen before.
+  const given = new Map<string, string>();
   await page.route(/\/screens\/\w+\.\w+\.js$/, async (route) => {
     const name = new URL(route.request().url()).pathname.split("/").pop()!.split(".")[0]!;
     if (win.slow.has(name)) await new Promise<void>((go) => win.waiting.set(name, go));
-    await route.fulfill({ contentType: "text/javascript", body: readFileSync(join(apart, `${name}.js`), "utf8") });
+    if (!joined) return route.fulfill({ contentType: "text/javascript", body: readFileSync(join(apart, `${name}.js`), "utf8") });
+    const response = await route.fetch();
+    if (response.ok()) given.set(name, await response.text());
+    else if (given.has(name)) return route.fulfill({ contentType: "text/javascript", body: given.get(name)! });
+    await route.fulfill({ response });
   });
   await page.route(/\/sources\/\w+\.js$/, (route) => {
     const name = new URL(route.request().url()).pathname.split("/").pop()!;
@@ -1001,8 +1012,8 @@ const things: Thing[] = [
 ];
 
 let browser: Browser | null = null;
-const run = async ([, thing]: Thing, url: string, mistake: Mistake | null = null): Promise<string | null> => {
-  const held: Doing = { url, mistake, wins: [] };
+const run = async ([, thing]: Thing, url: string, mistake: Mistake | null = null, joined = false): Promise<string | null> => {
+  const held: Doing = { url, mistake, joined, wins: [] };
   try {
     return await doing.run(held, () => thing(browser!));
   } catch (err) {
@@ -1017,6 +1028,20 @@ try {
   for (const thing of things) {
     const wrong = await run(thing, first);
     report.check(wrong ? `${thing[0]}: ${wrong}` : thing[0], wrong === null);
+  }
+  // Each thing again on the page as the server sends it: its module joined of the sources, with what no screen
+  // reaches left out and each name written short (crates/skelpy-front/src/link.rs), and the module of each screen.
+  if (!report.failed) {
+    const wrong: string[] = [];
+    // On a server of its own: each window is a new person to it, and a server takes so many new people of one
+    // address in an hour.
+    const again = await serve();
+    for (const thing of things) {
+      const why = await run(thing, again, null, true);
+      if (why !== null) wrong.push(`${thing[0]}: ${why}`);
+    }
+    report.check(`each of ${things.length} things is so of the page as the server sends it, its modules joined and their names written short`, wrong.length === 0);
+    for (const what of wrong) console.log(`  ${what}`);
   }
   // Each mistake is made, and the thing it names is done again: it must say so. Several are made at a time, each on
   // a server of its own, so what the thing of one writes is not what the thing of another reads.

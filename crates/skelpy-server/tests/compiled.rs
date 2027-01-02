@@ -133,10 +133,13 @@ fn a_built_server_serves_the_compiled_page_with_each_module_at_an_address_of_wha
     assert!(head.contains("x-content-type-options: nosniff"), "{head}");
     assert!(!head.contains("content-encoding"), "{head}");
     let module = String::from_utf8(module).expect("text");
-    // It opens the window as it is read, and holds its session and its socket.
+    // It opens the window as it is read, on the socket the page opened, and holds its session and its socket. What
+    // it names of its own is written short, so the call is known by what it is given.
     assert!(
-        module.contains("connect(document.getElementById('app'),document.getElementById('skelpy-says'),skelpyLive)")
+        module.contains("(document.getElementById('app'),document.getElementById('skelpy-says'),window.skelpyLive)"),
+        "{module}"
     );
+    assert!(!module.contains("connect(") && !module.contains("const session="), "its own names are written short");
     assert!(module.contains("new WebSocket("), "the socket is in it");
     assert!(!module.contains("The window of a page") && !module.contains("\n\n"), "no note of the sources is in it");
 
@@ -144,7 +147,12 @@ fn a_built_server_serves_the_compiled_page_with_each_module_at_an_address_of_wha
     let (_, head, packed) = get(port, front, "gzip, deflate, br");
     assert!(head.contains("content-encoding: br") && head.contains("vary: accept-encoding"), "{head}");
     assert_eq!(unbrotli(&packed), module.as_bytes());
-    assert!(packed.len() * 3 < module.len(), "Brotli takes two thirds off at least");
+    assert!(
+        packed.len() * 5 < module.len() * 2,
+        "Brotli takes three fifths off at least: {} of {}",
+        packed.len(),
+        module.len()
+    );
     let (_, head, packed) = get(port, front, "gzip;q=1, br;q=0");
     assert!(head.contains("content-encoding: gzip"), "{head}");
     let mut unpacked = String::new();
@@ -402,20 +410,23 @@ fn a_program_with_a_screen_that_is_not_compiled_is_served_the_window_of_today_wh
 }
 
 // What a first visit downloads of the compiled page of a small program, as a browser takes it: a bound a little over
-// what each is. Code that makes one larger fails this, and is then weighed against what it gives.
+// what each is. Code that makes one larger fails this, and is then weighed against what it gives. The page and a
+// screen name the module of the page by the hash of what it holds, whose digits compress to a few bytes more or
+// fewer from one module to the next, which their bounds leave room for.
 #[test]
 fn the_compiled_page_is_no_larger_than_it_was_made() {
-    const PAGE_MOST: usize = 460;
-    const FRONT_MOST: usize = 11_900;
-    const SCREEN_MOST: usize = 520;
+    const PAGE_MOST: usize = 470;
+    const FRONT_MOST: usize = 10_650;
+    const SCREEN_MOST: usize = 370;
     let (port, dir) = served(PANTRY, &[("Home", HOME), ("Shelf", SHELF)], built());
     let html = text(port, "/");
     let front = named(&html, "<script type=\"module\" src=\"");
     let screen = named(&html, "<link rel=\"modulepreload\" href=\"");
     let weighs = |path: &str| get(port, path, "br").2.len();
     let (page, module, home) = (weighs("/"), weighs(front), weighs(screen));
-    assert!(page <= PAGE_MOST, "the page is {page} bytes compressed, over {PAGE_MOST}");
-    assert!(module <= FRONT_MOST, "the module of the page is {module} bytes compressed, over {FRONT_MOST}");
-    assert!(home <= SCREEN_MOST, "the module of a screen is {home} bytes compressed, over {SCREEN_MOST}");
+    let all = format!("the page, its module, and a screen are {page}, {module}, and {home} bytes compressed");
+    assert!(page <= PAGE_MOST, "{all}: the page is over {PAGE_MOST}");
+    assert!(module <= FRONT_MOST, "{all}: the module of the page is over {FRONT_MOST}");
+    assert!(home <= SCREEN_MOST, "{all}: the module of a screen is over {SCREEN_MOST}");
     let _ = std::fs::remove_dir_all(&dir);
 }

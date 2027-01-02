@@ -87,8 +87,11 @@ impl Compiled {
     /// The page of a program whose screens are all compiled, and none of one that has a screen that is not: the
     /// window of such a program is today's, whole.
     pub(crate) fn of(prog: &Program) -> Option<Self> {
-        // What the page does as its module is read: its window opens in the two elements the page holds for it.
-        let starts = "connect(document.getElementById('app'), document.getElementById('skelpy-says'), skelpyLive)\n";
+        // What the page does as its module is read: its window opens in the two elements the page holds for it, on
+        // the socket the page opened. The socket is said as the browser's own holds it, since a name that stands
+        // alone in the module is the module's, and is written shorter.
+        let starts =
+            "connect(document.getElementById('app'), document.getElementById('skelpy-says'), window.skelpyLive)\n";
         let served = skelpy_front::served(prog, starts, |module| format!("{FRONT}{}.js", digest(module))).ok()?;
         let screens = served
             .screens
