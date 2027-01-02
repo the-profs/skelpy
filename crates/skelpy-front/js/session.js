@@ -500,6 +500,7 @@ export const session = (keptBytes, seed) => {
       asked = false
       if (textOf(msg.drawn)) drawn = msg.drawn
       if (textOf(msg.page)) pageVersion = msg.page
+      s.view = textOf(msg.view)
       const screen = textOf(msg.screen)
       const path = textOf(msg.path)
       const where = path || screen
@@ -576,6 +577,9 @@ export const session = (keptBytes, seed) => {
     forgotten: false,
     // The effects whose messages this person sent are not all delivered yet.
     open: new Set(),
+    // The version of the module of the screen the window was last sent whole, which a server that serves compiled
+    // screens says: the module is at an address of its own, so a browser keeps it for as long as it is that one.
+    view: '',
     // The messages for the server since they were last taken, each its bytes.
     takeSent() {
       const out = sent

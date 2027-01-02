@@ -5,12 +5,12 @@
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadBrowser, reporter, startDev, until } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer, until } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/live/app.sky");
+const dev = await startServer("scripts/fixtures/live/app.sky");
 const edit = (file: string, from: string, to: string) => {
   const path = join(dev.dir, file);
   const text = readFileSync(path, "utf8");

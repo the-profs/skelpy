@@ -3,14 +3,14 @@
 // and gives the focus back to the button that opened it.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import { spawnSync } from "child_process";
-import { loadBrowser, reporter, skelpyCommand, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, skelpyCommand, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
 // Thirty notes, written by the operator through the command, before the server starts, so the check runs on any
 // build of skelpy.
-const dev = await startDev("examples/notes/notes.sky", (copy) => {
+const dev = await startServer("examples/notes/notes.sky", (copy) => {
   const [program, ...before] = skelpyCommand();
   for (let n = 1; n <= 30; n++) {
     const out = spawnSync(program!, [...before, "call", copy, "write", String(n), `text ${n}`], { encoding: "utf8" });

@@ -5,6 +5,7 @@
 
 use crate::Options;
 use crate::cluster::Link;
+use crate::compiled::{Compiled, Packed};
 use crate::live::{Line, Out, Received};
 use crate::page::{self, Sheet, digest};
 use skelpy_core::bounds::{HEARD_AT_ONCE, HEARD_AWAY_MOST};
@@ -119,13 +120,27 @@ struct Window {
 /// The page every window opens, as it was worked out for a program.
 pub(crate) struct Page {
     of: Arc<Program>,
-    /// The stylesheets it loads.
-    pub(crate) sheets: Vec<Sheet>,
+    /// The stylesheets it loads, each its address and its text.
+    pub(crate) sheets: Vec<(String, Packed)>,
     /// What the browser is given.
-    pub(crate) html: String,
+    pub(crate) html: Packed,
+    /// The page asked at the address of a screen, by the screen's name, where it is another: one of compiled screens
+    /// asks for the module of that screen beside its own.
+    at: Vec<(String, Packed)>,
+    /// The compiled screens of the program, when the page is of them.
+    pub(crate) compiled: Option<Compiled>,
     /// What says a window loaded this page: its runtime and its look, with the stylesheets served at an address that
     /// does not change with them.
     pub(crate) version: String,
+}
+
+impl Page {
+    /// What the browser is given at an address of the program: the page, which asks for the module of the screen the
+    /// address names when its screens are compiled.
+    pub(crate) fn html_at(&self, screen: Option<&str>) -> &Packed {
+        let at = screen.and_then(|screen| self.at.iter().find(|(name, _)| name == screen));
+        at.map_or(&self.html, |(_, html)| html)
+    }
 }
 
 /// The world, with the windows of the server and what it works out once for each version of the program.
@@ -665,23 +680,47 @@ impl Host {
 
     /// The page every window opens, with its stylesheets and its version. `dev` reads the files as they are now, so it
     /// serves a style as it is edited; a built server carries its files, which are what they were while it runs, so it
-    /// works its page out once for a program, and not for every window that opens.
+    /// works its page out once for a program, and not for every window that opens, and compresses it once. The page of
+    /// a built server is of compiled screens when every screen of its program is compiled (`crate::compiled`), and
+    /// else the window of today: its version is then of the module of the page too, which its address in the page
+    /// says, and not of the modules of the screens, which a window is sent anew without loading its page again.
     pub(crate) fn page(&mut self) -> Arc<Page> {
         let prog = self.world.shared_program();
         if let Some(page) = self.page.as_ref().filter(|page| Arc::ptr_eq(&page.of, prog)) {
             return page.clone();
         }
+        let built = self.opts.embedded;
         let sheets = self.sheets();
-        let html = page::page_html(prog, &sheets);
+        let compiled = if built { Compiled::of(prog) } else { None };
+        let html = match &compiled {
+            Some(compiled) => compiled.html(prog, &sheets, None),
+            None => page::page_html(prog, &sheets),
+        };
         let styles: Vec<&str> = sheets.iter().map(|sheet| sheet.text.as_str()).collect();
         let version = digest(&format!(
             "{}\0{}\0{html}\0{}",
             skelpy_core::VERSION,
-            if self.opts.embedded { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
+            if built && compiled.is_none() { std::str::from_utf8(page::RUNTIME_JS.plain).unwrap_or("") } else { "" },
             styles.join("\0")
         ));
-        let page = Arc::new(Page { of: prog.clone(), sheets, html, version });
-        if self.opts.embedded {
+        let packed = |text: String| if built { Packed::of(text.as_bytes()) } else { Packed::plain(text) };
+        let at = match &compiled {
+            Some(compiled) => prog
+                .screens
+                .keys()
+                .map(|screen| (screen.to_string(), packed(compiled.html(prog, &sheets, Some(screen)))))
+                .collect(),
+            None => Vec::new(),
+        };
+        let page = Arc::new(Page {
+            of: prog.clone(),
+            html: packed(html),
+            at,
+            compiled,
+            version,
+            sheets: sheets.into_iter().map(|sheet| (sheet.href, packed(sheet.text))).collect(),
+        });
+        if built {
             self.page = Some(page.clone());
         }
         page
@@ -1516,9 +1555,19 @@ impl Host {
 
     /// A frame to one window. One too large to send closes it.
     pub(crate) fn send(&mut self, name: &str, value: &Value) {
+        // A screen sent whole to a page of compiled screens says the version of its module, which the page asks for
+        // by it, when it has it not.
+        let view = if self.opts.embedded && text(value, "k") == "snap" {
+            let page = self.page();
+            page.compiled.as_ref().and_then(|compiled| compiled.view(text(value, "screen"))).map(Value::text)
+        } else {
+            None
+        };
         let Some(window) = self.windows.get_mut(name) else { return };
         let arrives = window.arrives(&self.world, name, value);
-        let Some(bytes) = framed(&self.world, arrives.as_ref().unwrap_or(value), self.opts.slow) else {
+        let viewed = view.map(|view| with(arrives.as_ref().unwrap_or(value).clone(), "view", view));
+        let Some(bytes) = framed(&self.world, viewed.as_ref().or(arrives.as_ref()).unwrap_or(value), self.opts.slow)
+        else {
             self.close_window(name, 1009, "");
             return;
         };

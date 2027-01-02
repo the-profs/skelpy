@@ -9,7 +9,7 @@ import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
@@ -22,7 +22,7 @@ if (made.status !== 0) {
 }
 
 process.env.SKELPY_TRUST_PROXY = "1";
-const dev = await startDev("examples/stock/stock.sky");
+const dev = await startServer("examples/stock/stock.sky");
 const upstream = new URL(dev.url);
 const problems: string[] = [];
 let forwarded = "";

@@ -1,7 +1,7 @@
-// Shared by the browser checks: Playwright when it is installed, and a dev server on a copy of a
-// program, so the log of the repository copy is never written.
-import { spawn } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, rmSync } from "node:fs";
+// Shared by the browser checks: Playwright when it is installed, and a server on a copy of a program, so the log of
+// the repository copy is never written.
+import { spawn, spawnSync } from "node:child_process";
+import { cpSync, existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
@@ -44,11 +44,17 @@ export function skelpyCommand(): string[] {
   return [bin];
 }
 
+// The server a check holds a program on: `skelpy dev`, or, when `SKELPY_SERVES` is `built`, the server `skelpy build`
+// makes of the program, which is what a program that is deployed runs, with the page its people get: the compiled
+// one, where every screen of it is compiled (docs/design/compiled.md, "With a Skelpy server"). `node
+// scripts/browsers.ts` runs each check on both. A check of what only `skelpy dev` does asks `built`.
+export const built = process.env.SKELPY_SERVES === "built";
+
 // `logs` is what the server wrote to its log so far.
-export type Dev = { url: string; dir: string; stop: () => void; logs: () => string };
+export type Server = { url: string; dir: string; stop: () => void; logs: () => string };
 
 // A program of many files is copied with its folder; `env` is given to the server on top of this process's.
-export async function startDev(program: string, before: (copy: string) => void = () => {}, options: { folder?: boolean; env?: Record<string, string> } = {}): Promise<Dev> {
+export async function startServer(program: string, before: (copy: string) => void = () => {}, options: { folder?: boolean; env?: Record<string, string> } = {}): Promise<Server> {
   const dir = mkdtempSync(join(tmpdir(), "skelpy-browser-"));
   const copy = join(dir, basename(program));
   // A program with views is its folder, copied whole.
@@ -56,7 +62,19 @@ export async function startDev(program: string, before: (copy: string) => void =
   else cpSync(join(root, program), copy);
   before(copy);
   const [command, ...words] = skelpyCommand();
-  const server = spawn(command!, [...words, "dev", copy], { stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, ...options.env } });
+  const env = { ...process.env, ...options.env };
+  let run = [command!, ...words, "dev", copy];
+  // A built server listens at the port it is given, and keeps its log in the folder it is given: the program's,
+  // where `skelpy dev` keeps it, so the operator's commands on the copy find it under both.
+  let port = 0;
+  if (built) {
+    const made = spawnSync(command!, [...words, "build", basename(copy), "--host"], { cwd: dir, encoding: "utf8", env });
+    if (made.status !== 0) throw new Error(`${program} was not built: ${made.stdout}${made.stderr}`);
+    const targets = JSON.parse(readFileSync(join(dir, "dist", "targets.json"), "utf8")) as { ok: boolean; outfile: string }[];
+    port = Number(env.PORT) || (await freePort());
+    run = [targets.find((target) => target.ok)!.outfile, "--port", String(port), "--data", dir];
+  }
+  const server = spawn(run[0]!, run.slice(1), { stdio: ["ignore", "pipe", "pipe"], env });
   let logged = "";
   server.stderr.setEncoding("utf8").on("data", (chunk: string) => (logged += chunk));
   let seen = "";
@@ -65,7 +83,8 @@ export async function startDev(program: string, before: (copy: string) => void =
     const timer = setTimeout(() => done(""), 15_000);
     server.stdout.setEncoding("utf8").on("data", (chunk: string) => {
       seen += chunk;
-      const found = seen.match(/http:\/\/localhost:\d+/)?.[0];
+      // A built server says every address it listens on; the check opens it as it opens `skelpy dev`.
+      const found = port ? (/http:\/\/[\w.]+:\d+/.test(seen) ? `http://localhost:${port}` : undefined) : seen.match(/http:\/\/localhost:\d+/)?.[0];
       if (found) {
         clearTimeout(timer);
         done(found);

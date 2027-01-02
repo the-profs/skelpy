@@ -1,0 +1,59 @@
+// The program of scripts/connection.ts: a rack of kites, whose screens and effects come to each thing the window of
+// a compiled page does with its server (crates/skelpy-front/js/connect.js).
+record Kite {
+  id: Id
+  name: Text
+  line: Int
+}
+
+view KiteCard(Kite) {
+  allow anyone
+  id
+  name
+  line
+}
+
+shared kites: List[Kite] = []
+// The wind that was last sought, which every window shows.
+export shared sought = ""
+
+export flow rack(kites) as KiteCard limit 50 sort name
+
+// A kite is put on the rack: one without a name is refused.
+export effect add(name: Text) {
+  allow anyone
+  if name == "" {
+    reject "a kite has a name"
+  }
+  let id = Id.new()
+  kites[id] <- Kite { id: id, name: name, line: 30 }
+}
+
+// Only the clock lets out more line: a window that asks is not allowed to.
+export effect lengthen(id: Id) {
+  allow caller == clock
+  if kites[id] is some(kite) {
+    kites[id].line <- kite.line + 10
+  }
+}
+
+export effect seek(wind: Text) {
+  allow anyone
+  sought <- wind
+}
+
+// The window is told where its focus goes, what it saves, and where it goes itself.
+export effect find() {
+  allow anyone
+  tell focus "wind"
+}
+
+export effect list() {
+  allow anyone
+  tell download "kites.txt"(sought)
+}
+
+export effect fly(id: Id) {
+  allow anyone
+  tell go Flight(id)
+}

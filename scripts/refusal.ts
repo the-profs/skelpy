@@ -3,12 +3,12 @@
 // keeps what was typed; that what the page has no words for, a `reject` of the same effect or the text another gives as
 // its `err`, is said by the window; and that what chooses the language shows the one in use. It needs Playwright with a
 // browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev, until } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer, until } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/shelves/shelves.sky");
+const dev = await startServer("scripts/fixtures/shelves/shelves.sky");
 
 try {
   const browser = await engine.launch();

@@ -370,6 +370,13 @@ pub fn run(args: &Parsed) -> End {
     }
     let screens = prog.screens.len();
     println!("built {} ({})", built.join(", "), counted(screens, "screen"));
+    // A screen the compiler does not take whole keeps the page of the program the engine's (docs/design/compiled.md,
+    // "With a Skelpy server"): which, and what of it, so that who wrote it knows why the page is the heavier one.
+    for (name, why) in &compiled.left {
+        for left in why {
+            println!("{name} is drawn by the engine: line {}, {}", left.line, left.what);
+        }
+    }
     End::Code(0)
 }
 

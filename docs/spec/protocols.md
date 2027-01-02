@@ -10,7 +10,8 @@ state are the [reference](../reference.md)'s.
 
 | What | Its version |
 | --- | --- |
-| The page of a window | `page`: a hash of the version of Skelpy, the runtime of the window, and the page with its stylesheets. A window of another `page` loads the page again |
+| The page of a window | `page`: a hash of the version of Skelpy, the runtime of the window, and the page with its stylesheets; of a page of compiled screens, of the page, which names the module it is drawn with by its hash, and its stylesheets. A window of another `page` loads the page again |
+| The module of a compiled screen | `view`: a hash of the module, which a `snap` says of its screen. A window that has not the module of that `view` asks for it, and its page is not loaded again for it |
 | What a window holds | `drawn`: a hash of what decides it, the program's screens, its flows, its views, its pures, its records and their migrations, and how its state starts; the log its commits are numbered in, by the salt of its root, which a log put back from a copy has another of; and the window's person. A window of another `drawn` is sent its screen whole. What a program says otherwise, as what an effect does, is not in it, so a server started again, or a version that changes only that, brings its windows up to date with a patch |
 | MCP | `2026-07-28`, the version a client says in each request; and `2025-11-25`, `2025-06-18`, and `2025-03-26`, which a client chooses with `initialize` |
 | The log | Its `format` ([the log](log.md)) |
@@ -27,7 +28,9 @@ A server answers these paths itself; a screen's address starts with none of them
 | `/live` | A window's socket |
 | `/operator` | The operator's route |
 | `/account` | The page of the person of a device, and `POST /account/link`, `/account/join`, `/account/devices`, and `/account/others` |
-| `/screens` | `GET /screens/<screen>.bin`: what a screen is, as a window draws it |
+| `/screens` | `GET /screens/<screen>.bin`: what a screen is, as a window draws it; and `GET /screens/<screen>.<view>.js`, the module of a compiled screen |
+| `/front.<hash>.js` | The module of a page of compiled screens |
+| `/says` | `GET /says/<hash>/<language>.json`: the sentences Skelpy says of its own to a person, in a language |
 | `/styles` | `GET /styles/<package>`: the stylesheet of a package the program uses |
 | `/runtime.<hash>.js`, `/runtime.<hash>.wasm` | The runtime of a window: the script of the page, and the window it loads |
 | `/app.css` | The program's stylesheet |
@@ -57,6 +60,21 @@ since an address changes with its bytes: a visit after the first asks for the pa
 keeps, is what names them: the script in its `<script>`, and the module in a `<link rel="preload">`, so a browser asks
 for the two at once and not for one after the other. An address under `/runtime.` that is neither is not found, as the
 runtime of another build is to a page read before this one.
+
+A server `skelpy build` made of a program whose screens are all compiled serves another page, which loads no runtime
+([the compiled screens](../design/compiled.md#with-a-skelpy-server)). Its page names `/front.<hash>.js`, the module
+of the page, in its `<script type="module">`, and, asked at the address of a screen, the module of that screen,
+`/screens/<screen>.<view>.js`, in a `<link rel="modulepreload">`, so a browser asks for the two at once. `<hash>` and
+`<view>` are the first 16 hex digits of the SHA-256 of the module. A window asks for the module of each screen it comes
+to by the `view` its `snap` says, once. `/says/<hash>/<language>.json` is a record of JSON, a sentence for each word a
+call may fail with and for `page` and `invalid`, in the language of the tag, or in English for a tag they are not
+written in; the page names `/says/<hash>/` in the `data-from` of the element it says things in. Each of the three is
+sent compressed as the runtime is and kept a year, and an address under `/front.`, under `/says/`, or of a module
+under `/screens/` that is none of this build is not found. The page opens the socket of its window, `/live`, by a
+script written in it, before its module is there. The page itself, and each stylesheet, a built server sends
+compressed too, whichever page it is; and a file a view imports that packs smaller, a stylesheet, a drawing of SVG, a
+plain text, JSON, or a font of TrueType or OpenType, it compresses the first time it is asked for. `skelpy dev` sends
+each as it is.
 
 The module holds no time zones. A page whose program's window may read one, since a `Zoned` or a `Zone` is in a record, a shared
 value, or a parameter of an effect, or is worked out outside the effects, says where they are in the `data-zones` of the
@@ -181,7 +199,7 @@ outside a longest run of rows that kept their order. When most rows moved, the d
 every row in its order, and a row it does not name goes last. A map and a set of the state are said so too, whole when
 the window holds none of it yet, and else as `{k: "delta", drop, upsert}`: the keys gone, and each entry made or changed, a
 tuple of its key and its value, or what a set holds. One sent after a move says `nav`, how the
-browser's history moves: `push`, `back`, `restore`, or `replace`; a `snap` that answers a `hello` of another `drawn` or of no screen says `page` and `drawn`. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed` is what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed. It sends a window no patch when nothing the window is shown changed: a window learns nothing of the others' commits it does not see, neither what they were nor when, and its `seq` is the last commit it was sent something with.
+browser's history moves: `push`, `back`, `restore`, or `replace`; a `snap` that answers a `hello` of another `drawn` or of no screen says `page` and `drawn`. A `snap` of a server whose page is of compiled screens says `view`, the version of the module of its screen. A server that says no cause, a built one, sends the commits of a turn, those whose calls came together, as one `patch`, whose `seq` is the last of them and whose `changed` is what they changed together; a window is sent the `ok` of its call after the patch that holds what the call committed. It sends a window no patch when nothing the window is shown changed: a window learns nothing of the others' commits it does not see, neither what they were nor when, and its `seq` is the last commit it was sent something with.
 
 A window holds the rows of a flow by a name, in `env`, `changed`, `scrolls`, and `scroll`: the flow's; `@2`, `@3`, and so
 on after it for the rows of each other set of arguments the screen draws it with, in the order the screen writes them;

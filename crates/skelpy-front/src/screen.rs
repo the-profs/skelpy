@@ -550,7 +550,10 @@ impl<'p> Writer<'p> {
         let node = block.need(path);
         match self.set(name, "v", block) {
             Ok(set) => {
-                let _ = writeln!(block.made, "{node}.$model=(v)=>{set}");
+                // The control is also known by the name it is bound to, as the program wrote it, for the focus the
+                // program gives (`tell focus`).
+                let of = js::text(skelpy_core::syntax::show::written_name(name));
+                let _ = writeln!(block.made, "{node}.$model=(v)=>{set}\n{node}.$of={of}");
             }
             Err(Why(why)) => self.leave(line, why),
         }

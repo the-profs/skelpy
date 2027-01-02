@@ -3,12 +3,12 @@
 // its kind does nothing; and it reads nothing of the page, its storage, or the server, from the frame it runs in.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/widget/app.sky");
+const dev = await startServer("scripts/fixtures/widget/app.sky");
 
 try {
   const browser = await engine.launch();

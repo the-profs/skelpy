@@ -3,12 +3,12 @@
 // opens the room in another window, and an address the screen does not allow, or that names nothing, opens the
 // first screen and says so in the address bar.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("examples/rooms/rooms.sky");
+const dev = await startServer("examples/rooms/rooms.sky");
 type Page = import("playwright").Page;
 const shows = (page: Page, text: string, ms = 3000) => page.getByText(text, { exact: true }).first().waitFor({ timeout: ms }).then(() => true, () => false);
 const pathOf = (page: Page) => new URL(page.url()).pathname;

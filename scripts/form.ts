@@ -2,12 +2,12 @@
 // form's button, a number is read on the device and not sent when it is not one, the inputs are cleared when the
 // call commits and kept when it is refused, and the reason is said in place.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("examples/rooms/rooms.sky");
+const dev = await startServer("examples/rooms/rooms.sky");
 const shows = (page: import("playwright").Page, text: string, ms = 3000) => page.getByText(text, { exact: true }).first().waitFor({ timeout: ms }).then(() => true, () => false);
 
 try {

@@ -130,6 +130,14 @@ pub fn asset_type(path: &str) -> Option<&'static str> {
     })
 }
 
+/// Whether a file a view imports is smaller compressed: a text, and a font that is not packed as it is written. A
+/// picture, a film, and a font of WOFF are compressed already.
+#[must_use]
+pub fn asset_packs(path: &str) -> bool {
+    let ext = path.rfind('.').map_or("", |at| &path[at..]).to_ascii_lowercase();
+    matches!(ext.as_str(), ".css" | ".svg" | ".txt" | ".json" | ".ttf" | ".otf")
+}
+
 /// The headers of a file a view imports: kept by the browser as long as its address, which changes with its bytes, and
 /// opened on its own, as a picture of SVG may be, it runs nothing.
 #[must_use]
@@ -151,31 +159,53 @@ pub struct Sheet {
     pub text: String,
 }
 
-/// The page every window opens: the stylesheets, the program's own and its packages' and then its views', in that
-/// order, the fonts its views name, loaded before the text so it does not change its face as the page opens, and, for
-/// a program whose window reads one, where the time zones are. Its title is the program's name, until a view gives it
-/// one, and its language the one the program says it is written in.
-#[must_use]
-pub fn page_html(prog: &Program, sheets: &[Sheet]) -> String {
-    let (view_sheets, fonts) = (&prog.sheets, &prog.fonts);
+// What a page says first of a program: its language, the one the program says it is written in; its title, the
+// program's name until a view gives it one; the fonts its views name, loaded before the text so it does not change its
+// face as the page opens; and its stylesheets, the program's own and its packages' and then its views', in that order.
+fn head(prog: &Program, sheets: &[Sheet]) -> (String, String, String, String) {
     let title = if prog.name.is_empty() { "skelpy" } else { &prog.name };
     let title = title.replace('&', "&amp;").replace('<', "&lt;");
     let lang = prog.language.as_ref().map(|language| format!("<html lang=\"{language}\">")).unwrap_or_default();
-    let zones = if prog.window_zones() { format!(" data-zones=\"{ZONES_AT}\"") } else { String::new() };
-    // The window is asked for as the page is read, beside the script that loads it and not after it: the script finds
-    // it on its way, or there.
-    let mut preload =
-        format!("<link rel=\"preload\" href=\"{MODULE}\" as=\"fetch\" type=\"application/wasm\" crossorigin>");
-    for href in fonts {
+    let mut fonts = String::new();
+    for href in &prog.fonts {
         let kind = asset_type(href).unwrap_or("font/woff2");
-        let _ = write!(preload, "<link rel=\"preload\" href=\"{href}\" as=\"font\" type=\"{kind}\" crossorigin>");
+        let _ = write!(fonts, "<link rel=\"preload\" href=\"{href}\" as=\"font\" type=\"{kind}\" crossorigin>");
     }
     let mut links = String::new();
-    for href in sheets.iter().map(|sheet| sheet.href.as_str()).chain(view_sheets.iter().map(String::as_str)) {
+    for href in sheets.iter().map(|sheet| sheet.href.as_str()).chain(prog.sheets.iter().map(String::as_str)) {
         let _ = write!(links, "<link rel=\"stylesheet\" href=\"{href}\">");
     }
+    (lang, title, fonts, links)
+}
+
+// How what the window says over its page looks, in a layer of its own that any style of the program is over.
+const SAYS_STYLE: &str = "  #skelpy-says { position: fixed; inset: auto 1rem 1rem; z-index: 2147483646; box-sizing: border-box; width: fit-content; max-width: 40rem; margin: 0 auto; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #2b1111; color: #ffe9e4; font: 1rem/1.4 system-ui, sans-serif; cursor: pointer; }\n  #skelpy-says:empty { display: none; }";
+
+/// The page every window opens: what is said first of its program, the window of today, asked for as the page is
+/// read, beside the script that loads it and not after it, so the script finds it on its way, or there, and, for a
+/// program whose window reads one, where the time zones are.
+#[must_use]
+pub fn page_html(prog: &Program, sheets: &[Sheet]) -> String {
+    let (lang, title, fonts, links) = head(prog, sheets);
+    let zones = if prog.window_zones() { format!(" data-zones=\"{ZONES_AT}\"") } else { String::new() };
     format!(
-        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title>{preload}\n<style>\n@layer skelpy {{\n  #skelpy-note {{ color: #666; }}\n  body:not(.slow) #skelpy-note {{ display: none; }}\n  #skelpy-says {{ position: fixed; inset: auto 1rem 1rem; z-index: 2147483646; box-sizing: border-box; width: fit-content; max-width: 40rem; margin: 0 auto; padding: 0.75rem 1.25rem; border-radius: 0.5rem; background: #2b1111; color: #ffe9e4; font: 1rem/1.4 system-ui, sans-serif; cursor: pointer; }}\n  #skelpy-says:empty {{ display: none; }}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"skelpy-note\"></p><p id=\"skelpy-says\" role=\"alert\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
+        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title><link rel=\"preload\" href=\"{MODULE}\" as=\"fetch\" type=\"application/wasm\" crossorigin>{fonts}\n<style>\n@layer skelpy {{\n  #skelpy-note {{ color: #666; }}\n  body:not(.slow) #skelpy-note {{ display: none; }}\n{SAYS_STYLE}\n}}\n</style>\n{links}\n<div id=\"app\"></div><p id=\"skelpy-note\"></p><p id=\"skelpy-says\" role=\"alert\"></p>\n<script src=\"{RUNTIME}\"{zones}></script>"
+    )
+}
+
+/// The page of a program whose screens are compiled (`crate::compiled`): what is said first of its program, and the
+/// module of the page, at `front`, which opens the window in `app` and says over the page in `skelpy-says`, where the
+/// sentences Skelpy says of its own are, `says`. `preload` is what the page asks for beside its module.
+///
+/// The page opens the socket of its window as it is read, before anything else it asks for and before its module is
+/// there: the socket keeps what it is told meanwhile for the module (crates/skelpy-front/js/connect.js), so the
+/// first screen waits for the module alone, and not for a connection made after the module came. It is the one
+/// script written in the page: a policy that lists the scripts a page may run says it by its hash.
+#[must_use]
+pub fn compiled_html(prog: &Program, sheets: &[Sheet], front: &str, says: &str, preload: &str) -> String {
+    let (lang, title, fonts, links) = head(prog, sheets);
+    format!(
+        "<!doctype html>{lang}<meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width, initial-scale=1\"><title>{title}</title><script>(skelpyLive=new WebSocket(location.origin.replace(\"http\",\"ws\")+\"{LIVE}\")).binaryType=\"arraybuffer\";skelpyLive.onopen=skelpyLive.onmessage=skelpyLive.onclose=e=>(skelpyLive.came??=[]).push(e)</script>{preload}{fonts}<style>@layer skelpy {{\n{SAYS_STYLE}\n}}</style>{links}<div id=\"app\"></div><p id=\"skelpy-says\" role=\"alert\" data-from=\"{says}\"></p><script type=\"module\" src=\"{front}\"></script>"
     )
 }
 

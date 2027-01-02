@@ -4,8 +4,10 @@
 //! not give the same value for is not compiled, and is said with its reason, for the evaluator to work out.
 //!
 //! Its parts so far: the pures of a program as functions of JavaScript (`pures`); a screen as a module that draws it
-//! (`screen`); and what a page downloads (`build`), each screen of a program and one module of what they are drawn
-//! and compute with, which holds only what they reach (`KINDS`, `VALUES`, `FRONT`).
+//! (`screen`); what a page downloads (`build`), each screen of a program and one module of what they are drawn
+//! and compute with, which holds only what they reach (`KINDS`, `VALUES`, `FRONT`); and what a page of a Skelpy
+//! server downloads (`served`), the same with the window's session and its socket (`CODEC`, `SESSION`, `CONNECT`),
+//! and the sentences Skelpy says of its own (`says`).
 
 mod expr;
 mod js;
@@ -16,6 +18,7 @@ pub use screen::Left;
 
 use expr::From;
 use skelpy_core::check::program::Program;
+use skelpy_core::sentences::{FAILURES, INVALID, NO_PAGE, sentence};
 use std::collections::BTreeSet;
 use std::fmt::Write;
 
@@ -29,6 +32,9 @@ pub const CODEC: &str = include_str!("../js/codec.js");
 pub const FRONT: &str = include_str!("../js/front.js");
 /// A window's session with a Skelpy server, the protocol of a window in JavaScript (`js/session.js`).
 pub const SESSION: &str = include_str!("../js/session.js");
+/// A window of compiled screens on a Skelpy server: its socket, the history of the browser, and what a page keeps for
+/// the one loaded after it (`js/connect.js`).
+pub const CONNECT: &str = include_str!("../js/connect.js");
 
 /// A pure compiled to a function of JavaScript.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -86,13 +92,17 @@ pub fn screen(prog: &Program, name: &str, runtime: &str) -> Result<String, Vec<L
     screen::screen(prog, screen, From::Sources(runtime)).map(|module| module.text)
 }
 
+/// The screens of a program that hold what is not compiled, in the order of their names: each by its name, with what
+/// it holds. They are the window's of today.
+pub type LeftScreens = Vec<(String, Vec<Left>)>;
+
 /// The screens of a program as a page downloads them.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Built {
     /// Each compiled screen, in the order of their names: its name and its module.
     pub screens: Vec<(String, String)>,
-    /// The screens that hold what is not compiled, each with what: the window's of today.
-    pub left: Vec<(String, Vec<Left>)>,
+    /// The screens that hold what is not compiled.
+    pub left: LeftScreens,
     /// What the compiled screens are drawn and compute with, one module that holds what they reach and no more. It
     /// gives `open`, which makes the window of a page.
     pub common: String,
@@ -102,17 +112,81 @@ pub struct Built {
 /// module they share, as a module of a screen says it. Both are written without what only a reader needs.
 #[must_use]
 pub fn build(prog: &Program, common: &str) -> Built {
-    let (mut screens, mut left) = (Vec::new(), Vec::new());
+    let (compiled, left) = screens(prog, common);
     let mut wanted = BTreeSet::from(["open"]);
+    wanted.extend(compiled.iter().flat_map(|(_, module)| &module.imports));
+    let screens = compiled.into_iter().map(|(name, module)| (name, link::compact(&module.text))).collect();
+    Built { screens, left, common: link::link(&[KINDS, VALUES, FRONT], &wanted) }
+}
+
+// Each screen of a program compiled to a module that imports from `common`, in the order of their names, and the
+// screens that hold what is not compiled.
+fn screens(prog: &Program, common: &str) -> (Vec<(String, screen::Module)>, LeftScreens) {
+    let (mut compiled, mut left) = (Vec::new(), Vec::new());
     for name in prog.screens.keys() {
         let Some(screen) = prog.screen(name) else { continue };
         match screen::screen(prog, screen, From::Joined(common)) {
-            Ok(module) => {
-                wanted.extend(module.imports);
-                screens.push((name.to_string(), link::compact(&module.text)));
-            }
+            Ok(module) => compiled.push((name.to_string(), module)),
             Err(what) => left.push((name.to_string(), what)),
         }
     }
-    Built { screens, left, common: link::link(&[KINDS, VALUES, FRONT], &wanted) }
+    (compiled, left)
+}
+
+/// The screens of a program as a page of a Skelpy server downloads them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Served {
+    /// The module of the page: what the screens are drawn and compute with, and the window with its session and its
+    /// socket, which holds what they reach and no more.
+    pub common: String,
+    /// The address of that module, which each screen imports it by.
+    pub address: String,
+    /// Each screen, in the order of their names: its name and its module.
+    pub screens: Vec<(String, String)>,
+}
+
+/// The screens of a program compiled for a page of a Skelpy server. `starts` is what the page does as its module is
+/// read, which opens its window (`connect`, in `js/connect.js`); `address` gives the address of that module, from the
+/// module itself, so a server can name it by what it holds and a browser keeps it for as long as it is that one.
+///
+/// # Errors
+///
+/// When a screen holds what is not compiled, each such screen with what: the page of such a program is the window's
+/// of today, whole, until the compiler takes what its screens hold.
+pub fn served(prog: &Program, starts: &str, address: impl FnOnce(&str) -> String) -> Result<Served, LeftScreens> {
+    // The address is of what the module holds, which is what the screens import of it: they are compiled before it
+    // is known, and their first line, which says it, is written again after.
+    const HELD: &str = "front";
+    let (compiled, left) = screens(prog, HELD);
+    if !left.is_empty() {
+        return Err(left);
+    }
+    let wanted: BTreeSet<&str> = compiled.iter().flat_map(|(_, module)| module.imports.iter().copied()).collect();
+    let common = link::link(&[KINDS, VALUES, CODEC, FRONT, SESSION, CONNECT, starts], &wanted);
+    let address = address(&common);
+    let (held, said) = (js::text(HELD), js::text(&address));
+    let screens = compiled
+        .into_iter()
+        .map(|(name, module)| {
+            let text = match module.text.split_once('\n') {
+                Some((import, rest)) if import.starts_with("import ") && import.ends_with(&held) => {
+                    format!("{}{said}\n{rest}", &import[..import.len() - held.len()])
+                }
+                _ => module.text,
+            };
+            (name, link::compact(&text))
+        })
+        .collect();
+    Ok(Served { common, address, screens })
+}
+
+/// The sentences Skelpy says of its own to a person at a window, in the language of a tag, as JSON: each sentence by
+/// its word (`skelpy_core::sentences`). It is no module: a page asks for it again when it did not come, which a
+/// browser does not do of a module in every version of it.
+#[must_use]
+pub fn says(language: &str) -> String {
+    let words = FAILURES.iter().chain([NO_PAGE, INVALID].iter());
+    let said: Vec<String> =
+        words.map(|word| format!("{}:{}", js::text(word), js::text(sentence(word, language)))).collect();
+    format!("{{{}}}\n", said.join(","))
 }

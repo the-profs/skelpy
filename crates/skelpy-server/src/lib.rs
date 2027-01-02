@@ -6,6 +6,7 @@
 //! that hosts several nodes of its program has a world and a thread for each (`cluster`).
 
 mod cluster;
+mod compiled;
 mod connection;
 pub mod hand;
 mod host;
@@ -295,6 +296,7 @@ pub fn serve(mut worlds: Vec<World>, opts: Options, old: Option<OldServer>) -> R
         reach,
         given: std::sync::Mutex::default(),
         tls,
+        assets: std::sync::Mutex::default(),
     });
     let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
     let accepting = shared.clone();

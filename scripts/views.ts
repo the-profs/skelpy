@@ -8,7 +8,7 @@
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { built, loadBrowser, reporter, startServer } from "./lib/dev.ts";
 import { decode, field } from "./lib/values.ts";
 
 const text = (value: ReturnType<typeof decode>, name: string) => {
@@ -20,7 +20,7 @@ const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
 const causes: string[] = [];
-const dev = await startDev("scripts/fixtures/views/app.sky");
+const dev = await startServer("scripts/fixtures/views/app.sky");
 
 try {
   const browser = await engine.launch();
@@ -62,7 +62,7 @@ try {
   await until(async () => (await anna.locator("ul.notes > li").count()) === 2);
   report.check("the other window follows", await until(async () => (await luigi.locator("ul.notes > li").count()) === 2));
   // Under skelpy dev each patch says why it came, and another window is not told who.
-  report.check("a patch says its cause in the console of each window", await until(async () => causes.some((line) => line.startsWith("anna: skelpy: add, called by you")) && causes.some((line) => line.startsWith("luigi: skelpy: add, called by another person"))));
+  if (!built) report.check("a patch says its cause in the console of each window", await until(async () => causes.some((line) => line.startsWith("anna: skelpy: add, called by you")) && causes.some((line) => line.startsWith("luigi: skelpy: add, called by another person"))));
 
   await anna.getByRole("button", { name: "first", exact: true }).click();
   report.check("an own value belongs to one row", await until(async () => (await anna.locator("li[data-open]").count()) === 1 && (await anna.getByText("1 stars").count()) === 1));

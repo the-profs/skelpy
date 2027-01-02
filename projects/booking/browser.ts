@@ -3,12 +3,12 @@
 // Run it with `node projects/booking/browser.ts`. It needs Playwright with Chromium.
 import { spawnSync } from "child_process";
 import type { Page } from "playwright";
-import { loadBrowser, reporter, skelpyCommand, startDev } from "../../scripts/lib/dev.ts";
+import { loadBrowser, reporter, skelpyCommand, startServer } from "../../scripts/lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("projects/booking/booking.sky", (copy) => {
+const dev = await startServer("projects/booking/booking.sky", (copy) => {
   for (const slot of [["19:00", "4"], ["21:00", "6"]]) {
     const [program, ...before] = skelpyCommand();
     const out = spawnSync(program!, [...before, "call", copy, "open_slot", ...slot], { encoding: "utf8" });

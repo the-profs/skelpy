@@ -682,6 +682,111 @@ const things = [
       }
     },
   ],
+  [
+    'an effect the host says still waits is on its way for the page that reads it, which is drawn again when the host says that changed',
+    (front) => {
+      const screen = acted(front)
+      const waits = new Set()
+      const w = opened(front, { waits: (name) => waits.has(name) })
+      w.screen(screen.module)
+      check(screen.said.pending === false, 'an effect that waits for nothing is on its way')
+      waits.add('save')
+      w.wake(['other'])
+      check(screen.said.pending === false, 'what the host says of another effect draws the page again')
+      w.wake(['save'])
+      check(screen.said.pending === true, 'the page does not read that the effect waits')
+      check(w.q('save', []) && !w.q('save', [1]), 'what the host says of an effect is said of its calls that were given something')
+      waits.clear()
+      w.wake(['save'])
+      check(screen.said.pending === false, 'the page does not read that the effect waits no more')
+      const alone = opened(front, {})
+      alone.screen(acted(front).module)
+      check(alone.q('save', []) === false, 'a host that says nothing of what waits has an effect wait')
+    },
+  ],
+  [
+    'a value the host does not take is not set, and the page is not drawn with it',
+    (front) => {
+      const sets = []
+      const w = opened(front, { set: (name, value) => (sets.push([name, value]), value !== 'too much') })
+      w.screen(acted(front).module)
+      w.s('text', 'some')
+      check(w.e.text === 'some', 'a value the host takes is not set')
+      w.s('text', 'too much')
+      check(sets.length === 2, 'the host is not asked')
+      check(w.e.text === 'some', `a value the host does not take is set: ${w.e.text}`)
+      // A host that answers nothing took the value.
+      const other = opened(front, { set() {} })
+      other.screen(acted(front).module)
+      other.s('text', 'taken')
+      check(other.e.text === 'taken', 'a value is not set where the host answers nothing')
+    },
+  ],
+  [
+    'the host is told the input a call was typed into, and none of a call that was not typed',
+    async (front) => {
+      const screen = acted(front)
+      const fields = []
+      const w = opened(front, { call: (name, args, field) => (fields.push(field), new Promise(() => {})) })
+      w.screen(screen.module)
+      w.c('save', [1], screen.parts.field, true)
+      w.c('save', [2], screen.parts.field)
+      click(screen.parts.button)
+      await settled()
+      check(fields.length === 3, `${fields.length} calls were made`)
+      check(fields[0] === screen.parts.field, 'the input a call was typed into is not told')
+      check(fields[1] === null && fields[2] === null, 'a call that was not typed is told an input')
+    },
+  ],
+  [
+    'the window says over its page what its host gives it to say',
+    (front) => {
+      const says = document.createElement('p')
+      const w = opened(front, {}, says)
+      w.say('the server is away')
+      check(says.textContent === 'the server is away' && says.parentNode === document.body, `the window says ${says.textContent}`)
+      w.say('')
+      check(says.textContent === '', 'the window goes on saying it')
+      const said = []
+      const other = opened(front, { say: (text) => said.push(text) })
+      other.say('to the host')
+      check(said.join() === 'to the host', 'a window with no element to say in does not give it to its host')
+    },
+  ],
+  [
+    'a call on its way and why a call was refused stay through a screen the window goes to, and what the window said does not',
+    async (front, kinds) => {
+      const screen = acted(front)
+      const told = hosted()
+      const says = document.createElement('p')
+      const w = opened(front, told.host, says)
+      w.screen(screen.module)
+      click(screen.parts.button)
+      await settled()
+      told.calls[0].answer({ refused: 'no room' })
+      await settled()
+      click(screen.parts.send)
+      await settled()
+      // The window goes to a screen that reads the same effect: the call is on its way there, and why the one
+      // before it was refused is said there.
+      const next = acted(front)
+      w.screen(next.module, [], {}, true)
+      check(next.said.pending === true, 'a call on its way is not one at the next screen')
+      check(w.f('save', [1]) instanceof kinds.Some, 'why a call was refused is not said at the next screen')
+      // Its answer is taken there, and the form it was sent from, which is gone, is not put back.
+      told.calls[1].answer()
+      await settled()
+      check(next.said.pending === false, 'the answer to a call made at the screen before is not taken')
+      check(screen.said.resets === 0 && next.said.resets === 0, 'a form of the screen before was put back')
+      // What the window said over the page is said no more at a screen it comes to, and stays at one it is only
+      // sent again.
+      w.say('said before')
+      w.screen(acted(front).module)
+      check(says.textContent === 'said before', 'what the window said goes at a screen it did not come to')
+      w.screen(acted(front).module, [], {}, true)
+      check(says.textContent === '', 'what the window said stays at a screen it came to')
+    },
+  ],
 ]
 
 // The things, run one after the other: how many there are, and those that are not held, each with why.

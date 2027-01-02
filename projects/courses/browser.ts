@@ -6,7 +6,7 @@ import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { dirname, join } from "path";
 import type { Page } from "playwright";
-import { loadBrowser, reporter, skelpyCommand, startDev } from "../../scripts/lib/dev.ts";
+import { loadBrowser, reporter, skelpyCommand, startServer } from "../../scripts/lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
@@ -18,7 +18,7 @@ const call = (copy: string, ...args: string[]) => {
   return out.stdout.trim().split("\n").at(-1)!;
 };
 // The registry is the school's database: made here from registry.sql, as its owner would.
-const dev = await startDev("projects/courses/courses.sky", (copy) => {
+const dev = await startServer("projects/courses/courses.sky", (copy) => {
   const db = new DatabaseSync(join(dirname(copy), "registry.db"));
   db.exec(readFileSync(join(dirname(copy), "registry.sql"), "utf8"));
   db.close();

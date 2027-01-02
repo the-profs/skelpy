@@ -2,12 +2,12 @@
 // a reload keeps the number, and the console stays clean. It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit),
 // which is not a dependency of this repository. Without it the script says so and exits with 0.
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("examples/stock/stock.sky");
+const dev = await startServer("examples/stock/stock.sky");
 
 try {
   const browser = await engine.launch();

@@ -180,6 +180,12 @@ impl World {
         Ok(Visit::Opened)
     }
 
+    /// The screen an address names, whoever asks: what a page opened there draws when its person may open it.
+    #[must_use]
+    pub fn screen_at(&self, path: &str) -> Option<Arc<str>> {
+        place_of_path(&self.prog, path).map(|named| named.screen)
+    }
+
     /// Where a window is: its screen, its arguments, and its organisation, as a key that changes when it moves.
     #[must_use]
     pub fn place_of(&self, session: &str) -> String {

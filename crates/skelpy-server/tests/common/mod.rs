@@ -87,12 +87,14 @@ impl Authority {
     }
 }
 
-/// A program with views, each named without what its file ends in, written in a folder and compiled.
+/// A program with views, each named without what its file ends in, written in a folder and compiled. A name with a
+/// dot in it is a file a view imports, written as it is named.
 pub fn viewed(dir: &Path, source: &str, views: &[(&str, &str)]) -> Arc<skelpy_core::check::program::Program> {
     std::fs::write(dir.join("sky.json"), r#"{ "name": "app", "version": "0.1.0", "main": "app.sky" }"#)
         .expect("written");
-    for (name, view) in views {
-        std::fs::write(dir.join(format!("{name}.skyview")), view).expect("written");
+    for (name, text) in views {
+        let file = if name.contains('.') { (*name).to_string() } else { format!("{name}.skyview") };
+        std::fs::write(dir.join(file), text).expect("written");
     }
     program(dir, source)
 }

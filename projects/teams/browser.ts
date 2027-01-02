@@ -3,12 +3,12 @@
 // sees in each only its projects. Bruno's window, and Bruno at the address of Acme, never hold what is Acme's. Run it with
 // `node projects/teams/browser.ts`. It needs Playwright with Chromium.
 import type { Page } from "playwright";
-import { loadBrowser, reporter, startDev } from "../../scripts/lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "../../scripts/lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("projects/teams/teams.sky", () => {}, { folder: true });
+const dev = await startServer("projects/teams/teams.sky", () => {}, { folder: true });
 
 const shows = (page: Page, text: string, ms = 3000) => page.getByText(text, { exact: true }).first().waitFor({ timeout: ms }).then(() => true, () => false);
 const heading = (page: Page, text: string) => page.getByRole("heading", { name: text }).waitFor({ timeout: 3000 }).then(() => true, () => false);

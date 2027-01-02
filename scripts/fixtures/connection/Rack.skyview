@@ -1,0 +1,37 @@
+<skelpy setup screen home>
+  import app { add, find, fly, lengthen, list, rack, seek, sought }
+  local draft = ""
+  local wind = ""
+</skelpy>
+
+<template>
+  <main>
+    <h1>Rack</h1>
+    <form s-form>
+      <label>Kite <input s-model="draft" /></label>
+      <button type="button" @click="add(draft)">Add</button>
+    </form>
+    <p class="draft">{draft}</p>
+    <p s-if="refusal add is some(why)" class="refused">{why}</p>
+    <label>Wind <input s-model="wind" s-live="1.ms" @input="seek(wind)" /></label>
+    <p class="sought">{sought}</p>
+    <p s-if="pending seek" class="seeking">seeking</p>
+    <ul>
+      <li s-for="kite in rack key kite.id">
+        <span class="name">{kite.name}</span> <span class="line">{kite.line}</span>
+        <button type="button" @click="go Flight(kite.id)">Fly {kite.name}</button>
+        <button type="button" @click="fly(kite.id)">Send up {kite.name}</button>
+        <button type="button" @click="lengthen(kite.id)">Lengthen {kite.name}</button>
+      </li>
+    </ul>
+    <button type="button" @click='seek("{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}{draft}")'>Shout</button>
+    <button type="button" @click="find()">Find</button>
+    <button type="button" @click="list()">List</button>
+    <button type="button" @click="go Winds">Winds</button>
+    <a href="#tail">The tail</a>
+    <p id="tail">the tail of the page</p>
+    <p id="fil-étiré">a line pulled tight</p>
+    <p id="100%">all of the line</p>
+    <p id="50%25">half of the line</p>
+  </main>
+</template>

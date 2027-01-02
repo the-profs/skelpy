@@ -233,6 +233,11 @@ pressed or a text typed: it is done in both pages, which must be the same again.
 The screens the compiler does not take yet are named in the script, with the programs they are of: it fails when the
 compiler leaves another, or takes one of them, until the list is changed with it.
 
+With `SKELPY_SERVES=built` the programs are served by the servers the build made, whose page is the compiled one where
+every screen of the program is compiled: the page such a server draws through [its
+connection](#the-compiled-connection) is then what must be the page a compiled screen is when it is given the same
+values. The things of `compiled/window.js` and the mistakes ask nothing of a server, and are done on `skelpy dev` alone.
+
 ## The compiled session
 
 `scripts/sessions.ts` holds [the session of a compiled page](../docs/design/compiled.md#the-session)
@@ -277,6 +282,44 @@ One thing is not held. A message whose bytes are no value is refused by the clie
 to that only where the message is cut short: its reader checks that it reads nothing outside the message, and not that
 a server wrote each value in its one form, the names of a record in their order. Each such check is bytes every page
 would download to refuse what the server that served the page never sends.
+
+## The compiled connection
+
+`scripts/connection.ts` holds [the connection of a compiled page](../docs/design/compiled.md#the-connection)
+(`crates/skelpy-front/js/connect.js`), what stands between the session and a browser: its socket, the history, and what
+a page keeps for the one loaded after it.
+
+```sh
+cargo build --release -p skelpy -p skelpy-compiled
+BROWSER=chromium node scripts/connection.ts
+```
+
+It builds `scripts/fixtures/connection/`, a program of three screens written for it, runs servers `skelpy build` made
+of it, each on a log of its own, and opens pages of them. Two things of a page pass through the script:
+
+- **Its modules.** The module of the page is the sources of the repository, each a module apart, so a mistake is made
+  in `connect.js` alone; a module can be kept from coming, or made to come late.
+- **Its socket.** The script stands between the page and the server. It can hold a message back, say one no server
+  says, cut the connection, refuse the next ones, and read what the window said.
+
+The clock of a page can be stopped and moved, so a wait of five seconds is checked at once. Each thing the script
+holds is a sentence, and a function that throws when a page does not show it or a server was not told it: the waits
+of a socket opened again, the hello after a server was lost, each way through the history, a page loaded again with
+what it had set, a call too long for a server, sentences that do not come, a module that does not come, a socket told
+things before the module of the page ran.
+
+Then each mistake of `compiled/connection-mistakes.js` is made in the copy of `connect.js` a page reads, and a thing
+must say it: its text in the source, found there once, what takes its place, and the thing that says it. The mistakes
+are made four at a time, each with pages of its own on a server of its own, and each thing waits less for what a
+mistake keeps from coming than for what is to come. A mistake that no thing says fails the script.
+
+A rule added to the connection is added as a thing, with a mistake in `compiled/connection-mistakes.js` for it. A rule
+no thing can come to is not a rule: it is removed, or the script is given the message that comes to it.
+
+`node scripts/browsers.ts` runs it with every other browser script. Each of those that starts the server of a program
+runs twice: on `skelpy dev`, whose page is the window of today, and on the server `skelpy build` makes of the program
+(`SKELPY_SERVES=built`), whose page is the compiled one where every screen of the program is compiled. So what a script
+holds of a program, the `browser.ts` of each project among them, is held of both windows.
 
 ## Harvested cases
 

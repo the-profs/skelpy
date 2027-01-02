@@ -276,11 +276,13 @@ const alike = (a, b) => {
 const SAID = 1000
 
 // A window: a screen drawn in an element of a page and kept as its values say. `host` is asked what the window
-// cannot do alone: `call(name, args)`, which answers once the call is done with nothing, or with `{ refused }`, the
-// text or the value the call was refused with, or `{ failed }`, the word it failed with; `go(name, args, within)`;
-// `back()`; `set(name, value)`, a value the window keeps that a person changed; `say(text)`, what the window says
-// over its page when the page has no element for it (`says`); and `sentence(word)`, the sentence of a word a call
-// fails with, in the language of the page.
+// cannot do alone: `call(name, args, field)`, which answers once the call is done with nothing, or with
+// `{ refused }`, the text or the value the call was refused with, or `{ failed }`, the word it failed with, and is
+// given the input a call made as a person types is typed into; `go(name, args, within)`; `back()`;
+// `set(name, value)`, a value the window keeps that a person changed, which answers `false` of one the window is
+// not to hold; `waits(name)`, whether what a person sent by an effect is still on its way after its calls were
+// answered, which `wake` says changed; `say(text)`, what the window says over its page when the page has no element
+// for it (`says`); and `sentence(word)`, the sentence of a word a call fails with, in the language of the page.
 export const open = (app, host = {}, says = null) => {
   // The values the screen reads by a name, and the rows of each flow. They are the same two objects for as long as
   // the window is, and the values in them are never changed where they are: a value that changes is another value.
@@ -404,8 +406,11 @@ export const open = (app, host = {}, says = null) => {
       w.stops.push(stop.why)
     },
     stops: [],
-    // Whether a call of an effect that was given these first is on its way.
-    q: (name, first) => pending.some((call) => call.name === name && begins(call.args, first)),
+    // Whether a call of an effect that was given these first is on its way, or, of any call of it, whether the
+    // host says that one is.
+    q: (name, first) =>
+      pending.some((call) => call.name === name && begins(call.args, first)) ||
+      (first.length === 0 && !!host.waits && host.waits(name)),
     // Why the last call of an effect that was given these first was refused: an `Option` of it.
     f(name, first) {
       for (let at = said.length - 1; at >= 0; at--) {
@@ -417,9 +422,9 @@ export const open = (app, host = {}, says = null) => {
     // A value the window keeps is given another value, which the host is told.
     s(name, value) {
       if (same(e[name], value) && !again) return
+      if (host.set && host.set(name, value) === false) return
       e[name] = value
       dirty |= bit(`=${name}`)
-      if (host.set) host.set(name, value)
       if (doing === 0) paint()
     },
     // Own values changed, by their bits.
@@ -451,7 +456,7 @@ export const open = (app, host = {}, says = null) => {
       dirty |= bit(`?${name}`) | bit(`!${name}`)
       const done = (answer) => once(() => answered(call, answer))
       Promise.resolve()
-        .then(() => (host.call ? host.call(name, args) : { failed: 'unavailable' }))
+        .then(() => (host.call ? host.call(name, args, call.field) : { failed: 'unavailable' }))
         .then(done, () => done({ failed: 'unavailable' }))
       if (doing === 0) paint()
     },
@@ -463,17 +468,25 @@ export const open = (app, host = {}, says = null) => {
       say('')
       if (host.back) host.back()
     },
+    // What the host answers of these effects, `waits`, is no more what it was.
+    wake(names) {
+      for (const name of names) dirty |= bit(`?${name}`)
+      if (doing === 0) paint()
+    },
+    // The window says a text over its page, or nothing more.
+    say,
 
     // A screen is drawn in place of the one before: the module of the screen, what it is opened with, and what it
     // shows, by name. At another place the values of the window start again. `arrived` says that the person came here
-    // from another screen, which puts the focus at the start of this one.
+    // from another screen, which puts the focus at the start of this one, and what the window said of the one before
+    // is said no more. A call on its way stays one, and why a call was refused stays said: only the form it was sent
+    // from is gone (crates/skelpy-client/src/session.rs, `view`).
     screen(module, args = [], values = {}, arrived = false) {
       if (block) drop(block)
       block = null
       for (const name in e) delete e[name]
       for (const name in r) delete r[name]
-      pending.length = 0
-      said = []
+      if (arrived) say('')
       bits = new Map(module.reads.map((what, at) => [what, 1 << Math.min(at + 1, 31)]))
       module.params.forEach((name, at) => at < args.length && (e[name] = args[at]))
       for (const name in values) w.give(name, values[name])

@@ -4,12 +4,12 @@
 // screen puts the focus on its heading, and back on the one it came from when it comes back.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit); without it the script says so and exits
 // with 0.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { built, loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/access/app.sky");
+const dev = await startServer("scripts/fixtures/access/app.sky");
 
 try {
   const browser = await engine.launch();
@@ -30,23 +30,32 @@ try {
   const lines = () => dev.logs().split("\n").map((line) => line.slice(line.indexOf(" ") + 1));
   const logs = () => lines().filter((line) => line.startsWith("access: "));
 
-  report.check("a faint text is said, with its contrast and what WCAG AA asks", await until(() => logs().some((line) => line.startsWith("access: Home: <p.faint> in main: its text has a contrast of 2.32 to 1") && line.endsWith("WCAG AA asks 4.5 to 1"))));
-  report.check("a large text is held to 3 to 1, and a clear one is not said", logs().every((line) => !line.includes("p.large") && !line.includes("p.clear")));
-  report.check("a color of any space is read as the browser shows it", (await until(() => logs().some((line) => line.includes("p.light")))) && logs().every((line) => !line.includes("p.dark")));
-  report.check("nothing the page shows is in the log", logs().every((line) => !line.includes("Hard to read")));
+  // What the window says of a page, it says under `skelpy dev`, to who writes the program: the server of a program
+  // that is deployed is told nothing of what its pages look like.
+  if (built) {
+    await page.locator("h1").click();
+    await page.keyboard.press("Tab");
+    await new Promise((done) => setTimeout(done, 800));
+    report.check("a built server is told nothing of what the page looks like", logs().length === 0);
+  } else {
+    report.check("a faint text is said, with its contrast and what WCAG AA asks", await until(() => logs().some((line) => line.startsWith("access: Home: <p.faint> in main: its text has a contrast of 2.32 to 1") && line.endsWith("WCAG AA asks 4.5 to 1"))));
+    report.check("a large text is held to 3 to 1, and a clear one is not said", logs().every((line) => !line.includes("p.large") && !line.includes("p.clear")));
+    report.check("a color of any space is read as the browser shows it", (await until(() => logs().some((line) => line.includes("p.light")))) && logs().every((line) => !line.includes("p.dark")));
+    report.check("nothing the page shows is in the log", logs().every((line) => !line.includes("Hard to read")));
 
-  // The keyboard reaches the plain button, whose focus shows nothing, and the ringed one, whose focus shows.
-  await page.locator("h1").click();
-  await page.keyboard.press("Tab");
-  report.check("a focus that shows nothing is said", await until(() => logs().some((line) => line.startsWith("access: Home: <button.plain> in main: it looks the same when the keyboard gives it the focus"))));
-  await page.keyboard.press("Tab");
-  await new Promise((done) => setTimeout(done, 300));
-  report.check("a focus that shows is not said", logs().every((line) => !line.includes("button.ringed")));
-  const said = logs().length;
-  await page.reload();
-  await page.locator("h1").waitFor({ timeout: 5000 });
-  await new Promise((done) => setTimeout(done, 800));
-  report.check("what was said is said once", logs().length === said);
+    // The keyboard reaches the plain button, whose focus shows nothing, and the ringed one, whose focus shows.
+    await page.locator("h1").click();
+    await page.keyboard.press("Tab");
+    report.check("a focus that shows nothing is said", await until(() => logs().some((line) => line.startsWith("access: Home: <button.plain> in main: it looks the same when the keyboard gives it the focus"))));
+    await page.keyboard.press("Tab");
+    await new Promise((done) => setTimeout(done, 300));
+    report.check("a focus that shows is not said", logs().every((line) => !line.includes("button.ringed")));
+    const said = logs().length;
+    await page.reload();
+    await page.locator("h1").waitFor({ timeout: 5000 });
+    await new Promise((done) => setTimeout(done, 800));
+    report.check("what was said is said once", logs().length === said);
+  }
 
   // Another screen puts the focus on its heading, and the page's start.
   await page.locator("button.plain").click();

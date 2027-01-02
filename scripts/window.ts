@@ -7,12 +7,12 @@
 // connection was closed is not there for the others; and a window says which answers it heard.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page, WebSocketRoute } from "playwright";
-import { loadBrowser, reporter, startDev, until } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer, until } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/window/app.sky");
+const dev = await startServer("scripts/fixtures/window/app.sky");
 
 try {
   const browser = await engine.launch();

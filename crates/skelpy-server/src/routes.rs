@@ -4,6 +4,7 @@
 
 use crate::Options;
 use crate::cluster::{self, Link, OTHERS_WAIT, SignedOut};
+use crate::compiled::{self, Packed};
 use crate::connection::{Unread, read_whole, source_of};
 use crate::hand::{self, Hand};
 use crate::host::{Ended, Handle};
@@ -63,6 +64,9 @@ pub(crate) struct Shared {
     pub(crate) given: std::sync::Mutex<Vec<(usize, Handing)>>,
     /// TLS, when the server serves it.
     pub(crate) tls: Option<Arc<crate::tls::Served>>,
+    /// The files the views import that a built server holds compressed, by their addresses, each from when it was
+    /// first asked for: what is at an address never changes there.
+    pub(crate) assets: std::sync::Mutex<std::collections::HashMap<String, Packed>>,
 }
 
 /// A node this server hosts: the thread of its world, and, when the program runs on many nodes, its way to the others.
@@ -221,7 +225,8 @@ async fn read_or_opened(shared: &Arc<Shared>, mut req: Request<Incoming>, peer: 
     }
     if path == page::ACCOUNT && method == Method::GET {
         let Some((token, fresh)) = device(shared, &req).await else { return stopped() };
-        return page_answer(ACCOUNT_PAGE.to_string(), fresh.then(|| session_cookie(&token, secure(shared, &req))));
+        let page = Packed::plain(ACCOUNT_PAGE.to_string());
+        return page_answer(&req, &page, fresh.then(|| session_cookie(&token, secure(shared, &req))));
     }
     // What is left is read, the page, its runtime, its look, and its files: a request that would change something here
     // is not one the server knows.
@@ -250,6 +255,10 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
     }
     // A file a view imports, at an address with the hash of its bytes: served while it still has them.
     if path.starts_with(&format!("{}/", page::ASSETS)) {
+        let packed = shared.assets.lock().ok().and_then(|held| held.get(&path).cloned());
+        if let Some(packed) = packed {
+            return packed_answer(req, &packed, &asset_headers(&path));
+        }
         let files = shared.opts.files.clone();
         let asked = path.clone();
         let read = shared.first().handle.ask(move |host| host.world.program().assets.get(&asked).cloned());
@@ -258,30 +267,46 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
         let Some(bytes) = bytes.filter(|bytes| path.contains(&format!(".{}.", &sha256_hex(bytes)[..12]))) else {
             return text(StatusCode::NOT_FOUND, "not found");
         };
+        // A built server compresses a text once, the first time it is asked for, and not where requests are answered.
+        if shared.opts.embedded && page::asset_packs(&path) {
+            let Ok(packed) = tokio::task::spawn_blocking(move || Packed::of(&bytes)).await else {
+                return stopped();
+            };
+            if let Ok(mut held) = shared.assets.lock() {
+                held.insert(path.clone(), packed.clone());
+            }
+            return packed_answer(req, &packed, &asset_headers(&path));
+        }
         return with_headers(Response::new(Full::new(Bytes::from(bytes))), &asset_headers(&path));
     }
-    let Some((sheet, html)) = shared
-        .first()
-        .handle
-        .ask({
-            let path = path.clone();
-            move |host| {
-                let page = host.page();
-                let sheet = page.sheets.iter().find(|sheet| sheet.href == path).map(|sheet| sheet.text.clone());
-                let html = sheet.is_none().then(|| page.html.clone());
-                (sheet, html)
+    // What the page holds at the address: a stylesheet, a module of its compiled screens, or the page itself, as it
+    // is asked at the address of that screen.
+    let held = shared.first().handle.ask({
+        let path = path.clone();
+        move |host| {
+            let page = host.page();
+            if let Some((_, sheet)) = page.sheets.iter().find(|(href, _)| *href == path) {
+                return Held::Sheet(sheet.clone());
             }
-        })
-        .await
-    else {
-        return stopped();
+            if compiled::is_module(&path) {
+                let module = decode_component(&path)
+                    .and_then(|path| page.compiled.as_ref().and_then(|compiled| compiled.module(&path)))
+                    .map(|(module, kind)| (module.clone(), kind));
+                return module.map_or(Held::Nothing, |(module, kind)| Held::Module(module, kind));
+            }
+            Held::Page(page.html_at(host.world.screen_at(&path).as_deref()).clone())
+        }
+    });
+    let html = match held.await {
+        Some(Held::Sheet(sheet)) => {
+            return packed_answer(req, &sheet, &[("content-type", "text/css"), ("cache-control", "no-store")]);
+        }
+        Some(Held::Module(module, kind)) => return kept_answer(req, &module, kind),
+        // A module of another version, which a page read before this one may still name: not the page.
+        Some(Held::Nothing) => return text(StatusCode::NOT_FOUND, "not found"),
+        Some(Held::Page(html)) => html,
+        None => return stopped(),
     };
-    if let Some(sheet) = sheet {
-        return with_headers(
-            Response::new(Full::new(Bytes::from(sheet))),
-            &[("content-type", "text/css"), ("cache-control", "no-store")],
-        );
-    }
     if let Some(screen) = path.strip_prefix(page::SCREENS).and_then(|rest| rest.strip_prefix('/')) {
         let Some(name) = decode_component(screen.strip_suffix(".bin").unwrap_or(screen)) else {
             return text(StatusCode::BAD_REQUEST, "bad request");
@@ -301,7 +326,15 @@ async fn read(shared: &Arc<Shared>, req: &Request<Incoming>, path: String) -> An
         );
     }
     let Some((token, fresh)) = device(shared, req).await else { return stopped() };
-    page_answer(html.unwrap_or_default(), fresh.then(|| session_cookie(&token, secure(shared, req))))
+    page_answer(req, &html, fresh.then(|| session_cookie(&token, secure(shared, req))))
+}
+
+// What a page holds at an address.
+enum Held {
+    Sheet(Packed),
+    Module(Packed, &'static str),
+    Page(Packed),
+    Nothing,
 }
 
 // A message of another system through a gate: signed with the gate's secret, run once for each key, and answered so its
@@ -950,23 +983,27 @@ fn field<'j>(json: &'j Json, name: &str) -> Option<&'j Json> {
 // A file of the browser's runtime, compressed as the browser takes it: Brotli, gzip, or as it is. Its address holds
 // the hash of its bytes, so a browser keeps it and does not ask again.
 fn runtime_answer(req: &Request<Incoming>, file: &page::Runtime, kind: &'static str) -> Answer {
+    kept_answer(req, &Packed::built(file.plain, file.brotli, file.gzip), kind)
+}
+
+// What is at an address with the hash of its bytes: kept by a browser for as long as the address is asked for.
+fn kept_answer(req: &Request<Incoming>, file: &Packed, kind: &'static str) -> Answer {
+    let headers = [
+        ("content-type", kind),
+        ("cache-control", "public, max-age=31536000, immutable"),
+        ("x-content-type-options", "nosniff"),
+    ];
+    packed_answer(req, file, &headers)
+}
+
+// What a server holds compressed, in the encoding the one who asks takes.
+fn packed_answer(req: &Request<Incoming>, file: &Packed, headers: &[(&'static str, &'static str)]) -> Answer {
     let accepted = req.headers().get("accept-encoding").and_then(|value| value.to_str().ok()).unwrap_or("");
-    let (bytes, encoding) = if page::takes(accepted, "br") {
-        (file.brotli, Some("br"))
-    } else if page::takes(accepted, "gzip") {
-        (file.gzip, Some("gzip"))
-    } else {
-        (file.plain, None)
-    };
-    let mut answer = with_headers(
-        Response::new(Full::new(Bytes::from_static(bytes))),
-        &[
-            ("content-type", kind),
-            ("cache-control", "public, max-age=31536000, immutable"),
-            ("vary", "accept-encoding"),
-            ("x-content-type-options", "nosniff"),
-        ],
-    );
+    let (bytes, encoding) = file.taken(accepted);
+    let mut answer = with_headers(Response::new(Full::new(bytes)), headers);
+    if file.encoded() {
+        answer.headers_mut().insert("vary", HeaderValue::from_static("accept-encoding"));
+    }
     if let Some(encoding) = encoding {
         answer.headers_mut().insert("content-encoding", HeaderValue::from_static(encoding));
     }
@@ -980,8 +1017,8 @@ fn with_headers(mut answer: Answer, headers: &[(&'static str, &'static str)]) ->
     answer
 }
 
-fn page_answer(html: String, cookie: Option<String>) -> Answer {
-    let mut answer = with_headers(Response::new(Full::new(Bytes::from(html))), &PAGE_HEADERS);
+fn page_answer(req: &Request<Incoming>, html: &Packed, cookie: Option<String>) -> Answer {
+    let mut answer = packed_answer(req, html, &PAGE_HEADERS);
     if let Some(cookie) = cookie.and_then(|cookie| HeaderValue::from_str(&cookie).ok()) {
         answer.headers_mut().insert("set-cookie", cookie);
     }

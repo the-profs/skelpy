@@ -2,12 +2,12 @@
 // a tag that holds values is made in the window, sent, kept in a row, matched on the screen, given to a pure, and looked
 // up as the key of a map.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/kinds/app.sky");
+const dev = await startServer("scripts/fixtures/kinds/app.sky");
 
 try {
   const browser = await engine.launch();

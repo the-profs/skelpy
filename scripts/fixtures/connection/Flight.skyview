@@ -1,0 +1,19 @@
+<skelpy setup screen>
+  import app { rack }
+  params(kite: Id)
+  local note = ""
+</skelpy>
+
+<template>
+  <main>
+    <h1>Flight</h1>
+    <div s-for="one in rack key one.id">
+      <p s-if="one.id == kite" class="flown">{one.name} on {one.line} m of line</p>
+    </div>
+    <label>Note <input s-model="note" /></label>
+    <button type="button" @click="back">Back</button>
+    <button type="button" @click="go Winds">Winds</button>
+    <a href="#note">The note</a>
+    <p id="note">a note on the flight</p>
+  </main>
+</template>

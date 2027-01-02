@@ -3,12 +3,12 @@
 // and a length of time and says a text that is neither; that both read and write the same JSON; that a map is drawn, and drawn again as it changes; that an
 // address holds a day; and that a program that reads no zone is not given the table.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/data/app.sky");
+const dev = await startServer("scripts/fixtures/data/app.sky");
 
 // Days around a change of the clocks, of zones on both sides of UTC, of half an hour, and by an offset.
 const visits: [string, string][] = [
@@ -95,7 +95,7 @@ try {
   dev.stop();
   // The port of the first server is let go of as it ends.
   await page.waitForTimeout(500);
-  const plain = await startDev("scripts/fixtures/numbers/app.sky");
+  const plain = await startServer("scripts/fixtures/numbers/app.sky");
   try {
     asked.length = 0;
     await page.goto(plain.url);

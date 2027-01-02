@@ -515,6 +515,7 @@ mod tests {
             ("front.js", FRONT),
             ("codec.js", crate::CODEC),
             ("session.js", crate::SESSION),
+            ("connect.js", crate::CONNECT),
         ];
         let mut tops: BTreeMap<&str, &str> = BTreeMap::new();
         for (file, source) in modules {

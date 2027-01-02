@@ -6,7 +6,7 @@
 // kept whole, its last key last.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
 import type { Page } from "playwright";
-import { freePort, loadBrowser, reporter, startDev, type Dev } from "./lib/dev.ts";
+import { freePort, loadBrowser, reporter, startServer, type Server } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
@@ -19,10 +19,10 @@ const cluster = {
   SKELPY_NODES: `a=http://127.0.0.1:${ports.a},b=http://127.0.0.1:${ports.b},c=http://127.0.0.1:${ports.c}`,
   SKELPY_CLUSTER_KEY: "a key of the cluster, long enough to sign with",
 };
-const nodes: Dev[] = [];
+const nodes: Server[] = [];
 
 try {
-  for (const node of ["a", "b", "c"] as const) nodes.push(await startDev("scripts/fixtures/nodes/app.sky", () => {}, { env: { ...cluster, SKELPY_NODE: node, PORT: String(ports[node]) } }));
+  for (const node of ["a", "b", "c"] as const) nodes.push(await startServer("scripts/fixtures/nodes/app.sky", () => {}, { env: { ...cluster, SKELPY_NODE: node, PORT: String(ports[node]) } }));
   const browser = await engine.launch();
   const open = async (who: string, url: string): Promise<Page> => {
     const page = await (await browser.newContext()).newPage();

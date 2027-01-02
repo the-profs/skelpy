@@ -1,0 +1,14 @@
+<skelpy setup screen>
+  import app { sought }
+  presence calm = ""
+</skelpy>
+
+<template>
+  <main>
+    <h2>Winds</h2>
+    <p class="sought">{sought}</p>
+    <label>Calm <input s-model="calm" /></label>
+    <button type="button" @click="back">Back</button>
+    <button type="button" @click="go Rack">Rack</button>
+  </main>
+</template>

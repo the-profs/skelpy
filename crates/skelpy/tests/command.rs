@@ -385,8 +385,9 @@ fn an_agent_changes_a_running_server_only_on_a_persons_yes_and_once() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// An example of one screen built for this machine, in a folder without it: the server carries what it serves.
-fn built(example: &str, what: &str) -> (std::path::PathBuf, std::path::PathBuf) {
+// An example of one screen built for this machine, in a folder without it: the server carries what it serves. With
+// them, what the build said after its first line.
+fn built(example: &str, what: &str) -> (std::path::PathBuf, std::path::PathBuf, String) {
     let dir = std::env::temp_dir().join(format!("skelpy-build-{what}-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     let program = dir.join(example);
@@ -400,7 +401,8 @@ fn built(example: &str, what: &str) -> (std::path::PathBuf, std::path::PathBuf) 
     }
     let (ok, said, why) = skelpy_in(&dir, &["build", example, "--host"]);
     assert!(ok, "{why}");
-    assert!(said.starts_with(&format!("built {example}-")) && said.ends_with(" (1 screen)\n"), "{said}");
+    let (first, rest) = said.split_once('\n').expect("a line");
+    assert!(first.starts_with(&format!("built {example}-")) && first.ends_with(" (1 screen)"), "{said}");
     let targets = std::fs::read_to_string(dir.join("dist/targets.json")).expect("the targets");
     assert!(targets.contains("\"ok\": true"), "{targets}");
     let built = std::fs::read_dir(dir.join("dist"))
@@ -410,14 +412,21 @@ fn built(example: &str, what: &str) -> (std::path::PathBuf, std::path::PathBuf) 
         .find(|path| path.file_name().is_some_and(|name| name.to_string_lossy().starts_with(&format!("{example}-"))))
         .expect("the server");
     std::fs::remove_dir_all(&program).expect("removed");
-    (dir, built)
+    (dir, built, rest.to_string())
 }
 
 #[test]
 fn build_writes_each_screen_it_compiles_as_a_module_beside_what_the_modules_are_drawn_with() {
     // The screen of the sign-up is compiled whole: a module that draws it, and one module more, which imports
     // nothing, of what a compiled screen is drawn with.
-    let (dir, _) = built("signup", "compiled");
+    let (dir, server, rest) = built("signup", "compiled");
+    assert_eq!(rest, "", "and the build says nothing more of it");
+    // The server it built serves the page of those modules, which downloads no engine.
+    let (mut server, port, _) = started(&server, &dir.join("data"));
+    let page = answered(port, "/");
+    let _ = server.kill();
+    let _ = server.wait();
+    assert!(page.contains("<script type=\"module\" src=\"/front.") && !page.contains("runtime."), "{page}");
     let screen = std::fs::read_to_string(dir.join("dist/screens/Page.js")).expect("the screen as a module");
     assert!(screen.contains("from\"../front.js\"") && screen.contains("export const draw="), "{screen}");
     let common = std::fs::read_to_string(dir.join("dist/front.js")).expect("what the module is drawn with");
@@ -425,8 +434,14 @@ fn build_writes_each_screen_it_compiles_as_a_module_beside_what_the_modules_are_
     assert!(dir.join("dist/screens/Page.bin").exists(), "the screen as the window of today reads it");
     let _ = std::fs::remove_dir_all(&dir);
     // The screen of the notes opens a dialog, which the compiler does not take yet: it is the window's of today,
-    // and no module is written for it.
-    let (dir, _) = built("notes", "left");
+    // no module is written for it, and the build says which screen it is, where, and what it holds.
+    let (dir, _, rest) = built("notes", "left");
+    let told = [
+        "line 11, the window of the rows of a flow (`s-scroll`), which is not compiled yet",
+        "line 17, a `<dialog>`, which is not compiled yet",
+        "line 17, what is done on cancel, which is not compiled yet",
+    ];
+    assert_eq!(rest, told.map(|what| format!("Page is drawn by the engine: {what}\n")).concat());
     assert!(dir.join("dist/screens/Page.bin").exists(), "the screen as the window of today reads it");
     assert!(!dir.join("dist/screens/Page.js").exists() && !dir.join("dist/front.js").exists());
     let _ = std::fs::remove_dir_all(&dir);
@@ -453,19 +468,24 @@ fn started(built: &std::path::Path, data: &std::path::Path) -> (std::process::Ch
     (server, port, line)
 }
 
+// What a server on this machine answers to a GET, its head and its body.
+fn answered(port: u16, path: &str) -> String {
+    use std::io::{Read as _, Write as _};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connected");
+    write!(stream, "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").expect("asked");
+    let mut answer = Vec::new();
+    stream.read_to_end(&mut answer).expect("answered");
+    String::from_utf8_lossy(&answer).into_owned()
+}
+
 #[test]
 fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
-    use std::io::{Read as _, Write as _};
-    let (dir, built) = built("notes", "serve");
+    let (dir, built, _) = built("notes", "serve");
     let out = Command::new(&built).arg("--version").output().expect("it runs");
     assert_eq!(String::from_utf8_lossy(&out.stdout), format!("notes 0.1.0 on skelpy {}\n", env!("CARGO_PKG_VERSION")));
     let data = dir.join("data");
     let (mut server, port, line) = started(&built, &data);
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).expect("connected");
-    let script = skelpy_server::page::RUNTIME;
-    write!(stream, "GET {script} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n").expect("asked");
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).expect("answered");
+    let answer = answered(port, skelpy_server::page::RUNTIME);
     let _ = server.kill();
     let _ = server.wait();
     assert!(line.starts_with("notes 0.1.0 on http://"), "{line}");
@@ -482,7 +502,7 @@ fn a_built_server_serves_the_program_it_carries_and_nothing_beside_it() {
 // The operator's commands of a built server, of its own log, with no source and no skelpy on the machine.
 #[test]
 fn a_built_server_has_the_commands_of_its_operator() {
-    let (dir, built) = built("notes", "operate");
+    let (dir, built, _) = built("notes", "operate");
     let bin = built.to_string_lossy().into_owned();
     let run = |words: &[&str]| {
         let out = Command::new(&built).args(words).current_dir(&dir).output().expect("it runs");

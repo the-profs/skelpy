@@ -2,12 +2,12 @@
 // by the server, on each engine; that an input holds a number of its kind, a Float, a Decimal, a u8, and says one that it
 // does not hold; and that a Float in an address opens the same screen.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/numbers/app.sky");
+const dev = await startServer("scripts/fixtures/numbers/app.sky");
 
 // Small and large, around a multiple of a half turn, and drawn at random once: a last digit that differs shows in one.
 const levels = ["0", "1", "-1", "0.1", "3.141592653589793", "1.5707963267948966", "22", "-355", "1e-9", "700.5", "12345.678", "1e15", "-0.7853981633974483", "0.30000000000000004", "4.71238898038469", "99.99999", "1e5", "-6.02214076", "0.5772156649015329", "2.718281828459045"];

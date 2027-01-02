@@ -10,6 +10,11 @@
 // drawn whole, which must be the same page again. What a person does that asks a server is held by the screens side
 // by side (compare/pages/check.ts).
 //
+// Under `SKELPY_SERVES=built` the server is the one the build made, whose page is the compiled one where every screen
+// of the program is compiled: the page such a server draws through its connection must then be the page the compiled
+// screen is when it is given the same values. What asks nothing of a server, the window's own things and the
+// mistakes, is done on `skelpy dev` alone.
+//
 // The same pages are then drawn from the sources, each screen a module of its own as `skelpy-compiled screens`
 // writes it, and each mistake of `conformance/compiled/mistakes.js` is made on purpose in a source: a page must then
 // be another than the window of today's, or this script holds that rule no more.
@@ -24,7 +29,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, extname, join, normalize } from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, BrowserContext, Page } from "playwright";
-import { loadBrowser, reporter, skelpyCommand, startDev, until } from "./lib/dev.ts";
+import { built as onBuilt, loadBrowser, reporter, skelpyCommand, startServer, until } from "./lib/dev.ts";
 
 const root = join(import.meta.dirname, "..");
 const report = reporter();
@@ -546,7 +551,7 @@ async function asked(pages: BrowserContext, url: string): Promise<{ things: numb
 async function held(browser: Browser, program: Program): Promise<Held> {
   const name = basename(program.file, ".sky");
   const made = built(program.file);
-  const dev = await startDev(program.file, program.before, { folder: true, env: program.env });
+  const dev = await startServer(program.file, program.before, { folder: true, env: program.env });
   folders.set(dev.url, { copy: join(dev.dir, basename(program.file)), env: program.env ?? {} });
   const title = (await (await fetch(dev.url)).text()).match(/<title>([^<]*)<\/title>/)?.[1] ?? "";
   const { server, url } = await site(made, title);
@@ -648,34 +653,36 @@ try {
   report.check(`the screens the compiler leaves to the window of today are the ${left.length} this script says`, uncompiled.join(", ") === left.join(", "));
   if (uncompiled.join(", ") !== left.join(", ")) console.log(`  left: ${uncompiled.join(", ")}`);
 
-  // What a page does not show is asked of the window itself.
-  const pages = await browser.newContext();
-  const site = programsHeld[0]?.url ?? "";
-  const kept = await asked(pages, site);
-  report.check(`a window holds the ${kept.things} things that a page drawn from values does not show`, kept.things > 0 && kept.failed.length === 0);
-  for (const what of kept.failed) console.log(`  not held: ${what}`);
+  if (!onBuilt) {
+    // What a page does not show is asked of the window itself.
+    const pages = await browser.newContext();
+    const site = programsHeld[0]?.url ?? "";
+    const kept = await asked(pages, site);
+    report.check(`a window holds the ${kept.things} things that a page drawn from values does not show`, kept.things > 0 && kept.failed.length === 0);
+    for (const what of kept.failed) console.log(`  not held: ${what}`);
 
-  // Each mistake is made: the window is asked, and then the pages of the programs are drawn again until one is
-  // another than today's.
-  const { drawn: mistakes } = (await import(pathToFileURL(join(root, "conformance", "compiled", "mistakes.js")).href)) as { drawn: Mistake[] };
-  const source = readFileSync(join(sources, MISTAKEN), "utf8");
-  const unsaid: string[] = [];
-  for (const mistake of mistakes) {
-    if (source.split(mistake.from).length !== 2) {
-      unsaid.push(`${mistake.what}: its text is in ${MISTAKEN} ${source.split(mistake.from).length - 1} times, and not once`);
-      continue;
+    // Each mistake is made: the window is asked, and then the pages of the programs are drawn again until one is
+    // another than today's.
+    const { drawn: mistakes } = (await import(pathToFileURL(join(root, "conformance", "compiled", "mistakes.js")).href)) as { drawn: Mistake[] };
+    const source = readFileSync(join(sources, MISTAKEN), "utf8");
+    const unsaid: string[] = [];
+    for (const mistake of mistakes) {
+      if (source.split(mistake.from).length !== 2) {
+        unsaid.push(`${mistake.what}: its text is in ${MISTAKEN} ${source.split(mistake.from).length - 1} times, and not once`);
+        continue;
+      }
+      mistaken = mistake;
+      let said = (await asked(pages, site)).failed.length > 0;
+      for (const one of programsHeld) {
+        if (said) break;
+        said = (await replay(pages, one.url, one.moments)) !== null;
+      }
+      if (!said) unsaid.push(mistake.what);
     }
-    mistaken = mistake;
-    let said = (await asked(pages, site)).failed.length > 0;
-    for (const one of programsHeld) {
-      if (said) break;
-      said = (await replay(pages, one.url, one.moments)) !== null;
-    }
-    if (!said) unsaid.push(mistake.what);
+    mistaken = null;
+    report.check(`each of ${mistakes.length} mistakes made on purpose in what a page is drawn with is said by a page or by the window`, mistakes.length > 0 && unsaid.length === 0);
+    for (const what of unsaid) console.log(`  not said: ${what}`);
   }
-  mistaken = null;
-  report.check(`each of ${mistakes.length} mistakes made on purpose in what a page is drawn with is said by a page or by the window`, mistakes.length > 0 && unsaid.length === 0);
-  for (const what of unsaid) console.log(`  not said: ${what}`);
   await browser.close();
 } catch (err) {
   report.fail(err instanceof Error ? (err.stack ?? err.message) : String(err));

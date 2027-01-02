@@ -274,7 +274,7 @@ Since the tables above were taken, the recheck took a quarter of the work of a c
 
 ## The screens side by side
 
-The second part of step E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026 on [the same machine](#the-machine), and again, whole, on 1 January 2027, with a fifth side: the screens that step E6 compiles to JavaScript, taken alone. The numbers below are of the second day. This is of one piece again, the screens of Skelpy, which are to be taken alone as Skelpy Front ([a piece at a time](design/pieces.md)), beside three ways a page is written today. The tools are in [`compare/pages/`](../compare/pages).
+The second part of step E5 of the [foundation roadmap](foundation-roadmap.md), measured on 31 December 2026 on [the same machine](#the-machine), and again, whole, on 1 January 2027, with a fifth side: the screens that step E6 compiles to JavaScript, taken alone. The numbers below are of the second day. Since then a server `skelpy build` made serves the compiled page of a program whose screens are all compiled, as the three of this comparison are ([with a Skelpy server](design/compiled.md#with-a-skelpy-server)): the side named Skelpy below is the window such a server sent until then, and the sides are measured again whole once the first frames of a compiled page carry no screen. This is of one piece again, the screens of Skelpy, which are to be taken alone as Skelpy Front ([a piece at a time](design/pieces.md)), beside three ways a page is written today. The tools are in [`compare/pages/`](../compare/pages).
 
 ### The sides
 

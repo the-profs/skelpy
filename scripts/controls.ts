@@ -2,12 +2,12 @@
 // tag of an enum among them, from the first paint, as the person chooses, and as the program sets it; and one whose
 // `:checked` or `:value` is the data's goes on showing the data after a person changed it.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import { loadBrowser, reporter, startDev } from "./lib/dev.ts";
+import { loadBrowser, reporter, startServer } from "./lib/dev.ts";
 
 const engine = await loadBrowser();
 const report = reporter();
 const problems: string[] = [];
-const dev = await startDev("scripts/fixtures/controls/app.sky");
+const dev = await startServer("scripts/fixtures/controls/app.sky");
 
 try {
   const browser = await engine.launch();

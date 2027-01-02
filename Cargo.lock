@@ -1434,6 +1434,7 @@ dependencies = [
  "sha2",
  "skelpy-client",
  "skelpy-core",
+ "skelpy-front",
  "skelpy-runtime",
  "tokio",
  "tokio-rustls",
