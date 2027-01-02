@@ -161,7 +161,10 @@ try {
   const [visitor, later] = visitors as [Page, Page];
   for (const one of [visitor, later]) one.on("pageerror", (err) => problems.push(err.message));
   // A visit: what the server was asked for the page and answered, each time it was asked, and whether it is drawn.
+  // It comes from another page, as a person who comes again does: the address a page is at, loaded from that page, is
+  // the page loaded again, which WebKit asks for whole, naming no page it kept.
   const sent = async (on: Page, text: string) => {
+    if (on.url() !== "about:blank") await on.goto("about:blank");
     const before = asks.length;
     await on.goto(`http://localhost:${through}/`);
     const drawn = await shows("p.new", text, on);
