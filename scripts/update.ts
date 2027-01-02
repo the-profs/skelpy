@@ -6,10 +6,14 @@
 // And the page as a browser keeps it (docs/design/compiled.md, "With a Skelpy server"): a visit again asks whether the
 // page changed and is not sent it; a page kept from the version before, which a browser shows without asking when a
 // person goes back to it, is loaded again; and so is one that names a module of the page the browser holds no more.
+// What a browser asked and what it was answered is heard between the two, and the browsers have a profile each, as
+// a person's has: it is where a browser keeps a page from one visit to the next.
 // It needs Playwright with a browser (BROWSER=chromium, firefox, or webkit), which is not a dependency of this repository.
-import type { Page } from "playwright";
+import type { BrowserContext, Page } from "playwright";
 import { spawn, spawnSync, type ChildProcess } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { createServer, request } from "node:http";
+import { connect } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { freePort, loadBrowser, reporter, skelpyCommand } from "./lib/dev.ts";
@@ -39,6 +43,44 @@ const version = (change: (files: Record<string, string>) => void, extra: Record<
 };
 const port = await freePort();
 const servers: ChildProcess[] = [];
+
+// Each time the page was asked for through the door, a port that passes what it is asked to the server and the
+// answer back: whether the browser named a page it kept (`If-None-Match`), the status of the answer, and the bytes of
+// its body. A browser says in its own way, and not every one in a way that tells them apart, whether a page came
+// whole or is the one it kept; what the server answered is the same whoever asked.
+type Ask = { named: boolean; status: number; bytes: number };
+const asks: Ask[] = [];
+const door = createServer((asked, answer) => {
+  const passed = request({ host: "127.0.0.1", port, method: asked.method, path: asked.url, headers: asked.headers }, (got) => {
+    let bytes = 0;
+    got.on("data", (chunk: Buffer) => (bytes += chunk.length));
+    got.on("end", () => void (asked.url === "/" && asks.push({ named: asked.headers["if-none-match"] !== undefined, status: got.statusCode ?? 0, bytes })));
+    answer.writeHead(got.statusCode ?? 502, got.rawHeaders);
+    got.pipe(answer);
+  });
+  // A version that takes over is not there for a moment: the browser is told nothing, and asks again.
+  passed.on("error", () => answer.destroy());
+  asked.pipe(passed);
+});
+// The socket of a window, passed as the bytes it is.
+door.on("upgrade", (asked, near, head) => {
+  const far = connect(port, "127.0.0.1", () => {
+    const lines = asked.rawHeaders.flatMap((part, at) => (at % 2 === 0 ? [`${part}: ${asked.rawHeaders[at + 1]}`] : []));
+    far.write(`${asked.method} ${asked.url} HTTP/1.1\r\n${lines.join("\r\n")}\r\n\r\n`);
+    far.write(head);
+    near.pipe(far);
+    far.pipe(near);
+  });
+  for (const side of [near, far]) {
+    side.on("error", () => {
+      near.destroy();
+      far.destroy();
+    });
+  }
+});
+const through = await freePort();
+await new Promise<void>((done) => door.listen(through, "127.0.0.1", done));
+const profiles: BrowserContext[] = [];
 
 // A version's server, taking over from the one that runs when `takeOver` is set: when it listens, nothing; when it
 // stops first, what it said.
@@ -110,24 +152,28 @@ try {
 
   // The browser kept the page: another visit asks whether it changed, and is told it did not, with no byte of it.
   // Each of two browsers, so what one asks the other does not keep.
-  const [visitor, later]: Page[] = [await (await browser.newContext()).newPage(), await (await browser.newContext()).newPage()];
+  const visitors: Page[] = [];
+  for (const name of ["visitor", "later"]) {
+    const profile = await engine.launchPersistentContext(join(work, name));
+    profiles.push(profile);
+    visitors.push(profile.pages()[0] ?? (await profile.newPage()));
+  }
+  const [visitor, later] = visitors as [Page, Page];
   for (const one of [visitor, later]) one.on("pageerror", (err) => problems.push(err.message));
-  // Whether the page came whole a browser says in one of two ways: no byte of an answer's body came, or what the
-  // network carried for the page, as the page's own timing counts it, is less than the page.
+  // A visit: what the server was asked for the page and answered, each time it was asked, and whether it is drawn.
   const sent = async (on: Page, text: string) => {
-    const answer = await on.goto(`http://localhost:${port}/`);
+    const before = asks.length;
+    await on.goto(`http://localhost:${through}/`);
     const drawn = await shows("p.new", text, on);
-    const bytes = (await answer?.request().sizes())?.responseBodySize ?? -1;
-    const [carried, page] = await on.evaluate(() => {
-      const [timed] = performance.getEntriesByType("navigation") as PerformanceNavigationTiming[];
-      return [timed?.transferSize ?? 0, timed?.encodedBodySize ?? 0];
-    });
-    return { whole: bytes !== 0 && carried! >= page!, drawn, said: `a body of ${bytes} bytes, ${carried} carried for a page of ${page}` };
+    const made = asks.slice(before);
+    const said = made.map((ask) => `asked ${ask.named ? "naming the page it kept" : "naming no page"}, answered ${ask.status} with ${ask.bytes} bytes`).join(", then ");
+    const [only] = made;
+    return { drawn, said: said || "not asked", whole: made.length === 1 && only!.status === 200 && only!.bytes > 0, kept: made.length === 1 && only!.named && only!.status === 304 && only!.bytes === 0 };
   };
   const [first, again] = [await sent(visitor, "A third version"), await sent(visitor, "A third version")];
   await sent(later, "A third version");
   report.check(`a first visit is sent the page (${first.said})`, first.whole && first.drawn);
-  report.check(`a visit again is not sent the page, which the browser kept (${again.said})`, !again.whole && again.drawn);
+  report.check(`a visit again is not sent the page, which the browser kept (${again.said})`, again.kept && again.drawn);
 
   for (const one of [visitor, later]) await one.goto("about:blank");
   const slanted = version((files) => {
@@ -163,6 +209,9 @@ try {
 } catch (err) {
   report.fail(err instanceof Error ? err.message : String(err));
 } finally {
+  for (const profile of profiles) await profile.close().catch(() => {});
+  door.closeAllConnections();
+  door.close();
   for (const server of servers) server.kill();
   rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 }

@@ -430,5 +430,8 @@ The checks in a browser, in `scripts/` and each project, run whichever build `SK
 with `skelpy build` and runs it on one log, as a new version takes the place of the running one. Each version
 is of a compiled page, which a browser keeps: it holds that a visit again is sent no byte of the page, that a visit
 after a new version is sent the new page and loads no other first, that a page of the version before a person goes
-back to is loaded again, and that the module of a page of another version loads the page again, once. That a built server
+back to is loaded again, and that the module of a page of another version loads the page again, once. What a browser
+asked for the page and what it was answered the script hears at a port of its own between the two, since a browser
+says in its own way whether a page came whole; and each browser has a profile, where it keeps a page from one visit
+to the next. That a built server
 keeps its log across a restart is checked by the release, on each system (`scripts/release/`).
